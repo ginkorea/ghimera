@@ -128,6 +128,19 @@ again at the same pace. Nothing is solved, no other route is tried and no
 CAPTCHA is touched. Cookies are sent only where a site declares them with a
 `cookie_reason` (for example a site's own age gate).
 
+### Rude mode: the deployment's recorded robots decision (0.4.19)
+
+`ghimera-watch serve|run --robots-decision FILE` reads a `ghimera.watch-robots/1`
+decision (`mode = "recorded_override"`, `decision_id`, `decided_by`, `reason`,
+`rulings`), the counterpart of the mission collector's recorded override. Under it
+the hosts of every standing spec (and of a site's grounding fallback) are read past
+robots rules; robots.txt is still read, for its `Content-Signal`. Every item it
+admits says `robots = "overridden"` and `robots_reason =
+"robots_override:<decision_id>:<decided_by>:<reason>"`; the receipt carries
+`robots_decision` and `robots_overridden` (per host, the fetches it let past a robots
+rule). It never applies to on-demand requests, and it changes nothing about blocks,
+logins, cookies or the pace.
+
 ## Output
 
 `DirectoryWatchSink` writes `<out>/<record_source>/YYYY/MM/DD/<watch_id>.<run_id>.items.jsonl`

@@ -22,6 +22,7 @@ import re
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from typing import Literal
 from urllib.parse import urlsplit, urlunsplit
 
 from ghimera.http import html_barrier
@@ -44,6 +45,7 @@ from ghimera.watch_types import (
     HostReport,
     WatchItem,
     WatchRefusal,
+    WatchRobotsDecision,
     WatchRunReceipt,
     WatchSeed,
     WatchSite,
@@ -176,6 +178,7 @@ class _Run:
     skipped_known: int = 0
     unchanged: int = 0
     sites: dict[str, dict[str, int]] = field(default_factory=dict)
+    overridden: dict[str, int] = field(default_factory=dict)
 
     def host(self, name: str) -> HostReport:
         if name not in self.hosts:
@@ -215,8 +218,10 @@ class WatchRunner:
         *,
         egress: str = "",
         clock: Callable[[], float] = time.time,
+        robots_decision: WatchRobotsDecision | None = None,
     ) -> None:
         self._transport = transport
+        self._decision = robots_decision
         self._state = state
         self._pacer = pacer
         self._egress = egress
@@ -247,6 +252,8 @@ class WatchRunner:
             sites=run.sites,
             hosts=tuple(sorted(run.hosts.values(), key=lambda report: report.host)),
             refusals=tuple(run.refusals),
+            robots_decision=self._decision.decision_id if self._decision else None,
+            robots_overridden=dict(sorted(run.overridden.items())) if self._decision else None,
         )
         return receipt, run.items
 
@@ -372,8 +379,10 @@ class WatchRunner:
             return None, None
         rules = await self._robots_for(run, site, url)
         if site.robots.mode == "honor" and not rules.allowed(url):
-            run.refuse(url, "robots_disallowed", f"robots {rules.status}")
-            return None, rules
+            if self._decision is None:
+                run.refuse(url, "robots_disallowed", f"robots {rules.status}")
+                return None, rules
+            run.overridden[host] = run.overridden.get(host, 0) + 1
         return await self._paced(run, site, url, headers), rules
 
     # ── one site ──
@@ -618,7 +627,13 @@ class WatchRunner:
             return False
         version = known.version + 1 if known is not None else 1
         identity = known.item_id if known is not None else item_identity(spec, key)
-        overridden = site.robots.mode == "override"
+        robots: Literal["allowed", "overridden"]
+        if site.robots.mode == "override":
+            robots, robots_reason = "overridden", site.robots.reason
+        elif self._decision is not None and rules is not None and not rules.allowed(response.url):
+            robots, robots_reason = "overridden", self._decision.ledger_reason()
+        else:
+            robots, robots_reason = "allowed", ""
         item = WatchItem(
             item_id=identity,
             version=version,
@@ -649,8 +664,8 @@ class WatchRunner:
             etag=etag,
             last_modified=modified,
             egress=self._egress,
-            robots="overridden" if overridden else "allowed",
-            robots_reason=site.robots.reason if overridden else "",
+            robots=robots,
+            robots_reason=robots_reason,
             content_signal=rules.content_signal if rules else "",
             event_start=event.event_start.iso if event else None,
             event_end=event.event_end.iso if event and event.event_end else None,

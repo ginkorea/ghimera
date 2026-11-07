@@ -108,6 +108,45 @@ class RobotsPolicy(_Frozen):
         return self
 
 
+class WatchRobotsDecision(_Frozen):
+    """A deployment's recorded owner decision to read past robots rules on its standing watches.
+
+    The watch-mode counterpart of the mission collector's ``[http.robots]
+    recorded_override`` (``ghimera.config.RobotsDecision``). Its scope is the hosts of
+    every site of every standing spec the node serves, each spec itself pinned by
+    digest, and the hosts a site's grounding fallback reaches; never an on-demand
+    request. Each fetch it lets past a robots rule is counted on the run receipt by
+    host, and each item it admits says ``robots = "overridden"`` with
+    :meth:`ledger_reason`. It is a decision about robots only: a challenge, login,
+    paywall or 401/403/451 is still a block, and the pace is unchanged.
+    """
+
+    schema_name: Literal["ghimera.watch-robots/1"] = Field(alias="schema")
+    mode: Literal["recorded_override"]
+    decision_id: str = Field(min_length=1)
+    decided_by: str = Field(min_length=1)
+    reason: str = Field(min_length=1)
+    rulings: tuple[str, ...] = Field(min_length=1)
+
+    model_config = ConfigDict(frozen=True, extra="forbid", populate_by_name=True)
+
+    @model_validator(mode="after")
+    def _recorded(self) -> "WatchRobotsDecision":
+        if not all(v.strip() for v in (self.decision_id, self.decided_by, self.reason)) or not all(
+            ruling.strip() for ruling in self.rulings
+        ):
+            raise ValueError("a robots decision names its id, who decided, why and the rulings")
+        return self
+
+    def ledger_reason(self) -> str:
+        """The mission collector's ledger form: ``robots_override:<id>:<by>:<reason>``."""
+        return f"robots_override:{self.decision_id}:{self.decided_by}:{self.reason}"
+
+    @classmethod
+    def from_toml(cls, path: Path) -> "WatchRobotsDecision":
+        return cls.model_validate(tomllib.loads(path.read_text(encoding="utf-8")))
+
+
 class Extraction(_Frozen):
     """Where a site's title, date, body and author are, and the language it is written in.
 
@@ -516,12 +555,16 @@ class WatchRunReceipt(_Frozen):
     hosts: tuple[HostReport, ...] = ()
     refusals: tuple[WatchRefusal, ...] = ()
     items_file: str = ""
+    # Under a deployment's robots decision (0.4.19): its id, and per host the fetches it
+    # let past a robots rule. ``None`` without one, and left out of the line.
+    robots_decision: str | None = None
+    robots_overridden: dict[str, int] | None = None
 
     model_config = ConfigDict(frozen=True, extra="forbid", populate_by_name=True)
 
     def line(self) -> str:
         return json.dumps(
-            self.model_dump(mode="json", by_alias=True),
+            self.model_dump(mode="json", by_alias=True, exclude_none=True),
             ensure_ascii=False,
             sort_keys=True,
             separators=(",", ":"),

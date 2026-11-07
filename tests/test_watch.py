@@ -20,7 +20,7 @@ from ghimera.watch_pace import HostPacer, retry_after_seconds
 from ghimera.watch_schedule import CronSchedule
 from ghimera.watch_sink import DirectoryWatchSink
 from ghimera.watch_state import WatchState
-from ghimera.watch_types import Extraction, WatchItem, WatchSpec
+from ghimera.watch_types import Extraction, WatchItem, WatchRobotsDecision, WatchSpec
 
 LIST = """<html><head><base href="/"></head><body>
 <a href="news/item/3">115.11.07 report three</a>
@@ -847,3 +847,56 @@ def test_a_4xx_on_robots_txt_is_absent_not_a_block_but_pages_still_block(tmp_pat
     receipt, _ = asyncio.run(run3.run(WatchSpec.model_validate(spec_toml()), "r1"))
     assert any(r.reason == "blocked" and r.url.endswith("/item/2") for r in receipt.refusals)
     assert state3.host("www.example.gov").blocked_reason == "http_403"
+
+
+RUDE = WatchRobotsDecision.model_validate(
+    {
+        "schema": "ghimera.watch-robots/1",
+        "mode": "recorded_override",
+        "decision_id": "2026-11-07-watch-rude-mode",
+        "decided_by": "owner",
+        "reason": "public-interest collection; recorded on every overridden fetch",
+        "rulings": ["2026-10-23 rude mode", "2026-11-07 rude mode by default"],
+    }
+)
+
+
+def test_rude_mode_reads_past_robots_counts_and_records_it_but_blocks_still_hold(
+    tmp_path: Path,
+) -> None:
+    clock = Clock()
+    deny = (
+        200,
+        {"content-type": "text/plain"},
+        b"User-agent: *\nContent-Signal: ai-train=no\nDisallow: /\n",
+    )
+    site = origin(clock, **{"/robots.txt": deny, "/news/item/1": (403, HTML, b"no")})
+    state = WatchState(tmp_path / "state", create=True)
+    pacer = HostPacer(state, clock=clock, sleep=clock.sleep)
+    run = WatchRunner(site, state, pacer, egress="node-1", clock=clock, robots_decision=RUDE)
+    receipt, items = asyncio.run(run.run(WatchSpec.model_validate(spec_toml()), "r1"))
+    assert items and not any(r.reason == "robots_disallowed" for r in receipt.refusals)
+    assert all(
+        item.robots == "overridden"
+        and item.robots_reason
+        == "robots_override:2026-11-07-watch-rude-mode:owner:"
+        "public-interest collection; recorded on every overridden fetch"
+        and item.content_signal == "ai-train=no"
+        for item in items
+    )
+    assert receipt.robots_decision == "2026-11-07-watch-rude-mode"
+    asked = [url for url, _, _ in site.requests if not url.endswith("robots.txt")]
+    held = [r for r in receipt.refusals if r.detail.startswith("host held blocked")]
+    assert receipt.robots_overridden == {"www.example.gov": len(asked) + len(held)}
+    # the decision is about robots only: a 403 page is still a block, held
+    assert any(r.reason == "blocked" for r in receipt.refusals)
+    assert json.loads(receipt.line())["robots_decision"] == "2026-11-07-watch-rude-mode"
+    # without a decision the receipt line is what 0.4.18 wrote, with no robots keys
+    plain, _ = asyncio.run(
+        runner(tmp_path / "p", origin(Clock()), Clock())[0].run(
+            WatchSpec.model_validate(spec_toml()), "r1"
+        )
+    )
+    assert "robots_decision" not in json.loads(plain.line())
+    with pytest.raises(ValidationError, match="names its id"):
+        WatchRobotsDecision.model_validate(RUDE.model_dump(by_alias=True) | {"reason": " "})

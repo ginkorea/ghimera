@@ -1,8 +1,10 @@
 """``ghimera-watch``: check, run once, or serve standing watches on their schedules.
 
     ghimera-watch check SPEC.toml...
-    ghimera-watch run   --state DIR --out DIR [--egress NAME] [--run-id ID] SPEC.toml...
+    ghimera-watch run   --state DIR --out DIR [--egress NAME] [--run-id ID]
+                        [--robots-decision FILE] SPEC.toml...
     ghimera-watch serve --state DIR --out DIR --specs DIR [--egress NAME]
+                        [--robots-decision FILE]
 
 ``serve`` reads every ``*.toml`` in ``--specs`` (re-read each minute, so a
 watch is added, changed or removed without a restart), fires each watch at its
@@ -10,7 +12,9 @@ cron times, never starts a watch while its previous run is still going, and
 writes one JSON line per run receipt to stdout. ``--state`` holds the private
 validators, digests, request log and blocks; ``--out`` receives the batches
 (:class:`~ghimera.watch_sink.DirectoryWatchSink`). SIGTERM finishes the runs in
-flight and exits.
+flight and exits. ``--robots-decision`` names the deployment's recorded owner
+decision (``ghimera.watch-robots/1``) under which standing watches read past
+robots rules; on-demand requests never run under it.
 """
 
 import argparse
@@ -29,7 +33,7 @@ from ghimera.watch_request import WatchRequest
 from ghimera.watch_schedule import CronSchedule
 from ghimera.watch_sink import DirectoryWatchSink
 from ghimera.watch_state import WatchState
-from ghimera.watch_types import WatchSpec
+from ghimera.watch_types import WatchRobotsDecision, WatchSpec
 
 
 def _run_id(moment: datetime | None = None) -> str:
@@ -63,17 +67,38 @@ class _Transports:
 class _Dispatch:
     """Route each spec to its transport while sharing one state, pacer and robots cache."""
 
-    def __init__(self, state: WatchState, pacer: HostPacer, egress: str) -> None:
+    def __init__(
+        self,
+        state: WatchState,
+        pacer: HostPacer,
+        egress: str,
+        decision: WatchRobotsDecision | None = None,
+    ) -> None:
         self.transports = _Transports()
-        self.state, self.pacer, self.egress = state, pacer, egress
-        self._runners: dict[int, WatchRunner] = {}
+        self.state, self.pacer, self.egress, self.decision = state, pacer, egress, decision
+        self._runners: dict[tuple[int, bool], WatchRunner] = {}
 
-    def runner(self, spec: WatchSpec) -> WatchRunner:
+    def runner(self, spec: WatchSpec, *, standing: bool = True) -> WatchRunner:
+        """A standing watch runs under the deployment's robots decision; a request never does."""
         transport = self.transports.for_spec(spec)
-        key = id(transport)
+        key = (id(transport), standing)
         if key not in self._runners:
-            self._runners[key] = WatchRunner(transport, self.state, self.pacer, egress=self.egress)
+            self._runners[key] = WatchRunner(
+                transport,
+                self.state,
+                self.pacer,
+                egress=self.egress,
+                robots_decision=self.decision if standing else None,
+            )
         return self._runners[key]
+
+
+def _decision(path: Path | None) -> WatchRobotsDecision | None:
+    if path is None:
+        return None
+    decision = WatchRobotsDecision.from_toml(path)
+    _emit({"robots_decision": decision.decision_id, "decided_by": decision.decided_by})
+    return decision
 
 
 def _load(paths: Sequence[Path]) -> list[WatchSpec]:
@@ -99,10 +124,15 @@ def check(paths: Sequence[Path]) -> int:
 
 
 async def _run_once(
-    specs: list[WatchSpec], state_dir: Path, out_dir: Path, egress: str, run_id: str
+    specs: list[WatchSpec],
+    state_dir: Path,
+    out_dir: Path,
+    egress: str,
+    run_id: str,
+    decision: WatchRobotsDecision | None = None,
 ) -> int:
     state = WatchState(state_dir, create=True)
-    dispatch = _Dispatch(state, HostPacer(state), egress)
+    dispatch = _Dispatch(state, HostPacer(state), egress, decision)
     sink = DirectoryWatchSink(out_dir)
     try:
         groups: dict[int, list[WatchSpec]] = {}
@@ -137,7 +167,8 @@ async def _run_request(
 ) -> dict[str, object]:
     try:
         receipt, items = await asyncio.wait_for(
-            dispatch.runner(spec).run(spec, run_id), timeout=request.deadline_seconds
+            dispatch.runner(spec, standing=False).run(spec, run_id),
+            timeout=request.deadline_seconds,
         )
     except TimeoutError:
         return {
@@ -176,9 +207,10 @@ async def _serve(
     egress: str,
     requests_dir: Path | None = None,
     allowed: frozenset[str] = frozenset(),
+    decision: WatchRobotsDecision | None = None,
 ) -> int:
     state = WatchState(state_dir, create=True)
-    dispatch = _Dispatch(state, HostPacer(state), egress)
+    dispatch = _Dispatch(state, HostPacer(state), egress, decision)
     sink = DirectoryWatchSink(out_dir)
     stopping = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -304,20 +336,41 @@ def main(argv: Sequence[str] | None = None) -> int:
             help="comma-separated record sources an on-demand request may write",
         )
     running.add_argument("--run-id", default="")
+    for sub in (running, serving):
+        sub.add_argument(
+            "--robots-decision",
+            type=Path,
+            default=None,
+            help="a ghimera.watch-robots/1 file: the owner's recorded robots decision",
+        )
     args = parser.parse_args(argv)
     if args.command == "check":
         return check(args.specs)
     if args.command == "run":
+        decision = _decision(args.robots_decision)
         return asyncio.run(
             _run_once(
-                _load(args.specs), args.state, args.out, args.egress, args.run_id or _run_id()
+                _load(args.specs),
+                args.state,
+                args.out,
+                args.egress,
+                args.run_id or _run_id(),
+                decision,
             )
         )
     allowed = frozenset(name for name in args.allow_sources.split(",") if name)
     if args.command == "request":
         return asyncio.run(_request_once(args.request, args.state, args.out, args.egress, allowed))
     return asyncio.run(
-        _serve(args.specs, args.state, args.out, args.egress, args.requests, allowed)
+        _serve(
+            args.specs,
+            args.state,
+            args.out,
+            args.egress,
+            args.requests,
+            allowed,
+            _decision(args.robots_decision),
+        )
     )
 
 

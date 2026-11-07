@@ -15,6 +15,14 @@ approved under 0.4.18 keep their digests.
   is unavailable, so the site is read; it is no longer recorded as a host block.
   A challenge served there, and a 401/403/451 or a challenge on any page, are
   still blocks (`www.cec.gov.tw` answers its CDN's 403 on `/robots.txt` only).
+- Rude mode for standing watches: `--robots-decision FILE` (`ghimera.watch-robots/1`)
+  names the deployment's recorded owner decision, the watch-mode counterpart of the
+  mission collector's `[http.robots] recorded_override`. Under it every standing
+  spec's hosts are read past robots rules; each item it admits says
+  `robots = "overridden"` with `robots_override:<id>:<by>:<reason>`, and the receipt
+  carries `robots_decision` and `robots_overridden` (fetches by host). On-demand
+  requests never run under it. Blocks, challenges, logins and the pace are unchanged;
+  a site's own reasoned override still takes precedence.
 - Fields added after 0.4.18 are left out of `WatchSpec.canonical()` and of
   `WatchItem.line()` when unused (`None`).
 
