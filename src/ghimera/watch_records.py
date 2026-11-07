@@ -9,6 +9,8 @@ entry that moves its date or changes its text is the next version of the same
 item. Nothing here contacts a network.
 """
 
+import csv
+import io
 import json
 import re
 import string
@@ -37,27 +39,49 @@ class EventRecord:
     url: str
     title: str
     body: str
-    event_start: ParsedDate
+    event_start: ParsedDate | None
     event_end: ParsedDate | None
     published: ParsedDate | None
     organiser: str
 
 
-def records_of(body: bytes, path: str) -> list[dict[str, Any]]:
-    """The records at ``path`` in a JSON document; refuses (``ValueError``) anything else."""
+def records_of(body: bytes, path: str, document_format: str = "json") -> list[dict[str, Any]]:
+    """The records at ``path`` in a JSON document, or the rows of a CSV one; else refuses."""
     try:
-        document: Any = json.loads(body.decode("utf-8-sig"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        text = body.decode("utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise ValueError(f"not UTF-8: {error}") from None
+    if document_format == "csv":
+        rows = list(csv.DictReader(io.StringIO(text)))
+        if not rows:
+            raise ValueError("the CSV document holds no rows")
+        return [dict(row) for row in rows]
+    try:
+        document: Any = json.loads(text)
+    except json.JSONDecodeError as error:
         raise ValueError(f"not a JSON document: {error}") from None
+    found: list[Any] = [document]
     for part in path.split(".") if path else ():
-        if not isinstance(document, dict) or part not in document:
-            raise ValueError(f"the document has no {path!r}")
-        document = document[part]
-    if not isinstance(document, list):
+        name, flatten = part.removesuffix("[]"), part.endswith("[]")
+        step: list[Any] = []
+        for one in found:
+            if not isinstance(one, dict) or name not in one:
+                raise ValueError(f"the document has no {path!r}")
+            value = one[name]
+            if flatten:
+                if not isinstance(value, list):
+                    raise ValueError(f"{name} in {path!r} is not a list")
+                step.extend(value)
+            else:
+                step.append(value)
+        found = step
+    lists = found
+    if not all(isinstance(one, list) for one in lists):
         raise ValueError(f"{path or 'the document'} is not a list of records")
-    if not all(isinstance(row, dict) for row in document):
+    records = [row for one in lists for row in one]
+    if not all(isinstance(row, dict) for row in records):
         raise ValueError(f"{path or 'the document'} holds something other than records")
-    return document
+    return records
 
 
 def _scalar(value: Any) -> str:
@@ -126,6 +150,20 @@ def date_line(start: ParsedDate, end: ParsedDate | None, organiser: str, title: 
     return f"{when}{who}{title}"
 
 
+def missing(row: dict[str, Any], required: tuple[str, ...]) -> bool:
+    """A record whose named fields are not all filled: skipped, not refused."""
+    return any(not _scalar(row.get(name)) for name in required)
+
+
+def _required_date(row: dict[str, Any], name: str, zone: str) -> ParsedDate:
+    if name not in row:
+        raise ValueError(f"the record has no field {name!r}")
+    found = read_date(row[name], zone)
+    if found is None:
+        raise ValueError(f"{name} {row[name]!r} is not a date")
+    return found
+
+
 def read_record(
     row: dict[str, Any], mapping: RecordsMapping, zone: str, seed_url: str
 ) -> EventRecord:
@@ -133,19 +171,18 @@ def read_record(
     key = render(mapping.id, row)
     if not key:
         raise ValueError(f"the record's id {mapping.id!r} is empty")
-    if mapping.event_start not in row:
-        raise ValueError(f"the record has no field {mapping.event_start!r}")
-    start = read_date(row[mapping.event_start], zone)
-    if start is None:
-        raise ValueError(f"{mapping.event_start} {row[mapping.event_start]!r} is not a date")
+    start = _required_date(row, mapping.event_start, zone) if mapping.event_start else None
     end = read_date(row.get(mapping.event_end), zone) if mapping.event_end else None
-    published = read_date(row.get(mapping.published), zone) if mapping.published else None
+    published = _required_date(row, mapping.published, zone) if mapping.published else None
     title = render(mapping.title, row)
     if not title:
         raise ValueError(f"the record's title {mapping.title!r} is empty")
     url = render(mapping.url, row) if mapping.url else f"{seed_url}#{quote(key, safe='')}"
     detail = render(mapping.body, row) if mapping.body else ""
-    line = date_line(start, end, mapping.organiser, title)
+    dated = start or published
+    if dated is None:  # the mapping's validator names at least one of the two
+        raise ValueError("the record has no date")
+    line = date_line(dated, end if start else None, mapping.organiser, title)
     return EventRecord(
         key=key,
         url=url,

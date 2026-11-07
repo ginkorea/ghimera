@@ -1095,3 +1095,147 @@ def test_grounding_refuses_by_name_when_absent_or_failing(tmp_path: Path) -> Non
     )
     receipt, items = asyncio.run(calm.run(asean_spec(), "r1"))
     assert items and receipt.grounded is None and quiet.calls == []
+
+
+# The DGPA working-day calendar for 2026 (115年中華民國政府行政機關辦公日曆表), as served
+# 7 Nov 2026 from www.dgpa.gov.tw: a BOM, one row per day, a remark only on holidays.
+DGPA_CSV = (
+    "﻿西元日期,星期,是否放假,備註\n"
+    "20261009,五,2,補假\n20261010,六,2,國慶日\n20261011,日,2,\n20261012,一,0,\n"
+    "20261225,五,2,行憲紀念日\n"
+).encode()
+# The CEC's announcements (/api/central/home/bulletin), as served: lists inside a list.
+CEC_BULLETIN = json.dumps(
+    {
+        "code": "0",
+        "data": {
+            "bulletinList": [
+                {
+                    "name": "新聞稿",
+                    "articleList": [
+                        {
+                            "articleId": 65456,
+                            "title": "全國性公民投票案第22案，5場電視發表會11月12日登場",
+                            "beginTime": "20261030134403",
+                        }
+                    ],
+                },
+                {
+                    "name": "公告",
+                    "articleList": [
+                        {
+                            "articleId": 64374,
+                            "title": "115年地方公職人員選舉投票所設置地點公告",
+                            "beginTime": "20260831085927",
+                        }
+                    ],
+                },
+            ]
+        },
+    },
+    ensure_ascii=False,
+).encode()
+
+
+def test_csv_calendars_and_nested_announcement_lists(tmp_path: Path) -> None:
+    clock = Clock()
+    site = Site(
+        clock,
+        {
+            "https://dgpa.example/robots.txt": ROBOTS_OK,
+            "https://dgpa.example/115.csv": (
+                200,
+                {"content-type": "application/octet-stream"},
+                DGPA_CSV,
+            ),
+            "https://cec.example.gov/robots.txt": ROBOTS_OK,
+            "https://cec.example.gov/api/central/home/bulletin": (200, JSON, CEC_BULLETIN),
+        },
+    )
+    spec = WatchSpec.model_validate(
+        {
+            "schema": "ghimera.watch/1",
+            "watch_id": "calendar",
+            "title": "t",
+            "record_source": "calendar",
+            "schedule": "5 3 * * *",
+            "pace": {"min_delay_seconds": 1.0, "max_delay_seconds": 1.0},
+            "sites": [
+                {
+                    "site_id": "dgpa.workdays",
+                    "hosts": ["dgpa.example"],
+                    "seeds": [
+                        {
+                            "url": "https://dgpa.example/115.csv",
+                            "kind": "records",
+                            "records": {
+                                "format": "csv",
+                                "id": "{西元日期}",
+                                "title": "{備註}",
+                                "body": "政府行政機關辦公日曆表：{備註}（是否放假：{是否放假}）",
+                                "event_start": "西元日期",
+                                "organiser": "行政院人事行政總處",
+                                "require": ["備註"],
+                            },
+                        }
+                    ],
+                    "extraction": {"timezone": "Asia/Taipei", "language": "zh-Hant"},
+                },
+                {
+                    "site_id": "cec.announcements",
+                    "hosts": ["cec.example.gov"],
+                    "seeds": [
+                        {
+                            "url": "https://cec.example.gov/api/central/home/bulletin",
+                            "kind": "records",
+                            "records": {
+                                "path": "data.bulletinList[].articleList",
+                                "id": "{articleId}",
+                                "title": "{title}",
+                                "published": "beginTime",
+                                "organiser": "中央選舉委員會",
+                            },
+                        }
+                    ],
+                    "extraction": {"timezone": "Asia/Taipei", "language": "zh-Hant"},
+                },
+            ],
+        }
+    )
+    run, _ = runner(tmp_path, site, clock)
+    receipt, items = asyncio.run(run.run(spec, "r1"))
+    assert receipt.refusals == () and receipt.sites["dgpa.workdays"]["records_skipped"] == 2
+    days = {item.event_start: item.title for item in items if item.site_id == "dgpa.workdays"}
+    assert days == {
+        "2026-10-09T00:00:00+08:00": "補假",
+        "2026-10-10T00:00:00+08:00": "國慶日",
+        "2026-12-25T00:00:00+08:00": "行憲紀念日",
+    }
+    news = [item for item in items if item.site_id == "cec.announcements"]
+    assert [item.title for item in news] == [
+        "全國性公民投票案第22案，5場電視發表會11月12日登場",
+        "115年地方公職人員選舉投票所設置地點公告",
+    ]
+    first = news[0]
+    assert first.event_start is None and "event_start" not in json.loads(first.line())
+    assert first.published_at == "2026-10-30T13:44:03+08:00"
+    assert first.body.startswith("2026-10-30 13:44 中央選舉委員會：全國性公民投票案第22案")
+    with pytest.raises(ValidationError, match="event_start, published, or both"):
+        WatchSpec.model_validate(
+            spec.model_dump(by_alias=True)
+            | {
+                "sites": [
+                    {
+                        "site_id": "x",
+                        "hosts": ["x.example"],
+                        "seeds": [
+                            {
+                                "url": "https://x.example/a.json",
+                                "kind": "records",
+                                "records": {"id": "{a}", "title": "{b}"},
+                            }
+                        ],
+                    }
+                ]
+            }
+        )

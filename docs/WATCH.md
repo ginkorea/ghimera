@@ -75,9 +75,14 @@ published = ""                 # field holding a publication date
 url = ""                       # template; default: the seed URL + "#" + the id
 organiser = "中華民國總統府"
 date_zone = ""                 # default: the site's extraction timezone
+format = "json"                # or "csv": the file's rows are the records
+require = []                   # fields that must be filled, else the row is skipped
 ```
 
-Templates are plain `{field}` placeholders over a record's top-level fields; a
+A `path` segment written `name[]` joins the lists of its members
+(`data.bulletinList[].articleList`). At least one of `event_start` and `published` is
+named; an announcement dated only by `published` has no event fields and its body
+opens with that date. Templates are plain `{field}` placeholders over a record's top-level fields; a
 missing field refuses that record (`record_unreadable`), as does a start date
 that does not read (ISO, `YYYYMMDD`, `YYYYMMDDHHMMSS`, or any form above). Each
 item's body opens with the date line (`2026-11-28 中央選舉委員會：115年地方公職人員選舉投票`,

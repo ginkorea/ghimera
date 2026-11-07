@@ -221,9 +221,12 @@ class RecordsMapping(_Frozen):
     """How one official JSON document becomes one item per record (``kind = "records"``).
 
     ``path`` is the dotted path to the list of records (empty: the document is the
-    list). ``id``, ``title``, ``body`` and ``url`` are templates over each record's
+    list); a segment written ``name[]`` is a list whose members' lists are joined
+    (``data.bulletinList[].articleList``). ``format = "csv"`` reads a CSV file whose
+    rows are the records. ``id``, ``title``, ``body`` and ``url`` are templates over each record's
     top-level fields (``"{calendarId}"``); ``event_start``, ``event_end`` and
-    ``published`` name the field holding that date (ISO, ``YYYYMMDD[HHMMSS]``, the
+    ``published`` name the field holding that date (at least one of the start and the
+    publication date is named; ISO, ``YYYYMMDD[HHMMSS]``, the
     ROC calendar or any form :func:`ghimera.watch_dates.parse_date` reads), read in
     ``date_zone`` or else the site's extraction zone. ``organiser`` is who holds
     the event, as the publisher states it. Each item's body opens with the event
@@ -235,11 +238,16 @@ class RecordsMapping(_Frozen):
     title: str = Field(min_length=1)
     body: str = ""
     url: str = ""
-    event_start: str = Field(min_length=1)
+    event_start: str = ""
     event_end: str = ""
     published: str = ""
     organiser: str = ""
     date_zone: str = ""
+    # A CSV document (an official calendar file) instead of JSON; ``path`` is then unused.
+    format: Literal["json", "csv"] | None = None
+    # Records whose named fields are empty are skipped and counted, not refused (a
+    # working-day calendar's ordinary days carry no remark).
+    require: tuple[str, ...] | None = None
 
     @field_validator("id", "title", "body", "url")
     @classmethod
@@ -249,9 +257,19 @@ class RecordsMapping(_Frozen):
     @field_validator("path")
     @classmethod
     def _path(cls, value: str) -> str:
-        if value and not all(_TEMPLATE_FIELD.fullmatch(part) for part in value.split(".")):
+        if value and not all(
+            _TEMPLATE_FIELD.fullmatch(part.removesuffix("[]")) for part in value.split(".")
+        ):
             raise ValueError(f"records path {value!r} is not dotted field names")
         return value
+
+    @model_validator(mode="after")
+    def _dated(self) -> "RecordsMapping":
+        if not (self.event_start or self.published):
+            raise ValueError("a records mapping names event_start, published, or both")
+        if self.format == "csv" and self.path:
+            raise ValueError("a CSV document is the list; it has no records path")
+        return self
 
     @field_validator("date_zone")
     @classmethod

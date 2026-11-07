@@ -43,7 +43,7 @@ from ghimera.watch_extract import (
 from ghimera.watch_fetch import FetchedResponse, FetchError, WatchTransport
 from ghimera.watch_grounding import GROUNDING_MAX_BYTES, GROUNDING_TIMEOUT_SECONDS
 from ghimera.watch_pace import HostPacer, HostUnavailable, utc_iso
-from ghimera.watch_records import EventRecord, read_record, records_of
+from ghimera.watch_records import EventRecord, missing, read_record, records_of
 from ghimera.watch_state import SeenItem, WatchState
 from ghimera.watch_types import (
     Extraction,
@@ -713,7 +713,7 @@ class WatchRunner:
             robots=robots,
             robots_reason=robots_reason,
             content_signal=rules.content_signal if rules else "",
-            event_start=event.event_start.iso if event else None,
+            event_start=event.event_start.iso if event and event.event_start else None,
             event_end=event.event_end.iso if event and event.event_end else None,
             organiser=(event.organiser or None) if event else None,
             grounded_from=grounded.blocked_site if grounded else None,
@@ -863,13 +863,16 @@ class WatchRunner:
             run.count(site, "list_unchanged")
             return
         try:
-            rows = records_of(response.body, mapping.path)
+            rows = records_of(response.body, mapping.path, mapping.format or "json")
         except ValueError as error:
             run.refuse(seed.url, "list_unreadable", str(error))
             return
         zone = mapping.date_zone or site.extraction.timezone
         emitted = deferred = 0
         for index, row in enumerate(rows):
+            if mapping.require and missing(row, mapping.require):
+                run.count(site, "records_skipped")
+                continue
             try:
                 record = read_record(row, mapping, zone, seed.url)
             except ValueError as error:

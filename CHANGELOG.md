@@ -9,6 +9,9 @@ approved under 0.4.18 keep their digests.
   `url` templates; `event_start`, `event_end`, `published` fields; `organiser`;
   `date_zone`): one watch item per record of an official JSON document, no
   request per record, the same change detection and versions as pages.
+- Records seeds also read CSV calendars (`format = "csv"`), join nested lists
+  (`path = "data.bulletinList[].articleList"`), skip rows whose `require`d fields are
+  empty (counted `records_skipped`), and take announcements dated by `published` alone.
 - Items gain optional `event_start`, `event_end` and `organiser`, and the
   `records` extraction tier; the body opens with the event date line.
 - Robots (RFC 9309 §2.3.1.3): a 4xx on the robots.txt path itself means the file
