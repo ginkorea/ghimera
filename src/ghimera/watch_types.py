@@ -172,6 +172,12 @@ class WatchSeed(_Frozen):
     index_pointer_pattern: str = ""
     index_delimiter: str = "\t"
     index_url_column: int = Field(default=4, ge=0)
+    # Index files named by a 14-digit UTC stamp (GDELT: YYYYMMDDHHMMSS.gkg.csv.zip) are also
+    # read backwards from the newest named one, ``index_window_minutes`` apart, up to
+    # ``index_backfill_windows`` windows back, at most ``index_files_per_run`` files a run.
+    index_window_minutes: int = Field(default=0, ge=0, le=1440)
+    index_backfill_windows: int = Field(default=0, ge=0, le=20000)
+    index_files_per_run: int = Field(default=4, ge=1, le=200)
 
     @field_validator("url")
     @classmethod

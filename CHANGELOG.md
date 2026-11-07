@@ -28,6 +28,8 @@ is removed or changed for existing recipes, research or the service.
   `serve --requests DIR`): urls, list or feed pages and filter terms with bounds
   (items, pages per site, deadline), run once by the same machinery; robots
   never overridden, no cookies, only sources the node allows (`--allow-sources`).
+- Index seeds whose files carry a 14-digit stamp (GDELT GKG) can be read backwards
+  (`index_window_minutes`, `index_backfill_windows`, `index_files_per_run`); each file once.
 - `DirectoryWatchSink`: one atomic 0600 JSON Lines batch and receipt per run.
   See [standing watches](docs/WATCH.md).
 

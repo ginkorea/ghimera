@@ -87,6 +87,28 @@ def next_page(current: str, links: Sequence[str], order: str) -> str | None:
     return max(earlier)[1] if earlier else None
 
 
+_STAMP = re.compile(r"(?<!\d)(\d{14})(?!\d)")
+
+
+def index_windows(seed: WatchSeed, pointers: Sequence[str]) -> list[str]:
+    """The named index files, then (with a window) the earlier files of the same name pattern."""
+    found = list(pointers)
+    if not seed.index_window_minutes or not seed.index_backfill_windows:
+        return found
+    from datetime import datetime, timedelta
+
+    for pointer in pointers:
+        stamp = _STAMP.search(pointer.rsplit("/", 1)[-1])
+        if stamp is None:
+            continue
+        newest = datetime.strptime(stamp.group(1), "%Y%m%d%H%M%S")
+        for step in range(1, seed.index_backfill_windows + 1):
+            earlier = newest - timedelta(minutes=step * seed.index_window_minutes)
+            head, tail = pointer.rsplit("/", 1)
+            found.append(f"{head}/{tail.replace(stamp.group(1), f'{earlier:%Y%m%d%H%M%S}')}")
+    return found
+
+
 def item_key(site: WatchSite, url: str) -> str:
     if site.item_id_pattern:
         found = re.search(site.item_id_pattern, url)
@@ -450,12 +472,18 @@ class WatchRunner:
         if seed.kind == "index":
             text = decode(response.body, response.headers.get("content-type", ""))
             urls: list[tuple[str, str, str]] = []
-            for pointer in pointer_urls(text, seed.index_pointer_pattern):
+            files_left = seed.index_files_per_run
+            for pointer in index_windows(seed, pointer_urls(text, seed.index_pointer_pattern)):
                 held = self._state.page(pointer)
                 if held is not None:
                     continue  # an index file is immutable once named; read each once
+                if files_left <= 0:
+                    break
+                files_left -= 1
                 index, _ = await self._get(run, site, pointer, {})
                 if index is None or index.status != 200:
+                    if index is not None and index.status == 404:
+                        self._state.save_page(pointer, "", "", "absent", self._clock())
                     continue
                 self._state.save_page(
                     pointer, "", "", hashlib.sha256(index.body).hexdigest(), self._clock()

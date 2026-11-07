@@ -597,3 +597,21 @@ def test_request_command_refuses_a_source_the_node_does_not_serve(tmp_path: Path
                 "mil_daily",
             ]
         )
+
+
+def test_index_windows_walk_back_from_the_newest_named_file() -> None:
+    from ghimera.watch import index_windows
+    from ghimera.watch_types import WatchSeed
+
+    seed = WatchSeed(
+        url="http://d.example/lastupdate.txt",
+        kind="index",
+        index_pointer_pattern="gkg",
+        index_window_minutes=15,
+        index_backfill_windows=2,
+    )
+    assert index_windows(seed, ["http://d.example/v2/20261107000000.gkg.csv.zip"]) == [
+        "http://d.example/v2/20261107000000.gkg.csv.zip",
+        "http://d.example/v2/20261106234500.gkg.csv.zip",
+        "http://d.example/v2/20261106233000.gkg.csv.zip",
+    ]
