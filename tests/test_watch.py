@@ -1,0 +1,531 @@
+"""Standing, scheduled, targeted collection (``ghimera.watch/1``, 0.4.18)."""
+
+import asyncio
+import io
+import json
+import zipfile
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from ghimera.watch import WatchRunner, next_page, run_watches
+from ghimera.watch_command import main as watch_main
+from ghimera.watch_dates import date_in_url, parse_date
+from ghimera.watch_extract import extract_item, feed_entries
+from ghimera.watch_fetch import FetchedResponse
+from ghimera.watch_pace import HostPacer, retry_after_seconds
+from ghimera.watch_schedule import CronSchedule
+from ghimera.watch_sink import DirectoryWatchSink
+from ghimera.watch_state import WatchState
+from ghimera.watch_types import Extraction, WatchItem, WatchSpec
+
+LIST = """<html><head><base href="/"></head><body>
+<a href="news/item/3">115.11.07 report three</a>
+<a href="news/item/2">115.11.06 report two</a>
+<a href="https://elsewhere.example/news/item/9">off-site</a>
+<a href="news/item/1?print=1">print view</a>
+<a href="news/list/1">1</a><a href="news/list/2">2</a><a href="news/list/9">last</a>
+</body></html>"""
+LIST2 = """<html><body><a href="/news/item/1">115.11.05 report one</a>
+<a href="/news/list/1">1</a><a href="/news/list/3">3</a></body></html>"""
+LIST3 = """<html><body><a href="/news/item/0">115.11.04 report zero</a></body></html>"""
+
+
+def article(number: str, extra: str = "") -> bytes:
+    return (
+        f"<html><head><title>Site - Report {number}</title></head><body><nav>menu</nav>"
+        f"<div class='info'><span class='date'>115.11.0{number}</span></div>"
+        f"<div class='main'><p>Report {number} body.</p><p>{extra}</p>"
+        f"<a href='/img/{number}.jpg'>map</a></div>"
+        f"<div class='unit'>發布單位：政治作戰局</div></body></html>"
+    ).encode()
+
+
+def spec_toml(**over: object) -> dict[str, object]:
+    site: dict[str, object] = {
+        "site_id": "mil.daily",
+        "hosts": ["www.example.gov"],
+        "seeds": [{"url": "https://www.example.gov/news/list/1"}],
+        "follow": [r"^https://www\.example\.gov/news/item/\d+$"],
+        "paginate": [r"^https://www\.example\.gov/news/list/\d+$"],
+        "item_id_pattern": r"/news/item/(?P<id>\d+)$",
+        "max_pages_per_run": 3,
+        "extraction": {
+            "published": ["span.date"],
+            "body": ["div.main"],
+            "title_strip": ["^Site - "],
+            "author_pattern": "發布單位：(?P<author>\\S+)",
+            "timezone": "Asia/Taipei",
+            "language": "zh-Hant",
+        },
+    }
+    site.update(over.pop("site", {}))  # type: ignore[call-overload]
+    raw: dict[str, object] = {
+        "schema": "ghimera.watch/1",
+        "watch_id": "mil",
+        "title": "t",
+        "record_source": "mil_daily",
+        "schedule": "*/20 * * * *",
+        "sites": [site],
+        "pace": {"min_delay_seconds": 2.0, "max_delay_seconds": 3.0, "hourly_cap": 100},
+    }
+    raw.update(over)
+    return raw
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1_800_000_000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        self.now += seconds
+        await asyncio.sleep(0)
+
+
+class Site:
+    """A fake origin: path -> (status, headers, body), with every request recorded."""
+
+    def __init__(
+        self, clock: Clock, pages: Mapping[str, tuple[int, dict[str, str], bytes]]
+    ) -> None:
+        self.clock, self.pages = clock, dict(pages)
+        self.requests: list[tuple[str, dict[str, str], float]] = []
+        self.active: dict[str, int] = {}
+        self.overlap = False
+
+    async def get(
+        self,
+        url: str,
+        headers: Mapping[str, str],
+        cookies: Mapping[str, str],
+        *,
+        timeout: float,
+        max_bytes: int,
+        max_redirects: int,
+    ) -> FetchedResponse:
+        host = url.split("/")[2]
+        self.active[host] = self.active.get(host, 0) + 1
+        if self.active[host] > 1:
+            self.overlap = True
+        self.requests.append(
+            (url, dict(headers) | {f"cookie:{k}": v for k, v in cookies.items()}, self.clock.now)
+        )
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        self.active[host] -= 1
+        status, head, body = self.pages.get(url, (404, {"content-type": "text/html"}, b"gone"))
+        return FetchedResponse(url, url, status, head, body, 0.0)
+
+    async def close(self) -> None:
+        return None
+
+
+HTML = {"content-type": "text/html; charset=utf-8"}
+ROBOTS_OK = (
+    200,
+    {"content-type": "text/plain"},
+    b"User-agent: *\nContent-Signal: ai-train=no\nAllow: /\n",
+)
+
+
+def origin(clock: Clock, **extra: tuple[int, dict[str, str], bytes]) -> Site:
+    base = "https://www.example.gov"
+    pages = {
+        f"{base}/robots.txt": ROBOTS_OK,
+        f"{base}/news/list/1": (200, HTML | {"etag": '"l1"'}, LIST.encode()),
+        f"{base}/news/list/2": (200, HTML, LIST2.encode()),
+        f"{base}/news/list/3": (200, HTML, LIST3.encode()),
+        f"{base}/news/item/3": (200, HTML | {"etag": '"a3"'}, article("7")),
+        f"{base}/news/item/2": (200, HTML, article("6")),
+        f"{base}/news/item/1": (200, HTML, article("5")),
+        f"{base}/news/item/0": (200, HTML, article("4")),
+    }
+    pages.update({f"{base}{path}": value for path, value in extra.items()})
+    return Site(clock, pages)
+
+
+def runner(tmp_path: Path, site: Site, clock: Clock) -> tuple[WatchRunner, WatchState]:
+    state_dir = tmp_path / "state"
+    state = WatchState(state_dir, create=True)
+    pacer = HostPacer(state, clock=clock, sleep=clock.sleep)
+    return WatchRunner(site, state, pacer, egress="node-1", clock=clock), state
+
+
+def test_spec_refuses_unreasoned_overrides_and_cookies() -> None:
+    with pytest.raises(ValidationError, match="robots override names its reason"):
+        WatchSpec.model_validate(spec_toml(site={"robots": {"mode": "override"}}))
+    with pytest.raises(ValidationError, match="says why"):
+        WatchSpec.model_validate(spec_toml(site={"cookies": {"over18": "1"}}))
+    with pytest.raises(ValidationError, match="follow patterns"):
+        WatchSpec.model_validate(spec_toml(site={"follow": []}))
+    with pytest.raises(ValidationError, match="five fields"):
+        WatchSpec.model_validate(spec_toml(schedule="* * *"))
+    with pytest.raises(ValidationError, match="selector"):
+        WatchSpec.model_validate(spec_toml(site={"extraction": {"body": ["div[["]}}))
+    spec = WatchSpec.model_validate(spec_toml())
+    assert spec.digest() == WatchSpec.model_validate(spec_toml()).digest()
+    assert spec.digest() != WatchSpec.model_validate(spec_toml(title="other")).digest()
+
+
+def test_cron_and_dates() -> None:
+    start = datetime(2026, 11, 7, 2, 7, tzinfo=UTC)
+    assert CronSchedule.parse("*/20 * * * *").next_after(start) == start.replace(minute=20)
+    assert CronSchedule.parse("5 7 * * *").next_after(start, "Asia/Taipei").hour == 23
+    assert CronSchedule.parse("0 4 * * 1").next_after(start).day == 9
+    assert CronSchedule.parse("0 0 1 * 1").next_after(start).day == 9  # day OR weekday
+    for text, zone, iso in (
+        ("115.11.07", "Asia/Taipei", "2026-11-07T00:00:00+08:00"),
+        ("中華民國115年11月6日（星期五）", "Asia/Taipei", "2026-11-06T00:00:00+08:00"),
+        ("令和８年１１月５日（木）", "Asia/Tokyo", "2026-11-05T00:00:00+09:00"),
+        ("2026年11月05日 公表", "Asia/Tokyo", "2026-11-05T00:00:00+09:00"),
+        ("2026-11-04 16:01", "Asia/Shanghai", "2026-11-04T16:01:00+08:00"),
+        ("Sat Nov  7 09:12:33 2026", "Asia/Taipei", "2026-11-07T09:12:33+08:00"),
+        ("Thu, 05 Nov 2026 12:40:03 GMT", "UTC", "2026-11-05T12:40:03+00:00"),
+        ("2026-11-07T02:04:21Z", "Asia/Taipei", "2026-11-07T02:04:21+00:00"),
+    ):
+        parsed = parse_date(text, zone)
+        assert parsed is not None and parsed.iso == iso, text
+    assert parse_date("no date here") is None
+    assert parse_date("Reported 13/45/2026") is None
+    found = date_in_url("https://x.cn/xwfbh/202611/t20261104_12821443.htm", "Asia/Shanghai")
+    assert found is not None and found.iso.startswith("2026-11-04")
+
+
+def test_extraction_selectors_generic_feed_and_redaction() -> None:
+    extraction = Extraction.model_validate(spec_toml()["sites"][0]["extraction"])  # type: ignore[index]
+    got = extract_item(
+        article("7"),
+        "text/html",
+        "https://www.example.gov/news/item/3",
+        link_text="",
+        date_hint="",
+        extraction=extraction,
+    )
+    assert (got.method, got.title, got.author, got.language) == (
+        "selectors",
+        "Report 7",
+        "政治作戰局",
+        "zh-Hant",
+    )
+    assert got.published is not None and got.published.iso == "2026-11-07T00:00:00+08:00"
+    assert got.body.splitlines()[0] == "Report 7 body." and "menu" not in got.body
+    assert got.links == ("https://www.example.gov/img/7.jpg",)
+    generic = extract_item(
+        b"<html><head><meta property='og:title' content='Headline'>"
+        b"<meta property='article:published_time' content='2026-11-06T10:00:00+09:00'>"
+        b"</head><body><article><p>Some English text that is long enough to "
+        b"detect its language reliably.</p></article></body></html>",
+        "text/html",
+        "https://news.example.com/a",
+        link_text="",
+        date_hint="",
+        extraction=Extraction(),
+    )
+    assert generic.method == "generic" and generic.title == "Headline"
+    assert generic.published is not None and generic.published.iso == "2026-11-06T10:00:00+09:00"
+    redacting = Extraction(
+        body=["div.main"], body_redact=[r"\b(?:\d{1,3}\.){3}\d{1,3}\b"], redact_with="[ip]"
+    )
+    shown = extract_item(
+        b"<div class='main'>from 27.53.138.229 (Taiwan)</div>",
+        "text/html",
+        "https://x.example/a",
+        link_text="",
+        date_hint="",
+        extraction=redacting,
+    )
+    assert shown.body == "from [ip] (Taiwan)"
+    gb = (
+        "<html><head><meta charset='gb2312'></head>"
+        "<body><div class='main'>台湾事务办公室</div></body></html>"
+    )
+    assert (
+        extract_item(
+            gb.encode("gb2312"),
+            "text/html",
+            "https://x.example/b",
+            link_text="",
+            date_hint="",
+            extraction=Extraction(body=["div.main"]),
+        ).body
+        == "台湾事务办公室"
+    )
+    atom = (
+        b"<?xml version='1.0' encoding='utf-8'?><feed xmlns='http://www.w3.org/2005/Atom'>"
+        b"<entry><title>T</title><link href='https://www.ptt.cc/bbs/B/M.1.A.1.html'/>"
+        b"<published>2026-11-07T10:00:00+08:00</published></entry></feed>"
+    )
+    assert feed_entries(atom) == [
+        ("https://www.ptt.cc/bbs/B/M.1.A.1.html", "T", "2026-11-07T10:00:00+08:00")
+    ]
+    with pytest.raises(ValueError, match="DTD"):
+        feed_entries(b"<?xml version='1.0'?><!DOCTYPE x [<!ENTITY a 'b'>]><rss/>")
+
+
+def test_next_page_follows_the_declared_direction() -> None:
+    links = ["https://s/list/1", "https://s/list/2", "https://s/list/3", "https://s/list/226"]
+    assert next_page("https://s/list/1", links, "ascending") == "https://s/list/2"
+    assert (
+        next_page("https://s/list/", ["https://s/list/index_1.htm"], "ascending")
+        == "https://s/list/index_1.htm"
+    )
+    ptt = ["https://p/bbs/B/index1.html", "https://p/bbs/B/index39121.html"]
+    assert next_page("https://p/bbs/B/index.html", ptt, "descending") == ptt[1]
+    assert (
+        next_page(
+            "https://p/bbs/B/index39121.html",
+            [*ptt, "https://p/bbs/B/index39120.html"],
+            "descending",
+        )
+        == "https://p/bbs/B/index39120.html"
+    )
+
+
+def test_first_run_catches_up_then_only_new_or_changed(tmp_path: Path) -> None:
+    clock = Clock()
+    site = origin(clock)
+    run, state = runner(tmp_path, site, clock)
+    spec = WatchSpec.model_validate(spec_toml())
+    receipt, items = asyncio.run(run.run(spec, "r1"))
+    # page 1 was all new, so page 2 was read; page 2 was all new, so page 3; then the cap
+    assert [item.url.rsplit("/", 1)[1] for item in items] == ["3", "2", "1", "0"]
+    assert receipt.items_new == 4 and receipt.list_pages == 3
+    assert items[0].title == "Report 7" and items[0].version == 1 and items[0].change == "new"
+    assert items[0].robots == "allowed" and items[0].content_signal == "ai-train=no"
+    assert items[0].egress == "node-1" and items[0].spec_sha256 == spec.digest()
+    assert all(item.record_source == "mil_daily" for item in items)
+    assert not any("elsewhere" in url or "print" in url for url, _, _ in site.requests)
+    ids = {item.url: item.item_id for item in items}
+
+    # Second run: the list answers 304 to its validator; nothing is fetched or emitted.
+    site.pages["https://www.example.gov/news/list/1"] = (304, HTML, b"")
+    receipt, items = asyncio.run(run.run(spec, "r2"))
+    assert items == [] and receipt.sites["mil.daily"]["list_not_modified"] == 1
+    assert site.requests[-1][1].get("If-None-Match") == '"l1"'
+
+    # Third run: a new report appears and report 3 changes; both are emitted, 3 as version 2.
+    site.pages["https://www.example.gov/news/list/1"] = (
+        200,
+        HTML,
+        LIST.replace(
+            '<a href="news/item/3">', '<a href="news/item/4">x</a><a href="news/item/3">'
+        ).encode(),
+    )
+    site.pages["https://www.example.gov/news/item/4"] = (200, HTML, article("8"))
+    run_spec = WatchSpec.model_validate(spec_toml(site={"revisit_after_seconds": [60]}))
+    clock.now += 120
+    receipt, items = asyncio.run(run.run(run_spec, "r3"))
+    by_url = {item.url.rsplit("/", 1)[1]: item for item in items}
+    assert set(by_url) == {"4"}  # report 3 was revisited with its ETag and was unchanged
+    site.pages["https://www.example.gov/news/item/3"] = (200, HTML, article("7", "updated"))
+    state.save_item(
+        "mil",
+        "mil.daily:3",
+        ids["https://www.example.gov/news/item/3"],
+        "https://www.example.gov/news/item/3",
+        "",
+        "",
+        "stale",
+        1,
+        clock.now - 600,
+        changed=False,
+        revisited=False,
+    )
+    state._db.execute(
+        "UPDATE items SET revisits=0, first_seen=? WHERE item_key='mil.daily:3'", (clock.now - 600,)
+    )
+    receipt, items = asyncio.run(run.run(run_spec, "r4"))
+    assert [(i.url.rsplit("/", 1)[1], i.version, i.change) for i in items] == [("3", 2, "changed")]
+    assert items[0].item_id == ids["https://www.example.gov/news/item/3"]
+
+
+def test_pace_one_request_per_host_jittered_and_capped(tmp_path: Path) -> None:
+    clock = Clock()
+    site = origin(clock)
+    run, _ = runner(tmp_path, site, clock)
+    two = WatchSpec.model_validate(
+        spec_toml(
+            sites=[
+                spec_toml()["sites"][0],  # type: ignore[index]
+                {**spec_toml()["sites"][0], "site_id": "mil.copy"},
+            ]
+        )
+    )  # type: ignore[index]
+    asyncio.run(run.run(two, "r1"))
+    assert not site.overlap
+    times = [at for url, _, at in site.requests]
+    gaps = [b - a for a, b in zip(times, times[1:], strict=False)]
+    assert all(gap >= 2.0 for gap in gaps)
+
+    clock2 = Clock()
+    capped_site = origin(clock2)
+    (tmp_path / "cap").mkdir()
+    capped, _ = runner(tmp_path / "cap", capped_site, clock2)
+    spec = WatchSpec.model_validate(
+        spec_toml(pace={"min_delay_seconds": 1.0, "max_delay_seconds": 1.0, "hourly_cap": 3})
+    )
+    receipt, items = asyncio.run(capped.run(spec, "r1"))
+    assert len(capped_site.requests) == 3
+    assert any(refusal.reason == "hourly_cap" for refusal in receipt.refusals)
+    assert receipt.hosts[0].capped
+
+
+def test_throttle_honors_retry_after_and_blocks_are_recorded_not_bypassed(tmp_path: Path) -> None:
+    clock = Clock()
+    site = origin(clock)
+    site.pages["https://www.example.gov/news/item/2"] = (429, HTML | {"retry-after": "600"}, b"")
+    site.pages["https://www.example.gov/news/item/1"] = (
+        403,
+        HTML,
+        b"<html><title>Just a moment...</title><div class='cf-turnstile'></div></html>",
+    )
+    run, state = runner(tmp_path, site, clock)
+    spec = WatchSpec.model_validate(
+        spec_toml(pace={"min_delay_seconds": 1.0, "max_delay_seconds": 1.0, "max_retries": 1})
+    )
+    receipt, items = asyncio.run(run.run(spec, "r1"))
+    reasons = {refusal.url.rsplit("/", 1)[1]: refusal.reason for refusal in receipt.refusals}
+    assert reasons["2"] == "throttled"
+    tries = [at for url, _, at in site.requests if url.endswith("/item/2")]
+    assert len(tries) == 2 and tries[1] - tries[0] >= 600  # Retry-After longer than the backoff
+    assert reasons["1"] == "blocked"
+    assert state.host("www.example.gov").blocked_reason == "challenge_not_solved"
+    # the block holds: the host is not asked again in this run or the next
+    count = len(site.requests)
+    receipt, items = asyncio.run(run.run(spec, "r2"))
+    assert len(site.requests) == count and items == []
+    assert receipt.hosts[0].blocked == "challenge_not_solved"
+    assert retry_after_seconds("Wed, 21 Oct 2015 07:28:00 GMT", 0) is not None
+    assert retry_after_seconds("soon", 0) is None
+
+
+def test_robots_honored_unless_reasoned_override(tmp_path: Path) -> None:
+    clock = Clock()
+    deny = (200, {"content-type": "text/plain"}, b"User-agent: *\nDisallow: /\n")
+    site = origin(clock, **{"/robots.txt": deny})
+    run, _ = runner(tmp_path, site, clock)
+    receipt, items = asyncio.run(run.run(WatchSpec.model_validate(spec_toml()), "r1"))
+    assert items == [] and receipt.refusals[0].reason == "robots_disallowed"
+    override = WatchSpec.model_validate(
+        spec_toml(
+            site={
+                "robots": {
+                    "mode": "override",
+                    "reason": "public daily report",
+                    "decided_by": "owner",
+                }
+            }
+        )
+    )
+    receipt, items = asyncio.run(run.run(override, "r2"))
+    assert items and all(
+        item.robots == "overridden" and item.robots_reason == "public daily report"
+        for item in items
+    )
+
+
+def test_backfill_cursor_walks_older_pages_across_runs(tmp_path: Path) -> None:
+    clock = Clock()
+    site = origin(clock)
+    run, state = runner(tmp_path, site, clock)
+    spec = WatchSpec.model_validate(
+        spec_toml(site={"max_pages_per_run": 1, "backfill_pages_per_run": 1})
+    )
+    asyncio.run(run.run(spec, "r1"))
+    assert state.cursor("mil", "mil.daily") == "https://www.example.gov/news/list/2"
+    receipt, items = asyncio.run(run.run(spec, "r2"))
+    assert [item.url.rsplit("/", 1)[1] for item in items] == ["1"]
+    receipt, items = asyncio.run(run.run(spec, "r3"))
+    assert [item.url.rsplit("/", 1)[1] for item in items] == ["0"]
+    assert state.cursor("mil", "mil.daily") == ""
+
+
+def test_index_seed_reads_each_named_file_once(tmp_path: Path) -> None:
+    clock = Clock()
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(
+            "g.csv",
+            "a\tb\tc\td\thttps://www.example.gov/news/item/3\n"
+            "a\tb\tc\td\thttps://other.example/x\n",
+        )
+    pointer = b"1 2 http://data.example.org/20261107.gkg.csv.zip\n3 4 http://data.example.org/x.export.zip\n"
+    site = origin(clock)
+    site.pages.update(
+        {
+            "http://data.example.org/lastupdate.txt": (
+                200,
+                {"content-type": "text/plain"},
+                pointer,
+            ),
+            "http://data.example.org/robots.txt": (404, HTML, b""),
+            "http://data.example.org/20261107.gkg.csv.zip": (200, {}, buffer.getvalue()),
+        }
+    )
+    run, _ = runner(tmp_path, site, clock)
+    spec = WatchSpec.model_validate(
+        spec_toml(
+            site={
+                "hosts": [".example.gov", "data.example.org"],
+                "follow": ["^https?://"],
+                "seeds": [
+                    {
+                        "url": "http://data.example.org/lastupdate.txt",
+                        "kind": "index",
+                        "index_pointer_pattern": r"\.gkg\.csv\.zip$",
+                    }
+                ],
+            }
+        )
+    )
+    receipt, items = asyncio.run(run.run(spec, "r1"))
+    assert [item.url for item in items] == ["https://www.example.gov/news/item/3"]
+    site.pages["http://data.example.org/lastupdate.txt"] = (
+        200,
+        {"content-type": "text/plain"},
+        pointer + b" ",
+    )
+    asyncio.run(run.run(spec, "r2"))
+    assert sum(url.endswith(".gkg.csv.zip") for url, _, _ in site.requests) == 1
+
+
+def test_two_watches_share_hosts_and_the_sink_writes_atomic_batches(tmp_path: Path) -> None:
+    clock = Clock()
+    site = origin(clock)
+    run, _ = runner(tmp_path, site, clock)
+    first = WatchSpec.model_validate(spec_toml())
+    second = WatchSpec.model_validate(spec_toml(watch_id="mil2", record_source="mil_two"))
+    results = asyncio.run(run_watches(run, [first, second], "r1"))
+    assert not site.overlap and all(items for _, items in results)
+    out = tmp_path / "out"
+    out.mkdir(mode=0o700)
+    receipt = DirectoryWatchSink(out).write(*results[0])
+    batch = out / receipt.items_file
+    assert batch.stat().st_mode & 0o777 == 0o600
+    lines = [WatchItem.model_validate(json.loads(line)) for line in batch.read_text().splitlines()]
+    assert [line.item_id for line in lines] == [item.item_id for item in results[0][1]]
+    assert (batch.parent / "mil.r1.receipt.json").exists()
+    assert not list(out.rglob(".*.part"))
+
+
+def test_command_check(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = tmp_path / "w.toml"
+    path.write_text("""schema = "ghimera.watch/1"
+watch_id = "w"
+title = "t"
+record_source = "w_src"
+schedule = "*/10 * * * *"
+[[sites]]
+site_id = "s"
+hosts = ["a.example"]
+seeds = [{ url = "https://a.example/", kind = "item" }]
+""")
+    assert watch_main(["check", str(path)]) == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert shown["watch_id"] == "w" and len(shown["spec_sha256"]) == 64

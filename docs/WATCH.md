@@ -1,0 +1,112 @@
+# Standing watches: scheduled, targeted, incremental collection
+
+Release 0.4.18. A **watch** (`ghimera.watch/1`) is a recipe for coming back to the
+same sources on a schedule and collecting only what is new or changed. It is
+an addition: research, collection, the service, delivery and every other
+capability are unchanged, and nothing existing is removed or reconfigured.
+
+```bash
+ghimera-watch check SPEC.toml...                                   # offline validation
+ghimera-watch run   --state DIR --out DIR [--egress NAME] SPEC...   # once, now
+ghimera-watch serve --state DIR --out DIR --specs DIR [--egress NAME]
+```
+
+`serve` fires each spec in `--specs` at its cron times, re-reads the directory
+every minute (a watch is added, changed or removed without a restart), never
+starts a watch while its previous run is still going, and writes one JSON line
+per run receipt to stdout. SIGTERM finishes the runs in flight.
+
+## The spec
+
+See [examples/watch.toml](../examples/watch.toml).
+
+- **Seeds** per site: `list` (an HTML page's anchors), `feed` (RSS 2.0, Atom, a
+  sitemap or sitemap index; DTDs and entities refused), `item` (one page
+  watched for change) and `index` (a pointer file such as GDELT's
+  `lastupdate.txt`: the files it names that match `index_pointer_pattern`
+  are fetched once each, zip or plain, and column `index_url_column` of each
+  delimited row is a candidate URL).
+- **Link rules**: `follow` (regexes a candidate URL must match), `stop`
+  (regexes that exclude it), `hosts` (exact hosts; `.example.org` admits the
+  domain and its subdomains). `paginate` names list pages; `paginate_order`
+  says which way older pages lie (`ascending`: `/list/2` after `/list/1`;
+  `descending`: PTT's `index39121.html` before `index.html`).
+- **Catch-up and backfill**: when every link on a list page is new, the run
+  reads the next older page (up to `max_pages_per_run`), so a gap closes by
+  itself. `backfill_pages_per_run` walks a persistent cursor further back each
+  run until the list ends.
+- **Extraction** per site: CSS selectors, or XPath written `xpath:...`, for
+  `title`, `published`, `body` and `author`; `drop` removes chrome from the body
+  after title, date and author are read; `title_strip`, `published_pattern`,
+  `author_pattern`; `body_redact` with `redact_with` replaces matches in the
+  body; `timezone` for zone-less dates; `language` declares the original
+  language (otherwise lingua detects it, with Traditional and Simplified
+  Chinese told apart by script). When no selector yields text the generic
+  reading (page metadata, `article`/`main`/`body`) is used and the item says
+  `extraction = "generic"`. PDFs are read with pypdfium2 when installed; else
+  the item keeps the list's title and date (`link_only`). Dates are read as
+  publishers write them: ISO 8601, `YYYY/MM/DD`, `YYYY年M月D日`, the ROC
+  calendar (`民國115年`, `115.11.07`), Japanese eras (`令和8年`), RFC 2822,
+  `ctime`, English month names; full-width digits are read as ASCII.
+- **Schedule**: five-field cron in `schedule_timezone` (UTC by default).
+- **Revisits**: `revisit_after_seconds = [3600, 21600]` re-reads an item at
+  those ages (for example, a forum post's replies); a changed page is the next
+  version of the same item. Revisits come from the state, so an unchanged
+  list page still revisits what is due.
+
+## Change detection and stable ids
+
+The state directory (owner-only, 0700) is one SQLite file. List pages and items
+are asked for with `If-None-Match`/`If-Modified-Since` when a validator is
+held; a 304, or an unchanged content digest (title, date and body,
+whitespace-normalised), is `unchanged` and emits nothing. `item_id` is
+`<record_source>.<watch_id>.<sha256(watch_id, site_id, key)[:32]>`, where the
+key is the `item_id_pattern`'s `id` group or the canonical URL: the same
+document keeps its id across runs and URL spellings, and `version` counts its
+changes (`change = "new"` or `"changed"`).
+
+## A fast human pace
+
+One request at a time per host, across every watch in the process; a uniform
+jittered gap between `min_delay_seconds` and `max_delay_seconds` after each
+request to the same host; a rolling `hourly_cap` per host kept in the state
+(it holds across runs and restarts); a global bound on simultaneous requests.
+Throttle statuses (429/503 by default) cool the host for the backoff (doubling,
+capped) or the server's `Retry-After` when longer. A cooled host waits without
+holding a global slot, so other hosts keep moving: fast overall comes from many
+hosts in parallel, never from hammering one.
+
+Requests use curl_cffi's browser impersonation (`impersonation_profile`,
+`chrome145` by default: a real browser's TLS, HTTP/2 and headers) with an
+optional `Accept-Language`; redirects are followed hop by hop and every hop
+must resolve only to public addresses; bodies are cut at `max_body_bytes`.
+
+## Blocks are recorded, never bypassed
+
+Robots are read once per origin per hour and honored, unless the site records
+an exact override with its `reason` and `decided_by`; every item admitted by an
+override carries both. The `Content-Signal` of the `User-agent: *` group is
+kept on every item. A challenge, login or paywall page (the core's
+`html_barrier`), or a 401/403/407/451, is recorded as `blocked` with its reason;
+the host is held for `blocked_retry_seconds` (6 h by default) and then asked
+again at the same pace. Nothing is solved, no other route is tried and no
+CAPTCHA is touched. Cookies are sent only where a site declares them with a
+`cookie_reason` (for example a site's own age gate).
+
+## Output
+
+`DirectoryWatchSink` writes `<out>/<record_source>/YYYY/MM/DD/<watch_id>.<run_id>.items.jsonl`
+(one `ghimera.watch-item/1` per line) and `….receipt.json` (`ghimera.watch-run/1`:
+list pages, candidates, new/changed/unchanged/skipped counts per site, per-host
+requests, 304s, throttles, blocks and caps, and every refusal with its reason).
+Files are 0600, written to a temporary name and renamed. The original text is
+kept in its language and script; translation is a consumer's step.
+
+## Acceptance
+
+`tests/test_watch.py` covers spec validation, cron, dates, extraction
+(selectors, generic, feeds, encodings, redaction), catch-up and backfill,
+304/unchanged/changed versions with stable ids, revisits, per-host
+serialization and jitter, hourly caps, `Retry-After`, block recording and
+holding, robots honor and override, index seeds and the sink. A bounded live
+run against real publishers is an operator's acceptance, not a unit test.

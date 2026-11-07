@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.4.18 — 2026-11-07
+
+Standing watches: scheduled, targeted, incremental collection. Added; nothing
+is removed or changed for existing recipes, research or the service.
+
+- `ghimera.watch/1` specs (`WatchSpec`) and the `ghimera-watch` command
+  (`check`, `run`, `serve`): seeds (list pages, RSS/Atom/sitemaps, single
+  items, index pointer files such as GDELT's `lastupdate.txt`), `follow`/`stop`
+  link patterns, exact or `.domain` hosts, numbered pagination with catch-up
+  and a persistent backfill cursor, per-site selector extraction (title, date,
+  body, author; CSS or XPath) with a generic fallback, PDF text, the original
+  language declared or detected, and a five-field cron schedule.
+- Change detection across runs in an owner-only SQLite state: conditional
+  requests (ETag, Last-Modified) and content digests; only new or changed
+  documents are emitted, as `ghimera.watch-item/1` with a stable `item_id`
+  and a `version`; timed revisits (`revisit_after_seconds`).
+- A fast human pace: one request at a time per host across all watches,
+  jittered gaps, per-host hourly caps kept across restarts, 429/503 backoff
+  honoring a longer `Retry-After`, a global concurrency bound; browser
+  impersonation through curl_cffi; public-address-only redirect hops.
+- Robots honored unless a site records an exact, reasoned, attributed
+  override; the robots `Content-Signal` kept on every item. Challenges,
+  logins, paywalls and 401/403/407/451 are recorded as `blocked` and the host
+  is held; nothing is solved or routed around.
+- `DirectoryWatchSink`: one atomic 0600 JSON Lines batch and receipt per run.
+  See [standing watches](docs/WATCH.md).
+
 ## 0.4.17 — 2026-10-14
 
 - One page's HTML worker answering an invalid result is a page fault, not a

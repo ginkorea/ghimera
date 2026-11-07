@@ -191,6 +191,15 @@ does not itself create or bind a disk corpus. `PersistentCollector` composes
 collection with acknowledged corpus handoff; a failed handoff retains completed
 work for persistence-only retry rather than another crawl.
 
+## Standing watches (0.4.18)
+
+`ghimera-watch` runs standing, scheduled, targeted collection: per-site seeds,
+link patterns and extraction, conditional requests and content digests so only
+new or changed documents are emitted with stable ids, one request at a time per
+host at a jittered human pace with hourly caps and throttle backoff, robots
+honored unless a reasoned override is recorded, and blocks recorded rather than
+bypassed. See [standing watches](docs/WATCH.md) and `examples/watch.toml`.
+
 ## Unattended service, delivery and continuation
 
 Adapt the published `collection-service.toml`: choose private storage, bounded
