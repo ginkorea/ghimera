@@ -529,3 +529,71 @@ seeds = [{ url = "https://a.example/", kind = "item" }]
     assert watch_main(["check", str(path)]) == 0
     shown = json.loads(capsys.readouterr().out)
     assert shown["watch_id"] == "w" and len(shown["spec_sha256"]) == 64
+
+
+def test_on_demand_request_runs_once_with_the_watch_machinery(tmp_path: Path) -> None:
+    from ghimera.watch_request import WatchRequest
+
+    request = WatchRequest.model_validate(
+        {
+            "schema": "ghimera.watch-request/1",
+            "request_id": "db-20261107-pla",
+            "record_source": "mil_daily",
+            "requested_by": "analyst@example",
+            "reason": "missing MND",
+            "urls": ["https://www.example.gov/news/item/3"],
+            "lists": [
+                {
+                    "url": "https://www.example.gov/news/list/1",
+                    "follow": [r"^https://www\.example\.gov/news/item/\d+$"],
+                }
+            ],
+            "terms": ["report two"],
+            "max_items": 10,
+        }
+    )
+    spec = request.to_spec()
+    assert spec.watch_id == "req-db-20261107-pla" and spec.sites[0].robots.mode == "honor"
+    assert not spec.sites[0].cookies and spec.sites[0].terms == ("report two",)
+    clock = Clock()
+    site = origin(clock)
+    run, _ = runner(tmp_path, site, clock)
+    receipt, items = asyncio.run(run.run(spec, "r1"))
+    assert sorted(item.url.rsplit("/", 1)[1] for item in items) == ["2", "3"]  # url + term match
+    assert all(item.watch_id == "req-db-20261107-pla" for item in items)
+    with pytest.raises(ValidationError, match="names who asked"):
+        WatchRequest.model_validate({**request.model_dump(by_alias=True), "reason": " "})
+    with pytest.raises(ValueError, match="urls or lists"):
+        WatchRequest.model_validate(
+            {**request.model_dump(by_alias=True), "urls": [], "lists": []}
+        ).to_spec()
+
+
+def test_request_command_refuses_a_source_the_node_does_not_serve(tmp_path: Path) -> None:
+    path = tmp_path / "r.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema": "ghimera.watch-request/1",
+                "request_id": "r1",
+                "record_source": "other",
+                "requested_by": "a",
+                "reason": "b",
+                "urls": ["https://a.example/x"],
+            }
+        )
+    )
+    (tmp_path / "out").mkdir(mode=0o700)
+    with pytest.raises(ValueError, match="is not one of"):
+        watch_main(
+            [
+                "request",
+                str(path),
+                "--state",
+                str(tmp_path / "st"),
+                "--out",
+                str(tmp_path / "out"),
+                "--allow-sources",
+                "mil_daily",
+            ]
+        )

@@ -199,6 +199,7 @@ class WatchSite(_Frozen):
     stop: tuple[str, ...] = ()
     paginate: tuple[str, ...] = ()
     paginate_order: Literal["ascending", "descending"] = "ascending"
+    terms: tuple[str, ...] = ()
     max_pages_per_run: int = Field(default=3, ge=1, le=200)
     backfill_pages_per_run: int = Field(default=0, ge=0, le=200)
     max_items_per_run: int = Field(default=60, ge=1, le=5000)

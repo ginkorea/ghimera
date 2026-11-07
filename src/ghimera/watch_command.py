@@ -25,6 +25,7 @@ from pathlib import Path
 from ghimera.watch import WatchRunner, run_watches
 from ghimera.watch_fetch import CurlWatchTransport, WatchTransport
 from ghimera.watch_pace import HostPacer
+from ghimera.watch_request import WatchRequest
 from ghimera.watch_schedule import CronSchedule
 from ghimera.watch_sink import DirectoryWatchSink
 from ghimera.watch_state import WatchState
@@ -120,7 +121,62 @@ async def _run_once(
     return 0
 
 
-async def _serve(specs_dir: Path, state_dir: Path, out_dir: Path, egress: str) -> int:
+def _admitted(request: WatchRequest, allowed: frozenset[str]) -> WatchSpec:
+    """A request may only write into a source the node serves (``--allow-sources``)."""
+    if request.record_source not in allowed:
+        raise ValueError(f"record_source {request.record_source!r} is not one of {sorted(allowed)}")
+    return request.to_spec()
+
+
+async def _run_request(
+    dispatch: "_Dispatch",
+    sink: DirectoryWatchSink,
+    request: WatchRequest,
+    spec: WatchSpec,
+    run_id: str,
+) -> dict[str, object]:
+    try:
+        receipt, items = await asyncio.wait_for(
+            dispatch.runner(spec).run(spec, run_id), timeout=request.deadline_seconds
+        )
+    except TimeoutError:
+        return {
+            "request_id": request.request_id,
+            "run_id": run_id,
+            "failed": "deadline",
+            "detail": f"not finished in {request.deadline_seconds:.0f}s",
+        }
+    final = sink.write(receipt, items)
+    return {
+        "request_id": request.request_id,
+        "requested_by": request.requested_by,
+        **final.model_dump(mode="json", by_alias=True),
+    }
+
+
+async def _request_once(
+    path: Path, state_dir: Path, out_dir: Path, egress: str, allowed: frozenset[str]
+) -> int:
+    request = WatchRequest.from_file(path)
+    spec = _admitted(request, allowed)
+    state = WatchState(state_dir, create=True)
+    dispatch = _Dispatch(state, HostPacer(state), egress)
+    try:
+        _emit(await _run_request(dispatch, DirectoryWatchSink(out_dir), request, spec, _run_id()))
+    finally:
+        await dispatch.transports.close()
+        state.close()
+    return 0
+
+
+async def _serve(
+    specs_dir: Path,
+    state_dir: Path,
+    out_dir: Path,
+    egress: str,
+    requests_dir: Path | None = None,
+    allowed: frozenset[str] = frozenset(),
+) -> int:
     state = WatchState(state_dir, create=True)
     dispatch = _Dispatch(state, HostPacer(state), egress)
     sink = DirectoryWatchSink(out_dir)
@@ -147,8 +203,26 @@ async def _serve(specs_dir: Path, state_dir: Path, out_dir: Path, egress: str) -
                 }
             )
 
+    async def requested(path: Path) -> None:
+        done = path.parent / "done"
+        done.mkdir(mode=0o700, exist_ok=True)
+        try:
+            request = WatchRequest.from_file(path)
+            spec = _admitted(request, allowed)
+            _emit(await _run_request(dispatch, sink, request, spec, _run_id()))
+        except Exception as error:  # a bad request is answered and set aside, never retried
+            _emit({"request": path.name, "refused": f"{type(error).__name__}: {str(error)[:400]}"})
+        finally:
+            if path.exists():
+                path.replace(done / path.name)
+
     try:
         while not stopping.is_set():
+            if requests_dir is not None:
+                for path in sorted(requests_dir.glob("*.json")):
+                    key = f"request:{path.name}"
+                    if key not in running or running[key].done():
+                        running[key] = asyncio.create_task(requested(path))
             loaded: dict[str, WatchSpec] = {}
             for path in sorted(specs_dir.glob("*.toml")):
                 try:
@@ -211,10 +285,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     running.add_argument("specs", nargs="+", type=Path)
     serving = commands.add_parser("serve", help="run every spec in a directory on its schedule")
     serving.add_argument("--specs", required=True, type=Path)
-    for sub in (running, serving):
+    serving.add_argument(
+        "--requests",
+        type=Path,
+        default=None,
+        help="a directory of ghimera.watch-request/1 JSON files, each run once",
+    )
+    asking = commands.add_parser("request", help="run one on-demand request now")
+    asking.add_argument("request", type=Path)
+    for sub in (running, serving, asking):
         sub.add_argument("--state", required=True, type=Path)
         sub.add_argument("--out", required=True, type=Path)
         sub.add_argument("--egress", default="")
+    for sub in (serving, asking):
+        sub.add_argument(
+            "--allow-sources",
+            default="",
+            help="comma-separated record sources an on-demand request may write",
+        )
     running.add_argument("--run-id", default="")
     args = parser.parse_args(argv)
     if args.command == "check":
@@ -225,7 +313,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 _load(args.specs), args.state, args.out, args.egress, args.run_id or _run_id()
             )
         )
-    return asyncio.run(_serve(args.specs, args.state, args.out, args.egress))
+    allowed = frozenset(name for name in args.allow_sources.split(",") if name)
+    if args.command == "request":
+        return asyncio.run(_request_once(args.request, args.state, args.out, args.egress, allowed))
+    return asyncio.run(
+        _serve(args.specs, args.state, args.out, args.egress, args.requests, allowed)
+    )
 
 
 if __name__ == "__main__":

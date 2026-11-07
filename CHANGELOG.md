@@ -24,6 +24,10 @@ is removed or changed for existing recipes, research or the service.
   override; the robots `Content-Signal` kept on every item. Challenges,
   logins, paywalls and 401/403/407/451 are recorded as `blocked` and the host
   is held; nothing is solved or routed around.
+- On-demand targeted runs (`ghimera.watch-request/1`, `ghimera-watch request`, and
+  `serve --requests DIR`): urls, list or feed pages and filter terms with bounds
+  (items, pages per site, deadline), run once by the same machinery; robots
+  never overridden, no cookies, only sources the node allows (`--allow-sources`).
 - `DirectoryWatchSink`: one atomic 0600 JSON Lines batch and receipt per run.
   See [standing watches](docs/WATCH.md).
 

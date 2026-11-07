@@ -408,7 +408,14 @@ class WatchRunner:
                 if any(re.search(pattern, target) for pattern in site.stop):
                     continue
                 host = urlsplit(target).hostname or ""
-                if any(re.search(pattern, target) for pattern in site.follow) and site.allows(host):
+                wanted = not site.terms or any(
+                    term.lower() in f"{text} {target}".lower() for term in site.terms
+                )
+                if (
+                    any(re.search(pattern, target) for pattern in site.follow)
+                    and site.allows(host)
+                    and wanted
+                ):
                     if target not in found:
                         found[target] = (target, text, date_text)
                         page_new.append(target)

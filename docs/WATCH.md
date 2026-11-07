@@ -110,3 +110,21 @@ kept in its language and script; translation is a consumer's step.
 serialization and jitter, hourly caps, `Retry-After`, block recording and
 holding, robots honor and override, index seeds and the sink. A bounded live
 run against real publishers is an operator's acceptance, not a unit test.
+
+## On-demand targeted runs
+
+`ghimera.watch-request/1` (`WatchRequest`) names `urls` (read once each),
+`lists` (list or feed pages, with optional `follow` patterns), `terms` (keep only
+list and feed links whose text or URL contains one; terms do not search the
+web), `hosts`, and bounds: `max_items`, `max_pages_per_site`,
+`deadline_seconds`. It also names `request_id`, `record_source`, `requested_by`
+and `reason`. It becomes a one-time spec (`watch_id = "req-<request_id>"`, one
+site per host, generic extraction) run once by the same runner: same pace,
+change detection, block recording and sink. A request never overrides robots
+and never sends cookies.
+
+    ghimera-watch request REQUEST.json --state DIR --out DIR --allow-sources a,b
+    ghimera-watch serve ... --requests DIR --allow-sources a,b
+
+`serve` runs each `*.json` in `--requests` once and moves it to `done/`. A
+request whose `record_source` is not in `--allow-sources` is refused by name.
