@@ -5,17 +5,22 @@ import io
 import json
 import zipfile
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
+from ghimera.mcp_lead_config import McpLeadConfig
+from ghimera.mcp_leads import McpLeadSearch
+from ghimera.search import GroundedSearch
 from ghimera.watch import WatchRunner, next_page, run_watches
 from ghimera.watch_command import main as watch_main
 from ghimera.watch_dates import date_in_url, parse_date
 from ghimera.watch_extract import extract_item, feed_entries
 from ghimera.watch_fetch import FetchedResponse
+from ghimera.watch_grounding import SpineLeadClient
 from ghimera.watch_pace import HostPacer, retry_after_seconds
 from ghimera.watch_schedule import CronSchedule
 from ghimera.watch_sink import DirectoryWatchSink
@@ -900,3 +905,195 @@ def test_rude_mode_reads_past_robots_counts_and_records_it_but_blocks_still_hold
     assert "robots_decision" not in json.loads(plain.line())
     with pytest.raises(ValidationError, match="names its id"):
         WatchRobotsDecision.model_validate(RUDE.model_dump(by_alias=True) | {"reason": " "})
+
+
+# ── 0.4.19: a blocked site falls back on the web grounding ──
+
+
+def grounding_answer(query: str, urls: list[tuple[str, str]]) -> dict[str, object]:
+    """The Spine's web.search answer (taipan Found.payload) under its REST envelope."""
+    return {
+        "data": {
+            "governed": False,
+            "query": query,
+            "answer": "",
+            "queries_used": [query],
+            "engine": "gemini/grounding",
+            "retrieved_at": "2026-11-07T07:00:00+00:00",
+            "more_available": False,
+            "notes": [],
+            "leads": [
+                {"lead_id": f"lead:{rank}", "title": title, "url": url, "snippet": "", "rank": rank}
+                for rank, (url, title) in enumerate(urls, start=1)
+            ],
+        }
+    }
+
+
+@dataclass(frozen=True)
+class FetchedAnswer:
+    status_code: int
+    content: bytes
+
+
+class Posted:
+    """A recorded HTTP answer for SpineLeadClient: what was posted, and what came back."""
+
+    def __init__(self, status: int, body: dict[str, object]) -> None:
+        self.status, self.raw = status, json.dumps(body).encode()
+        self.calls: list[tuple[str, object, dict[str, str]]] = []
+
+    async def post(
+        self, url: str, *, json: object, headers: dict[str, str], timeout: float
+    ) -> FetchedAnswer:
+        self.calls.append((url, json, headers))
+        return FetchedAnswer(self.status, self.raw)
+
+
+ENDPOINT = "https://spine.example/api/v1/tools/web.search/invocations"
+ASEAN_QUERY = "49th ASEAN Summit 2026 dates venue"
+
+
+def grounding_for(answer: Posted) -> GroundedSearch:
+    config = McpLeadConfig.model_validate(
+        {"schema": "ghimera.mcp-leads/1", "endpoint": ENDPOINT, "tool_name": "web.search"}
+    )
+    return McpLeadSearch(config, SpineLeadClient(ENDPOINT, "secret-bearer", session=answer))
+
+
+def asean_spec() -> WatchSpec:
+    return WatchSpec.model_validate(
+        {
+            "schema": "ghimera.watch/1",
+            "watch_id": "calendar",
+            "title": "t",
+            "record_source": "calendar",
+            "schedule": "25 */6 * * *",
+            "pace": {"min_delay_seconds": 1.0, "max_delay_seconds": 1.0},
+            "sites": [
+                {
+                    "site_id": "asean.events",
+                    "hosts": ["asean.example"],
+                    "seeds": [{"url": "https://asean.example/", "kind": "item"}],
+                    "item_kind": "schedule_page",
+                    "grounding": {"query": ASEAN_QUERY, "max_hosts": 2, "max_pages": 3},
+                }
+            ],
+        }
+    )
+
+
+def test_a_blocked_site_is_grounded_and_the_cited_hosts_are_read_with_provenance(
+    tmp_path: Path,
+) -> None:
+    clock = Clock()
+    page = (200, HTML, article("8", "The 49th ASEAN Summit is held in Manila on 16-18 November."))
+    sucuri = (307, HTML, b"<html><title>You are being redirected...</title>sucuri_cloudproxy_js")
+    site = Site(
+        clock,
+        {
+            "https://asean.example/robots.txt": ROBOTS_OK,
+            "https://asean.example/": sucuri,
+            "https://pna.example/articles/1": page,
+            "https://pco.example/a": page,
+            "https://pco.example/b": (404, HTML, b"gone"),
+            "https://fourth.example/c": page,
+        },
+    )
+    answer = Posted(
+        200,
+        grounding_answer(
+            ASEAN_QUERY,
+            [
+                ("https://pna.example/articles/1", "PNA: ASEAN Summit"),
+                ("https://asean.example/x", "the blocked site itself"),
+                ("https://pco.example/a", "PCO: summit schedule"),
+                ("https://pco.example/b", "PCO: older"),
+                ("https://fourth.example/c", "beyond max_hosts"),
+            ],
+        ),
+    )
+    state = WatchState(tmp_path / "state", create=True)
+    pacer = HostPacer(state, clock=clock, sleep=clock.sleep)
+    run = WatchRunner(
+        site, state, pacer, clock=clock, robots_decision=RUDE, grounding=grounding_for(answer)
+    )
+    receipt, items = asyncio.run(run.run(asean_spec(), "r1"))
+    assert receipt.grounded is not None
+    (report,) = receipt.grounded
+    assert (report.site_id, report.trigger, report.leads, report.hosts, report.pages) == (
+        "asean.events",
+        "item_unavailable: HTTP 307",
+        5,
+        ("pna.example", "pco.example"),
+        3,
+    )
+    assert [(item.url, item.citation_url) for item in items] == [
+        ("https://pna.example/articles/1", "https://pna.example/articles/1"),
+        ("https://pco.example/a", "https://pco.example/a"),
+    ]
+    first = items[0]
+    assert (
+        first.grounded_from,
+        first.grounding_query,
+        first.grounding_provider,
+        first.site_id,
+    ) == (
+        "asean.events",
+        ASEAN_QUERY,
+        "mcp/tools-call/1",
+        "asean.events.grounded",
+    )
+    assert "16-18 November" in first.body
+    assert not any(
+        "fourth.example" in url or url == "https://asean.example/x" for url, _, _ in site.requests
+    )
+    # asked once, as the mission collector asks; the bearer only in its header
+    (posted,) = answer.calls
+    assert posted[0] == ENDPOINT and posted[1] == {"args": {"query": ASEAN_QUERY, "limit": 8}}
+    assert posted[2]["Authorization"] == "Bearer secret-bearer"
+    assert "secret-bearer" not in receipt.line() and all(
+        "secret-bearer" not in i.line() for i in items
+    )
+    # next run: the site is still blocked, the grounding is asked again, unchanged pages are quiet
+    receipt, items = asyncio.run(run.run(asean_spec(), "r2"))
+    assert items == [] and receipt.grounded is not None and len(answer.calls) == 2
+
+
+def test_grounding_refuses_by_name_when_absent_or_failing(tmp_path: Path) -> None:
+    clock = Clock()
+    blocked = {
+        "https://asean.example/robots.txt": ROBOTS_OK,
+        "https://asean.example/": (412, HTML, b"precondition"),
+    }
+    run, _ = runner(tmp_path / "a", Site(clock, blocked), clock)
+    receipt, items = asyncio.run(run.run(asean_spec(), "r1"))
+    assert items == [] and receipt.grounded is not None
+    assert receipt.grounded[0].refused == "grounding_unavailable"
+    assert receipt.grounded[0].trigger == "item_unavailable: HTTP 412"
+    clock2 = Clock()
+    state = WatchState(tmp_path / "b", create=True)
+    failing = WatchRunner(
+        Site(clock2, blocked),
+        state,
+        HostPacer(state, clock=clock2, sleep=clock2.sleep),
+        clock=clock2,
+        grounding=grounding_for(Posted(502, {})),
+    )
+    receipt, _ = asyncio.run(failing.run(asean_spec(), "r1"))
+    assert receipt.grounded is not None and receipt.grounded[0].refused == "search_unavailable"
+    assert any(r.reason == "grounding_failed" for r in receipt.refusals)
+    # a site that is read normally never asks the grounding
+    clock3 = Clock()
+    fine = {**blocked, "https://asean.example/": (200, HTML, article("9"))}
+    quiet = Posted(200, grounding_answer(ASEAN_QUERY, []))
+    state3 = WatchState(tmp_path / "c", create=True)
+    calm = WatchRunner(
+        Site(clock3, fine),
+        state3,
+        HostPacer(state3, clock=clock3, sleep=clock3.sleep),
+        clock=clock3,
+        grounding=grounding_for(quiet),
+    )
+    receipt, items = asyncio.run(calm.run(asean_spec(), "r1"))
+    assert items and receipt.grounded is None and quiet.calls == []

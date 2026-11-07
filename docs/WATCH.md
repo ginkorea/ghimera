@@ -141,6 +141,34 @@ admits says `robots = "overridden"` and `robots_reason =
 rule). It never applies to on-demand requests, and it changes nothing about blocks,
 logins, cookies or the pace.
 
+### Grounding fallback for a blocked site (0.4.19)
+
+A site may declare what it is for, in words:
+
+```toml
+[sites.grounding]
+query = "49th ASEAN Summit 2026 dates venue"
+max_hosts = 3     # cited hosts read, other than the site's own
+max_pages = 6     # pages read from them
+results = 8       # leads asked for (the mission collector's results_per_query)
+```
+
+When the site is blocked in a run (a block or challenge, an unavailable answer other
+than 404/410 such as a 307 challenge or a 412, a throttle, a failed fetch), the watch
+asks the grounded search that `--grounding FILE` binds (`ghimera.mcp-leads/1`, the
+mission collector's `[search]`: on TAIPAN the Spine's `web.search`, Google Search
+grounding), once per blocked site per run, with the mission collector's 300 s
+deadline and 8 MiB bound. It reads the cited pages of the top `max_hosts` hosts that
+are not the site's own, at the same pace, under the same robots decision, blocks and
+change detection. Each item carries `grounded_from` (the blocked site),
+`grounding_query`, `citation_url` and `grounding_provider`, and its `site_id` is
+`<site>.grounded`; the receipt's `grounded` list says, per blocked site, what
+triggered it, how many leads came back, which hosts and how many pages were read, or
+why the grounding refused (`grounding_unavailable` when the node has no binding or
+bearer, the provider's refusal code otherwise). The bearer comes from the environment
+variable `--grounding-bearer-env` names and is never printed or written. Nothing
+here touches the blocked site again by another route.
+
 ## Output
 
 `DirectoryWatchSink` writes `<out>/<record_source>/YYYY/MM/DD/<watch_id>.<run_id>.items.jsonl`

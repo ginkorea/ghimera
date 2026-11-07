@@ -23,6 +23,16 @@ approved under 0.4.18 keep their digests.
   carries `robots_decision` and `robots_overridden` (fetches by host). On-demand
   requests never run under it. Blocks, challenges, logins and the pace are unchanged;
   a site's own reasoned override still takes precedence.
+- Grounding fallback for blocked watch sites: a site may declare `grounding`
+  (`query`, `max_hosts` 3, `max_pages` 6, `results` 8). When the site is blocked in a
+  run (a block or challenge, a non-404 unavailable answer such as 307 or 412, a
+  throttle or a failed fetch), the watch asks the grounded search named by
+  `--grounding` (a `ghimera.mcp-leads/1` binding, the mission collector's `[search]`;
+  `SpineLeadClient` calls its REST route with the bearer named by
+  `--grounding-bearer-env`, never printed) and reads the top cited hosts other than
+  the site's own, at the same pace, under the same robots decision and blocks. Items
+  carry `grounded_from`, `grounding_query`, `citation_url` and `grounding_provider`;
+  the receipt carries one `grounded` report per blocked site. Standing watches only.
 - Fields added after 0.4.18 are left out of `WatchSpec.canonical()` and of
   `WatchItem.line()` when unused (`None`).
 

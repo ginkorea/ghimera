@@ -309,6 +309,25 @@ class WatchSeed(_Frozen):
         return self
 
 
+class GroundingFallback(_Frozen):
+    """When the site is blocked, ask the web grounding about it and read what it cites.
+
+    The site's intent in words (``query``, e.g. ``"49th ASEAN Summit 2026 dates venue"``)
+    goes to the deployment's grounded search, the binding the mission collector uses
+    (``ghimera.mcp-leads/1``, the platform's ``web.search``: Google Search grounding).
+    The top cited hosts other than the site's own (at most ``max_hosts``) are read, at
+    most ``max_pages`` pages, at the same pace and under the same robots decision,
+    blocks and change detection as the site. Every item says where it came from
+    (``grounded_from``, ``grounding_query``, ``citation_url``). ``results`` is the
+    number of leads asked for: the mission collector's ``results_per_query`` (8).
+    """
+
+    query: str = Field(min_length=3, max_length=300)
+    max_hosts: int = Field(default=3, ge=1, le=10)
+    max_pages: int = Field(default=6, ge=1, le=30)
+    results: int = Field(default=8, ge=1, le=20)
+
+
 class WatchSite(_Frozen):
     """One site of a watch: its hosts, seeds, link rules, extraction and access facts."""
 
@@ -330,6 +349,8 @@ class WatchSite(_Frozen):
     robots: RobotsPolicy = RobotsPolicy()
     extraction: Extraction = Extraction()
     item_kind: str = "article"
+    # 0.4.19; None (unused) is left out of the canonical form, as for every later field.
+    grounding: GroundingFallback | None = None
 
     @field_validator("follow", "stop", "paginate")
     @classmethod
@@ -503,6 +524,12 @@ class WatchItem(_Frozen):
     event_start: str | None = None
     event_end: str | None = None
     organiser: str | None = None
+    # A page read because its site was blocked: the blocked site, the grounding query
+    # asked, the page the grounding cited, and the grounded search that answered.
+    grounded_from: str | None = None
+    grounding_query: str | None = None
+    citation_url: str | None = None
+    grounding_provider: str | None = None
 
     model_config = ConfigDict(frozen=True, extra="forbid", populate_by_name=True)
 
@@ -533,6 +560,18 @@ class WatchRefusal(_Frozen):
     detail: str = ""
 
 
+class GroundingReport(_Frozen):
+    """One blocked site's grounding fallback in a run: what was asked and what it reached."""
+
+    site_id: str
+    query: str
+    trigger: str
+    leads: int = 0
+    hosts: tuple[str, ...] = ()
+    pages: int = 0
+    refused: str = ""
+
+
 class WatchRunReceipt(_Frozen):
     schema_name: Literal["ghimera.watch-run/1"] = Field(
         default="ghimera.watch-run/1", alias="schema"
@@ -559,6 +598,7 @@ class WatchRunReceipt(_Frozen):
     # let past a robots rule. ``None`` without one, and left out of the line.
     robots_decision: str | None = None
     robots_overridden: dict[str, int] | None = None
+    grounded: tuple[GroundingReport, ...] | None = None
 
     model_config = ConfigDict(frozen=True, extra="forbid", populate_by_name=True)
 

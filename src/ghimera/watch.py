@@ -26,6 +26,9 @@ from typing import Literal
 from urllib.parse import urlsplit, urlunsplit
 
 from ghimera.http import html_barrier
+from ghimera.refusals import GhimeraRefused
+from ghimera.research_types import SearchQuery, SearchRequest
+from ghimera.search import GroundedSearch
 from ghimera.watch_extract import (
     ExtractedItem,
     anchors,
@@ -38,11 +41,15 @@ from ghimera.watch_extract import (
     pointer_urls,
 )
 from ghimera.watch_fetch import FetchedResponse, FetchError, WatchTransport
+from ghimera.watch_grounding import GROUNDING_MAX_BYTES, GROUNDING_TIMEOUT_SECONDS
 from ghimera.watch_pace import HostPacer, HostUnavailable, utc_iso
 from ghimera.watch_records import EventRecord, read_record, records_of
 from ghimera.watch_state import SeenItem, WatchState
 from ghimera.watch_types import (
+    Extraction,
+    GroundingReport,
     HostReport,
+    RobotsPolicy,
     WatchItem,
     WatchRefusal,
     WatchRobotsDecision,
@@ -132,6 +139,34 @@ def content_digest(title: str, published_at: str, body: str) -> str:
     return hashlib.sha256(normal.encode()).hexdigest()
 
 
+@dataclass(frozen=True)
+class _Grounded:
+    """Where a grounded page came from: the blocked site, the query, the cited page."""
+
+    blocked_site: str
+    query: str
+    citation_url: str
+    provider: str
+
+
+#: Refusals that mean a site would not let us read it this run (a 404 or 410 does not).
+_BLOCKING = ("blocked", "fetch_failed", "throttled")
+_UNAVAILABLE = ("item_unavailable", "list_unavailable")
+
+
+def blocked_trigger(site: WatchSite, refusals: Sequence[WatchRefusal]) -> str:
+    """The first refusal on the site's own hosts that blocked it, as ``reason: detail``."""
+    seeds = {urlsplit(seed.url).hostname for seed in site.seeds}
+    for refusal in refusals:
+        if not (site.allows(refusal.host) or refusal.host in seeds):
+            continue
+        if refusal.reason in _BLOCKING or (
+            refusal.reason in _UNAVAILABLE and refusal.detail not in ("HTTP 404", "HTTP 410")
+        ):
+            return f"{refusal.reason}: {refusal.detail}"[:300]
+    return ""
+
+
 @dataclass
 class _Robots:
     allowed: Callable[[str], bool]
@@ -219,9 +254,13 @@ class WatchRunner:
         egress: str = "",
         clock: Callable[[], float] = time.time,
         robots_decision: WatchRobotsDecision | None = None,
+        grounding: GroundedSearch | None = None,
+        grounding_timeout_seconds: float = GROUNDING_TIMEOUT_SECONDS,
     ) -> None:
         self._transport = transport
         self._decision = robots_decision
+        self._grounding = grounding
+        self._grounding_timeout = grounding_timeout_seconds
         self._state = state
         self._pacer = pacer
         self._egress = egress
@@ -233,6 +272,11 @@ class WatchRunner:
         started = self._clock()
         run = _Run(spec, run_id, self._egress)
         await asyncio.gather(*(self._site(run, site) for site in spec.sites))
+        grounded: list[GroundingReport] = []
+        for site in spec.sites:
+            trigger = blocked_trigger(site, run.refusals) if site.grounding else ""
+            if trigger:
+                grounded.append(await self._fallback(run, site, trigger))
         newest = max((item.published_at for item in run.items if item.published_at), default="")
         receipt = WatchRunReceipt(
             run_id=run_id,
@@ -254,6 +298,7 @@ class WatchRunner:
             refusals=tuple(run.refusals),
             robots_decision=self._decision.decision_id if self._decision else None,
             robots_overridden=dict(sorted(run.overridden.items())) if self._decision else None,
+            grounded=tuple(grounded) or None,
         )
         return receipt, run.items
 
@@ -601,6 +646,7 @@ class WatchRunner:
         rules: _Robots | None,
         extracted: ExtractedItem,
         event: EventRecord | None = None,
+        grounded: _Grounded | None = None,
     ) -> bool:
         """Emit the document as a new or changed item (True), or record it as unchanged."""
         spec = run.spec
@@ -670,6 +716,10 @@ class WatchRunner:
             event_start=event.event_start.iso if event else None,
             event_end=event.event_end.iso if event and event.event_end else None,
             organiser=(event.organiser or None) if event else None,
+            grounded_from=grounded.blocked_site if grounded else None,
+            grounding_query=grounded.query if grounded else None,
+            citation_url=grounded.citation_url if grounded else None,
+            grounding_provider=grounded.provider if grounded else None,
         )
         self._state.save_item(
             spec.watch_id,
@@ -687,6 +737,103 @@ class WatchRunner:
         run.items.append(item)
         run.count(site, "new" if version == 1 else "changed")
         return True
+
+    async def _fallback(self, run: _Run, site: WatchSite, trigger: str) -> GroundingReport:
+        """The blocked site's grounding: ask about it, then read the top cited hosts' pages."""
+        fallback = site.grounding
+        if fallback is None:  # only called for a site that declares one
+            raise ValueError(f"{site.site_id} has no grounding fallback")
+        report = GroundingReport(site_id=site.site_id, query=fallback.query, trigger=trigger)
+        if self._grounding is None:
+            run.refuse(
+                site.seeds[0].url, "grounding_unavailable", "no grounded search on this node"
+            )
+            return report.model_copy(update={"refused": "grounding_unavailable"})
+        request = SearchRequest(
+            query=SearchQuery(text=fallback.query, question_ids=("watch",)),
+            limit=fallback.results,
+            max_bytes=GROUNDING_MAX_BYTES,
+            timeout_seconds=self._grounding_timeout,
+        )
+        try:
+            answer = await self._grounding.request(request)
+        except GhimeraRefused as refused:
+            run.refuse(site.seeds[0].url, "grounding_failed", f"{refused.code}: {refused.detail}")
+            return report.model_copy(update={"refused": str(refused.code)})
+        seeds = {urlsplit(seed.url).hostname for seed in site.seeds}
+        hosts: list[str] = []
+        pages: list[tuple[str, str]] = []
+        for hit in answer.hits:
+            host = (urlsplit(hit.url).hostname or "").lower()
+            if not host or site.allows(host) or host in seeds:
+                continue  # the blocked site itself is not read another way
+            if host not in hosts:
+                if len(hosts) >= fallback.max_hosts:
+                    continue
+                hosts.append(host)
+            if len(pages) < fallback.max_pages:
+                pages.append((hit.url, hit.title))
+        grounded_site = site.model_copy(
+            update={
+                "site_id": f"{site.site_id}.grounded",
+                "hosts": tuple(hosts),
+                "robots": RobotsPolicy(),
+                "cookies": {},
+                "extraction": Extraction(timezone=site.extraction.timezone),
+                "grounding": None,
+            }
+        )
+        provider = "/".join(self._grounding.identity)
+        read = 0
+        for url, title in pages:
+            key = f"{site.site_id}:grounded:{canonical_url(url)}"
+            known = self._state.item(run.spec.watch_id, key)
+            headers: dict[str, str] = {}
+            if known is not None:
+                if known.etag:
+                    headers["If-None-Match"] = known.etag
+                if known.last_modified:
+                    headers["If-Modified-Since"] = known.last_modified
+            response, rules = await self._get(run, grounded_site, url, headers)
+            if response is None:
+                continue
+            read += 1
+            if response.status == 304 and known is not None:
+                self._state.touch_item(run.spec.watch_id, key, self._clock(), revisited=False)
+                run.unchanged += 1
+                continue
+            if response.status != 200:
+                run.refuse(url, "item_unavailable", f"HTTP {response.status}")
+                continue
+            try:
+                extracted = extract_item(
+                    response.body,
+                    response.headers.get("content-type", ""),
+                    response.final_url,
+                    link_text=title,
+                    date_hint="",
+                    extraction=grounded_site.extraction,
+                )
+            except (ValueError, TypeError) as error:
+                run.refuse(url, "extraction_failed", str(error))
+                continue
+            origin = _Grounded(site.site_id, fallback.query, url, provider)
+            self._emit(
+                run,
+                grounded_site,
+                key,
+                known,
+                False,
+                url,
+                title,
+                response,
+                rules,
+                extracted,
+                grounded=origin,
+            )
+        return report.model_copy(
+            update={"leads": len(answer.hits), "hosts": tuple(hosts), "pages": read}
+        )
 
     async def _records(self, run: _Run, site: WatchSite, seed: WatchSeed) -> None:
         """One official JSON document; each of its records is an item, with no further request."""
