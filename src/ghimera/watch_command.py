@@ -2,10 +2,11 @@
 
     ghimera-watch check SPEC.toml...
     ghimera-watch run   --state DIR --out DIR [--egress NAME] [--run-id ID]
-                        [--robots-decision FILE] [--grounding FILE --grounding-bearer-env NAME]
+                        [--robots-decision FILE] [--grounding FILE [--grounding-bearer-env NAME]]
                         SPEC.toml...
     ghimera-watch serve --state DIR --out DIR --specs DIR [--egress NAME]
-                        [--robots-decision FILE] [--grounding FILE --grounding-bearer-env NAME]
+                        [--robots-decision FILE [--requests-under-decision]]
+                        [--grounding FILE [--grounding-bearer-env NAME]]
 
 ``serve`` reads every ``*.toml`` in ``--specs`` (re-read each minute, so a
 watch is added, changed or removed without a restart), fires each watch at its
@@ -15,10 +16,12 @@ validators, digests, request log and blocks; ``--out`` receives the batches
 (:class:`~ghimera.watch_sink.DirectoryWatchSink`). SIGTERM finishes the runs in
 flight and exits. ``--robots-decision`` names the deployment's recorded owner
 decision (``ghimera.watch-robots/1``) under which standing watches read past
-robots rules; on-demand requests never run under it. ``--grounding`` names the
-grounded-search binding (``ghimera.mcp-leads/1``, the mission collector's
-``[search]``) a blocked standing site falls back on; its bearer is read from the
-environment variable ``--grounding-bearer-env`` names and is never printed.
+robots rules; on-demand requests run under it only with ``--requests-under-decision``
+(0.4.20). ``--grounding`` names the
+grounded search a blocked standing site falls back on: ``ghimera.gemini-grounding/1``
+(0.4.20; the platform's provider key from ``GEMINI_API_KEY`` or ``GOOGLE_API_KEY``) or
+``ghimera.mcp-leads/1`` (the mission collector's ``[search]``, with the bearer in the
+variable ``--grounding-bearer-env`` names). No key or bearer is ever printed.
 """
 
 import argparse
@@ -80,15 +83,17 @@ class _Dispatch:
         egress: str,
         decision: WatchRobotsDecision | None = None,
         grounding: GroundedSearch | None = None,
+        requests_under_decision: bool = False,
     ) -> None:
         self.transports = _Transports()
         self.state, self.pacer, self.egress, self.decision = state, pacer, egress, decision
         self.grounding = grounding
+        self.requests_under_decision = requests_under_decision
         self._runners: dict[tuple[int, bool], WatchRunner] = {}
 
     def runner(self, spec: WatchSpec, *, standing: bool = True) -> WatchRunner:
         """A standing watch runs under the deployment's robots decision and grounding fallback;
-        an on-demand request under neither."""
+        an on-demand request under the decision only when the node says so, and never grounds."""
         transport = self.transports.for_spec(spec)
         key = (id(transport), standing)
         if key not in self._runners:
@@ -97,7 +102,9 @@ class _Dispatch:
                 self.state,
                 self.pacer,
                 egress=self.egress,
-                robots_decision=self.decision if standing else None,
+                robots_decision=(
+                    self.decision if standing or self.requests_under_decision else None
+                ),
                 grounding=self.grounding if standing else None,
             )
         return self._runners[key]
@@ -112,17 +119,16 @@ def _decision(path: Path | None) -> WatchRobotsDecision | None:
 
 
 def _grounding(binding: Path | None, bearer_env: str) -> GroundedSearch | None:
-    """The binding's grounded search, or None with the reason said once (never the bearer)."""
+    """The binding's grounded search, or None with the reason said once (never the secret)."""
     if binding is None:
         return None
-    from ghimera.watch_grounding import grounded_search
+    from ghimera.watch_grounding import grounding_from
 
-    bearer = os.environ.get(bearer_env, "") if bearer_env else ""
-    if not bearer.strip():
-        _emit({"grounding": "unavailable", "detail": f"no bearer in ${bearer_env or '(unnamed)'}"})
+    search, how = grounding_from(binding, os.environ, bearer_env)
+    if search is None:
+        _emit({"grounding": "unavailable", "detail": how})
         return None
-    search, _client = grounded_search(binding, bearer)
-    _emit({"grounding": "ready", "provider": "/".join(search.identity)})
+    _emit({"grounding": "ready", "provider": "/".join(search.identity), "credential": how})
     return search
 
 
@@ -212,12 +218,17 @@ async def _run_request(
 
 
 async def _request_once(
-    path: Path, state_dir: Path, out_dir: Path, egress: str, allowed: frozenset[str]
+    path: Path,
+    state_dir: Path,
+    out_dir: Path,
+    egress: str,
+    allowed: frozenset[str],
+    decision: WatchRobotsDecision | None = None,
 ) -> int:
     request = WatchRequest.from_file(path)
     spec = _admitted(request, allowed)
     state = WatchState(state_dir, create=True)
-    dispatch = _Dispatch(state, HostPacer(state), egress)
+    dispatch = _Dispatch(state, HostPacer(state), egress, decision, None, decision is not None)
     try:
         _emit(await _run_request(dispatch, DirectoryWatchSink(out_dir), request, spec, _run_id()))
     finally:
@@ -235,9 +246,12 @@ async def _serve(
     allowed: frozenset[str] = frozenset(),
     decision: WatchRobotsDecision | None = None,
     grounding: GroundedSearch | None = None,
+    requests_under_decision: bool = False,
 ) -> int:
     state = WatchState(state_dir, create=True)
-    dispatch = _Dispatch(state, HostPacer(state), egress, decision, grounding)
+    dispatch = _Dispatch(
+        state, HostPacer(state), egress, decision, grounding, requests_under_decision
+    )
     sink = DirectoryWatchSink(out_dir)
     stopping = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -363,6 +377,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             help="comma-separated record sources an on-demand request may write",
         )
     running.add_argument("--run-id", default="")
+    serving.add_argument(
+        "--requests-under-decision",
+        action="store_true",
+        help="run on-demand requests under the robots decision too (recorded and counted)",
+    )
+    asking.add_argument(
+        "--robots-decision",
+        type=Path,
+        default=None,
+        help="run this request under the owner's recorded robots decision",
+    )
     for sub in (running, serving):
         sub.add_argument(
             "--robots-decision",
@@ -399,7 +424,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     allowed = frozenset(name for name in args.allow_sources.split(",") if name)
     if args.command == "request":
-        return asyncio.run(_request_once(args.request, args.state, args.out, args.egress, allowed))
+        return asyncio.run(
+            _request_once(
+                args.request,
+                args.state,
+                args.out,
+                args.egress,
+                allowed,
+                _decision(args.robots_decision),
+            )
+        )
     return asyncio.run(
         _serve(
             args.specs,
@@ -410,6 +444,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             allowed,
             _decision(args.robots_decision),
             _grounding(args.grounding, args.grounding_bearer_env),
+            args.requests_under_decision,
         )
     )
 

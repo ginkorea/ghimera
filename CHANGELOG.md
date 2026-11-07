@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.20 — 2026-11-07
+
+- The grounding fallback can call the platform's own grounding provider directly:
+  a `ghimera.gemini-grounding/1` binding (`GeminiGroundedSearch`: Gemini with Google
+  Search grounding over REST, the platform's default model `gemini-3.6-flash`), keyed
+  by the platform's provider key from `GEMINI_API_KEY` or `GOOGLE_API_KEY`, the
+  variables the platform's `web.search` reads. Google's redirect links are resolved by
+  reading one `HEAD`'s `Location`, never followed; non-public destinations are left
+  out. The key travels only in the `x-goog-api-key` header. The 0.4.19 Spine binding
+  (`ghimera.mcp-leads/1` with a bearer) still works.
+- On-demand requests run under the deployment's recorded robots decision when the
+  node says so (`serve --requests-under-decision`, `request --robots-decision`),
+  recorded and counted as for standing watches. They never ground.
+
 ## 0.4.19 — 2026-11-07
 
 Records seeds for official JSON calendars. Added; nothing is removed, and specs

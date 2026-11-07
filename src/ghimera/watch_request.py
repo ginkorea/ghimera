@@ -3,8 +3,10 @@
 A caller that needs a missing source NOW names what to read and the bounds; the request is
 turned into a one-time :class:`~ghimera.watch_types.WatchSpec` and run once by the same
 runner, at the same human pace, with the same change detection, block recording and
-output as a scheduled watch. It never overrides robots (an override is a standing spec's
-reasoned decision), never sends cookies, and reads only the exact hosts its seeds name
+output as a scheduled watch. It carries no robots override of its own; it reads past
+robots rules only when the node serves requests under the deployment's recorded decision
+(``ghimera-watch serve --requests-under-decision``, 0.4.20), recorded and counted exactly
+as for a standing watch. It never sends cookies, and reads only the exact hosts its seeds name
 (or the ``hosts`` it lists). Search terms do not search the web: they keep the list and
 feed links whose text or URL contains one of them. The batch lands under the request's
 ``record_source`` like any watch batch, its ``watch_id`` ``req-<request_id>``.

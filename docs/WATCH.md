@@ -174,6 +174,17 @@ bearer, the provider's refusal code otherwise). The bearer comes from the enviro
 variable `--grounding-bearer-env` names and is never printed or written. Nothing
 here touches the blocked site again by another route.
 
+### Grounding with the platform's key (0.4.20)
+
+`--grounding` may name a `ghimera.gemini-grounding/1` binding instead (`model`,
+default `gemini-3.6-flash`; `endpoint`; `key_env`, default `GEMINI_API_KEY` then
+`GOOGLE_API_KEY`; `resolve_timeout_seconds`, 8). The node then asks Gemini with
+Google Search grounding directly, with the platform's provider key from its
+environment, and turns each grounding chunk into a lead, reading Google's redirect
+link's `Location` without following it. The budget is unchanged: one question per
+blocked site per run, three hosts, six pages. On-demand requests run under the robots
+decision only with `serve --requests-under-decision`; they never ground.
+
 ## Output
 
 `DirectoryWatchSink` writes `<out>/<record_source>/YYYY/MM/DD/<watch_id>.<run_id>.items.jsonl`

@@ -14,13 +14,20 @@ from pydantic import ValidationError
 
 from ghimera.mcp_lead_config import McpLeadConfig
 from ghimera.mcp_leads import McpLeadSearch
+from ghimera.refusals import FetchFailure
+from ghimera.research_types import SearchQuery, SearchRequest
 from ghimera.search import GroundedSearch
 from ghimera.watch import WatchRunner, next_page, run_watches
 from ghimera.watch_command import main as watch_main
 from ghimera.watch_dates import date_in_url, parse_date
 from ghimera.watch_extract import extract_item, feed_entries
 from ghimera.watch_fetch import FetchedResponse
-from ghimera.watch_grounding import SpineLeadClient
+from ghimera.watch_grounding import (
+    GeminiGroundedSearch,
+    GeminiGroundingConfig,
+    SpineLeadClient,
+    grounding_from,
+)
 from ghimera.watch_pace import HostPacer, retry_after_seconds
 from ghimera.watch_schedule import CronSchedule
 from ghimera.watch_sink import DirectoryWatchSink
@@ -1262,3 +1269,119 @@ def test_an_item_seed_is_asked_again_every_run_and_a_change_is_its_next_version(
     site.pages[url] = (200, HTML | {"etag": '"c2"'}, article("1", "APEC 19 Nov"))
     _, items = asyncio.run(run.run(spec, "r3"))
     assert [(item.change, item.version) for item in items] == [("changed", 2)]
+
+
+# ── 0.4.20: the platform's grounding provider called directly; requests under the decision ──
+
+# Gemini generateContent with google_search, as its documented wire shape answers
+# (candidates[0].groundingMetadata: webSearchQueries, groundingChunks[].web{uri,title}).
+REDIRECT = "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQ"
+GEMINI_ANSWER = {
+    "candidates": [
+        {
+            "content": {"parts": [{"text": "The 49th ASEAN Summit is in Manila, 16-18 November."}]},
+            "groundingMetadata": {
+                "webSearchQueries": ["49th ASEAN Summit 2026 Manila dates"],
+                "groundingChunks": [
+                    {"web": {"uri": REDIRECT + "1", "title": "pna.gov.ph"}},
+                    {"web": {"uri": REDIRECT + "2", "title": "local"}},
+                    {"web": {"uri": REDIRECT + "3", "title": "pna.gov.ph"}},
+                    {"web": {"uri": "https://www.sunstar.com.ph/manila/asean", "title": "sunstar"}},
+                ],
+            },
+        }
+    ]
+}
+
+
+@dataclass(frozen=True)
+class Headed:
+    status_code: int
+    headers: dict[str, str]
+
+
+class GeminiWire:
+    """Recorded answers: the generateContent POST, and one HEAD per grounding redirect."""
+
+    def __init__(self, status: int, body: dict[str, object]) -> None:
+        self.status, self.raw = status, json.dumps(body).encode()
+        self.posts: list[tuple[str, object, dict[str, str]]] = []
+        self.heads: list[tuple[str, bool]] = []
+        self.locations = {
+            REDIRECT + "1": "https://www.pna.gov.ph/article/asean-summit",
+            REDIRECT + "2": "http://10.0.0.5/internal",
+            REDIRECT + "3": "https://www.pna.gov.ph/article/asean-summit",
+        }
+
+    async def post(
+        self, url: str, *, json: object, headers: dict[str, str], timeout: float
+    ) -> FetchedAnswer:
+        self.posts.append((url, json, headers))
+        return FetchedAnswer(self.status, self.raw)
+
+    async def head(self, url: str, *, allow_redirects: bool, timeout: float) -> Headed:
+        self.heads.append((url, allow_redirects))
+        return Headed(302, {"location": self.locations[url]})
+
+
+def test_the_platforms_grounding_provider_is_called_directly_and_its_links_resolved() -> None:
+    wire = GeminiWire(200, GEMINI_ANSWER)
+    config = GeminiGroundingConfig.model_validate({"schema": "ghimera.gemini-grounding/1"})
+    search = GeminiGroundedSearch(config, "platform-key", session=wire)
+    request = SearchRequest(
+        query=SearchQuery(text=ASEAN_QUERY, question_ids=("watch",)),
+        limit=8,
+        max_bytes=1 << 20,
+        timeout_seconds=30.0,
+    )
+    answer = asyncio.run(search.request(request))
+    # the redirect is read, never followed; a private destination and a repeat are left out
+    assert [hit.url for hit in answer.hits] == [
+        "https://www.pna.gov.ph/article/asean-summit",
+        "https://www.sunstar.com.ph/manila/asean",
+    ]
+    assert all(not follow for _, follow in wire.heads) and len(wire.heads) == 3
+    ((url, body, headers),) = wire.posts
+    assert url.endswith("/v1beta/models/gemini-3.6-flash:generateContent")
+    assert body["tools"] == [{"google_search": {}}]  # type: ignore[index]
+    assert headers["x-goog-api-key"] == "platform-key" and "platform-key" not in url
+    # a refusal names the status, never the key
+    refused = GeminiGroundedSearch(config, "platform-key", session=GeminiWire(429, {}))
+    with pytest.raises(FetchFailure) as caught:
+        asyncio.run(refused.request(request))
+    assert caught.value.code == "search_unavailable" and "429" in caught.value.detail
+    assert "platform-key" not in caught.value.detail
+    # an answer that did not search is not an empty result
+    idle = GeminiGroundedSearch(config, "k", session=GeminiWire(200, {"candidates": [{}]}))
+    with pytest.raises(FetchFailure, match="did not search"):
+        asyncio.run(idle.request(request))
+
+
+def test_the_binding_file_picks_the_provider_and_the_credential_from_the_environment(
+    tmp_path: Path,
+) -> None:
+    gemini = tmp_path / "grounding.toml"
+    gemini.write_text('schema = "ghimera.gemini-grounding/1"\n')
+    search, how = grounding_from(gemini, {"GOOGLE_API_KEY": "k2"})
+    assert isinstance(search, GeminiGroundedSearch) and how == "key from $GOOGLE_API_KEY"
+    assert grounding_from(gemini, {}) == (None, "no key in $GEMINI_API_KEY or $GOOGLE_API_KEY")
+    spine = tmp_path / "spine.toml"
+    spine.write_text(
+        f'schema = "ghimera.mcp-leads/1"\nendpoint = "{ENDPOINT}"\ntool_name = "web.search"\n'
+    )
+    search, how = grounding_from(spine, {"B": "bearer"}, "B")
+    assert isinstance(search, McpLeadSearch) and how == "bearer from $B"
+
+
+def test_on_demand_requests_run_under_the_decision_only_when_the_node_says_so(
+    tmp_path: Path,
+) -> None:
+    from ghimera.watch_command import _Dispatch
+
+    state = WatchState(tmp_path / "s", create=True)
+    spec = WatchSpec.model_validate(spec_toml())
+    off = _Dispatch(state, HostPacer(state), "node", RUDE)
+    on = _Dispatch(state, HostPacer(state), "node", RUDE, None, True)
+    assert off.runner(spec, standing=False)._decision is None
+    assert on.runner(spec, standing=False)._decision is RUDE
+    assert off.runner(spec)._decision is RUDE
