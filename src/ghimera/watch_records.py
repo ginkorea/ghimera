@@ -26,6 +26,9 @@ _COMPACT = re.compile(
 )
 
 
+_MIDNIGHT = re.compile(r"\d{4}-\d{2}-\d{2}[T ]00:00(?::00(?:\.0+)?)?")
+
+
 @dataclass(frozen=True)
 class EventRecord:
     """One record of a ``records`` document, read; ``key`` is stable across runs."""
@@ -102,7 +105,11 @@ def read_date(value: Any, zone: str) -> ParsedDate | None:
         except ValueError:
             return None
         return ParsedDate(moment.isoformat(), text, "second" if timed else "day")
-    return parse_date(text, zone)
+    parsed = parse_date(text, zone)
+    if parsed is not None and _MIDNIGHT.fullmatch(text):
+        # "2026-11-08T00:00:00": a JSON API writing a date as a midnight stamp means the day.
+        return ParsedDate(parsed.iso, parsed.raw, "day")
+    return parsed
 
 
 def _shown(date: ParsedDate) -> str:

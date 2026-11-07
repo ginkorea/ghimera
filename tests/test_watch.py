@@ -157,6 +157,7 @@ def origin(clock: Clock, **extra: tuple[int, dict[str, str], bytes]) -> Site:
 
 def runner(tmp_path: Path, site: Site, clock: Clock) -> tuple[WatchRunner, WatchState]:
     state_dir = tmp_path / "state"
+    tmp_path.mkdir(parents=True, exist_ok=True)
     state = WatchState(state_dir, create=True)
     pacer = HostPacer(state, clock=clock, sleep=clock.sleep)
     return WatchRunner(site, state, pacer, egress="node-1", clock=clock), state
@@ -696,11 +697,11 @@ def calendar_spec() -> WatchSpec:
                 },
                 {
                     "site_id": "cec.calendar",
-                    "hosts": ["www.example.gov"],
+                    "hosts": ["cec.example.gov"],
                     "item_kind": "election_calendar",
                     "seeds": [
                         {
-                            "url": "https://www.example.gov/api/central/home/calendar",
+                            "url": "https://cec.example.gov/api/central/home/calendar",
                             "kind": "records",
                             "records": {
                                 "path": "data.calendarList",
@@ -719,13 +720,10 @@ def calendar_spec() -> WatchSpec:
 
 
 def calendar_origin(clock: Clock) -> Site:
-    return origin(
-        clock,
-        **{
-            "/Handler/GetSchedules.ashx": (200, JSON, SCHEDULES),
-            "/api/central/home/calendar": (200, JSON, CEC_CALENDAR),
-        },
-    )
+    site = origin(clock, **{"/Handler/GetSchedules.ashx": (200, JSON, SCHEDULES)})
+    site.pages["https://cec.example.gov/robots.txt"] = ROBOTS_OK
+    site.pages["https://cec.example.gov/api/central/home/calendar"] = (200, JSON, CEC_CALENDAR)
+    return site
 
 
 def test_specs_without_new_fields_keep_their_0418_digest_and_item_lines() -> None:
@@ -770,7 +768,7 @@ def test_records_seed_makes_one_dated_item_per_record_then_only_changes(tmp_path
         "records",
     )
     assert election.body == "2026-11-28 中央選舉委員會：115年地方公職人員選舉投票"
-    assert election.url == "https://www.example.gov/api/central/home/calendar#56"
+    assert election.url == "https://cec.example.gov/api/central/home/calendar#56"
     assert election.published_at == "" and election.language == "zh-Hant"
     day = by_start["2026-11-08T00:00:00+08:00"]
     assert (
@@ -781,16 +779,16 @@ def test_records_seed_makes_one_dated_item_per_record_then_only_changes(tmp_path
     line = json.loads(day.line())
     assert line["event_start"] == "2026-11-08T00:00:00+08:00" and "event_end" not in line
     # one request per document, nothing fetched per record
-    assert [url for url, _, _ in site.requests if "robots" not in url] == [
+    assert sorted(url for url, _, _ in site.requests if "robots" not in url) == [
+        "https://cec.example.gov/api/central/home/calendar",
         "https://www.example.gov/Handler/GetSchedules.ashx",
-        "https://www.example.gov/api/central/home/calendar",
     ]
     # an unchanged document emits nothing
     receipt, items = asyncio.run(run.run(spec, "r2"))
     assert items == [] and receipt.sites["cec.calendar"]["list_unchanged"] == 1
     # the commission moves the date: the same item, next version; untouched records stay quiet
     moved = CEC_CALENDAR.replace(b"20261128", b"20261129")
-    site.pages["https://www.example.gov/api/central/home/calendar"] = (200, JSON, moved)
+    site.pages["https://cec.example.gov/api/central/home/calendar"] = (200, JSON, moved)
     receipt, items = asyncio.run(run.run(spec, "r3"))
     assert [(item.change, item.version, item.item_id) for item in items] == [
         ("changed", 2, election.item_id)
@@ -812,7 +810,7 @@ def test_records_refuse_by_name_and_a_capped_document_is_read_again(tmp_path: Pa
             }
         }
     ).encode()
-    site.pages["https://www.example.gov/api/central/home/calendar"] = (200, JSON, bad)
+    site.pages["https://cec.example.gov/api/central/home/calendar"] = (200, JSON, bad)
     site.pages["https://www.example.gov/Handler/GetSchedules.ashx"] = (200, JSON, b"<html>")
     run, state = runner(tmp_path, site, clock)
     spec = calendar_spec()
