@@ -157,6 +157,74 @@ class Extraction(_Frozen):
         return value
 
 
+_TEMPLATE_FIELD = re.compile(r"[^\W\d][\w]*")
+
+
+def _template(value: str, field: str) -> str:
+    """``{name}`` placeholders over a record's top-level fields; no conversion, no format spec."""
+    import string
+
+    try:
+        parsed = list(string.Formatter().parse(value))
+    except ValueError as error:
+        raise ValueError(f"records {field} template {value!r}: {error}") from None
+    for _literal, name, spec, conversion in parsed:
+        if name is None:
+            continue
+        if not _TEMPLATE_FIELD.fullmatch(name) or spec or conversion:
+            raise ValueError(
+                f"records {field} template {value!r}: write plain {{field}} placeholders"
+            )
+    return value
+
+
+class RecordsMapping(_Frozen):
+    """How one official JSON document becomes one item per record (``kind = "records"``).
+
+    ``path`` is the dotted path to the list of records (empty: the document is the
+    list). ``id``, ``title``, ``body`` and ``url`` are templates over each record's
+    top-level fields (``"{calendarId}"``); ``event_start``, ``event_end`` and
+    ``published`` name the field holding that date (ISO, ``YYYYMMDD[HHMMSS]``, the
+    ROC calendar or any form :func:`ghimera.watch_dates.parse_date` reads), read in
+    ``date_zone`` or else the site's extraction zone. ``organiser`` is who holds
+    the event, as the publisher states it. Each item's body opens with the event
+    date line, so the date travels with the text.
+    """
+
+    path: str = ""
+    id: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    body: str = ""
+    url: str = ""
+    event_start: str = Field(min_length=1)
+    event_end: str = ""
+    published: str = ""
+    organiser: str = ""
+    date_zone: str = ""
+
+    @field_validator("id", "title", "body", "url")
+    @classmethod
+    def _templates(cls, value: str) -> str:
+        return _template(value, "record")
+
+    @field_validator("path")
+    @classmethod
+    def _path(cls, value: str) -> str:
+        if value and not all(_TEMPLATE_FIELD.fullmatch(part) for part in value.split(".")):
+            raise ValueError(f"records path {value!r} is not dotted field names")
+        return value
+
+    @field_validator("date_zone")
+    @classmethod
+    def _zone(cls, value: str) -> str:
+        if value:
+            try:
+                ZoneInfo(value)
+            except (ZoneInfoNotFoundError, ValueError):
+                raise ValueError(f"unknown time zone {value!r}") from None
+        return value
+
+
 class WatchSeed(_Frozen):
     """Where a site's candidates come from.
 
@@ -164,11 +232,13 @@ class WatchSeed(_Frozen):
     sitemap; ``item`` is one page watched for change; ``index`` reads a pointer
     file (``lastupdate.txt``), fetches the files whose URLs match
     ``index_pointer_pattern`` (zip or plain), and takes column
-    ``index_url_column`` of each delimited row as a candidate URL.
+    ``index_url_column`` of each delimited row as a candidate URL; ``records``
+    reads one official JSON document and makes each of its records an item
+    (:class:`RecordsMapping`), with no further request.
     """
 
     url: str
-    kind: Literal["list", "feed", "item", "index"] = "list"
+    kind: Literal["list", "feed", "item", "index", "records"] = "list"
     index_pointer_pattern: str = ""
     index_delimiter: str = "\t"
     index_url_column: int = Field(default=4, ge=0)
@@ -178,6 +248,9 @@ class WatchSeed(_Frozen):
     index_window_minutes: int = Field(default=0, ge=0, le=1440)
     index_backfill_windows: int = Field(default=0, ge=0, le=20000)
     index_files_per_run: int = Field(default=4, ge=1, le=200)
+    # Only on a ``records`` seed. ``None`` elsewhere, and left out of the spec's canonical
+    # form, so the digest of every spec without it is what 0.4.18 computed.
+    records: RecordsMapping | None = None
 
     @field_validator("url")
     @classmethod
@@ -192,6 +265,8 @@ class WatchSeed(_Frozen):
             if not self.index_pointer_pattern:
                 raise ValueError("an index seed names index_pointer_pattern")
             _patterns((self.index_pointer_pattern,), "index_pointer_pattern")
+        if (self.kind == "records") != (self.records is not None):
+            raise ValueError("a records seed, and only a records seed, names its records mapping")
         return self
 
 
@@ -254,7 +329,7 @@ class WatchSite(_Frozen):
                 raise ValueError("item_id_pattern has a named group 'id'")
         if self.cookies and not self.cookie_reason.strip():
             raise ValueError("a site that sends cookies says why (cookie_reason)")
-        needs_follow = any(seed.kind != "item" for seed in self.seeds)
+        needs_follow = any(seed.kind not in ("item", "records") for seed in self.seeds)
         if needs_follow and not self.follow:
             raise ValueError("a site with list, feed or index seeds names follow patterns")
         return self
@@ -328,7 +403,9 @@ class WatchSpec(_Frozen):
         return self
 
     def canonical(self) -> bytes:
-        payload = self.model_dump(mode="json", by_alias=True)
+        # Optional fields added after 0.4.18 default to None and are left out, so a spec
+        # that does not use them keeps the digest it was approved under.
+        payload = self.model_dump(mode="json", by_alias=True, exclude_none=True)
         return json.dumps(
             payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")
         ).encode()
@@ -373,7 +450,7 @@ class WatchItem(_Frozen):
     content_type: str = ""
     content_sha256: str
     body_sha256: str
-    extraction: Literal["selectors", "generic", "pdf", "link_only"]
+    extraction: Literal["selectors", "generic", "pdf", "link_only", "records"]
     fetched_at: str
     http_status: int
     etag: str = ""
@@ -382,12 +459,17 @@ class WatchItem(_Frozen):
     robots: Literal["allowed", "overridden"]
     robots_reason: str = ""
     content_signal: str = ""
+    # A ``records`` item: when the event starts and ends (ISO 8601) and who holds it.
+    # ``None`` on every other item and left out of its line, as before 0.4.19.
+    event_start: str | None = None
+    event_end: str | None = None
+    organiser: str | None = None
 
     model_config = ConfigDict(frozen=True, extra="forbid", populate_by_name=True)
 
     def line(self) -> str:
         return json.dumps(
-            self.model_dump(mode="json", by_alias=True),
+            self.model_dump(mode="json", by_alias=True, exclude_none=True),
             ensure_ascii=False,
             sort_keys=True,
             separators=(",", ":"),

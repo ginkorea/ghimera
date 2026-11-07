@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.19 — 2026-11-07
+
+Records seeds for official JSON calendars. Added; nothing is removed, and specs
+approved under 0.4.18 keep their digests.
+
+- A `records` seed kind with a `RecordsMapping` (`path`, `id`, `title`, `body`,
+  `url` templates; `event_start`, `event_end`, `published` fields; `organiser`;
+  `date_zone`): one watch item per record of an official JSON document, no
+  request per record, the same change detection and versions as pages.
+- Items gain optional `event_start`, `event_end` and `organiser`, and the
+  `records` extraction tier; the body opens with the event date line.
+- Fields added after 0.4.18 are left out of `WatchSpec.canonical()` and of
+  `WatchItem.line()` when unused (`None`).
+
 ## 0.4.18 — 2026-11-07
 
 Standing watches: scheduled, targeted, incremental collection. Added; nothing

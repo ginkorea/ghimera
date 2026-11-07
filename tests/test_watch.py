@@ -615,3 +615,211 @@ def test_index_windows_walk_back_from_the_newest_named_file() -> None:
         "http://d.example/v2/20261106234500.gkg.csv.zip",
         "http://d.example/v2/20261106233000.gkg.csv.zip",
     ]
+
+
+# ── 0.4.19: records seeds (official JSON calendars) ──
+
+# The President's Office open-data daily schedule (/Handler/GetSchedules.ashx), as served
+# 7 Nov 2026: a BOM, ROC dates beside ISO ones, one row per day.
+SCHEDULES = (
+    "﻿"
+    + json.dumps(
+        [
+            {
+                "Sch_Date": "中華民國115年11月8日",
+                "Sch_Content1": "14:00　「文澳城隍廟」參香祈福;",
+                "Sch_Content2": "無公開行程;",
+                "Sch_Content3": "無公開行程;",
+                "sDate": "2026-11-08T00:00:00",
+            },
+            {
+                "Sch_Date": "中華民國115年11月7日",
+                "Sch_Content1": "14:00　出席「第79屆醫師節慶祝大會」;",
+                "Sch_Content2": "10:00　出席「2026小黃帽交通安全童樂會」記者會;",
+                "Sch_Content3": "09:00～16:00 總統府開放參觀;",
+                "sDate": "2026-11-07T00:00:00",
+            },
+        ],
+        ensure_ascii=False,
+    )
+).encode()
+# The Central Election Commission's calendar (/api/central/home/calendar), as served.
+CEC_CALENDAR = json.dumps(
+    {
+        "code": "0",
+        "message": "操作成功",
+        "data": {
+            "calendarList": [
+                {"calendarId": 56, "date": "20261128", "title": "115年地方公職人員選舉投票"}
+            ]
+        },
+    },
+    ensure_ascii=False,
+).encode()
+JSON = {"content-type": "application/json; charset=utf-8"}
+
+
+def calendar_spec() -> WatchSpec:
+    return WatchSpec.model_validate(
+        {
+            "schema": "ghimera.watch/1",
+            "watch_id": "calendar",
+            "title": "t",
+            "record_source": "calendar",
+            "schedule": "5 */2 * * *",
+            "pace": {"min_delay_seconds": 1.0, "max_delay_seconds": 1.0},
+            "sites": [
+                {
+                    "site_id": "president.schedule",
+                    "hosts": ["www.example.gov"],
+                    "item_kind": "schedule_day",
+                    "seeds": [
+                        {
+                            "url": "https://www.example.gov/Handler/GetSchedules.ashx",
+                            "kind": "records",
+                            "records": {
+                                "id": "{sDate}",
+                                "title": "總統府每日活動行程 {Sch_Date}",
+                                "body": "總統：{Sch_Content1}\n副總統：{Sch_Content2}\n"
+                                "總統府：{Sch_Content3}",
+                                "event_start": "sDate",
+                                "organiser": "中華民國總統府",
+                            },
+                        }
+                    ],
+                    "extraction": {"timezone": "Asia/Taipei", "language": "zh-Hant"},
+                },
+                {
+                    "site_id": "cec.calendar",
+                    "hosts": ["www.example.gov"],
+                    "item_kind": "election_calendar",
+                    "seeds": [
+                        {
+                            "url": "https://www.example.gov/api/central/home/calendar",
+                            "kind": "records",
+                            "records": {
+                                "path": "data.calendarList",
+                                "id": "{calendarId}",
+                                "title": "{title}",
+                                "event_start": "date",
+                                "organiser": "中央選舉委員會",
+                            },
+                        }
+                    ],
+                    "extraction": {"timezone": "Asia/Taipei", "language": "zh-Hant"},
+                },
+            ],
+        }
+    )
+
+
+def calendar_origin(clock: Clock) -> Site:
+    return origin(
+        clock,
+        **{
+            "/Handler/GetSchedules.ashx": (200, JSON, SCHEDULES),
+            "/api/central/home/calendar": (200, JSON, CEC_CALENDAR),
+        },
+    )
+
+
+def test_specs_without_new_fields_keep_their_0418_digest_and_item_lines() -> None:
+    # Computed by 0.4.18 (core-0418-watch afb1db2) for this spec: approvals pinned on
+    # nodes stay valid when the node moves to 0.4.19.
+    digest = "2988a9c2b1c90335922e7849b264cd2827b39f0fed2cd3998a649eecda535b14"
+    assert WatchSpec.model_validate(spec_toml()).digest() == digest
+    assert b'"records"' not in WatchSpec.model_validate(spec_toml()).canonical()
+    with pytest.raises(ValidationError, match="names its records mapping"):
+        WatchSpec.model_validate(
+            spec_toml(site={"seeds": [{"url": "https://x.example/", "kind": "records"}]})
+        )
+    with pytest.raises(ValidationError, match="plain"):
+        WatchSpec.model_validate(
+            spec_toml(
+                site={
+                    "seeds": [
+                        {
+                            "url": "https://x.example/a.json",
+                            "kind": "records",
+                            "records": {"id": "{a!r}", "title": "{b}", "event_start": "c"},
+                        }
+                    ]
+                }
+            )
+        )
+
+
+def test_records_seed_makes_one_dated_item_per_record_then_only_changes(tmp_path: Path) -> None:
+    clock = Clock()
+    site = calendar_origin(clock)
+    run, state = runner(tmp_path, site, clock)
+    spec = calendar_spec()
+    receipt, items = asyncio.run(run.run(spec, "r1"))
+    assert receipt.refusals == () and receipt.items_new == 3
+    by_start = {item.event_start: item for item in items}
+    election = by_start["2026-11-28T00:00:00+08:00"]
+    assert (election.title, election.organiser, election.item_kind, election.extraction) == (
+        "115年地方公職人員選舉投票",
+        "中央選舉委員會",
+        "election_calendar",
+        "records",
+    )
+    assert election.body == "2026-11-28 中央選舉委員會：115年地方公職人員選舉投票"
+    assert election.url == "https://www.example.gov/api/central/home/calendar#56"
+    assert election.published_at == "" and election.language == "zh-Hant"
+    day = by_start["2026-11-08T00:00:00+08:00"]
+    assert (
+        day.body.splitlines()[0]
+        == "2026-11-08 中華民國總統府：總統府每日活動行程 中華民國115年11月8日"
+    )
+    assert "總統：14:00　「文澳城隍廟」參香祈福;" in day.body
+    line = json.loads(day.line())
+    assert line["event_start"] == "2026-11-08T00:00:00+08:00" and "event_end" not in line
+    # one request per document, nothing fetched per record
+    assert [url for url, _, _ in site.requests if "robots" not in url] == [
+        "https://www.example.gov/Handler/GetSchedules.ashx",
+        "https://www.example.gov/api/central/home/calendar",
+    ]
+    # an unchanged document emits nothing
+    receipt, items = asyncio.run(run.run(spec, "r2"))
+    assert items == [] and receipt.sites["cec.calendar"]["list_unchanged"] == 1
+    # the commission moves the date: the same item, next version; untouched records stay quiet
+    moved = CEC_CALENDAR.replace(b"20261128", b"20261129")
+    site.pages["https://www.example.gov/api/central/home/calendar"] = (200, JSON, moved)
+    receipt, items = asyncio.run(run.run(spec, "r3"))
+    assert [(item.change, item.version, item.item_id) for item in items] == [
+        ("changed", 2, election.item_id)
+    ]
+    assert items[0].event_start == "2026-11-29T00:00:00+08:00"
+
+
+def test_records_refuse_by_name_and_a_capped_document_is_read_again(tmp_path: Path) -> None:
+    clock = Clock()
+    site = calendar_origin(clock)
+    bad = json.dumps(
+        {
+            "data": {
+                "calendarList": [
+                    {"calendarId": 1, "date": "soon", "title": "x"},
+                    {"calendarId": 2, "date": "20261201", "title": "a"},
+                    {"calendarId": 3, "date": "20261202", "title": "b"},
+                ]
+            }
+        }
+    ).encode()
+    site.pages["https://www.example.gov/api/central/home/calendar"] = (200, JSON, bad)
+    site.pages["https://www.example.gov/Handler/GetSchedules.ashx"] = (200, JSON, b"<html>")
+    run, state = runner(tmp_path, site, clock)
+    spec = calendar_spec()
+    capped = spec.model_copy(
+        update={"sites": (spec.sites[0], spec.sites[1].model_copy(update={"max_items_per_run": 1}))}
+    )
+    receipt, items = asyncio.run(run.run(capped, "r1"))
+    reasons = {refusal.reason: refusal.detail for refusal in receipt.refusals}
+    assert reasons["record_unreadable"] == "date 'soon' is not a date"
+    assert reasons["list_unreadable"].startswith("not a JSON document")
+    assert [item.title for item in items] == ["a"] and receipt.sites["cec.calendar"][
+        "deferred"
+    ] == 1
+    receipt, items = asyncio.run(run.run(capped, "r2"))  # not marked read: the rest comes now
+    assert [item.title for item in items] == ["b"]

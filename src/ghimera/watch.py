@@ -26,17 +26,20 @@ from urllib.parse import urlsplit, urlunsplit
 
 from ghimera.http import html_barrier
 from ghimera.watch_extract import (
+    ExtractedItem,
     anchors,
     decode,
     extract_item,
     feed_entries,
     html_document,
     index_rows,
+    language_of,
     pointer_urls,
 )
 from ghimera.watch_fetch import FetchedResponse, FetchError, WatchTransport
 from ghimera.watch_pace import HostPacer, HostUnavailable, utc_iso
-from ghimera.watch_state import WatchState
+from ghimera.watch_records import EventRecord, read_record, records_of
+from ghimera.watch_state import SeenItem, WatchState
 from ghimera.watch_types import (
     HostReport,
     WatchItem,
@@ -390,6 +393,8 @@ class WatchRunner:
             if seed.kind == "item":
                 found.setdefault(url, (url, "", ""))
                 continue
+            if seed.kind == "records":
+                continue  # read by _records: the document is the items, not a list of links
             held = self._state.page(url)
             headers: dict[str, str] = {}
             if held and not backfill:
@@ -556,79 +561,176 @@ class WatchRunner:
             except (ValueError, TypeError) as error:
                 run.refuse(url, "extraction_failed", str(error))
                 continue
-            published = extracted.published
-            published_at = published.iso if published else ""
-            digest = content_digest(extracted.title, published_at, extracted.body)
-            etag = response.headers.get("etag", "")
-            modified = response.headers.get("last-modified", "")
-            if known is not None and known.content_sha256 == digest:
-                self._state.save_item(
-                    spec.watch_id,
-                    key,
-                    known.item_id,
-                    url,
-                    etag,
-                    modified,
-                    digest,
-                    known.version,
-                    self._clock(),
-                    changed=False,
-                    revisited=revisit,
-                )
-                run.unchanged += 1
-                continue
-            version = known.version + 1 if known is not None else 1
-            identity = known.item_id if known is not None else item_identity(spec, key)
-            overridden = site.robots.mode == "override"
-            item = WatchItem(
-                item_id=identity,
-                version=version,
-                change="changed" if known else "new",
-                watch_id=spec.watch_id,
-                spec_sha256=spec.digest(),
-                site_id=site.site_id,
-                record_source=spec.record_source,
-                item_kind=site.item_kind,
-                url=url,
-                final_url=response.final_url,
-                title=extracted.title,
-                link_text=link_text,
-                published_at=published_at,
-                published_raw=published.raw if published else "",
-                published_precision=published.precision if published else "none",
-                author=extracted.author,
-                body=extracted.body,
-                language=extracted.language,
-                language_source=extracted.language_source,
-                links=extracted.links,
-                content_type=response.content_type,
-                content_sha256=digest,
-                body_sha256=hashlib.sha256(response.body).hexdigest(),
-                extraction=extracted.method,
-                fetched_at=utc_iso(self._clock()),
-                http_status=response.status,
-                etag=etag,
-                last_modified=modified,
-                egress=self._egress,
-                robots="overridden" if overridden else "allowed",
-                robots_reason=site.robots.reason if overridden else "",
-                content_signal=rules.content_signal if rules else "",
-            )
+            self._emit(run, site, key, known, revisit, url, link_text, response, rules, extracted)
+        for seed in site.seeds:
+            if seed.kind == "records":
+                await self._records(run, site, seed)
+
+    def _emit(
+        self,
+        run: _Run,
+        site: WatchSite,
+        key: str,
+        known: SeenItem | None,
+        revisit: bool,
+        url: str,
+        link_text: str,
+        response: FetchedResponse,
+        rules: _Robots | None,
+        extracted: ExtractedItem,
+        event: EventRecord | None = None,
+    ) -> bool:
+        """Emit the document as a new or changed item (True), or record it as unchanged."""
+        spec = run.spec
+        published = extracted.published
+        published_at = published.iso if published else ""
+        digest = content_digest(extracted.title, published_at, extracted.body)
+        etag = response.headers.get("etag", "")
+        modified = response.headers.get("last-modified", "")
+        if known is not None and known.content_sha256 == digest:
             self._state.save_item(
                 spec.watch_id,
                 key,
-                identity,
+                known.item_id,
                 url,
                 etag,
                 modified,
                 digest,
-                version,
+                known.version,
                 self._clock(),
-                changed=True,
+                changed=False,
                 revisited=revisit,
             )
-            run.items.append(item)
-            run.count(site, "new" if version == 1 else "changed")
+            run.unchanged += 1
+            return False
+        version = known.version + 1 if known is not None else 1
+        identity = known.item_id if known is not None else item_identity(spec, key)
+        overridden = site.robots.mode == "override"
+        item = WatchItem(
+            item_id=identity,
+            version=version,
+            change="changed" if known else "new",
+            watch_id=spec.watch_id,
+            spec_sha256=spec.digest(),
+            site_id=site.site_id,
+            record_source=spec.record_source,
+            item_kind=site.item_kind,
+            url=url,
+            final_url=response.final_url,
+            title=extracted.title,
+            link_text=link_text,
+            published_at=published_at,
+            published_raw=published.raw if published else "",
+            published_precision=published.precision if published else "none",
+            author=extracted.author,
+            body=extracted.body,
+            language=extracted.language,
+            language_source=extracted.language_source,
+            links=extracted.links,
+            content_type=response.content_type,
+            content_sha256=digest,
+            body_sha256=hashlib.sha256(response.body).hexdigest(),
+            extraction=extracted.method,
+            fetched_at=utc_iso(self._clock()),
+            http_status=response.status,
+            etag=etag,
+            last_modified=modified,
+            egress=self._egress,
+            robots="overridden" if overridden else "allowed",
+            robots_reason=site.robots.reason if overridden else "",
+            content_signal=rules.content_signal if rules else "",
+            event_start=event.event_start.iso if event else None,
+            event_end=event.event_end.iso if event and event.event_end else None,
+            organiser=(event.organiser or None) if event else None,
+        )
+        self._state.save_item(
+            spec.watch_id,
+            key,
+            identity,
+            url,
+            etag,
+            modified,
+            digest,
+            version,
+            self._clock(),
+            changed=True,
+            revisited=revisit,
+        )
+        run.items.append(item)
+        run.count(site, "new" if version == 1 else "changed")
+        return True
+
+    async def _records(self, run: _Run, site: WatchSite, seed: WatchSeed) -> None:
+        """One official JSON document; each of its records is an item, with no further request."""
+        mapping = seed.records
+        if mapping is None:  # the seed's validator makes this unreachable
+            return
+        held = self._state.page(seed.url)
+        headers: dict[str, str] = {}
+        if held:
+            if held.etag:
+                headers["If-None-Match"] = held.etag
+            if held.last_modified:
+                headers["If-Modified-Since"] = held.last_modified
+        response, rules = await self._get(run, site, seed.url, headers)
+        if response is None:
+            return
+        run.list_pages += 1
+        run.count(site, "list_pages")
+        if response.status == 304:
+            run.count(site, "list_not_modified")
+            return
+        if response.status != 200:
+            run.refuse(seed.url, "list_unavailable", f"HTTP {response.status}")
+            return
+        body_sha = hashlib.sha256(response.body).hexdigest()
+        if held and held.body_sha256 == body_sha:
+            run.count(site, "list_unchanged")
+            return
+        try:
+            rows = records_of(response.body, mapping.path)
+        except ValueError as error:
+            run.refuse(seed.url, "list_unreadable", str(error))
+            return
+        zone = mapping.date_zone or site.extraction.timezone
+        emitted = deferred = 0
+        for index, row in enumerate(rows):
+            try:
+                record = read_record(row, mapping, zone, seed.url)
+            except ValueError as error:
+                run.refuse(f"{seed.url}#{index}", "record_unreadable", str(error))
+                continue
+            run.candidates += 1
+            if emitted >= site.max_items_per_run:
+                run.count(site, "deferred")
+                deferred += 1
+                continue
+            language, source = language_of(site.extraction.language, record.body)
+            extracted = ExtractedItem(
+                title=record.title,
+                published=record.published,
+                author=record.organiser,
+                body=record.body,
+                language=language,
+                language_source=source,
+                links=(),
+                method="records",
+            )
+            key = f"{site.site_id}:{record.key}"
+            known = self._state.item(run.spec.watch_id, key)
+            if self._emit(
+                run, site, key, known, False, record.url, "", response, rules, extracted, record
+            ):
+                emitted += 1
+        if deferred:
+            return  # not saved: the next run reads the document again and takes the rest
+        self._state.save_page(
+            seed.url,
+            response.headers.get("etag", ""),
+            response.headers.get("last-modified", ""),
+            body_sha,
+            self._clock(),
+        )
 
 
 async def run_watches(

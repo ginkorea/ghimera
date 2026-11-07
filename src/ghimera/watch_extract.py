@@ -359,7 +359,7 @@ class ExtractedItem:
     language: str
     language_source: Literal["declared", "detected", "undetermined"]
     links: tuple[str, ...]
-    method: Literal["selectors", "generic", "pdf", "link_only"]
+    method: Literal["selectors", "generic", "pdf", "link_only", "records"]
 
 
 def _pdf_text(body: bytes) -> str | None:
@@ -385,7 +385,7 @@ def _pdf_text(body: bytes) -> str | None:
         document.close()
 
 
-def _language(
+def language_of(
     declared: str, text: str
 ) -> tuple[str, Literal["declared", "detected", "undetermined"]]:
     if declared:
@@ -413,7 +413,7 @@ def extract_item(
             or date_in_url(url, zone)
             or (parse_date(text[:2000], zone) if text else None)
         )
-        language, source = _language(str(extraction.language), text or link_text)
+        language, source = language_of(str(extraction.language), text or link_text)
         return ExtractedItem(
             link_text,
             published,
@@ -492,7 +492,7 @@ def extract_item(
                 links.append(absolute)
         if len(links) >= _MAX_LINKS:
             break
-    language, source = _language(str(extraction.language), body_text or title)
+    language, source = language_of(str(extraction.language), body_text or title)
     return ExtractedItem(
         title,
         published,

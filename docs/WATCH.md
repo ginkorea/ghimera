@@ -25,7 +25,9 @@ See [examples/watch.toml](../examples/watch.toml).
   watched for change) and `index` (a pointer file such as GDELT's
   `lastupdate.txt`: the files it names that match `index_pointer_pattern`
   are fetched once each, zip or plain, and column `index_url_column` of each
-  delimited row is a candidate URL).
+  delimited row is a candidate URL), and `records` (0.4.19: one official JSON
+  document, such as a published schedule or an election calendar, whose
+  records each become an item with no further request; see below).
 - **Link rules**: `follow` (regexes a candidate URL must match), `stop`
   (regexes that exclude it), `hosts` (exact hosts; `.example.org` admits the
   domain and its subdomains). `paginate` names list pages; `paginate_order`
@@ -53,6 +55,38 @@ See [examples/watch.toml](../examples/watch.toml).
   those ages (for example, a forum post's replies); a changed page is the next
   version of the same item. Revisits come from the state, so an unchanged
   list page still revisits what is due.
+
+### Records seeds (official JSON calendars, 0.4.19)
+
+A `records` seed carries a `records` mapping:
+
+```toml
+[[sites.seeds]]
+url = "https://www.president.gov.tw/Handler/GetSchedules.ashx"
+kind = "records"
+[sites.seeds.records]
+path = ""                      # dotted path to the list; empty: the document is the list
+id = "{sDate}"                 # stable key of a record (template)
+title = "總統府每日活動行程 {Sch_Date}"
+body = "總統：{Sch_Content1}\n副總統：{Sch_Content2}"
+event_start = "sDate"          # field holding the start date (required)
+event_end = ""                 # field holding the end date
+published = ""                 # field holding a publication date
+url = ""                       # template; default: the seed URL + "#" + the id
+organiser = "中華民國總統府"
+date_zone = ""                 # default: the site's extraction timezone
+```
+
+Templates are plain `{field}` placeholders over a record's top-level fields; a
+missing field refuses that record (`record_unreadable`), as does a start date
+that does not read (ISO, `YYYYMMDD`, `YYYYMMDDHHMMSS`, or any form above). Each
+item's body opens with the date line (`2026-11-28 中央選舉委員會：115年地方公職人員選舉投票`,
+with ` – end` for a span), and the item carries `event_start`, `event_end` and
+`organiser`. The document is read conditionally; an unchanged document emits
+nothing, and a record whose content or date changes is the next version of its
+item. A document capped by `max_items_per_run` is read again next run for the rest.
+The fields added in 0.4.19 are left out of a spec's canonical form and of an
+item's line when unused, so specs approved under 0.4.18 keep their digests.
 
 ## Change detection and stable ids
 
