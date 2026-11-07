@@ -263,7 +263,7 @@ class WatchRunner:
             from protego import Protego
 
             robots_url = origin + "/robots.txt"
-            response = await self._paced(run, site, robots_url, {}, robots=False)
+            response = await self._paced(run, site, robots_url, {}, robots=False, robots_txt=True)
             if response is None:
                 entry = _Robots(lambda _url: False, "", "unreachable")
             elif response.status >= 500:
@@ -283,7 +283,14 @@ class WatchRunner:
             return entry
 
     async def _paced(
-        self, run: _Run, site: WatchSite, url: str, headers: dict[str, str], *, robots: bool = True
+        self,
+        run: _Run,
+        site: WatchSite,
+        url: str,
+        headers: dict[str, str],
+        *,
+        robots: bool = True,
+        robots_txt: bool = False,
     ) -> FetchedResponse | None:
         spec = run.spec
         host = urlsplit(url).hostname or ""
@@ -335,6 +342,12 @@ class WatchRunner:
                 run.refuse(url, "throttled", f"HTTP {response.status}; cooled {waited:.0f}s")
                 return None
             barrier = html_barrier(response.content_type, response.body[:200_000])
+            if robots_txt and barrier is None and 400 <= response.status < 500:
+                # RFC 9309 §2.3.1.3: a 4xx on robots.txt means the file is unavailable and
+                # the crawler may access the site; it is not a block of the site's pages
+                # (www.cec.gov.tw answers its CDN's 403 on /robots.txt while serving pages).
+                # A 401/403/451 or a challenge on any page is still a block, held below.
+                return response
             if response.status in (401, 403, 407, 451) or barrier is not None:
                 why = str(barrier) if barrier is not None else f"http_{response.status}"
                 self._pacer.blocked(host, spec.pace, why, response.status)

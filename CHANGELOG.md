@@ -11,6 +11,10 @@ approved under 0.4.18 keep their digests.
   request per record, the same change detection and versions as pages.
 - Items gain optional `event_start`, `event_end` and `organiser`, and the
   `records` extraction tier; the body opens with the event date line.
+- Robots (RFC 9309 §2.3.1.3): a 4xx on the robots.txt path itself means the file
+  is unavailable, so the site is read; it is no longer recorded as a host block.
+  A challenge served there, and a 401/403/451 or a challenge on any page, are
+  still blocks (`www.cec.gov.tw` answers its CDN's 403 on `/robots.txt` only).
 - Fields added after 0.4.18 are left out of `WatchSpec.canonical()` and of
   `WatchItem.line()` when unused (`None`).
 

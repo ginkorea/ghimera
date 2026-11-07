@@ -823,3 +823,27 @@ def test_records_refuse_by_name_and_a_capped_document_is_read_again(tmp_path: Pa
     ] == 1
     receipt, items = asyncio.run(run.run(capped, "r2"))  # not marked read: the rest comes now
     assert [item.title for item in items] == ["b"]
+
+
+def test_a_4xx_on_robots_txt_is_absent_not_a_block_but_pages_still_block(tmp_path: Path) -> None:
+    # www.cec.gov.tw, 7 Nov 2026: its CDN answers /robots.txt "403 FORBIDDEN" (text/plain,
+    # X-Cache: RULE) to every client while its pages answer 200.
+    clock = Clock()
+    forbidden = (403, {"content-type": "text/plain"}, b"FORBIDDEN")
+    site = origin(clock, **{"/robots.txt": forbidden})
+    run, state = runner(tmp_path, site, clock)
+    receipt, items = asyncio.run(run.run(WatchSpec.model_validate(spec_toml()), "r1"))
+    assert items and receipt.refusals == () and state.host("www.example.gov").blocked_reason == ""
+    # a challenge served on robots.txt is still a block, and so is a 403 on a page
+    challenge = (403, HTML, b"<html><title>Just a moment...</title><div class='cf-turnstile'>")
+    clock2 = Clock()
+    site2 = origin(clock2, **{"/robots.txt": challenge})
+    run2, state2 = runner(tmp_path / "b", site2, clock2)
+    receipt, items = asyncio.run(run2.run(WatchSpec.model_validate(spec_toml()), "r1"))
+    assert items == [] and state2.host("www.example.gov").blocked_reason == "challenge_not_solved"
+    clock3 = Clock()
+    site3 = origin(clock3, **{"/robots.txt": forbidden, "/news/item/2": (403, HTML, b"no")})
+    run3, state3 = runner(tmp_path / "c", site3, clock3)
+    receipt, _ = asyncio.run(run3.run(WatchSpec.model_validate(spec_toml()), "r1"))
+    assert any(r.reason == "blocked" and r.url.endswith("/item/2") for r in receipt.refusals)
+    assert state3.host("www.example.gov").blocked_reason == "http_403"

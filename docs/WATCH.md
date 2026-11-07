@@ -117,7 +117,8 @@ must resolve only to public addresses; bodies are cut at `max_body_bytes`.
 
 ## Blocks are recorded, never bypassed
 
-Robots are read once per origin per hour and honored, unless the site records
+Robots are read once per origin per hour and honored (a 4xx on `/robots.txt` itself
+means no robots file, RFC 9309 §2.3.1.3, and is not a block), unless the site records
 an exact override with its `reason` and `decided_by`; every item admitted by an
 override carries both. The `Content-Signal` of the `User-agent: *` group is
 kept on every item. A challenge, login or paywall page (the core's
