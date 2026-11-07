@@ -36,6 +36,8 @@ approved under 0.4.18 keep their digests.
   the site's own, at the same pace, under the same robots decision and blocks. Items
   carry `grounded_from`, `grounding_query`, `citation_url` and `grounding_provider`;
   the receipt carries one `grounded` report per blocked site. Standing watches only.
+- An `item` seed is asked again every run (conditionally), as documented: in 0.4.18 a
+  known item seed was skipped unless a revisit was due, so a watched page was read once.
 - Fields added after 0.4.18 are left out of `WatchSpec.canonical()` and of
   `WatchItem.line()` when unused (`None`).
 

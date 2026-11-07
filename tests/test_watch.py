@@ -1239,3 +1239,26 @@ def test_csv_calendars_and_nested_announcement_lists(tmp_path: Path) -> None:
                 ]
             }
         )
+
+
+def test_an_item_seed_is_asked_again_every_run_and_a_change_is_its_next_version(
+    tmp_path: Path,
+) -> None:
+    clock = Clock()
+    url = "https://www.example.gov/calendar"
+    site = origin(
+        clock, **{"/calendar": (200, HTML | {"etag": '"c1"'}, article("1", "APEC 18 Nov"))}
+    )
+    spec = WatchSpec.model_validate(
+        spec_toml(site={"seeds": [{"url": url, "kind": "item"}], "follow": [], "paginate": []})
+    )
+    run, _ = runner(tmp_path, site, clock)
+    _, items = asyncio.run(run.run(spec, "r1"))
+    assert [item.version for item in items] == [1]
+    site.pages[url] = (304, HTML, b"")
+    receipt, items = asyncio.run(run.run(spec, "r2"))
+    assert items == [] and receipt.items_unchanged == 1
+    assert [h for u, h, _ in site.requests if u == url][-1]["If-None-Match"] == '"c1"'
+    site.pages[url] = (200, HTML | {"etag": '"c2"'}, article("1", "APEC 19 Nov"))
+    _, items = asyncio.run(run.run(spec, "r3"))
+    assert [(item.change, item.version) for item in items] == [("changed", 2)]

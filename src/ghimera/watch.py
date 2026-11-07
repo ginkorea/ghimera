@@ -583,6 +583,8 @@ class WatchRunner:
         run.candidates += len(candidates)
         fetched = 0
         now = self._clock()
+        # An item seed is one page watched for change: asked again every run, conditionally.
+        watched = {seed.url for seed in site.seeds if seed.kind == "item"}
         for url, link_text, date_text in candidates:
             if fetched >= site.max_items_per_run:
                 run.count(site, "deferred")
@@ -590,7 +592,7 @@ class WatchRunner:
             key = item_key(site, url)
             known = self._state.item(spec.watch_id, key)
             revisit = False
-            if known is not None:
+            if known is not None and url not in watched:
                 due = (
                     known.revisits < len(site.revisit_after_seconds)
                     and now - known.first_seen >= site.revisit_after_seconds[known.revisits]
