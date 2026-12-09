@@ -1,5 +1,93 @@
 # Changelog
 
+## 0.4.20 — 2026-11-07
+
+- The grounding fallback can call the platform's own grounding provider directly:
+  a `ghimera.gemini-grounding/1` binding (`GeminiGroundedSearch`: Gemini with Google
+  Search grounding over REST, the platform's default model `gemini-3.6-flash`), keyed
+  by the platform's provider key from `GEMINI_API_KEY` or `GOOGLE_API_KEY`, the
+  variables the platform's `web.search` reads. Google's redirect links are resolved by
+  reading one `HEAD`'s `Location`, never followed; non-public destinations are left
+  out. The key travels only in the `x-goog-api-key` header. The 0.4.19 Spine binding
+  (`ghimera.mcp-leads/1` with a bearer) still works.
+- On-demand requests run under the deployment's recorded robots decision when the
+  node says so (`serve --requests-under-decision`, `request --robots-decision`),
+  recorded and counted as for standing watches. They never ground.
+
+## 0.4.19 — 2026-11-07
+
+Records seeds for official JSON calendars. Added; nothing is removed, and specs
+approved under 0.4.18 keep their digests.
+
+- A `records` seed kind with a `RecordsMapping` (`path`, `id`, `title`, `body`,
+  `url` templates; `event_start`, `event_end`, `published` fields; `organiser`;
+  `date_zone`): one watch item per record of an official JSON document, no
+  request per record, the same change detection and versions as pages.
+- Records seeds also read CSV calendars (`format = "csv"`), join nested lists
+  (`path = "data.bulletinList[].articleList"`), skip rows whose `require`d fields are
+  empty (counted `records_skipped`), and take announcements dated by `published` alone.
+- Items gain optional `event_start`, `event_end` and `organiser`, and the
+  `records` extraction tier; the body opens with the event date line.
+- Robots (RFC 9309 §2.3.1.3): a 4xx on the robots.txt path itself means the file
+  is unavailable, so the site is read; it is no longer recorded as a host block.
+  A challenge served there, and a 401/403/451 or a challenge on any page, are
+  still blocks (`www.cec.gov.tw` answers its CDN's 403 on `/robots.txt` only).
+- Rude mode for standing watches: `--robots-decision FILE` (`ghimera.watch-robots/1`)
+  names the deployment's recorded owner decision, the watch-mode counterpart of the
+  mission collector's `[http.robots] recorded_override`. Under it every standing
+  spec's hosts are read past robots rules; each item it admits says
+  `robots = "overridden"` with `robots_override:<id>:<by>:<reason>`, and the receipt
+  carries `robots_decision` and `robots_overridden` (fetches by host). On-demand
+  requests never run under it. Blocks, challenges, logins and the pace are unchanged;
+  a site's own reasoned override still takes precedence.
+- Grounding fallback for blocked watch sites: a site may declare `grounding`
+  (`query`, `max_hosts` 3, `max_pages` 6, `results` 8). When the site is blocked in a
+  run (a block or challenge, a non-404 unavailable answer such as 307 or 412, a
+  throttle or a failed fetch), the watch asks the grounded search named by
+  `--grounding` (a `ghimera.mcp-leads/1` binding, the mission collector's `[search]`;
+  `SpineLeadClient` calls its REST route with the bearer named by
+  `--grounding-bearer-env`, never printed) and reads the top cited hosts other than
+  the site's own, at the same pace, under the same robots decision and blocks. Items
+  carry `grounded_from`, `grounding_query`, `citation_url` and `grounding_provider`;
+  the receipt carries one `grounded` report per blocked site. Standing watches only.
+- An `item` seed is asked again every run (conditionally), as documented: in 0.4.18 a
+  known item seed was skipped unless a revisit was due, so a watched page was read once.
+- Fields added after 0.4.18 are left out of `WatchSpec.canonical()` and of
+  `WatchItem.line()` when unused (`None`).
+
+## 0.4.18 — 2026-11-07
+
+Standing watches: scheduled, targeted, incremental collection. Added; nothing
+is removed or changed for existing recipes, research or the service.
+
+- `ghimera.watch/1` specs (`WatchSpec`) and the `ghimera-watch` command
+  (`check`, `run`, `serve`): seeds (list pages, RSS/Atom/sitemaps, single
+  items, index pointer files such as GDELT's `lastupdate.txt`), `follow`/`stop`
+  link patterns, exact or `.domain` hosts, numbered pagination with catch-up
+  and a persistent backfill cursor, per-site selector extraction (title, date,
+  body, author; CSS or XPath) with a generic fallback, PDF text, the original
+  language declared or detected, and a five-field cron schedule.
+- Change detection across runs in an owner-only SQLite state: conditional
+  requests (ETag, Last-Modified) and content digests; only new or changed
+  documents are emitted, as `ghimera.watch-item/1` with a stable `item_id`
+  and a `version`; timed revisits (`revisit_after_seconds`).
+- A fast human pace: one request at a time per host across all watches,
+  jittered gaps, per-host hourly caps kept across restarts, 429/503 backoff
+  honoring a longer `Retry-After`, a global concurrency bound; browser
+  impersonation through curl_cffi; public-address-only redirect hops.
+- Robots honored unless a site records an exact, reasoned, attributed
+  override; the robots `Content-Signal` kept on every item. Challenges,
+  logins, paywalls and 401/403/407/451 are recorded as `blocked` and the host
+  is held; nothing is solved or routed around.
+- On-demand targeted runs (`ghimera.watch-request/1`, `ghimera-watch request`, and
+  `serve --requests DIR`): urls, list or feed pages and filter terms with bounds
+  (items, pages per site, deadline), run once by the same machinery; robots
+  never overridden, no cookies, only sources the node allows (`--allow-sources`).
+- Index seeds whose files carry a 14-digit stamp (GDELT GKG) can be read backwards
+  (`index_window_minutes`, `index_backfill_windows`, `index_files_per_run`); each file once.
+- `DirectoryWatchSink`: one atomic 0600 JSON Lines batch and receipt per run.
+  See [standing watches](docs/WATCH.md).
+
 ## 0.4.17 — 2026-10-14
 
 - One page's HTML worker answering an invalid result is a page fault, not a
