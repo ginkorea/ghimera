@@ -55,6 +55,36 @@ This document is the design of `native/` (the `ghimera-native` daemon) as built 
 | long cooldowns | refused at once as `deferred` | the kit's fix: a 30-minute Retry-After no longer holds a worker asleep |
 | on-demand requests, grounding fallback, `records` and `index` seeds | **not ported yet**; refused by name (`seed_kind_not_native`) | the first sources (5ch, PTT) need list, feed and item seeds; the others stay on the Python core until their turn |
 
+## Media through the watches (designed 9 Dec; next milestone after the 5ch/PTT roll)
+
+Owner, 9 Dec ~11:25Z: media must also come "through Ghimera watches", and non-API collectors stay
+off GovCloud. The design is fixed here and in the format ([EXTERNAL-ITEM-2.md](EXTERNAL-ITEM-2.md),
+`media_refs`), so the 5ch/PTT roll does not wait for it.
+
+* **Where:** the collector on the Pi fetches the media itself, through the same fetch layer (terms
+  gate, pace per host, public addresses pinned, redirects re-checked), after the page it came from.
+* **USPI first:** a position whose author or account is held is never fetched, and its link is not
+  kept (`withheld_uspi`). The check is the media-capture station's.
+* **Store:** content-addressed and create-only at
+  `s3://taipan/media/v1/pending/sha256/<ab>/<cd>/<sha256>` (`If-None-Match: *`, payload hash =
+  content hash, read back). The S3 sink already does create-only and read-back; media adds
+  streaming SHA-256 and typing by magic number (never the server's header; an HTML error page is
+  `not_media`).
+* **Dedup** by SHA-256: a hash seen before (state table `native_media_blobs`) is bound
+  `stored_dedup` without a second upload; a 412 means the same thing across nodes and restarts.
+* **Bind:** every position goes to the item's `media_refs` and to a `taipan.media-binding/1` line in
+  the shared manifest (`s3://taipan/media/v1/manifest/<day>/`), the same lines the media-capture
+  station writes. They load into `media.blobs` / `media.record_media` (migration 0151, applied
+  9 Dec 11:15:53Z) through one loader, and `record_id` is resolved from `occurrence_id`.
+* **Caps (approved):** images 32 MiB; video 512 MiB and 10 minutes (MP4 `mvhd`). Over the cap:
+  `too_large` / `over_duration_cap`, with no partial object kept.
+* **Recipe switch:** `[sites.media] capture = true` (watch/2, default on for forums and outlets),
+  plus optional `kinds` and `hosts` (where media may come from, beyond the site's hosts: imgur,
+  twimg and so on, each under a terms decision like any host).
+* **Size:** port the station's streaming SHA-256, sniffing, MP4 duration and binding writer
+  (≈ 4 h); manifest shipping and the dedup table (≈ 2 h); tests and mutants (≈ 2 h). **≈ 8 agent
+  hours**, after the roll.
+
 ## What matches the Python core, and how it is held there
 
 `native/tools/conformance.py` runs the Python core (0.4.20) and the native core side by side.

@@ -303,6 +303,24 @@ TEST(items_are_checked_strictly) {
     json::Value k = ok;
     k.find("provenance")->set("fetched_at", "2026-12-09T09:19:05");
     CHECK(refused_with(k, "invalid_item"));
+    json::Value m = ok;
+    json::Value refs = json::Value::array();
+    json::Value r0 = json::Value::object();
+    r0.set("ordinal", 0);
+    r0.set("kind", "image");
+    r0.set("kind_index", 0);
+    r0.set("url", "https://i.imgur.com/a.jpg");
+    r0.set("outcome", "stored");
+    r0.set("sha256", sha256_hex("x"));
+    refs.push(r0);
+    m.set("media_refs", refs);
+    check_item(m);
+    json::Value m2 = m;
+    m2.find("media_refs")->as_array()[0].set("outcome", "withheld_uspi");
+    CHECK(refused_with(m2, "invalid_item"));  // a withheld position keeps neither hash nor URL
+    json::Value m3 = m;
+    m3.find("media_refs")->as_array()[0].set("outcome", "maybe");
+    CHECK(refused_with(m3, "invalid_item"));
     std::string line = item_line(ok);
     CHECK(starts_with(line, "{\"schema\":\"taipan.external-item/2\",\"record_source\":\"forum_web\",\"item_id\""));
 }

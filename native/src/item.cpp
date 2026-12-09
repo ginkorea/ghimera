@@ -17,7 +17,7 @@ const char* const kVersion = "0.5.0";
 const std::vector<std::string> kItemFields = {
     "record_source", "item_id", "version", "url", "title", "text", "language", "published_at", "author", "thread",
     "engagement", "reach", "place", "community", "collected_via", "media", "provenance", "provider_record",
-    "watch", "event", "grounding", "conversation", "context"};
+    "watch", "event", "grounding", "conversation", "context", "media_refs"};
 
 const std::vector<std::string>& item_sources() {
     static const std::vector<std::string> s = {"web_news", "official_media", "bluesky", "reddit", "youtube",
@@ -193,6 +193,24 @@ void check_item(const json::Value& item) {
     if (const json::Value* ctx = item.find("context")) {
         if (!ctx->has("conversation_id") || !ctx->has("conversation_version"))
             refuse("context", "names the conversation and the version it was read in", "missing_field");
+    }
+    if (const json::Value* refs = item.find("media_refs")) {
+        if (!refs->is_array()) refuse("media_refs", "is a list of media positions");
+        static const Regex outcome("\\A(?:stored|stored_dedup|withheld_uspi|withheld_unreadable|expired_before_capture"
+                                   "|too_large|over_duration_cap|not_media|fetch_failed|store_failed|url_refused"
+                                   "|host_refusing|http_[0-9]{3})\\z");
+        for (const auto& r : refs->as_array()) {
+            if (!r.is_object()) refuse("media_refs", "holds objects");
+            only(r, {"ordinal", "kind", "kind_index", "url", "outcome", "sha256", "content_type", "bytes", "key"}, "media_refs");
+            one_of(r.find("kind"), {"image", "video", "gif", "audio"}, "media_refs.kind", false);
+            std::string o = r.str("outcome");
+            if (!outcome.search(o)) refuse("media_refs.outcome", "is the media.record_media outcome vocabulary");
+            bool stored = o == "stored" || o == "stored_dedup";
+            static const Regex hex64("\\A[0-9a-f]{64}\\z");
+            if (stored != r.has("sha256") || (stored && !hex64.search(r.str("sha256"))))
+                refuse("media_refs.sha256", "is present, 64 hex, exactly when the outcome is stored");
+            if (starts_with(o, "withheld_") && r.has("url")) refuse("media_refs.url", "is never kept for a withheld position");
+        }
     }
     std::string t = item.str("text"), ti = item.str("title"), u = item.str("url");
     if (py_strip(t).empty() && py_strip(ti).empty() && u.empty())

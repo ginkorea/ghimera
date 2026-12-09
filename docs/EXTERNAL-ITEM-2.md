@@ -12,7 +12,9 @@ four additions and nothing removed or renamed:
    `prc_official`, `outlet_fetch`, `calendar`) beside the nine `/1` sources;
 2. a `watch` block: the standing watch's provenance that `/1` had no home for;
 3. `event` and `grounding` blocks, for records seeds and the grounding fallback;
-4. `conversation` and `context` blocks, for forums (design: [FORUM-CONVERSATIONS.md](FORUM-CONVERSATIONS.md)).
+4. `conversation` and `context` blocks, for forums (design: [FORUM-CONVERSATIONS.md](FORUM-CONVERSATIONS.md));
+5. a `media_refs` list: every media position of the item and, where the collector captured it,
+   the stored object (owner, 9 Dec ~11:25Z: media comes through the Ghimera watches too).
 
 A `/1` reader that ignores unknown blocks reads a `/2` line as the same posting. TAIPAN's `/1`
 parser is strict (unknown fields refuse), so the platform reads `/2` with a `/2` parser:
@@ -47,6 +49,7 @@ version of the **same** item, never a second posting.
 | `grounding` | — | grounding fallback |
 | `conversation` | — | a forum thread read as one conversation |
 | `context` | — | a forum post's place in its conversation |
+| `media_refs` | — | the item's media positions and what was captured |
 
 ### `provenance` (as `/1`, filled by the collector)
 
@@ -98,6 +101,37 @@ name. `watch_item_id` is present only when the `/2` `item_id` differs from the w
 `event` = `{"start": "…", "end": "…", "organiser": "…"}` (a records seed's calendar entry).
 `grounding` = `{"from_site": "…", "query": "…", "citation_url": "…", "provider": "…"}` (a
 page read because its site was blocked).
+
+### `media_refs` (designed 9 Dec; built in the milestone after the 5ch/PTT roll)
+
+One entry per media position, in the order the page shows them (images first, then video),
+numbered as the media-capture station numbers them, so one vocabulary covers both routes:
+
+```json
+"media_refs": [
+  {"ordinal": 0, "kind": "image", "kind_index": 0, "url": "https://i.imgur.com/AbC.jpg",
+   "outcome": "stored", "sha256": "9f2c…", "content_type": "image/jpeg", "bytes": 183422,
+   "key": "media/v1/pending/sha256/9f/2c/9f2c…"},
+  {"ordinal": 1, "kind": "video", "kind_index": 0, "url": "https://video.twimg.com/…/x.mp4",
+   "outcome": "over_duration_cap"}
+]
+```
+
+* `kind` is `image | video | gif | audio`. `outcome` uses the closed vocabulary of
+  `media.record_media.outcome` (TAIPAN migration 0151): `stored`, `stored_dedup`,
+  `withheld_uspi`, `withheld_unreadable`, `expired_before_capture`, `too_large`,
+  `over_duration_cap`, `not_media`, `fetch_failed`, `store_failed`, `url_refused`,
+  `host_refusing`, `http_<nnn>`. `sha256`, `content_type`, `bytes` and `key` are present
+  exactly when the outcome is `stored` or `stored_dedup`.
+* A **withheld** position carries no `url` (as in the table: a withheld outcome has no URL).
+* On a forum, the refs sit on the **post** items (the position is within the post). The
+  conversation item's posts name their links; they do not repeat the capture.
+* The same positions are written as `taipan.media-binding/1` lines to the shared manifest
+  (`s3://taipan/media/v1/manifest/<day>/`), which loads into `media.blobs` and
+  `media.record_media` unchanged: `source` = the record source, `occurrence_id` =
+  `<record_source>:<item_id>` (the record path's id), `record_id` = 0 until the loader resolves it
+  from `occurrence_id` (the collector runs before ingest assigns one), `filed_month` = the month
+  of `published_at` (else of the fetch), and `station` = `ghimera-native/<version>@<egress>`.
 
 ## Identity: the same ids as the Python watch
 
