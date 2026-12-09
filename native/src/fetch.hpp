@@ -64,6 +64,34 @@ private:
     bool allow_private_ = false;
 };
 
+// Records every response (index.jsonl + bodies by digest) while passing through to `inner`.
+class RecordingTransport : public Transport {
+public:
+    RecordingTransport(Transport& inner, std::string dir);
+    Response get(const FetchRequest& request) override;
+    std::string impersonation(const std::string& profile) const override { return inner_.impersonation(profile); }
+
+private:
+    Transport& inner_;
+    std::string dir_;
+    std::mutex mu_;
+};
+
+// Answers from a recording, never the network (the last recorded answer per URL; unknown: 404).
+// Used to measure the core on the Pi without collecting, and to replay a shadow exactly.
+class ReplayTransport : public Transport {
+public:
+    explicit ReplayTransport(const std::string& dir);
+    Response get(const FetchRequest& request) override;
+    std::string impersonation(const std::string& profile) const override { return profile; }
+    size_t size() const { return index_.size(); }
+
+private:
+    std::string dir_;
+    std::map<std::string, std::pair<int, std::string>> index_;  // url -> (status, body file)
+    std::map<std::string, std::map<std::string, std::string>> headers_;
+};
+
 // The address guard (Python ipaddress.is_global): true when the address may be contacted.
 bool is_public_address(const std::string& ip);
 // Resolve and check; returns the addresses to pin, or throws FetchError("guard: ...").

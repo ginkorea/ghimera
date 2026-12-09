@@ -49,7 +49,7 @@ void on_signal(int) { g_stop = true; }
 
 struct Options {
     std::string state, out, s3_bucket, s3_region, s3_endpoint, prefix = "platform-curated/external/", egress, specs_dir;
-    std::string uspi_ruling, worker;
+    std::string uspi_ruling, worker, record, replay;
     std::vector<std::string> decisions, specs, allow_sources;
     int daily_cap = 20000, workers = 4;
     bool raw_store = false, once = false;
@@ -93,6 +93,8 @@ Options parse(int argc, char** argv, int start) {
         else if (a == "--worker") o.worker = next();
         else if (a == "--allow-sources") o.allow_sources = split(next(), ',');
         else if (a == "--once") o.once = true;
+        else if (a == "--record") o.record = next();
+        else if (a == "--replay") o.replay = next();
         else if (starts_with(a, "--")) throw std::runtime_error("unknown option " + a);
         else o.specs.push_back(a);
     }
@@ -113,7 +115,9 @@ struct Core {
     Options opt;
     Decisions decisions;
     std::unique_ptr<State> state;
-    std::unique_ptr<CurlTransport> transport;
+    std::unique_ptr<CurlTransport> curl;
+    std::unique_ptr<Transport> wrapper;
+    Transport* transport = nullptr;
     std::unique_ptr<Pacer> pacer;
     std::unique_ptr<ObjectStore> store;
     std::unique_ptr<Worker> worker;
@@ -124,8 +128,25 @@ struct Core {
         if (opt.decisions.empty()) throw std::runtime_error("--decisions is required: no recorded decision, no fetch");
         for (const auto& d : opt.decisions) decisions.load_file(d);
         state = std::make_unique<State>(opt.state, true);
-        transport = std::make_unique<CurlTransport>();
-        pacer = std::make_unique<Pacer>(*state);
+        if (!opt.replay.empty()) {
+            wrapper = std::make_unique<ReplayTransport>(opt.replay);  // no network at all
+            transport = wrapper.get();
+        } else {
+            curl = std::make_unique<CurlTransport>();
+            transport = curl.get();
+            if (!opt.record.empty()) {
+                wrapper = std::make_unique<RecordingTransport>(*curl, opt.record);
+                transport = wrapper.get();
+            }
+        }
+        if (!opt.replay.empty()) {
+            // A replay keeps the pace's arithmetic but not its waits: the clock moves on instead.
+            auto offset = std::make_shared<double>(0.0);
+            pacer = std::make_unique<Pacer>(*state, 6, [offset] { return now_seconds() + *offset; },
+                                            [offset](double s) { *offset += s; });
+        } else {
+            pacer = std::make_unique<Pacer>(*state);
+        }
         if (!opt.s3_bucket.empty()) store = std::make_unique<S3Store>(opt.s3_bucket, opt.s3_region, opt.s3_endpoint);
         else if (!opt.out.empty()) store = std::make_unique<DirectoryStore>(opt.out);
         else throw std::runtime_error("--out DIR or --s3-bucket B is required");

@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstring>
 
+#include "json.hpp"
 #include "url.hpp"
 #include "util.hpp"
 
@@ -242,6 +243,65 @@ Response CurlTransport::get(const FetchRequest& req) {
         return r;
     }
     throw FetchError("redirects: more than " + std::to_string(req.max_redirects) + " hops from " + req.url);
+}
+
+}  // namespace ghn
+
+namespace ghn {
+
+RecordingTransport::RecordingTransport(Transport& inner, std::string dir) : inner_(inner), dir_(std::move(dir)) {
+    make_dirs(dir_ + "/bodies", 0700);
+}
+
+Response RecordingTransport::get(const FetchRequest& request) {
+    Response r = inner_.get(request);
+    std::string digest = sha256_hex(r.body);
+    std::lock_guard<std::mutex> g(mu_);
+    create_exclusive(dir_ + "/bodies/" + digest, r.body, 0600);
+    json::Value line = json::Value::object();
+    line.set("url", request.url);
+    line.set("final_url", r.final_url);
+    line.set("status", r.status);
+    json::Value h = json::Value::object();
+    for (const auto& [k, v] : r.headers) h.set(k, v);
+    line.set("headers", h);
+    line.set("body", digest);
+    std::string text = json::dump(line) + "\n";
+    std::string path = dir_ + "/index.jsonl";
+    FILE* f = std::fopen(path.c_str(), "a");
+    if (f) {
+        std::fwrite(text.data(), 1, text.size(), f);
+        std::fclose(f);
+    }
+    return r;
+}
+
+ReplayTransport::ReplayTransport(const std::string& dir) : dir_(dir) {
+    for (const auto& line : split(read_file(dir + "/index.jsonl"), '\n')) {
+        if (line.empty()) continue;
+        json::Value v = json::parse(line);
+        index_[v.str("url")] = {static_cast<int>(v.integer("status")), v.str("body")};
+        auto& h = headers_[v.str("url")];
+        h.clear();
+        if (const json::Value* hs = v.find("headers"))
+            for (const auto& [k, x] : hs->members()) h[k] = x.as_string();
+    }
+}
+
+Response ReplayTransport::get(const FetchRequest& request) {
+    Response r;
+    r.url = request.url;
+    r.final_url = request.url;
+    auto it = index_.find(request.url);
+    if (it == index_.end()) {
+        r.status = 404;
+        r.headers["content-type"] = "text/html";
+        return r;
+    }
+    r.status = it->second.first;
+    r.headers = headers_[request.url];
+    r.body = read_file(dir_ + "/bodies/" + it->second.second);
+    return r;
 }
 
 }  // namespace ghn

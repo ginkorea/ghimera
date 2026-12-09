@@ -43,6 +43,7 @@ qemu-aarch64-static -L sysroot -E LD_LIBRARY_PATH="$WORK/curl-impersonate/aarch6
 rm -rf bundle && mkdir -p bundle/bin bundle/lib
 cp build/ghimera-native bundle/bin/
 cp -L curl-impersonate/aarch64/libcurl-impersonate.so.4 bundle/lib/
+"$WORK/binutils/usr/bin/aarch64-linux-gnu-strip" --strip-unneeded bundle/lib/libcurl-impersonate.so.4
 "$WORK/binutils/usr/bin/aarch64-linux-gnu-strip" bundle/bin/ghimera-native
 (cd bundle && sha256sum bin/ghimera-native lib/libcurl-impersonate.so.4 > SHA256SUMS)
 echo "bundle: $WORK/bundle"; cat bundle/SHA256SUMS
