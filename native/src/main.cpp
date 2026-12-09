@@ -271,7 +271,8 @@ int cmd_serve(Options o) {
             }
             specs = std::move(fresh);
             for (const auto& [path, s] : specs)
-                if (!next_fire.count(s.watch_id)) next_fire[s.watch_id] = Cron::parse(s.schedule).next_after(now, s.schedule_timezone);
+                if (!next_fire.count(s.watch_id))  // --once: every spec fires now, once, then serve exits
+                    next_fire[s.watch_id] = o.once ? now : Cron::parse(s.schedule).next_after(now, s.schedule_timezone);
         }
         for (auto it = running.begin(); it != running.end();) {
             if (finished[it->first]->load()) {
@@ -301,7 +302,7 @@ int cmd_serve(Options o) {
                 done->store(true);
             }));
         }
-        if (o.once && running.empty() && now > last_scan + 1) break;
+        if (o.once && running.empty() && !finished.empty()) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
     }
     for (auto& [id, t] : running) t.join();  // SIGTERM finishes the runs in flight
