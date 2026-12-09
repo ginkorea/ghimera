@@ -1,0 +1,413 @@
+#include "util.hpp"
+
+#include <fcntl.h>
+#include <openssl/evp.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <unistd.h>
+#include <zlib.h>
+
+#include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <ctime>
+#include <fstream>
+#include <sstream>
+#include <stdexcept>
+
+namespace ghn {
+
+std::vector<uint32_t> utf8_decode(const std::string& s) {
+    std::vector<uint32_t> out;
+    out.reserve(s.size());
+    size_t i = 0;
+    while (i < s.size()) {
+        unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c < 0x80) { out.push_back(c); ++i; continue; }
+        int extra = (c >= 0xF0 && c < 0xF8) ? 3 : (c >= 0xE0) ? 2 : (c >= 0xC2) ? 1 : -1;
+        if (c >= 0xF8) extra = -1;
+        if (extra < 0 || i + static_cast<size_t>(extra) >= s.size()) {
+            out.push_back(0xFFFD);
+            ++i;
+            continue;
+        }
+        uint32_t cp = c & (0x3Fu >> extra);
+        bool ok = true;
+        for (int k = 1; k <= extra; ++k) {
+            unsigned char cc = static_cast<unsigned char>(s[i + static_cast<size_t>(k)]);
+            if ((cc & 0xC0) != 0x80) { ok = false; break; }
+            cp = (cp << 6) | (cc & 0x3F);
+        }
+        if (!ok || (extra == 2 && cp < 0x800) || (extra == 3 && (cp < 0x10000 || cp > 0x10FFFF)) ||
+            (cp >= 0xD800 && cp < 0xE000)) {
+            out.push_back(0xFFFD);
+            ++i;
+            continue;
+        }
+        out.push_back(cp);
+        i += static_cast<size_t>(extra) + 1;
+    }
+    return out;
+}
+
+std::string utf8_encode(uint32_t cp) {
+    std::string out;
+    if (cp < 0x80) out += static_cast<char>(cp);
+    else if (cp < 0x800) { out += static_cast<char>(0xC0 | (cp >> 6)); out += static_cast<char>(0x80 | (cp & 0x3F)); }
+    else if (cp < 0x10000) {
+        out += static_cast<char>(0xE0 | (cp >> 12));
+        out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (cp & 0x3F));
+    } else {
+        out += static_cast<char>(0xF0 | (cp >> 18));
+        out += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+        out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (cp & 0x3F));
+    }
+    return out;
+}
+
+std::string utf8_encode(const std::vector<uint32_t>& cps) {
+    std::string out;
+    out.reserve(cps.size());
+    for (uint32_t cp : cps) out += utf8_encode(cp);
+    return out;
+}
+
+std::string utf8_sanitize(const std::string& s) { return utf8_encode(utf8_decode(s)); }
+
+bool is_py_space(uint32_t cp) {
+    // str.isspace(): Unicode White_Space plus the ASCII separators Python counts.
+    switch (cp) {
+        case 0x09: case 0x0A: case 0x0B: case 0x0C: case 0x0D: case 0x1C: case 0x1D: case 0x1E:
+        case 0x1F: case 0x20: case 0x85: case 0xA0: case 0x1680: case 0x2028: case 0x2029:
+        case 0x202F: case 0x205F: case 0x3000:
+            return true;
+        default:
+            return cp >= 0x2000 && cp <= 0x200A;
+    }
+}
+
+std::vector<std::string> py_split(const std::string& s) {
+    std::vector<std::string> parts;
+    std::vector<uint32_t> cur;
+    for (uint32_t cp : utf8_decode(s)) {
+        if (is_py_space(cp)) {
+            if (!cur.empty()) { parts.push_back(utf8_encode(cur)); cur.clear(); }
+        } else {
+            cur.push_back(cp);
+        }
+    }
+    if (!cur.empty()) parts.push_back(utf8_encode(cur));
+    return parts;
+}
+
+std::string collapse(const std::string& s) { return join(py_split(s), " "); }
+
+std::vector<std::string> py_splitlines(const std::string& s) {
+    std::vector<std::string> lines;
+    std::vector<uint32_t> cps = utf8_decode(s);
+    std::vector<uint32_t> cur;
+    for (size_t i = 0; i < cps.size(); ++i) {
+        uint32_t cp = cps[i];
+        bool brk = cp == 0x0A || cp == 0x0D || cp == 0x0B || cp == 0x0C || cp == 0x1C || cp == 0x1D ||
+                   cp == 0x1E || cp == 0x85 || cp == 0x2028 || cp == 0x2029;
+        if (!brk) { cur.push_back(cp); continue; }
+        lines.push_back(utf8_encode(cur));
+        cur.clear();
+        if (cp == 0x0D && i + 1 < cps.size() && cps[i + 1] == 0x0A) ++i;
+    }
+    if (!cur.empty()) lines.push_back(utf8_encode(cur));
+    return lines;
+}
+
+std::string py_strip(const std::string& s) {
+    std::vector<uint32_t> cps = utf8_decode(s);
+    size_t a = 0, b = cps.size();
+    while (a < b && is_py_space(cps[a])) ++a;
+    while (b > a && is_py_space(cps[b - 1])) --b;
+    return utf8_encode(std::vector<uint32_t>(cps.begin() + static_cast<long>(a), cps.begin() + static_cast<long>(b)));
+}
+
+std::string ascii_lower(std::string s) {
+    for (char& c : s)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return s;
+}
+
+bool starts_with(const std::string& s, const std::string& p) { return s.compare(0, p.size(), p) == 0 && s.size() >= p.size(); }
+bool ends_with(const std::string& s, const std::string& p) {
+    return s.size() >= p.size() && s.compare(s.size() - p.size(), p.size(), p) == 0;
+}
+
+std::vector<std::string> split(const std::string& s, char sep) {
+    std::vector<std::string> out;
+    std::string cur;
+    for (char c : s) {
+        if (c == sep) { out.push_back(cur); cur.clear(); }
+        else cur += c;
+    }
+    out.push_back(cur);
+    return out;
+}
+
+std::string join(const std::vector<std::string>& parts, const std::string& sep) {
+    std::string out;
+    for (size_t i = 0; i < parts.size(); ++i) {
+        if (i) out += sep;
+        out += parts[i];
+    }
+    return out;
+}
+
+std::string replace_all(std::string s, const std::string& from, const std::string& to) {
+    if (from.empty()) return s;
+    size_t pos = 0;
+    while ((pos = s.find(from, pos)) != std::string::npos) {
+        s.replace(pos, from.size(), to);
+        pos += to.size();
+    }
+    return s;
+}
+
+size_t py_len(const std::string& s) { return utf8_decode(s).size(); }
+
+std::string py_prefix(const std::string& s, size_t n) {
+    std::vector<uint32_t> cps = utf8_decode(s);
+    if (cps.size() <= n) return s;
+    cps.resize(n);
+    return utf8_encode(cps);
+}
+
+std::string nfkc_lite(const std::string& s) {
+    std::vector<uint32_t> cps = utf8_decode(s);
+    for (uint32_t& cp : cps) {
+        if (cp >= 0xFF01 && cp <= 0xFF5E) cp = cp - 0xFF01 + 0x21;
+        else if (cp == 0x3000) cp = 0x20;
+    }
+    return utf8_encode(cps);
+}
+
+std::string hex(const unsigned char* data, size_t n) {
+    static const char* digits = "0123456789abcdef";
+    std::string out(n * 2, '0');
+    for (size_t i = 0; i < n; ++i) {
+        out[2 * i] = digits[data[i] >> 4];
+        out[2 * i + 1] = digits[data[i] & 0xF];
+    }
+    return out;
+}
+
+std::string sha256_hex(const std::string& data) {
+    unsigned char md[EVP_MAX_MD_SIZE];
+    unsigned int len = 0;
+    if (EVP_Digest(data.data(), data.size(), md, &len, EVP_sha256(), nullptr) != 1)
+        throw std::runtime_error("sha256 failed");
+    return hex(md, len);
+}
+
+std::string gzip_deterministic(const std::string& data) {
+    z_stream zs{};
+    if (deflateInit2(&zs, 6, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY) != Z_OK)
+        throw std::runtime_error("gzip: deflateInit2 failed");
+    gz_header header{};
+    header.time = 0;
+    header.os = 255;  // unknown, as Python's gzip module writes
+    header.name = nullptr;
+    deflateSetHeader(&zs, &header);
+    std::string out;
+    out.resize(deflateBound(&zs, static_cast<uLong>(data.size())) + 64);
+    zs.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(data.data()));
+    zs.avail_in = static_cast<uInt>(data.size());
+    zs.next_out = reinterpret_cast<Bytef*>(out.data());
+    zs.avail_out = static_cast<uInt>(out.size());
+    int rc = deflate(&zs, Z_FINISH);
+    if (rc != Z_STREAM_END) {
+        deflateEnd(&zs);
+        throw std::runtime_error("gzip: deflate did not finish");
+    }
+    out.resize(zs.total_out);
+    deflateEnd(&zs);
+    return out;
+}
+
+std::string gunzip(const std::string& data) {
+    z_stream zs{};
+    if (inflateInit2(&zs, 15 + 32) != Z_OK) throw std::runtime_error("gunzip: init failed");
+    zs.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(data.data()));
+    zs.avail_in = static_cast<uInt>(data.size());
+    std::string out;
+    char buf[65536];
+    int rc;
+    do {
+        zs.next_out = reinterpret_cast<Bytef*>(buf);
+        zs.avail_out = sizeof buf;
+        rc = inflate(&zs, Z_NO_FLUSH);
+        if (rc != Z_OK && rc != Z_STREAM_END) {
+            inflateEnd(&zs);
+            throw std::runtime_error("gunzip: corrupt data");
+        }
+        out.append(buf, sizeof buf - zs.avail_out);
+    } while (rc != Z_STREAM_END);
+    inflateEnd(&zs);
+    return out;
+}
+
+double now_seconds() {
+    struct timeval tv;
+    gettimeofday(&tv, nullptr);
+    return static_cast<double>(tv.tv_sec) + static_cast<double>(tv.tv_usec) / 1e6;
+}
+
+namespace {
+struct tm utc_tm(double t, long* micros) {
+    double whole = static_cast<double>(static_cast<long long>(t));
+    if (whole > t) whole -= 1;
+    long us = static_cast<long>((t - whole) * 1e6 + 0.5);
+    time_t secs = static_cast<time_t>(whole);
+    if (us >= 1000000) { us -= 1000000; secs += 1; }
+    struct tm tm{};
+    gmtime_r(&secs, &tm);
+    if (micros) *micros = us;
+    return tm;
+}
+}  // namespace
+
+std::string utc_iso(double t) {
+    long us = 0;
+    struct tm tm = utc_tm(t, &us);
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "%04d-%02d-%02dT%02d:%02d:%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
+                  tm.tm_hour, tm.tm_min, tm.tm_sec);
+    std::string out = buf;
+    if (us) {
+        std::snprintf(buf, sizeof buf, ".%06ld", us);
+        out += buf;
+    }
+    return out + "Z";
+}
+
+std::string utc_stamp(double t) {
+    struct tm tm = utc_tm(t, nullptr);
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%04d%02d%02dT%02d%02d%02dZ", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
+                  tm.tm_hour, tm.tm_min, tm.tm_sec);
+    return buf;
+}
+
+std::string utc_day(double t) {
+    struct tm tm = utc_tm(t, nullptr);
+    char buf[16];
+    std::snprintf(buf, sizeof buf, "%04d-%02d-%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
+    return buf;
+}
+
+std::optional<double> parse_instant(const std::string& s) {
+    int y, mo, d, h = 0, mi = 0, se = 0;
+    if (s.size() < 10 || std::sscanf(s.c_str(), "%4d-%2d-%2d", &y, &mo, &d) != 3) return std::nullopt;
+    size_t i = 10;
+    double frac = 0;
+    if (i < s.size() && (s[i] == 'T' || s[i] == ' ')) {
+        if (std::sscanf(s.c_str() + i + 1, "%2d:%2d", &h, &mi) != 2) return std::nullopt;
+        i += 6;
+        if (i < s.size() && s[i] == ':') {
+            if (std::sscanf(s.c_str() + i + 1, "%2d", &se) != 1) return std::nullopt;
+            i += 3;
+            if (i < s.size() && s[i] == '.') {
+                size_t j = i + 1;
+                double scale = 0.1;
+                while (j < s.size() && s[j] >= '0' && s[j] <= '9') { frac += (s[j] - '0') * scale; scale /= 10; ++j; }
+                i = j;
+            }
+        }
+    } else {
+        return std::nullopt;  // an instant carries a time and an offset
+    }
+    int offset = 0;
+    if (i < s.size() && s[i] == 'Z') { ++i; }
+    else if (i < s.size() && (s[i] == '+' || s[i] == '-')) {
+        int oh = 0, om = 0;
+        int sign = s[i] == '-' ? -1 : 1;
+        std::string rest = s.substr(i + 1);
+        rest.erase(std::remove(rest.begin(), rest.end(), ':'), rest.end());
+        if (rest.size() < 4 || std::sscanf(rest.c_str(), "%2d%2d", &oh, &om) != 2) return std::nullopt;
+        offset = sign * (oh * 3600 + om * 60);
+        i = s.size();
+    } else {
+        return std::nullopt;
+    }
+    if (i != s.size()) return std::nullopt;
+    struct tm tm{};
+    tm.tm_year = y - 1900;
+    tm.tm_mon = mo - 1;
+    tm.tm_mday = d;
+    tm.tm_hour = h;
+    tm.tm_min = mi;
+    tm.tm_sec = se;
+    time_t secs = timegm(&tm);
+    return static_cast<double>(secs - offset) + frac;
+}
+
+std::string read_file(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) throw std::runtime_error("cannot read " + path);
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+void write_file_atomic(const std::string& path, const std::string& data, unsigned mode) {
+    std::string tmp = path + ".tmp." + std::to_string(getpid());
+    int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, mode);
+    if (fd < 0) throw std::runtime_error("cannot write " + tmp + ": " + std::strerror(errno));
+    size_t off = 0;
+    while (off < data.size()) {
+        ssize_t n = ::write(fd, data.data() + off, data.size() - off);
+        if (n <= 0) { ::close(fd); throw std::runtime_error("short write to " + tmp); }
+        off += static_cast<size_t>(n);
+    }
+    ::fsync(fd);
+    ::close(fd);
+    if (::rename(tmp.c_str(), path.c_str()) != 0) throw std::runtime_error("cannot rename to " + path);
+}
+
+bool create_exclusive(const std::string& path, const std::string& data, unsigned mode) {
+    int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode);
+    if (fd < 0) {
+        if (errno == EEXIST) return false;
+        throw std::runtime_error("cannot create " + path + ": " + std::strerror(errno));
+    }
+    size_t off = 0;
+    while (off < data.size()) {
+        ssize_t n = ::write(fd, data.data() + off, data.size() - off);
+        if (n <= 0) { ::close(fd); throw std::runtime_error("short write to " + path); }
+        off += static_cast<size_t>(n);
+    }
+    ::fsync(fd);
+    ::close(fd);
+    return true;
+}
+
+void make_dirs(const std::string& path, unsigned mode) {
+    std::string cur;
+    for (const auto& part : split(path, '/')) {
+        cur += part;
+        if (!cur.empty() && ::mkdir(cur.c_str(), mode) != 0 && errno != EEXIST)
+            throw std::runtime_error("cannot create directory " + cur + ": " + std::strerror(errno));
+        cur += '/';
+    }
+}
+
+bool path_exists(const std::string& path) {
+    struct stat st;
+    return ::stat(path.c_str(), &st) == 0;
+}
+
+std::string env(const char* name) {
+    const char* v = std::getenv(name);
+    return v ? std::string(v) : std::string();
+}
+
+}  // namespace ghn
