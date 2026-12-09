@@ -1,0 +1,31 @@
+# A 5ch watch on the native core (ghimera.watch/2): the 9 Dec recipe plus [sites.conversation].
+schema = "ghimera.watch/2"
+watch_id = "fivech"
+title = "5ch boards (test)"
+record_source = "forum_web"
+schedule = "*/10 * * * *"
+accept_language = "ja,en;q=0.5"
+
+[pace]
+min_delay_seconds = 1.0
+max_delay_seconds = 2.5
+hourly_cap = 1500
+
+[[sites]]
+site_id = "5ch.army"
+hosts = [".5ch.io"]
+seeds = [{ url = "https://mevius.5ch.io/army/subback.html", kind = "list" }]
+follow = ['^https://[a-z0-9-]+\.5ch\.io/test/read\.cgi/army/\d{9,10}/l50$']
+item_id_pattern = '/test/read\.cgi/(?P<id>army/\d{9,10})/'
+max_pages_per_run = 1
+max_items_per_run = 200
+revisit_after_seconds = [1800, 3600]
+item_kind = "forum_thread"
+[sites.extraction]
+title = ["h1#threadtitle"]
+body = ["div.post"]
+drop = ["details", "span.uid-count", "script", "style"]
+timezone = "Asia/Tokyo"
+language = "ja"
+[sites.conversation]
+dialect = "5ch"

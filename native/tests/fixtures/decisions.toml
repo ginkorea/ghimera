@@ -1,0 +1,37 @@
+# Test decisions (synthetic): one ghimera.decisions/1 file holds the robots posture and the terms.
+schema = "ghimera.decisions/1"
+
+[robots]
+mode = "recorded_override"
+decision_id = "2026-11-07-watch-rude-mode"
+decided_by = "owner"
+reason = "test: rude mode recorded"
+rulings = ["test ruling"]
+
+[[decision]]
+id = "test.5ch"
+sources = ["forum_web"]
+hosts = ["*.5ch.io"]
+decision = "collect"
+basis = "test"
+decided_by = "test"
+decided_at = "2026-12-09"
+
+[[decision]]
+id = "test.ptt"
+sources = ["ptt", "forum_web"]
+hosts = ["www.ptt.cc"]
+decision = "collect"
+robots = "obey"
+basis = "test"
+decided_by = "test"
+decided_at = "2026-12-09"
+
+[[decision]]
+id = "test.refused"
+sources = ["*"]
+hosts = ["blocked.example.org"]
+decision = "refuse"
+basis = "test"
+decided_by = "test"
+decided_at = "2026-12-09"

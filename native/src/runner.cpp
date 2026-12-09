@@ -81,7 +81,7 @@ std::string next_page(const std::string& current, const std::vector<std::string>
     return best ? best->second : "";
 }
 
-struct Runner::RobotsEntry {
+struct RobotsCache::Entry {
     RobotsRules rules = RobotsRules::allow_all();
     std::string status;  // read | absent | wait
     double read_at = 0;
@@ -148,7 +148,8 @@ struct Runner::Run {
 };
 
 Runner::Runner(Transport& transport, State& state, Pacer& pacer, const Decisions& decisions, RunnerOptions options)
-    : transport_(transport), state_(state), pacer_(pacer), decisions_(decisions), options_(std::move(options)) {}
+    : transport_(transport), state_(state), pacer_(pacer), decisions_(decisions), options_(std::move(options)),
+      robots_cache_(options_.robots ? options_.robots : std::make_shared<RobotsCache>()) {}
 
 // ── fetch with the terms gate, pace, robots and blocks ──
 
@@ -156,17 +157,18 @@ Runner::RobotsEntry Runner::robots_for(Run& run, const Site& site, const std::st
     Url u = url_split(url);
     std::string origin = u.scheme + "://" + u.netloc;
     std::shared_ptr<std::mutex> lock;
+    RobotsCache& cache = *robots_cache_;
     {
-        std::lock_guard<std::mutex> g(robots_mu_);
-        auto& l = robots_locks_[origin];
+        std::lock_guard<std::mutex> g(cache.mu);
+        auto& l = cache.locks[origin];
         if (!l) l = std::make_shared<std::mutex>();
         lock = l;
     }
     std::lock_guard<std::mutex> per_origin(*lock);  // one robots read per origin at a time (kit fix)
     {
-        std::lock_guard<std::mutex> g(robots_mu_);
-        auto it = robots_.find(origin);
-        if (it != robots_.end()) {
+        std::lock_guard<std::mutex> g(cache.mu);
+        auto it = cache.entries.find(origin);
+        if (it != cache.entries.end()) {
             double age = pacer_.now() - it->second->read_at;
             double ttl = it->second->status == "wait" ? kRobotsRetry : kRobotsTtl;
             if (age < ttl) return *it->second;
@@ -189,8 +191,8 @@ Runner::RobotsEntry Runner::robots_for(Run& run, const Site& site, const std::st
         entry->status = "read";
     }
     entry->read_at = pacer_.now();
-    std::lock_guard<std::mutex> g(robots_mu_);
-    robots_[origin] = entry;
+    std::lock_guard<std::mutex> g(cache.mu);
+    cache.entries[origin] = entry;
     return *entry;
 }
 
@@ -611,6 +613,7 @@ void Runner::emit_page(Run& run, const Site& site, const std::string& key, const
     std::string charset;
     decode_body(response.body.substr(0, 4096), response.header("content-type"), &charset);
     json::Value item = json::Value::object();
+    item.set("schema", kItemSchema);
     item.set("record_source", spec.record_source);
     item.set("item_id", identity);
     item.set("version", version);
@@ -888,6 +891,7 @@ void Runner::emit_conversation(Run& run, const Site& site, const std::string& ke
     const json::Value& opener = posts.front();
     std::string thread_root = c.thread_key + "#" + split(opener.str("post_id"), '#').back();
     json::Value item = json::Value::object();
+    item.set("schema", kItemSchema);
     item.set("record_source", spec.record_source);
     item.set("item_id", identity);
     item.set("version", version);
@@ -945,6 +949,7 @@ void Runner::emit_conversation(Run& run, const Site& site, const std::string& ke
         if (!emit) continue;
         int n = static_cast<int>(p.integer("n"));
         json::Value pi = json::Value::object();
+        pi.set("schema", kItemSchema);
         pi.set("record_source", spec.record_source);
         pi.set("item_id", pid);
         pi.set("version", pversion);

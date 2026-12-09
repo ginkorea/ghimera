@@ -308,7 +308,18 @@ std::string decode_body(const std::string& body, const std::string& header, std:
     if (charset_out) *charset_out = charset.empty() ? "utf-8" : charset;
     if (name == "UTF-8" || name == "utf-8") return utf8_sanitize(body);
     try {
-        return iconv_decode(body, name);
+        std::string text = iconv_decode(body, name);
+        std::string declared = ascii_lower(charset);
+        if (name == "CP932" && declared != "cp932" && declared != "windows-31j") {
+            // Shift_JIS read as CP932 keeps the NEC and IBM characters Python's strict shift_jis
+            // turns into U+FFFD; the six JIS X 0208 code points the two tables map differently are
+            // put back to the JIS (Python) form, so text and digests agree with the Python core.
+            static const std::pair<const char*, const char*> jis[] = {
+                {"\uFF5E", "\u301C"}, {"\u2225", "\u2016"}, {"\uFF0D", "\u2212"},
+                {"\uFFE0", "\u00A2"}, {"\uFFE1", "\u00A3"}, {"\uFFE2", "\u00AC"}};
+            for (const auto& [ms, j] : jis) text = replace_all(text, ms, j);
+        }
+        return text;
     } catch (const std::invalid_argument&) {
         return utf8_sanitize(body);
     }
@@ -391,13 +402,17 @@ std::string HtmlDoc::read(const std::vector<std::string>& selectors, const std::
 }
 
 void HtmlDoc::drop(const std::string& selector) {
+    // Unlink every hit first, then free: a hit nested in another hit is detached from it before
+    // either is freed, so nothing is freed twice (lxml's drop_tree keeps proxies alive instead).
+    std::vector<xmlNode*> dropped;
     for (const Hit& h : select(selector)) {
         if (h.node && h.node->parent && h.node->parent->type != XML_DOCUMENT_NODE &&
             h.node->parent->type != XML_HTML_DOCUMENT_NODE) {
             xmlUnlinkNode(h.node);
-            xmlFreeNode(h.node);
+            dropped.push_back(h.node);
         }
     }
+    for (xmlNode* n : dropped) xmlFreeNode(n);
 }
 
 std::vector<xmlNode*> HtmlDoc::iter(const std::vector<std::string>& tags, xmlNode* scope) const {

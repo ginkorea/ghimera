@@ -3,6 +3,9 @@
 // bypassed, the terms gate before any request, and forums read as whole conversations.
 // It emits taipan.external-item/2 objects and a ghimera.watch-run/1 receipt.
 #pragma once
+#include <map>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -17,10 +20,20 @@ namespace ghn {
 
 class Worker;
 
+// robots.txt answers per origin, shared by every run in the process (an hour; an unreachable or
+// throttled answer five minutes), with one read per origin at a time.
+struct RobotsCache {
+    struct Entry;
+    std::mutex mu;
+    std::map<std::string, std::shared_ptr<std::mutex>> locks;
+    std::map<std::string, std::shared_ptr<Entry>> entries;
+};
+
 struct RunnerOptions {
     std::string egress;
     Worker* worker = nullptr;  // optional Python worker plugin (pdf_text, detect_language)
     int site_workers = 4;  // sites of one watch read concurrently (hosts stay one-at-a-time)
+    std::shared_ptr<RobotsCache> robots;  // shared across runs; a private one when absent
 };
 
 struct RawBody {
@@ -50,7 +63,7 @@ public:
 
 private:
     struct Run;
-    struct RobotsEntry;
+    using RobotsEntry = RobotsCache::Entry;
     struct Got;
     void site(Run& run, const Site& site);
     std::vector<std::tuple<std::string, std::string, std::string>> candidates(Run& run, const Site& site);
@@ -68,9 +81,7 @@ private:
     Pacer& pacer_;
     const Decisions& decisions_;
     RunnerOptions options_;
-    std::mutex robots_mu_;
-    std::map<std::string, std::shared_ptr<std::mutex>> robots_locks_;
-    std::map<std::string, std::shared_ptr<RobotsEntry>> robots_;
+    std::shared_ptr<RobotsCache> robots_cache_;
 };
 
 }  // namespace ghn

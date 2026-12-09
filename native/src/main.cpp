@@ -117,6 +117,7 @@ struct Core {
     std::unique_ptr<Pacer> pacer;
     std::unique_ptr<ObjectStore> store;
     std::unique_ptr<Worker> worker;
+    std::shared_ptr<RobotsCache> robots = std::make_shared<RobotsCache>();
 
     explicit Core(Options o) : opt(std::move(o)) {
         if (opt.state.empty()) throw std::runtime_error("--state is required");
@@ -139,6 +140,7 @@ struct Core {
         ro.egress = opt.egress;
         ro.site_workers = opt.workers;
         ro.worker = worker.get();
+        ro.robots = robots;
         Runner runner(*transport, *state, *pacer, decisions, ro);
         double now = now_seconds();
         std::string run_id = utc_stamp(now);
