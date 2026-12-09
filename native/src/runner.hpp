@@ -3,6 +3,7 @@
 // bypassed, the terms gate before any request, and forums read as whole conversations.
 // It emits taipan.external-item/2 objects and a ghimera.watch-run/1 receipt.
 #pragma once
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -20,6 +21,10 @@ namespace ghn {
 
 class Worker;
 
+struct RawBody {
+    std::string sha256, content_type, body, source;
+};
+
 // robots.txt answers per origin, shared by every run in the process (an hour; an unreachable or
 // throttled answer five minutes), with one read per origin at a time.
 struct RobotsCache {
@@ -34,11 +39,11 @@ struct RunnerOptions {
     Worker* worker = nullptr;  // optional Python worker plugin (pdf_text, detect_language)
     int site_workers = 4;  // sites of one watch read concurrently (hosts stay one-at-a-time)
     std::shared_ptr<RobotsCache> robots;  // shared across runs; a private one when absent
+    // Called after each site with that site's items and bytes, so a run never holds more than
+    // a site's worth in memory (calls are serialized). Without it the run returns everything.
+    std::function<void(std::vector<json::Value>&&, std::vector<RawBody>&&)> on_items;
 };
 
-struct RawBody {
-    std::string sha256, content_type, body, source;
-};
 
 struct RunResult {
     json::Value receipt;
@@ -66,6 +71,8 @@ private:
     using RobotsEntry = RobotsCache::Entry;
     struct Got;
     void site(Run& run, const Site& site);
+    void flush(Run& run);
+    static void tally(Run& run, const std::vector<json::Value>& items);
     std::vector<std::tuple<std::string, std::string, std::string>> candidates(Run& run, const Site& site);
     Got get(Run& run, const Site& site, const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers);
     bool paced(Run& run, const Site& site, const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers,

@@ -8,6 +8,8 @@
 #include <set>
 #include <thread>
 
+#include <malloc.h>
+
 #include "forum.hpp"
 #include "html.hpp"
 #include "item.hpp"
@@ -107,6 +109,9 @@ struct Runner::Run {
     std::map<std::string, std::map<std::string, int>> sites;
     std::map<std::string, int> overridden;
     std::map<std::string, int> conversations;  // posts read, conversations, post items
+    int emitted_new = 0, emitted_changed = 0;
+    std::string newest;
+    std::mutex flush_mu;
 
     explicit Run(const Spec& s) : spec(s) {}
 
@@ -515,6 +520,12 @@ void Runner::site(Run& run, const Site& site) {
         } catch (const std::exception& e) {
             run.refuse(fetch_url, "extraction_failed", e.what());
         }
+        bool large;
+        {
+            std::lock_guard<std::mutex> g(run.mu);
+            large = run.items.size() >= 2000;
+        }
+        if (large && options_.on_items) flush(run);  // bounded memory inside a busy site too
     }
 }
 
@@ -1034,6 +1045,36 @@ void Runner::emit_conversation(Run& run, const Site& site, const std::string& ke
 
 // ── a run ──
 
+void Runner::tally(Run& run, const std::vector<json::Value>& items) {
+    for (const auto& it : items) {
+        if (it.has("context")) continue;  // post items are counted apart (native.post_items)
+        const json::Value* w = it.find("watch");
+        if (!w) continue;
+        (w->str("change") == "new" ? run.emitted_new : run.emitted_changed) += 1;
+        run.newest = std::max(run.newest, it.str("published_at"));
+    }
+}
+
+void Runner::flush(Run& run) {
+    std::lock_guard<std::mutex> serial(run.flush_mu);
+    std::vector<json::Value> items;
+    std::vector<RawBody> raw;
+    {
+        std::lock_guard<std::mutex> g(run.mu);
+        items.swap(run.items);
+        raw.swap(run.raw);
+        tally(run, items);
+    }
+    if (!items.empty() || !raw.empty()) {
+        try {
+            options_.on_items(std::move(items), std::move(raw));
+        } catch (const std::exception& e) {
+            run.refuse(run.spec.sites.front().seeds.front().url, "sink_failed", e.what());
+        }
+    }
+    malloc_trim(0);  // give a site's worth back to the system: the Pi has 8 GB for everything
+}
+
 RunResult Runner::run(const Spec& spec, const std::string& run_id) {
     double started = pacer_.now();
     Run run(spec);
@@ -1049,6 +1090,7 @@ RunResult Runner::run(const Spec& spec, const std::string& run_id) {
             } catch (const std::exception& e) {
                 run.refuse(spec.sites[i].seeds.front().url, "site_failed", e.what());
             }
+            if (options_.on_items) flush(run);
             if (spec.sites[i].grounding) {
                 // The grounding fallback is a worker plugin (docs/NATIVE.md); the native core records
                 // that it was not asked rather than pretending it was.
@@ -1072,18 +1114,11 @@ RunResult Runner::run(const Spec& spec, const std::string& run_id) {
     r.set("list_pages", run.list_pages);
     r.set("candidates", run.candidates);
     r.set("skipped_known", run.skipped_known);
-    int item_new = 0, item_changed = 0;
-    std::string newest;
-    for (const auto& it : run.items) {
-        const json::Value* w = it.find("watch");
-        if (!w || w->str("item_kind") == "forum_post") continue;
-        (w->str("change") == "new" ? item_new : item_changed) += 1;
-        newest = std::max(newest, it.str("published_at"));
-    }
-    r.set("items_new", item_new);
-    r.set("items_changed", item_changed);
+    tally(run, run.items);
+    r.set("items_new", run.emitted_new);
+    r.set("items_changed", run.emitted_changed);
     r.set("items_unchanged", run.unchanged);
-    r.set("newest_published_at", newest);
+    r.set("newest_published_at", run.newest);
     json::Value sites = json::Value::object();
     for (const auto& [sid, counts] : run.sites) {
         json::Value c = json::Value::object();

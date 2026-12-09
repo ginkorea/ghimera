@@ -181,6 +181,13 @@ TEST(a_ptt_page_watch_keeps_the_python_id_and_obeys_robots) {
     h.clock += 120;
     RunResult again = h.run(spec);
     CHECK(again.items.empty());
+    // the revisit age passed: the page is read again, is the same, and emits nothing
+    h.clock += 3600;
+    int reads = h.net.count("https://www.ptt.cc/bbs/Gossiping/M.1798000000.A.ABC.html");
+    RunResult revisit = h.run(spec);
+    CHECK_EQ(h.net.count("https://www.ptt.cc/bbs/Gossiping/M.1798000000.A.ABC.html"), reads + 1);
+    CHECK(revisit.items.empty());
+    CHECK_EQ(revisit.receipt.integer("items_unchanged"), 1);
 }
 
 TEST(robots_are_obeyed_where_the_decision_says_obey) {

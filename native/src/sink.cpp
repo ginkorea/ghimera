@@ -20,6 +20,16 @@ std::string batch_key(const std::string& prefix, const std::string& source, cons
     return prefix + source + "/" + day_path + "/" + collector + "." + batch + ".items.jsonl.gz";
 }
 
+std::vector<std::string> s3_put_headers(const std::string& payload, const std::string& content_type, const std::string& token) {
+    std::vector<std::string> h;
+    h.push_back("Content-Type: " + content_type);
+    h.push_back("If-None-Match: *");
+    h.push_back("x-amz-content-sha256: " + sha256_hex(payload));
+    h.push_back("x-amz-meta-sha256: " + sha256_hex(payload));
+    if (!token.empty()) h.push_back("x-amz-security-token: " + token);
+    return h;
+}
+
 // ── stores ──
 
 DirectoryStore::DirectoryStore(std::string root) : root_(std::move(root)) { make_dirs(root_, 0700); }
@@ -103,11 +113,7 @@ bool S3Store::put_new(const std::string& key, const std::string& payload, const 
     CURL* h = curl_easy_init();
     std::string response;
     struct curl_slist* headers = nullptr;
-    headers = curl_slist_append(headers, ("Content-Type: " + content_type).c_str());
-    headers = curl_slist_append(headers, "If-None-Match: *");
-    headers = curl_slist_append(headers, ("x-amz-content-sha256: " + sha256_hex(payload)).c_str());
-    headers = curl_slist_append(headers, ("x-amz-meta-sha256: " + sha256_hex(payload)).c_str());
-    if (!token_.empty()) headers = curl_slist_append(headers, ("x-amz-security-token: " + token_).c_str());
+    for (const auto& h : s3_put_headers(payload, content_type, token_)) headers = curl_slist_append(headers, h.c_str());
     std::string sigv4 = "aws:amz:" + region_ + ":s3";
     std::string userpwd = access_ + ":" + secret_;
     curl_easy_setopt(h, CURLOPT_URL, object_url(key).c_str());
@@ -251,20 +257,24 @@ json::Value FeedSink::write(const std::string& source, std::vector<json::Value> 
         }
     }
     for (size_t i = 0; i < items.size(); ++i) check(source, items[i], i);
-    std::vector<json::Value> selected;
-    for (auto& it : items)
-        if (admits(it)) selected.push_back(it);
+    // indices, never copies: a site can hand over tens of thousands of post items
+    std::vector<size_t> unique;
+    size_t not_selected = 0, duplicates = 0;
     std::set<std::pair<std::string, long long>> seen;
-    std::vector<json::Value> unique;
-    for (auto& it : selected)
-        if (seen.insert({it.str("item_id"), it.find("version")->as_int()}).second) unique.push_back(it);
+    for (size_t i = 0; i < items.size(); ++i) {
+        if (!admits(items[i])) { ++not_selected; continue; }
+        if (seen.insert({items[i].str("item_id"), items[i].find("version")->as_int()}).second) unique.push_back(i);
+        else ++duplicates;
+    }
     int used = state_.written_on(source, config_.collector, day);
     int room = std::max(0, config_.daily_cap - used);
     size_t keep = std::min<size_t>(static_cast<size_t>(room), unique.size());
     json::Value keys = json::Value::array();
     for (size_t start = 0; start < keep; start += static_cast<size_t>(config_.batch_max_items)) {
         size_t end = std::min(keep, start + static_cast<size_t>(config_.batch_max_items));
-        std::vector<json::Value> batch(unique.begin() + static_cast<long>(start), unique.begin() + static_cast<long>(end));
+        std::vector<json::Value> batch;
+        batch.reserve(end - start);
+        for (size_t k = start; k < end; ++k) batch.push_back(std::move(items[unique[k]]));
         keys.push(put_batch(source, batch, day_path));
     }
     state_.add_written(source, config_.collector, day, static_cast<int>(keep));
@@ -276,7 +286,7 @@ json::Value FeedSink::write(const std::string& source, std::vector<json::Value> 
         make_dirs(folder, 0700);
         std::ofstream out(folder + "/" + day + ".jsonl", std::ios::app);
         for (size_t k = keep; k < unique.size(); ++k) {
-            out << item_line(unique[k]) << "\n";
+            out << item_line(items[unique[k]]) << "\n";
             ++spilled;
         }
     }
@@ -289,8 +299,8 @@ json::Value FeedSink::write(const std::string& source, std::vector<json::Value> 
     receipt.set("keys", keys);
     receipt.set("items_in", static_cast<long long>(items.size()));
     receipt.set("written", static_cast<long long>(keep));
-    receipt.set("not_selected", static_cast<long long>(items.size() - selected.size()));
-    receipt.set("duplicates", static_cast<long long>(selected.size() - unique.size()));
+    receipt.set("not_selected", static_cast<long long>(not_selected));
+    receipt.set("duplicates", static_cast<long long>(duplicates));
     receipt.set("capped", static_cast<long long>(unique.size() - keep));
     receipt.set("written_today", used + static_cast<int>(keep));
     receipt.set("daily_cap", config_.daily_cap);

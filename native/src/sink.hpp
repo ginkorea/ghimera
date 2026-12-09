@@ -89,6 +89,9 @@ private:
     const Decisions& decisions_;
 };
 
+// The headers of a create-only PUT (If-None-Match: * makes S3 answer 412 when the key exists).
+std::vector<std::string> s3_put_headers(const std::string& payload, const std::string& content_type, const std::string& token);
+
 std::string batch_key(const std::string& prefix, const std::string& source, const std::string& day_path,
                       const std::string& collector, const std::string& batch);
 

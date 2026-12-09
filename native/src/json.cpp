@@ -10,32 +10,33 @@
 namespace ghn::json {
 
 Value& Value::set(const std::string& key, Value v) {
-    if (kind_ == Kind::Null) kind_ = Kind::Object;
-    need(Kind::Object, "an object");
-    for (auto& m : o_)
+    if (is_null()) v_ = std::vector<Member>{};
+    auto& o = members();
+    for (auto& m : o)
         if (m.first == key) { m.second = std::move(v); return m.second; }
-    o_.emplace_back(key, std::move(v));
-    return o_.back().second;
+    o.emplace_back(key, std::move(v));
+    return o.back().second;
 }
 
 const Value* Value::find(const std::string& key) const {
-    if (kind_ != Kind::Object) return nullptr;
-    for (const auto& m : o_)
+    if (!is_object()) return nullptr;
+    for (const auto& m : members())
         if (m.first == key) return &m.second;
     return nullptr;
 }
 
 Value* Value::find(const std::string& key) {
-    if (kind_ != Kind::Object) return nullptr;
-    for (auto& m : o_)
+    if (!is_object()) return nullptr;
+    for (auto& m : members())
         if (m.first == key) return &m.second;
     return nullptr;
 }
 
 bool Value::erase(const std::string& key) {
-    if (kind_ != Kind::Object) return false;
-    for (auto it = o_.begin(); it != o_.end(); ++it)
-        if (it->first == key) { o_.erase(it); return true; }
+    if (!is_object()) return false;
+    auto& o = members();
+    for (auto it = o.begin(); it != o.end(); ++it)
+        if (it->first == key) { o.erase(it); return true; }
     return false;
 }
 
@@ -51,18 +52,18 @@ int64_t Value::integer(const std::string& key, int64_t fallback) const {
 
 bool Value::operator==(const Value& other) const {
     if (is_number() && other.is_number()) {
-        if (kind_ == Kind::Int && other.kind_ == Kind::Int) return i_ == other.i_;
+        if (is_int() && other.is_int()) return as_int() == other.as_int();
         return as_number() == other.as_number();
     }
-    if (kind_ != other.kind_) return false;
-    switch (kind_) {
+    if (kind() != other.kind()) return false;
+    switch (kind()) {
         case Kind::Null: return true;
-        case Kind::Bool: return b_ == other.b_;
-        case Kind::String: return s_ == other.s_;
-        case Kind::Array: return a_ == other.a_;
+        case Kind::Bool: return as_bool() == other.as_bool();
+        case Kind::String: return as_string() == other.as_string();
+        case Kind::Array: return as_array() == other.as_array();
         case Kind::Object: {
-            if (o_.size() != other.o_.size()) return false;
-            for (const auto& m : o_) {
+            if (members().size() != other.members().size()) return false;
+            for (const auto& m : members()) {
                 const Value* v = other.find(m.first);
                 if (!v || !(*v == m.second)) return false;
             }

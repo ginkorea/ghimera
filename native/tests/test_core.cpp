@@ -168,6 +168,7 @@ TEST(robots_longest_match_allow_wins_and_content_signal) {
     CHECK(me.allowed("https://a.org/g/h"));
     CHECK(!RobotsRules::deny_all().allowed("https://a.org/"));
     CHECK(RobotsRules::parse("User-agent: *\nDisallow:\n").allowed("https://a.org/x"));
+    CHECK(RobotsRules::parse("User-agent: *\nDisallow: /a\nAllow: /a\n").allowed("https://a.org/a/b"));  // allow wins a tie
     CHECK(!RobotsRules::parse("User-agent: *\nDisallow: /*.pdf$\n").allowed("https://a.org/a/b.pdf"));
     CHECK(RobotsRules::parse("User-agent: *\nDisallow: /*.pdf$\n").allowed("https://a.org/a/b.pdf?x=1"));
 }

@@ -2,8 +2,8 @@
 
 Decision D9 (owner, 9 Dec 2026): **one collector format.** Every item the Ghimera collector
 hands the platform's feed is a `taipan.external-item/2` line. `ghimera.watch-item/1` is
-retired as a wire format once the platform's parser reads `/2`; until then the native core
-can also write `/1`-compatible watch lines for a shadow comparison (`--emit watch-item-1`).
+retired as a wire format once the platform's parser reads `/2`; until then the Python watch
+keeps writing it, and the native core runs in shadow beside it (ids compared, not lines).
 
 `/2` is `taipan.external-item/1` (TAIPAN `src/taipan/contracts/external_item.py`) with
 four additions and nothing removed or renamed:

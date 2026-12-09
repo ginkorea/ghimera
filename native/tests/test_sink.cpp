@@ -2,6 +2,8 @@
 // terms decision every item names, selection before storage, raw bytes by digest.
 #include <sys/stat.h>
 
+#include <algorithm>
+
 #include "item.hpp"
 #include "policy.hpp"
 #include "sink.hpp"
@@ -181,4 +183,12 @@ TEST(raw_bytes_are_kept_by_digest_and_named_on_the_item) {
     CHECK_EQ(gunzip(read_file(dir + "/out/" + raw_key)), page);
     std::string batch = gunzip(read_file(dir + "/out/" + r.find("keys")->as_array()[0].str("key")));
     CHECK(batch.find(raw_key) != std::string::npos);
+}
+
+TEST(s3_puts_are_create_only) {
+    auto h = s3_put_headers("payload", "application/gzip", "");
+    CHECK(std::find(h.begin(), h.end(), "If-None-Match: *") != h.end());
+    CHECK(std::find(h.begin(), h.end(), "x-amz-content-sha256: " + sha256_hex("payload")) != h.end());
+    auto t = s3_put_headers("p", "application/gzip", "TOKEN");
+    CHECK_EQ(t.size(), h.size() + 1);
 }

@@ -141,10 +141,6 @@ struct Core {
         ro.site_workers = opt.workers;
         ro.worker = worker.get();
         ro.robots = robots;
-        Runner runner(*transport, *state, *pacer, decisions, ro);
-        double now = now_seconds();
-        std::string run_id = utc_stamp(now);
-        RunResult result = runner.run(spec, run_id);
         SinkConfig sc;
         sc.prefix = opt.prefix;
         sc.daily_cap = opt.daily_cap;
@@ -152,15 +148,29 @@ struct Core {
         sc.raw_store = opt.raw_store;
         sc.state_dir = opt.state;
         FeedSink sink(sc, *store, *state, decisions);
+        json::Value batches = json::Value::array();
+        std::string source = spec.record_source;
+        ro.on_items = [&](std::vector<json::Value>&& items, std::vector<RawBody>&& raw) {
+            try {
+                batches.push(sink.write(source, std::move(items), raw, now_seconds()));
+            } catch (const SinkRefused& e) {
+                json::Value f = json::Value::object();
+                f.set("refused", e.code());
+                f.set("detail", e.what());
+                batches.push(f);
+            }
+        };
+        Runner runner(*transport, *state, *pacer, decisions, ro);
+        double now = now_seconds();
+        std::string run_id = utc_stamp(now);
+        RunResult result = runner.run(spec, run_id);
         json::Value receipt = result.receipt;
-        try {
-            receipt.set("feed", sink.write(spec.record_source, std::move(result.items), result.raw, now_seconds()));
-        } catch (const SinkRefused& e) {
-            json::Value f = json::Value::object();
-            f.set("refused", e.code());
-            f.set("detail", e.what());
-            receipt.set("feed", f);
-        }
+        long long written = 0;
+        for (const auto& b : batches.as_array()) written += b.integer("written");
+        json::Value feed = json::Value::object();
+        feed.set("written", written);
+        feed.set("batches", batches);
+        receipt.set("feed", feed);
         receipt.set("resources", rss_line());
         return receipt;
     }
