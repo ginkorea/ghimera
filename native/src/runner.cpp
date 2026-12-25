@@ -1957,6 +1957,7 @@ void Runner::site(Run& run, const Site& site) {
         }
         cands = std::move(merged);
     }
+    const auto pending_comments = Comments(*this).resume(visit, cands);
     PageRevisits revisits(visit, forum != nullptr);
     revisits.discover(cands, abilities.has(Ability::revisit));
     std::map<std::string, ForumGrowth> grown;
@@ -2054,7 +2055,8 @@ void Runner::site(Run& run, const Site& site) {
         const bool discovery_refresh = date_refresh || headline_refresh;
         const auto growth = known ? grown.find(key) : grown.end();
         bool revisit = false;
-        if (known && !document_refresh && !discord_refresh && !watched.count(raw_url) &&
+        const bool continuing_comments = pending_comments.count(key);
+        if (known && !continuing_comments && !document_refresh && !discord_refresh && !watched.count(raw_url) &&
             !revisits.fresh_discovery(raw_url)) {
             revisit = revisits.due(*known, now);
             if (revisit && revisits.held(key)) {
@@ -2104,7 +2106,7 @@ void Runner::site(Run& run, const Site& site) {
                 if (revision.empty() || state_.control_get("thread_media_revision", known->item_id) == revision)
                     fetch_url = std::move(*tail);
             }
-        } else if (known && !document_refresh && !discord_refresh && !publisher_link_refresh && !plain_link_refresh &&
+        } else if (known && !continuing_comments && !document_refresh && !discord_refresh && !publisher_link_refresh && !plain_link_refresh &&
                    !site.media.capture && !site.render_html && !discovery_refresh &&
                    (spec.record_source != "discord" || discord_has_validator(state_, spec, key, fetch_url, *known)) &&
                    (!spec.publisher_articles || publisher_discovery.str("validator_binding") == binding)) {
@@ -2396,6 +2398,9 @@ void Runner::emit_page(Run& run, const Site& site, const std::string& key, const
         }
         Extracted ex;
         std::optional<EventRecord> event;
+        std::optional<std::string> rendered_body;
+        const bool inline_comments = site.publisher_comments && publisher_comments_room && !document &&
+            !response.truncated && (response.content_type() == "text/html" || response.content_type() == "application/xhtml+xml");
         if (document) {
             ex.published = parse_date(link_text, zone);
             if (!ex.published) ex.published = parse_date(published_hint, zone);
@@ -2404,12 +2409,13 @@ void Runner::emit_page(Run& run, const Site& site, const std::string& key, const
             event->provider = json::Value::object();
             event->provider.set("document_parse", read_document(ex));
         } else if (renders(site, response)) {
-            const auto rendered = render_page(run, site, response);
+            auto rendered = render_page(run, site, response);
             ex = PageCollector(run.spec, site, *pages_).article(
                 response, &rendered.html, link_text, published_hint, drifted, fields);
             event.emplace();
             event->provider = json::Value::object();
             event->provider.set("render", rendered.evidence);
+            if (inline_comments) rendered_body = std::move(rendered.html);
         } else {
             ex = PageCollector(run.spec, site, *pages_).article(
                 response, nullptr, link_text, published_hint, drifted, fields);
@@ -2428,8 +2434,19 @@ void Runner::emit_page(Run& run, const Site& site, const std::string& key, const
             if (!binding.empty() && prior != binding) state_.control_set(scope, key, binding);
             else if (binding.empty() && prior) state_.control_erase(scope, key);
         };
-        emit_extracted(run, site, key, known, revisit, url, link_text, got, std::move(ex), raw, charset,
-                       event ? &*event : nullptr, index, grounding, checkpoint);
+        Comments comments(*this);
+        if (inline_comments) {
+            checkpoint = [&, save = std::move(checkpoint)] {
+                if (save) save();
+                const auto accepted = state_.item(run.spec.watch_id, key);
+                if (accepted && accepted->version > 0) comments.mark_pending(run.spec, site, key, url);
+            };
+        }
+        const bool kept = emit_extracted(run, site, key, known, revisit, url, link_text, got, std::move(ex), raw, charset,
+                                         event ? &*event : nullptr, index, grounding, checkpoint);
+        if (inline_comments && (kept || (known && known->version > 0)))
+            comments.inline_page(run, site, got, raw, charset, key, known ? known->item_id : item_identity(run.spec, key),
+                                 rendered_body ? &*rendered_body : nullptr, event ? &*event : nullptr, *publisher_comments_room);
         return;
     }
     EventRecord event;
@@ -5590,7 +5607,9 @@ RunResult Runner::read(const Spec& spec, const std::string& run_id, const Respon
     got.ok = true;
     got.response = response;
     try {
-        emit_page(run, site, page_item_key(spec, site, url), std::nullopt, false, url, "", response, got);
+        auto budget = Comments(*this).budget(run, site);
+        emit_page(run, site, page_item_key(spec, site, url), std::nullopt, false, url, "", response, got,
+                  nullptr, nullptr, {}, false, spec.publisher_articles ? nullptr : &budget.items);
     } catch (const std::exception& e) {
         run.refuse(url, "extraction_failed", e.what());
     }

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <climits>
 
+#include "page_revisits.hpp"
 #include "publisher.hpp"
 #include "publisher_state.hpp"
 #include "revisit.hpp"
@@ -46,6 +47,56 @@ static std::string publisher_comment_cursor_scope(const std::string& watch, long
     return "publisher_comment_cursor:" + watch;
 }
 
+namespace {
+std::string pending_scope(const Spec& spec, const Site& site) {
+    return "inline_comments:" + spec.watch_id + ":" + site.site_id + ":" + spec.digest;
+}
+}  // namespace
+
+std::set<std::string> Comments::resume(Visit& visit, std::vector<State::PublisherLead>& leads) {
+    std::set<std::string> pending;
+    if (!visit.site.publisher_comments || visit.spec.publisher_articles || engine_.options_.afresh) return pending;
+    std::vector<State::PublisherLead> prior;
+    for (const auto& [key, url] : visit.state.control_list(pending_scope(visit.spec, visit.site), "", 500)) {
+        if (page_item_key(visit.spec, visit.site, url) != key || !visit.site.allows(public_http_host(url))) continue;
+        pending.insert(key);
+        prior.emplace_back(url, "", "");
+    }
+    leads.insert(leads.begin(), prior.begin(), prior.end());
+    return pending;
+}
+
+void Comments::mark_pending(const Spec& spec, const Site& site, const std::string& key, const std::string& url) {
+    if (!engine_.options_.afresh) engine_.state_.control_set(pending_scope(spec, site), key, url);
+}
+
+void Comments::inline_page(Run& run, const Site& site, const Got& got, const RawBody& raw,
+                           const std::string& charset, const std::string& key, const std::string& parent_id,
+                           const std::string* rendered, const EventRecord* parent, int& room) {
+    const auto& response = got.response;
+    const auto root = publisher_url(response.final_url);
+    if (root.empty()) throw std::runtime_error("invalid comment source URL");
+    auto page = engine_.pages_->comments(run.spec, site, rendered ? *rendered : response.body,
+        rendered ? "text/html; charset=utf-8" : response.header("content-type"), root, root);
+    const auto scope = publisher_comment_cursor_scope(run.spec.watch_id, 0);
+    if (!engine_.options_.afresh && resumed_html_comments_missing(page, engine_.state_, scope, key)) {
+        run.refuse(root, "publisher_comment_page_unavailable", "resumed HTML page did not contain mapped comments");
+        return;
+    }
+    EventRecord article;
+    article.item_id = parent_id;
+    article.community = json::Value::object();
+    article.community.set("id", site.site_id);
+    article.community.set("name", site.site_id);
+    article.community.set("kind", "outlet");
+    if (parent) article.provider = parent->provider;
+    if (emit_publisher_comments(run, site, got, raw, charset, article, root, key, page, room) && !engine_.options_.afresh)
+        engine_.state_.transaction([&] {
+            engine_.state_.control_erase(scope, key);
+            engine_.state_.control_erase(pending_scope(run.spec, site), key);
+        });
+}
+
 bool Comments::emit_publisher_comments(Run& run, const Site& site, const Got& got, const RawBody& raw,
                                      const std::string& charset, const EventRecord& article, const std::string& root,
                                      const std::string& cursor_key, PublisherCommentPage& page, int& room, long long retained_id) {
@@ -58,7 +109,9 @@ bool Comments::emit_publisher_comments(Run& run, const Site& site, const Got& go
     if (page.unreadable) run.count(site, "publisher_comments_unreadable", page.unreadable);
     std::map<std::string, int> counts;
     for (const auto& comment : page.rows) ++counts[comment.id];
-    if (auto cursor = engine_.state_.control_get(cursor_scope, cursor_key); cursor && !cursor->empty() && counts[*cursor] == 1) {
+    const bool fresh = engine_.options_.afresh && !spec.publisher_articles;
+    const auto cursor = fresh ? std::nullopt : engine_.state_.control_get(cursor_scope, cursor_key);
+    if (cursor && !cursor->empty() && counts[*cursor] == 1) {
         const auto processed = std::find_if(page.rows.begin(), page.rows.end(),
                                             [&](const auto& comment) { return comment.id == *cursor; });
         std::rotate(page.rows.begin(), std::next(processed), page.rows.end());
@@ -77,7 +130,7 @@ bool Comments::emit_publisher_comments(Run& run, const Site& site, const Got& go
             engine_.state_.control_set(cursor_scope, cursor_key, comment.id);
             return true;
         }
-        const auto known = engine_.state_.item(watch, event.item_id);
+        const auto known = fresh ? std::nullopt : engine_.state_.item(watch, event.item_id);
         if (retained_id && known) {
             // A superseded entry can still carry missing replies. Prefer observations from the current entry.
             engine_.state_.control_set(cursor_scope, cursor_key, comment.id);
@@ -124,6 +177,7 @@ bool Comments::emit_publisher_comments(Run& run, const Site& site, const Got& go
             return *admitted;
         };
         batch.keep(event.item_id, known, false, permalink, std::move(comment.content), event, charset, [&] {
+            if (fresh) return;
             engine_.state_.control_set(cursor_scope, cursor_key, comment.id);
             if (page.structured)
                 engine_.state_.control_set(structured_observation, event.item_id, "1");

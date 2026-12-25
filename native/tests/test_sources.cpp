@@ -705,3 +705,72 @@ TEST(page_navigation_applies_scope_and_stop_before_sections_articles_and_paginat
     CHECK(classify("port/1", "").article);
     CHECK(!classify("1", "").article);
 }
+
+TEST(inline_comments_resume_and_revisit_independently_of_article_versions) {
+    Pages d;
+    const std::string url = "https://site.test/notices/1";
+    const auto html = [](const std::string& reply) {
+        return "<h1>Notice</h1><article>Harbour open.</article>"
+               "<div class='comment' data-id='one'><p>Until when?</p></div>"
+               "<div class='comment' data-id='two' data-parent='one'><p>" + reply + "</p></div>";
+    };
+    auto response = answer(html("Until Friday."));
+    response.headers["etag"] = "first";
+    d.web[url] = {response};
+    const std::string list = "https://site.test/notices";
+    d.web[list] = {answer("<a href='/notices/1'>Notice</a>"), answer("<p>Nothing new</p>")};
+    const auto mapping = fields({{"row", ".comment"}, {"id_attribute", "data-id"},
+                                 {"parent_attribute", "data-parent"}, {"body", "p"}, {"items_per_run", 1}});
+    const auto site = fields({
+        {"site_id", "harbour"}, {"hosts", Array{"site.test"}},
+        {"follow", Array{"/notices/"}}, {"seeds", Array{fields({{"url", list}, {"kind", "list"}})}},
+        {"abilities", Array{"comments", "revisit"}}, {"comments", mapping}, {"revisit_after_seconds", Array{3600}},
+        {"extraction", fields({{"title", Array{"h1"}}, {"body", Array{"article"}}, {"min_body_chars", 1}})}
+    });
+    const auto recipe = fields({
+        {"schema", "ghimera.watch/2"}, {"watch_id", "notices"}, {"title", "News"},
+        {"schedule", "0 * * * *"}, {"record_source", "web_news"}, {"sites", Array{site}}
+    });
+    const auto spec = ghn::spec_from_value(recipe);
+    CHECK_EQ(ghn::spec_from_value(spec.canonical_value).digest, spec.digest);
+    const auto run = [&](const char* id) { return ghn::Runner(d, d.state, d.pacer, d.decisions, d.options).run(spec, id); };
+    const auto first = run("first");
+    CHECK_EQ(first.items.size(), 2u);
+    CHECK_EQ(first.items[1].str("text"), "Until when?");
+    CHECK_EQ(first.items[1].find("thread")->str("root_id"), first.items[0].str("item_id"));
+    auto rest = run("more");
+    CHECK_EQ(rest.items.size(), 1u);
+    CHECK_EQ(rest.items[0].str("text"), "Until Friday.");
+    CHECK_EQ(rest.items[0].find("thread")->str("parent_id"), first.items[1].str("item_id"));
+    for (const auto& header : d.request(url).headers) CHECK(header.first != "If-None-Match");
+    const auto asked = [&] { return std::count_if(d.requests.begin(), d.requests.end(), [&](const auto& r) { return r.url == url; }); };
+    const auto requests = asked();
+    CHECK(run("early").items.empty());
+    CHECK_EQ(asked(), requests);
+    d.clock = d.clock + 3601;
+    d.web[url] = {answer(html("Until Saturday."))};
+    const auto changed = run("changed");
+    CHECK_EQ(changed.items.size(), 1u);
+    CHECK_EQ(changed.items[0].str("item_id"), rest.items[0].str("item_id"));
+    CHECK_EQ(changed.items[0].integer("version"), 2);
+    CHECK_EQ(changed.items[0].str("text"), "Until Saturday.");
+
+    auto bounded = recipe;
+    auto& target = bounded.find("sites")->as_array().front();
+    target.erase("revisit_after_seconds");
+    target.set("seeds", Array{fields({{"url", url}, {"kind", "item"}})});
+    target.set("abilities", Array{"comments"});
+    target.find("comments")->set("items_per_run", 2);
+    bounded.set("watch_id", "bounded");
+    auto options = d.options;
+    options.page_namespace = "private";
+    options.watch_request_max_items = 2;
+    auto mission = ghn::Runner(d, d.state, d.pacer, d.decisions, options).run(ghn::spec_from_value(bounded), "limited");
+    CHECK_EQ(mission.items.size(), 2u);
+    CHECK_EQ(mission.items[1].str("text"), "Until when?");
+    target.find("comments")->set("next", "a.more");
+    CHECK_THROWS(ghn::spec_from_value(bounded));
+    target.find("comments")->erase("next");
+    target.find("comments")->set("row", "[");
+    CHECK_THROWS(ghn::spec_from_value(bounded));
+}

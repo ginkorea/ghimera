@@ -819,6 +819,22 @@ Site read_site(const json::Value& raw, const std::string& where, bool v2, bool p
         m.put("discord_messages", dm.out());
         s.discord_messages = std::move(mapping);
     }
+    const auto* inline_comments = m.get("comments");
+    if (inline_comments) {
+        const auto field = w + ".comments";
+        if (!v2) refuse(field, "requires ghimera.watch/2");
+        if (publisher) refuse(field, "use publisher_comments for publisher articles");
+        Model cm(*inline_comments, field);
+        PublisherComments mapping;
+        if (!read_publisher_comment_layout(cm, mapping) || mapping.json || cm.get("next"))
+            refuse(field, "maps comments on the same HTML page. Linked and JSON pages require publisher_comments");
+        mapping.items_per_run = static_cast<int>(cm.integer("items_per_run", 60, 1, 500));
+        validate_html_messages(mapping, field);
+        cm.finish();
+        mapping.revision = sha256_hex(canonical_bytes(cm.out()));
+        m.put("comments", cm.out());
+        s.publisher_comments = std::move(mapping);
+    }
     const auto* comments = m.get("publisher_comments");
     const auto* comment_profile = publisher_profile(m, "publisher_comment_profile", comment_profiles, publisher);
     if (comments || comment_profile) {
@@ -1235,6 +1251,12 @@ Site read_site(const json::Value& raw, const std::string& where, bool v2, bool p
             if (!s.allows(url_host(plan.videos_url)) || !s.allows(url_host(plan.channels_url)))
                 refuse(w, "YouTube enrichment endpoint hosts must be listed under sites.hosts");
         }
+    }
+    if (inline_comments) {
+        if (s.conversation || s.thread) refuse(w + ".comments", "does not fit forum. Replies are already collected as posts");
+        if (s.discord_messages || s.naver || std::any_of(s.seeds.begin(), s.seeds.end(), [](const Seed& seed) {
+                return reader_for(seed.kind)->kind != ReaderKind::pages;
+            })) refuse(w + ".comments", "requires HTML article pages. Use the reader's own mapping for structured comments");
     }
     if (m.get("abilities")) {
         if (!v2) refuse(w + ".abilities", "requires ghimera.watch/2");

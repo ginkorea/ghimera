@@ -1,5 +1,6 @@
 #pragma once
 
+#include <set>
 #include "reader.hpp"
 
 namespace ghn {
@@ -15,6 +16,13 @@ public:
     struct Budget { int items = 0, pages = 0; };
     Budget budget(const Run&, const Site&) const;
     void finish(Run&);
+    // Inline HTML reuses the mapped article adapter. Its unfinished parent is
+    // recoverable even after the listing that pointed to it has rolled away.
+    std::set<std::string> resume(Visit&, std::vector<State::PublisherLead>&);
+    void mark_pending(const Spec&, const Site&, const std::string& key, const std::string& url);
+    void inline_page(Run&, const Site&, const Got&, const RawBody&, const std::string& charset,
+                     const std::string& key, const std::string& parent_id, const std::string* rendered,
+                     const EventRecord* parent, int& room);
     static bool resumed_html_comments_missing(const PublisherCommentPage&, State&,
                                               const std::string& scope, const std::string& key);
     bool emit_publisher_comments(Run& run, const Site& site, const Got& got, const RawBody& raw,
