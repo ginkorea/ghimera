@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <set>
 #include "registry.hpp"
+#include "control.hpp"
 #include "record_json.hpp"
 #include "running_api.hpp"
 #include "rx.hpp"
@@ -192,9 +193,26 @@ Catalog compile(const Value& document) {
     top.literal("schema", "", {"ghimera.profiles/1"}, true);
     const auto& definitions = table(top.get("sites"), "sites");
     const auto& profiles = table(top.get("profiles"), "profiles");
-    if (!profiles.size()) refuse("profiles", "expected at least one profile");
+    const bool retire = top.boolean("retire_all", false);
+    if (retire != (profiles.size() == 0))
+        refuse("profiles", "an empty catalog requires retire_all=true, otherwise select at least one profile");
     Catalog catalog;
-    for (const auto& [id, raw] : profiles.members()) catalog.plans.emplace(id, plan(id, raw, definitions));
+    catalog.document = document;
+    catalog.revision = ai::content_digest_of(document);
+    auto resolved = definitions;
+    const auto defaults = settings(top, "defaults");
+    for (const auto& [key, value] : defaults.members()) {
+        if (key != "max_pages_per_run" && key != "max_items_per_run")
+            refuse("defaults." + key, "only page and item ceilings may be shared");
+        if (!value.is_int() || value.as_int() < 1 || value.as_int() > (key == "max_pages_per_run" ? 200 : 5000))
+            refuse("defaults." + key, "invalid limit");
+        for (auto& [id, site] : resolved.members()) {
+            if (!site.is_object()) refuse("sites." + id, "expected a table");
+            if (!site.has(key)) site.set(key, value);
+            else if (site.integer(key) > value.as_int()) refuse("sites." + id + "." + key, "exceeds the shared ceiling");
+        }
+    }
+    for (const auto& [id, raw] : profiles.members()) catalog.plans.emplace(id, plan(id, raw, resolved));
     for (const auto& [id, _] : definitions.members()) {
         bool used = false;
         for (const auto& [key, plan] : catalog.plans) used |= plan.sites.has(id);
@@ -204,6 +222,38 @@ Catalog compile(const Value& document) {
         for (const auto& [id, raw] : table(triggers, "triggers").members()) catalog.rules.set(id, rule(id, raw, catalog));
     top.finish();
     return catalog;
+}
+
+// Site identity, navigation and access cannot be changed underneath saved cursors.
+// Selector and budget edits are safe after invalidating the old HTTP validators.
+bool compatible(const Spec& before, const Spec& after) {
+    if (before.watch_id != after.watch_id || before.record_source != after.record_source) return false;
+    if (standing_revision_allowed(before, after)) return true;
+    auto stripped = [](const Spec& spec) {
+        auto routes = *spec.canonical_value.find("sites");
+        for (auto& site : routes.as_array())
+            for (auto key : {"extraction", "max_items_per_run", "max_pages_per_run"}) site.erase(key);
+        return routes;
+    };
+    return before.publisher_articles == after.publisher_articles && before.jetstream_shards == after.jetstream_shards &&
+           stripped(before) == stripped(after);
+}
+
+Value changes(const Catalog& before, const Catalog& after) {
+    auto result = Value::object();
+    for (const auto& [id, old] : before.plans)
+        if (!after.plans.contains(id)) result.set(id, "retire");
+    for (const auto& [id, plan] : after.plans) {
+        const auto prior = before.plans.find(id);
+        if (prior == before.plans.end()) result.set(id, "add");
+        else if (prior->second.revision != plan.revision) {
+            const auto& old = prior->second;
+            result.set(id, old.mode != plan.mode || old.spec.watch_id != plan.spec.watch_id ||
+                old.spec.record_source != plan.spec.record_source ? "fresh_identity_required" :
+                plan.mode == "standing" && !compatible(old.spec, plan.spec) ? "backfill_required" : "revise");
+        }
+    }
+    return result;
 }
 
 Catalog installed(const std::string& directory) {

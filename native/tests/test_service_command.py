@@ -449,6 +449,74 @@ class Models(http.server.BaseHTTPRequestHandler):
             self.wfile.write(body)
 
 
+def test_catalog_activation_preserves_running_work(binary):
+    with fixture(binary) as f:
+        f.settings()
+        directory = f.root / "profiles"
+        path = directory / "catalog.json"
+        site = tomllib.loads(recipe("one"))["sites"][0]
+        del site["site_id"]
+        settings = {"schema": "ghimera.profiles/1", "defaults": {"max_items_per_run": 10},
+                    "sites": {"first": site},
+                    "profiles": {"monitor": {"mode": "standing", "record_source": "outlet_fetch",
+                                             "schedule": "0 0 29 2 *", "sites": ["first"]}}}
+
+        def preview():
+            path.write_text(json.dumps(settings))
+            return request(f.sock, "catalog/preview", {})
+
+        def apply(review, status=200):
+            return request(f.sock, "catalog/activate", {k: review[k] for k in ("base", "review")}, status)
+
+        with f.running():
+            directory.mkdir()
+            first = preview()
+            assert first["base"] == "empty" and first["changes"]["monitor"] == "add"
+            apply(first)
+            apply(first, 409)
+            original = first["profiles"]["monitor"]["revision"]
+            watch = request(f.sock, "profiles/monitor/start", {
+                "idempotency_key": "live", "revision": original, "run_now": True}, 202)
+            f.began("one")
+            uri = "collections/" + watch["id"]
+            site["extraction"]["body"] = ["article"]
+            revision = preview()
+            assert revision["changes"]["monitor"] == "revise"
+            site["seeds"][0]["url"] = "https://one.test/different"
+            incompatible = preview()
+            assert incompatible["changes"]["monitor"] == "backfill_required"
+            apply(incompatible, 409)
+            apply(revision, 409)
+            site["seeds"][0]["url"] = "https://one.test/plain"
+            apply(preview())
+            assert request(f.sock, uri)["profile_revision"] == original
+            f.free("one")
+            current = wait_until(lambda: request(f.sock, uri), lambda row: "active_run" not in row)
+            assert current["profile_revision"] == revision["profiles"]["monitor"]["revision"]
+            assert request(f.sock, uri + "/runs")["items"][0]["revision"] == watch["revision"]
+            path.write_text('{"unreadable": "private_value"}')
+            assert "private_value" not in str(request(f.sock, "catalog/preview", {}, 400))
+            assert request(f.sock, "catalog")["drift"]
+            assert request(f.sock, "profiles/monitor")["revision"] == current["profile_revision"]
+            rollback = request(f.sock, "catalog/preview", {"restore": first["revision"]})
+            request(f.sock, "catalog/rollback", {"restore": first["revision"], "base": rollback["base"],
+                                                  "review": rollback["review"]})
+            assert request(f.sock, uri)["profile_revision"] == original
+        with f.running():
+            assert request(f.sock, "catalog")["revision"] == first["revision"]
+            assert len(request(f.sock, "catalog/history")["items"]) == 3
+            settings["profiles"]["collect"] = {"mode": "mission", "sites": ["first"],
+                                                "record_source": "outlet_fetch",
+                                                "limits": {"max_seconds": 60, "max_requests": 8}}
+            del settings["profiles"]["monitor"]
+            apply(preview())
+            assert request(f.sock, uri)["state"] == "stopped"
+            request(f.sock, "profiles/monitor", status=404)
+            request(f.sock, "collections", {"idempotency_key": "removed", "configuration_id": watch["configuration_id"],
+                                             "revision": watch["revision"]}, 409)
+
+
+
 def profile_demo(f, server, base):
     """One genuine change, two independent approvals, a crash and a fresh watch."""
     address = base.split("//")[1]

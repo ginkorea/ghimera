@@ -530,6 +530,10 @@ private:
     Value register_plan(const std::string& id, const profiles::Plan& plan);
     Value save_configuration(Value value, const Spec& spec);
     void load_catalog();
+    void save_rule(Value rule);
+    void apply_profile(Value& collection);
+    Value prepare_catalog(const profiles::Catalog& next, Value& policies) const;
+    Value catalog_request(const Request& req, const std::string& action);
     std::string trigger_policy() const;
     void process_events();
     std::pair<int, Value> profile_request(const Request& req, const std::vector<std::string>& p);
@@ -773,25 +777,145 @@ std::string Control::trigger_policy() const {
     return sha256_hex(pinned);
 }
 
-void Control::load_catalog() {
-    pending_events = !state.control_list("trigger-pending", "", 1).empty();
-    catalog = profiles::installed(specs);
-    if (catalog.plans.empty()) return;
-    for (const auto& [id, plan] : catalog.plans) {
+Value Control::prepare_catalog(const profiles::Catalog& next, Value& policies) const {
+    for (const auto& [id, plan] : next.plans) {
         if (plan.mode != "research") require_recipe_admission(plan.spec, plan.mode == "mission");
         else {
-            if (!settings.runs || !allowed(plan.spec)) throw SpecError(id + " needs the research service and an allowed source");
-            research_policies.set(id, settings.runs->preview(plan));
+            if (!settings.runs || !allowed(plan.spec)) throw BadRequest(409, "research_service_or_source_missing");
+            policies.set(id, settings.runs->preview(plan));
         }
     }
-    rules = profiles::bind(catalog, trigger_policy(), research_policies);
+    return next.plans.empty() ? Value::object() : profiles::bind(next, trigger_policy(), policies);
+}
+
+void Control::load_catalog() {
+    // Existing file-based deployments keep their restart behavior until the first explicit activation.
+    auto current = state.control_get("catalog", "active");
+    if (current) {
+        const auto saved = fetch("catalog-snapshots", *current);
+        if (!saved.is_null()) catalog = profiles::compile(saved);
+        if ((saved.is_null() ? "empty" : catalog.revision) != *current) throw SpecError("catalog snapshot mismatch");
+    } else catalog = profiles::installed(specs);
+    rules = prepare_catalog(catalog, research_policies);
+    pending_events = !state.control_list("trigger-pending", "", 1).empty();
     for (const auto& [target, rule] : rules.members()) {
         pending_events |= flag(rule, "enabled");
-        auto policy_record = rule;
-        policy_record.erase("approval");
-        policy_record.erase("enabled");
-        put("trigger-policies", rule.str("required_approval"), policy_record);
+        save_rule(rule);
     }
+}
+
+void Control::save_rule(Value rule) {
+    rule.erase("approval");
+    rule.erase("enabled");
+    put("trigger-policies", rule.str("required_approval"), rule);
+}
+
+void Control::apply_profile(Value& collection) {
+    if (!collection.has("next_profile") || !collection.str("active_run").empty()) return;
+    const auto scope = "revision:" + collection.str("configuration_id");
+    const auto old = fetch(scope, collection.str("revision"));
+    const auto next = fetch(scope, collection.str("next_profile"));
+    const auto spec = spec_from_value(*next.find("spec"));
+    const auto& prior = old.find("spec")->find("sites")->as_array();
+    for (size_t i = 0; i < spec.sites.size(); ++i) {
+        const auto& route = spec.canonical_value.find("sites")->as_array()[i];
+        if (prior.at(i) == route) continue;
+        const auto& site = spec.sites[i];
+        if (publisher_extraction_changed(prior[i], route))
+            state.refresh_publisher_extraction(spec.watch_id, site.site_id);
+        state.refresh_discovery(spec.watch_id, site.site_id, spec.publisher_articles);
+    }
+    for (auto field : {"revision", "profile_revision", "spec_sha256", "sites"})
+        collection.set(field, *next.find(field));
+    collection.set("next_run_at", next_run_after(spec, now_seconds()));
+    collection.erase("next_profile");
+}
+
+Value Control::catalog_request(const Request& req, const std::string& action) {
+    const auto& body = req.body;
+    const auto base = catalog.revision.empty() ? "empty" : catalog.revision;
+    if (req.method == "GET" && action.empty()) {
+        auto result = ai::fields({{"revision", base}, {"managed", state.control_get("catalog", "active").has_value()}});
+        try {
+            const auto disk = profiles::installed(specs);
+            result.set("installed", disk.revision.empty() ? "empty" : disk.revision);
+            result.set("drift", disk.revision != catalog.revision);
+        } catch (const std::exception&) { result.set("drift", true); result.set("error", "invalid_installed_catalog"); }
+        return result;
+    }
+    if (req.method != "POST" || (action != "preview" && action != "activate" && action != "rollback"))
+        throw BadRequest(404, "unknown_route");
+    fields(body, {"restore", "base", "review"});
+    const bool restore = body.has("restore");
+    if ((action == "rollback" && !restore) || (action == "activate" && restore))
+        throw BadRequest(400, "wrong_catalog_operation");
+    profiles::Catalog next;
+    Value policies = Value::object(), bound;
+    try {
+        if (restore) {
+            const auto id = field(body, "restore");
+            const auto saved = fetch("catalog-snapshots", id);
+            if (!saved.is_null()) next = profiles::compile(saved);
+            if ((saved.is_null() ? "empty" : next.revision) != id) throw BadRequest(409, "catalog_snapshot_mismatch");
+        } else {
+            next = profiles::installed(specs);
+            if (next.revision.empty()) throw BadRequest(409, "install_catalog_first");
+        }
+        bound = prepare_catalog(next, policies);
+    } catch (const BadRequest&) { throw; }
+    catch (const std::exception&) { throw BadRequest(400, "invalid_catalog_check_file_and_service_preflight"); }
+    const auto revision = next.revision.empty() ? "empty" : next.revision;
+    const auto diff = profiles::changes(catalog, next);
+    auto review = ai::fields({{"base", base}, {"revision", revision}, {"restore", restore}, {"changes", diff},
+                              {"triggers", bound}, {"policies", policies}, {"deployment", trigger_policy()}});
+    review.set("review", ai::content_digest_of(review));
+    if (action == "preview") {
+        review.set("profiles", *next.preview().find("profiles"));
+        return review;
+    }
+    if (field(body, "base") != base || field(body, "review") != review.str("review"))
+        throw BadRequest(409, "stale_catalog_review");
+    state.transaction([&] {
+        for (const auto& [name, change] : diff.members()) {
+            const auto old = catalog.plans.find(name);
+            if (old == catalog.plans.end()) continue;
+            if (change.as_string() == "fresh_identity_required") throw BadRequest(409, "fresh_profile_name_required");
+            if (old->second.mode != "standing") continue;
+            const auto owner = state.control_get("standing_owner", old->second.spec.watch_id);
+            if (!owner) continue;
+            auto held = fetch("collections", *owner);
+            if (held.str("profile") != name || held.str("state") == "stopped") continue;
+            if (held.has("pending_revision")) throw BadRequest(409, "publisher_refresh_pending");
+            if (change.as_string() == "retire") {
+                held.erase("next_profile");
+                held.set("state", "stopped");
+            } else {
+                const auto& plan = next.plans.at(name);
+                const auto was = fetch("revision:" + held.str("configuration_id"), held.str("revision"));
+                if (!profiles::compatible(spec_from_value(*was.find("spec")), plan.spec))
+                    throw BadRequest(409, "standing_revision_requires_backfill");
+                const auto config = register_plan(name, plan);
+                held.set("next_profile", config.str("revision"));
+                apply_profile(held);
+            }
+            put("collections", *owner, held);
+        }
+        for (const auto& [target, rule] : bound.members()) {
+            save_rule(rule);
+            const auto* old = rules.find(target);
+            if (restore && (!old || *old != rule)) state.control_set("trigger-pause", target, "1");
+        }
+        put("catalog-snapshots", base, catalog.document);
+        put("catalog-snapshots", revision, next.document);
+        state.control_set("catalog", "active", revision);
+        review.set("activated_at", now_seconds());
+        put("catalog-history", std::to_string(static_cast<long long>(now_seconds() * 1000000)), review);
+    });
+    catalog = std::move(next);
+    research_policies = std::move(policies);
+    rules = std::move(bound);
+    pending_events = true;
+    return review;
 }
 
 Value Control::register_plan(const std::string& id, const profiles::Plan& plan) {
@@ -952,7 +1076,7 @@ Value Control::save_configuration(Value value, const Spec& spec) {
             throw BadRequest(409, "configuration_identity_changed");
         if (mode == "standing" && old.str("spec_sha256") != spec.digest) {
             auto old_spec = fetch("revision:" + id, old.str("revision"));
-            if (!standing_revision_allowed(spec_from_value(*old_spec.find("spec")), spec))
+            if (!(value.has("profile") ? profiles::compatible : standing_revision_allowed)(spec_from_value(*old_spec.find("spec")), spec))
                 throw BadRequest(409, "standing_revision_requires_backfill");
         }
     }
@@ -1023,6 +1147,10 @@ Value Control::start(const Value& body) {
 Value Control::activate(const Value& body, const Value& config, const Spec& spec, const std::string& id, const Value& promotion) {
     const auto config_id = field(body, "configuration_id"), revision = field(body, "revision");
     bool standing = config.str("mode") == "standing";
+    if (config.has("profile") && state.control_get("catalog", "active") &&
+        (!catalog.plans.contains(config.str("profile")) ||
+         catalog.plans.at(config.str("profile")).revision != config.str("profile_revision")))
+        throw BadRequest(409, "retired_profile_revision");
     require_recipe_admission(spec, !standing);
     if ((!standing && body.has("run_now")) ||
         (standing && (body.has("await_rounds") || body.has("defer_initial_run"))))
@@ -1576,6 +1704,10 @@ std::pair<int, Value> Control::dispatch(const Request& req) {
     if (p.size() < 3 || !p[0].empty() || p[1] != "v1") throw BadRequest(404, "unknown_route");
     for (size_t i = 2; i < p.size(); ++i)
         if (!segment(p[i])) throw BadRequest(404, "unknown_route");
+    if (p[2] == "catalog" && p.size() <= 4) {
+        if (get && p.size() == 4 && p[3] == "history") return {200, list("catalog-history", req.after)};
+        return {200, catalog_request(req, p.size() == 4 ? p[3] : "")};
+    }
     if (p[2] == "profiles" || p[2] == "sites" || p[2] == "triggers" || p[2] == "events" || p[2] == "profile-runs")
         return profile_request(req, p);
     if (p[2] == "capabilities" && p.size() == 3 && get) return {200, capabilities};
@@ -1714,7 +1846,10 @@ void Control::run(Value collection, Value record, std::optional<Work>& slot) {
     auto cancel = std::make_shared<std::atomic<bool>>(false);
     auto stopped_for_restart = checkpoint_standing_on_stop && standing && !delivery_only ?
         std::make_shared<std::atomic<bool>>(false) : nullptr;
+    // Capture the binding on the controller thread. Reload may replace rules during acquisition.
+    auto source_rules = delivery_only ? Value{} : profiles::arm(rules, collection, run_id);
     auto future = std::async(std::launch::async, [this, spec = std::move(spec), id, run_id,
+                                                  source_rules = std::move(source_rules),
                                                   collection = std::move(collection), mission, cancel, delivery_only,
                                                   stopped_for_restart, capture_deadline, watch_request_max_items, lead_refusal,
                                                   capture_request = std::move(capture_request)] {
@@ -1760,7 +1895,7 @@ void Control::run(Value collection, Value record, std::optional<Work>& slot) {
         }
         auto receipt = acquire(spec, id + "-" + run_id, mission && !watch_request_max_items ? id : "",
                                stopped, interrupt_fetch, request_time, watch_request_max_items, capture_request,
-                               delivery_only ? Value{} : profiles::arm(rules, collection, run_id));
+                               source_rules);
         if (watch_request_max_items > 0 && !delivery_only && !cancel->load() && now_seconds() >= deadline)
             receipt.set("acquisition_deadline_reached", true);
         return receipt;
@@ -1875,6 +2010,7 @@ void Control::finish(std::optional<Work>& slot) {
             state.control_erase(mission_checkpoint, id);
         }
         record.set("receipt", std::move(receipt));
+        apply_profile(collection);
         apply_publisher_refresh(collection);
         put("runs:" + id, run_id, record);
         put("collections", id, collection);

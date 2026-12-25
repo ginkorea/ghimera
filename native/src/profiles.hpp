@@ -15,11 +15,14 @@ struct Plan {
 
 struct Catalog {
     std::map<std::string, Plan> plans;
-    Value rules = Value::object();
+    Value rules = Value::object(), document;
+    std::string revision;
     Value preview() const;
 };
 
 Catalog compile(const Value& document);
+Value changes(const Catalog& before, const Catalog& after);
+bool compatible(const Spec& before, const Spec& after);
 Catalog installed(const std::string& specs_directory);
 Value migrate(const Value& watch);
 Value read(const std::string& path);
