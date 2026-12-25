@@ -11,7 +11,9 @@ import asyncio
 import hashlib
 import json
 from collections.abc import Mapping
+from html.parser import HTMLParser
 from typing import Protocol
+from urllib.parse import urlsplit
 
 from curl_cffi import AsyncCurl, Curl, CurlError, CurlInfo, CurlOpt
 from curl_cffi.curl import CURL_WRITEFUNC_ERROR
@@ -26,8 +28,23 @@ from ghimera.response import RETAINED_HEADERS
 from ghimera.source_session_types import SourceSessionUse
 from ghimera.source_sessions import SourceCredentials, SourceSessions
 from ghimera.transport import NetworkGuard as NetworkGuard
-from ghimera.transport import Resolver, RoutingConnector, SystemResolver, validate_transition
+from ghimera.transport import (
+    Resolver,
+    RoutingConnector,
+    SystemResolver,
+    host_port,
+    validate_transition,
+)
 from ghimera.transport_types import TransportEvidence
+
+
+class OriginalAcquirer(Protocol):
+    """An operator-bound acquisition service for scoped public HTTP originals.
+
+    Implementations may advertise supports_conditional_requests = True to accept validators.
+    """
+
+    async def acquire(self, request: FetchRequest) -> Page | None: ...
 
 
 class CurlMulti(Protocol):
@@ -86,6 +103,75 @@ def page_barrier(page: Page) -> RefusalCode | None:
     return html_barrier(page.content_type, page.body)
 
 
+def _challenge_markers(body: str) -> bool:
+    return any(
+        marker in body
+        for marker in (
+            "cf-turnstile",
+            "g-recaptcha",
+            "h-captcha",
+            "captcha-container",
+            "<title>just a moment",
+            "<title>access denied",
+            "verify you are human",
+        )
+    )
+
+
+class _ArticleExamples(HTMLParser):
+    """Find literal example text without discarding element or script attributes."""
+
+    def __init__(self, body: str) -> None:
+        super().__init__(convert_charrefs=False)
+        self._articles = 0
+        self._examples = 0
+        self._raw_text = False
+        self._line_starts = [0, *(i + 1 for i, ch in enumerate(body) if ch == "\n")]
+        self.spans: list[tuple[int, int]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "article":
+            self._articles += 1
+        elif self._articles and tag in {"pre", "code"}:
+            self._examples += 1
+        elif tag in {"script", "style"}:
+            self._raw_text = True
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "article":
+            self._articles = max(0, self._articles - 1)
+            if not self._articles:
+                self._examples = 0
+        elif tag in {"pre", "code"}:
+            self._examples = max(0, self._examples - 1)
+        elif tag in {"script", "style"}:
+            self._raw_text = False
+
+    def handle_data(self, data: str) -> None:
+        if self._examples and not self._raw_text:
+            line, column = self.getpos()
+            begin = self._line_starts[line - 1] + column
+            self.spans.append((begin, begin + len(data)))
+
+
+def _challenge_outside_examples(body: str) -> bool:
+    if "<article" not in body:
+        return True
+    parser = _ArticleExamples(body)
+    try:
+        parser.feed(body)
+        parser.close()
+    except (ValueError, AssertionError):
+        return True
+    cursor = 0
+    kept = []
+    for begin, end in parser.spans:
+        kept.append(body[cursor:begin])
+        cursor = end
+    kept.append(body[cursor:])
+    return _challenge_markers(" ".join(kept))
+
+
 def html_barrier(content_type: str, content: bytes) -> RefusalCode | None:
     """Refuse explicit interstitials, not ordinary reporting *about* challenges."""
     if content_type not in {"text/html", "application/xhtml+xml"}:
@@ -102,18 +188,7 @@ def html_barrier(content_type: str, content: bytes) -> RefusalCode | None:
         and "__substation_pow" in body
     ):
         return RefusalCode.CHALLENGE_NOT_SOLVED
-    if any(
-        marker in body
-        for marker in (
-            "cf-turnstile",
-            "g-recaptcha",
-            "h-captcha",
-            "captcha-container",
-            "<title>just a moment",
-            "<title>access denied",
-            "verify you are human",
-        )
-    ):
+    if _challenge_markers(body) and (len(content) > 200_000 or _challenge_outside_examples(body)):
         return RefusalCode.CHALLENGE_NOT_SOLVED
     return None
 
@@ -130,6 +205,7 @@ class CurlRoute(FetchRoute):
         *,
         resolver: Resolver | None = None,
         source_credentials: Mapping[str, SourceCredentials] | None = None,
+        original_acquirer: OriginalAcquirer | None = None,
     ) -> None:
         if config.http is None:
             raise ValueError("real HTTP routes require the versioned HTTP/network policy")
@@ -137,6 +213,7 @@ class CurlRoute(FetchRoute):
         self._http = config.http
         self._sessions = SourceSessions(config.source_sessions, source_credentials)
         self._challenges = ChallengeSessions(config.challenges) if config.challenges else None
+        self._original_acquirer = original_acquirer
         self._connector = RoutingConnector(
             config.http.network, config.transport, resolver or SystemResolver()
         )
@@ -181,6 +258,46 @@ class CurlRoute(FetchRoute):
         # Never merge browser cookies into an entitled account's Cookie header.
         if source_session is not None:
             clearance = None
+        scope = request.scope
+        if (
+            self._original_acquirer is not None
+            and source_session is None
+            and clearance is None
+            and (not request.headers or getattr(self._original_acquirer, "supports_conditional_requests", False) is True)
+            and scope is not None
+            and scope.permits(request.url)
+            and urlsplit(request.url).path != "/robots.txt"
+            and self._http.network.mode == "public"
+            and host_port(request.url)[1] in self._http.network.allowed_ports
+            and self._connector.selection(request.url).mode == "direct"
+        ):
+            acquired = await self._original_acquirer.acquire(request)
+            if acquired is not None:
+                if (
+                    acquired.url != request.url
+                    or acquired.final_url != request.url
+                    or acquired.status is None
+                    or acquired.status < 200
+                    or (acquired.status == 200 and acquired.content_type not in scope.content_types)
+                    or len(acquired.body) > min(request.max_bytes, self._http.max_response_bytes)
+                    or acquired.transport is None
+                    or acquired.transport.mode != "direct"
+                    or acquired.transport.network_class != "open_web"
+                    or acquired.revalidated
+                    or acquired.source_session is not None
+                    or acquired.challenge_use is not None
+                    or acquired.source_refresh is not None
+                    or acquired.local_input is not None
+                    or acquired.human_browser is not None
+                    or acquired.rendered is not None
+                ):
+                    raise GhimeraRefused(RefusalCode.ADAPTER_CONTRACT)
+                # FetchLadder applies redirect, cadence, challenge and rendering policy to this hop.
+                header_bytes = sum(
+                    len(name.encode()) + len(value.encode()) + 4 for name, value in acquired.headers
+                )
+                if header_bytes <= self._http.max_header_bytes:
+                    return acquired
         started = asyncio.get_running_loop().time()
         connection = await self._connector.prepare(request.url, request.timeout_seconds)
         remaining = request.timeout_seconds - (asyncio.get_running_loop().time() - started)

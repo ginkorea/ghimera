@@ -77,6 +77,17 @@ def site():
                 body = (
                     b"<html><title>Just a moment...</title><div class='cf-turnstile'></div></html>"
                 )
+            elif self.path == "/challenge-example":
+                body = (
+                    b"<article><h1>Verification tutorial</h1>"
+                    b"<pre><code>cf-turnstile\ng-recaptcha\nverify you are human"
+                    b"</code></pre></article>"
+                )
+            elif self.path == "/challenge-widget":
+                body = (
+                    b"<article><h1>Verification tutorial</h1>"
+                    b"<pre><code>cf-turnstile</code><span class='h-captcha'></span></pre></article>"
+                )
             elif self.path == "/login":
                 body = b"<form><input type='password' required>Sign in to continue</form>"
             elif self.path == "/paywall":
@@ -265,6 +276,7 @@ def test_only_transient_errors_retry_and_all_attempts_count(site):
     "path,code",
     [
         ("/challenge", "challenge_not_solved"),
+        ("/challenge-widget", "challenge_not_solved"),
         ("/login", "login_wall"),
         ("/paywall", "paywall"),
     ],
@@ -275,12 +287,29 @@ def test_interstitials_refuse_without_retry_or_escalation(site, path, code):
     assert site[1][path] == 1
 
 
+def test_collects_article_with_challenge_examples(site):
+    page, _, _ = fetch(site, "/challenge-example")
+    assert b"cf-turnstile" in page.body
+    assert site[1]["/challenge-example"] == 1
+
+
+def test_challenge_after_an_example_in_a_large_document_is_held():
+    from ghimera.http import html_barrier
+
+    body = b"<article><pre>cf-turnstile</pre></article>" + b" " * 200_000
+    body += b"<div class='h-captcha'></div>"
+    assert html_barrier("text/html", body) == "challenge_not_solved"
+
+
 def test_decoded_stream_is_bounded_not_just_compressed_body(site):
     ladder, scope, spend, ledger, origin = state(site)
     with pytest.raises(GhimeraRefused, match="bound_exceeded"):
         asyncio.run(ladder.fetch(origin + "/oversized", scope, spend, ledger))
-    assert spend.bytes_read <= 4000
-    assert sum(row.bytes_read for row in ledger.snapshot()) == spend.bytes_read
+    rows = ledger.snapshot()
+    assert spend.config.http is not None
+    (attempt,) = [row for row in rows if row.event == "fetch" and row.url == origin + "/oversized"]
+    assert attempt.bytes_read == spend.config.http.max_response_bytes
+    assert sum(row.bytes_read for row in rows) == spend.bytes_read
     assert site[1]["/oversized"] == 1
 
 

@@ -1,0 +1,38 @@
+# Search engines for the native collector: ghimera-native run|serve|api|try ... --search THIS_FILE
+# NON-ACTIVE example. Keep the engines you run or pay for, and put real addresses in.
+# With this file a search seed, [sites.grounding] and [sites.references] need no Python worker.
+# For a single engine, write its binding table as [search] in place of [discovery].
+[discovery]
+schema = "ghimera.discovery/1"
+target_domains = ["open_web"]
+mode = "ordered_fallback"      # the first engine that finds something; "fanout" asks all and merges
+stagnation_window = 3          # after three searches that bring nothing new,
+max_strategy_changes = 1       # start with the next engine instead, at most once
+
+[[discovery.providers]]
+id = "own"
+domains = ["open_web"]
+query_disclosure = "planned_query"
+use_contract = "crawl_and_retain"
+timeout_seconds = 20.0
+[discovery.providers.binding]
+schema = "chimera.searxng/2"
+endpoint = "http://searxng.internal.example:8080/search"
+approved_addresses = ["100.64.0.5"]   # leave out for a public server
+language = "all"
+response_format = "json"
+
+[[discovery.providers]]
+id = "google"
+domains = ["open_web"]
+query_disclosure = "planned_query"
+use_contract = "crawl_and_retain"
+calls_per_day = 40
+[discovery.providers.binding]
+schema = "ghimera.gemini-grounding/1"  # the key is read from GEMINI_API_KEY or GOOGLE_API_KEY
+
+[limits]
+calls_per_day = 200                    # all engines together, per UTC day
+
+[retry]                                # wait for an engine that is briefly busy; each try is a call
+max_wait_seconds = 30.0

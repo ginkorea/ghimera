@@ -1,0 +1,1359 @@
+{
+ "identity": "84db68f1f888301263660d7ec6307ae2c7e6461c26503aa4881c81cfb5f9c743",
+ "recipe_identity": "4d54686428cf7774e00bfa7888da69e2459f1a8c9b17360f33a51b31da1d27a7",
+ "corpus_id": "9a36c7ff05444f788621b3a320908632",
+ "encoder": {
+  "endpoint": "http://127.0.0.1:12345/v1/embeddings",
+  "approved_addresses": [
+   "127.0.0.1"
+  ],
+  "allow_plaintext": true,
+  "allow_plaintext_credentials": false,
+  "authorization": "none",
+  "model_id": "encoding-protocol-fixture",
+  "revision": "fixture-1",
+  "served_model": "fixture-encoder",
+  "timeout_seconds": 2.0,
+  "max_request_bytes": 20000,
+  "max_response_bytes": 20000,
+  "max_header_bytes": 8192,
+  "require_usage": true,
+  "max_input_chars": 4000,
+  "schema": "chimera.embedding-service/1",
+  "dimensions": 8,
+  "request_dimensions": false,
+  "max_batch_texts": 4,
+  "max_text_chars": 300,
+  "text_prefix": ""
+ },
+ "added_passages": 13,
+ "documents": [
+  "6b63685b05cf58f244c55c4a04be641f3576ccedef58a3e0ab542c6a169f4cfe",
+  "5e1f62d906d54d3e574f5f8684edfcf23c69330cacf648efa0093a669e4576e2",
+  "4b41905e367f99d88db7aa8b0a4688d54ba4e0cd417b156cdb2821e197368dcb",
+  "e567ae1408f3c1045f2f2cd2b27c066ca67799304a288c9f2320880c229ee60f",
+  "ac92adb2181beff2b36a5b92301559ccef7e128d2a40efab93e7d25255a75a17",
+  "98a7d4df445af7bed883e6880c7ea3fa4ef5c83790d1812742ef2a80dde03b63",
+  "8219eb4e461cf22be6f12bf92c2bee74fac6fa595d9336a18af04ab2b3cfd4ed"
+ ],
+ "invocation": "adbfe22a29f86b8e7d43e7308924f82da68f66b46688d47b4e78636684fc0116",
+ "questions": [
+  {
+   "text": "port report",
+   "retrieval": {
+    "schema": "ghimera.retrieval-evidence/1",
+    "policy": {
+     "schema": "ghimera.hybrid-retrieval/1",
+     "tokenizer": "unicode_words_and_script_bigrams/1",
+     "reranker": "weighted_reciprocal_rank_fusion/1",
+     "vector_candidates": 20,
+     "lexical_candidates": 20,
+     "max_passages": 1000,
+     "max_text_chars": 100000,
+     "max_tokens_per_passage": 1000,
+     "rank_constant": 60.0,
+     "vector_weight": 1.0,
+     "lexical_weight": 2.0,
+     "bm25_k1": 1.2,
+     "bm25_b": 0.75
+    },
+    "passage_count": 13,
+    "text_chars": 343,
+    "ranking": [
+     {
+      "passage_id": 2,
+      "vector_rank": 9,
+      "lexical_rank": 1,
+      "lexical_score": 2.387147934092474,
+      "fused_score": 0.04727963886909005
+     },
+     {
+      "passage_id": 1,
+      "vector_rank": 12,
+      "lexical_rank": 2,
+      "lexical_score": 2.251171153036574,
+      "fused_score": 0.04614695340501792
+     },
+     {
+      "passage_id": 11,
+      "vector_rank": 1,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.01639344262295082
+     },
+     {
+      "passage_id": 5,
+      "vector_rank": 2,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.016129032258064516
+     },
+     {
+      "passage_id": 8,
+      "vector_rank": 3,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.015873015873015872
+     },
+     {
+      "passage_id": 10,
+      "vector_rank": 4,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.015625
+     },
+     {
+      "passage_id": 12,
+      "vector_rank": 5,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.015384615384615385
+     },
+     {
+      "passage_id": 7,
+      "vector_rank": 6,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.015151515151515152
+     },
+     {
+      "passage_id": 13,
+      "vector_rank": 7,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.014925373134328358
+     },
+     {
+      "passage_id": 9,
+      "vector_rank": 8,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.014705882352941176
+     },
+     {
+      "passage_id": 4,
+      "vector_rank": 10,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.014285714285714285
+     },
+     {
+      "passage_id": 6,
+      "vector_rank": 11,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.014084507042253521
+     },
+     {
+      "passage_id": 3,
+      "vector_rank": 13,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.0136986301369863
+     }
+    ]
+   },
+   "hits": [
+    {
+     "passage_id": 2,
+     "cosine": -0.3226604002748222,
+     "passage": {
+      "document_id": "6b63685b05cf58f244c55c4a04be641f3576ccedef58a3e0ab542c6a169f4cfe",
+      "source_url": "https://source.example/0",
+      "source_sha256": "f9c683921457108176953d518b707bc935da03e7761c93df6712096c4e8817b0",
+      "kind": "native",
+      "image_sha256": null,
+      "claim_index": null,
+      "start": 32,
+      "end": 72,
+      "text": "ontainers in May. Port workers reopened ",
+      "language": "en",
+      "regions": []
+     }
+    },
+    {
+     "passage_id": 1,
+     "cosine": -0.4641699897420697,
+     "passage": {
+      "document_id": "6b63685b05cf58f244c55c4a04be641f3576ccedef58a3e0ab542c6a169f4cfe",
+      "source_url": "https://source.example/0",
+      "source_sha256": "f9c683921457108176953d518b707bc935da03e7761c93df6712096c4e8817b0",
+      "kind": "native",
+      "image_sha256": null,
+      "claim_index": null,
+      "start": 0,
+      "end": 40,
+      "text": "The port of Naha handled 1,200 container",
+      "language": "en",
+      "regions": []
+     }
+    },
+    {
+     "passage_id": 11,
+     "cosine": 0.66609552195873,
+     "passage": {
+      "document_id": "98a7d4df445af7bed883e6880c7ea3fa4ef5c83790d1812742ef2a80dde03b63",
+      "source_url": "https://source.example/5",
+      "source_sha256": "17798ac8fff78f4afbe830be3a3d157e65311a5d7df28aa0874a4767326d2916",
+      "kind": "native",
+      "image_sha256": null,
+      "claim_index": null,
+      "start": 32,
+      "end": 50,
+      "text": "ла. ПОРТ работает.",
+      "language": "ru",
+      "regions": []
+     }
+    },
+    {
+     "passage_id": 5,
+     "cosine": 0.439791859747028,
+     "passage": {
+      "document_id": "5e1f62d906d54d3e574f5f8684edfcf23c69330cacf648efa0093a669e4576e2",
+      "source_url": "https://source.example/1",
+      "source_sha256": "3371fe57b128bab82ea6dcfdc0161f616ffe4bd3c2c1b7fad1ee34447724aa1d",
+      "kind": "native",
+      "image_sha256": null,
+      "claim_index": null,
+      "start": 32,
+      "end": 39,
+      "text": "壁を再開した。",
+      "language": "ja",
+      "regions": []
+     }
+    },
+    {
+     "passage_id": 8,
+     "cosine": 0.40702875735513816,
+     "passage": {
+      "document_id": "ac92adb2181beff2b36a5b92301559ccef7e128d2a40efab93e7d25255a75a17",
+      "source_url": "https://source.example/4",
+      "source_sha256": "d5200fadbdbb39da8c5b909adde51545d892d21884f55eb4ffe7a1f304be4619",
+      "kind": "native",
+      "image_sha256": null,
+      "claim_index": null,
+      "start": 0,
+      "end": 34,
+      "text": "ท่าเรือนาฮะเปิดท่าเทียบเรือสองแห่ง",
+      "language": "th",
+      "regions": []
+     }
+    }
+   ],
+   "plain": [
+    [
+     11,
+     0.66609552195873
+    ],
+    [
+     5,
+     0.439791859747028
+    ],
+    [
+     8,
+     0.40702875735513816
+    ],
+    [
+     10,
+     0.3601274562350332
+    ],
+    [
+     12,
+     0.20036808403303044
+    ]
+   ]
+  },
+  {
+   "text": "那覇港",
+   "retrieval": {
+    "schema": "ghimera.retrieval-evidence/1",
+    "policy": {
+     "schema": "ghimera.hybrid-retrieval/1",
+     "tokenizer": "unicode_words_and_script_bigrams/1",
+     "reranker": "weighted_reciprocal_rank_fusion/1",
+     "vector_candidates": 20,
+     "lexical_candidates": 20,
+     "max_passages": 1000,
+     "max_text_chars": 100000,
+     "max_tokens_per_passage": 1000,
+     "rank_constant": 60.0,
+     "vector_weight": 1.0,
+     "lexical_weight": 2.0,
+     "bm25_k1": 1.2,
+     "bm25_b": 0.75
+    },
+    "passage_count": 13,
+    "text_chars": 343,
+    "ranking": [
+     {
+      "passage_id": 4,
+      "vector_rank": 1,
+      "lexical_rank": 1,
+      "lexical_score": 5.217139315145705,
+      "fused_score": 0.04918032786885246
+     },
+     {
+      "passage_id": 6,
+      "vector_rank": 3,
+      "lexical_rank": 2,
+      "lexical_score": 3.0528387424254415,
+      "fused_score": 0.048131080389144903
+     },
+     {
+      "passage_id": 9,
+      "vector_rank": 2,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.016129032258064516
+     },
+     {
+      "passage_id": 7,
+      "vector_rank": 4,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.015625
+     },
+     {
+      "passage_id": 3,
+      "vector_rank": 5,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.015384615384615385
+     },
+     {
+      "passage_id": 2,
+      "vector_rank": 6,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.015151515151515152
+     },
+     {
+      "passage_id": 12,
+      "vector_rank": 7,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.014925373134328358
+     },
+     {
+      "passage_id": 11,
+      "vector_rank": 8,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.014705882352941176
+     },
+     {
+      "passage_id": 10,
+      "vector_rank": 9,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.014492753623188406
+     },
+     {
+      "passage_id": 1,
+      "vector_rank": 10,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.014285714285714285
+     },
+     {
+      "passage_id": 13,
+      "vector_rank": 11,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.014084507042253521
+     },
+     {
+      "passage_id": 5,
+      "vector_rank": 12,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.013888888888888888
+     },
+     {
+      "passage_id": 8,
+      "vector_rank": 13,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.0136986301369863
+     }
+    ]
+   },
+   "hits": [
+    {
+     "passage_id": 4,
+     "cosine": 0.5966516601545958,
+     "passage": {
+      "document_id": "5e1f62d906d54d3e574f5f8684edfcf23c69330cacf648efa0093a669e4576e2",
+      "source_url": "https://source.example/1",
+      "source_sha256": "3371fe57b128bab82ea6dcfdc0161f616ffe4bd3c2c1b7fad1ee34447724aa1d",
+      "kind": "native",
+      "image_sha256": null,
+      "claim_index": null,
+      "start": 0,
+      "end": 39,
+      "text": "那覇港は五月に１２００個のコンテナを扱った。港湾労働者は二つの岸壁を再開した。",
+      "language": "ja",
+      "regions": []
+     }
+    },
+    {
+     "passage_id": 6,
+     "cosine": 0.5569263755444747,
+     "passage": {
+      "document_id": "4b41905e367f99d88db7aa8b0a4688d54ba4e0cd417b156cdb2821e197368dcb",
+      "source_url": "https://source.example/2",
+      "source_sha256": "9a2d9911c16df692aeb32f02909c11cfa062ab4b5906e33ca212d11103f2b66b",
+      "kind": "native",
+      "image_sha256": null,
+      "claim_index": null,
+      "start": 0,
+      "end": 22,
+      "text": "港口基礎設施研究：那霸港在五月處理了集裝箱。",
+      "language": "zh",
+      "regions": []
+     }
+    },
+    {
+     "passage_id": 9,
+     "cosine": 0.5776652684339624,
+     "passage": {
+      "document_id": "ac92adb2181beff2b36a5b92301559ccef7e128d2a40efab93e7d25255a75a17",
+      "source_url": "https://source.example/4",
+      "source_sha256": "d5200fadbdbb39da8c5b909adde51545d892d21884f55eb4ffe7a1f304be4619",
+      "kind": "native",
+      "image_sha256": null,
+      "claim_index": null,
+      "start": 32,
+      "end": 34,
+      "text": "่ง",
+      "language": "th",
+      "regions": []
+     }
+    },
+    {
+     "passage_id": 7,
+     "cosine": 0.49217749920261317,
+     "passage": {
+      "document_id": "e567ae1408f3c1045f2f2cd2b27c066ca67799304a288c9f2320880c229ee60f",
+      "source_url": "https://source.example/3",
+      "source_sha256": "6c90da5cded85bd3994b36b31bcdb7f4bda0ef7fd0502b7dd2f5b484fbcd7126",
+      "kind": "native",
+      "image_sha256": null,
+      "claim_index": null,
+      "start": 0,
+      "end": 31,
+      "text": "나하항은 5월에 컨테이너를 처리했다. 항만 연구 보고서.",
+      "language": "ko",
+      "regions": []
+     }
+    },
+    {
+     "passage_id": 3,
+     "cosine": 0.30216686435772677,
+     "passage": {
+      "document_id": "6b63685b05cf58f244c55c4a04be641f3576ccedef58a3e0ab542c6a169f4cfe",
+      "source_url": "https://source.example/0",
+      "source_sha256": "f9c683921457108176953d518b707bc935da03e7761c93df6712096c4e8817b0",
+      "kind": "native",
+      "image_sha256": null,
+      "claim_index": null,
+      "start": 64,
+      "end": 83,
+      "text": "eopened two berths.",
+      "language": "en",
+      "regions": []
+     }
+    }
+   ],
+   "plain": [
+    [
+     4,
+     0.5966516601545958
+    ],
+    [
+     9,
+     0.5776652684339624
+    ],
+    [
+     6,
+     0.5569263755444747
+    ],
+    [
+     7,
+     0.49217749920261317
+    ],
+    [
+     3,
+     0.30216686435772677
+    ]
+   ]
+  },
+  {
+   "text": "ท่าเรือ",
+   "retrieval": {
+    "schema": "ghimera.retrieval-evidence/1",
+    "policy": {
+     "schema": "ghimera.hybrid-retrieval/1",
+     "tokenizer": "unicode_words_and_script_bigrams/1",
+     "reranker": "weighted_reciprocal_rank_fusion/1",
+     "vector_candidates": 20,
+     "lexical_candidates": 20,
+     "max_passages": 1000,
+     "max_text_chars": 100000,
+     "max_tokens_per_passage": 1000,
+     "rank_constant": 60.0,
+     "vector_weight": 1.0,
+     "lexical_weight": 2.0,
+     "bm25_k1": 1.2,
+     "bm25_b": 0.75
+    },
+    "passage_count": 13,
+    "text_chars": 343,
+    "ranking": [
+     {
+      "passage_id": 8,
+      "vector_rank": 3,
+      "lexical_rank": 1,
+      "lexical_score": 17.597352795299773,
+      "fused_score": 0.04865990111891751
+     },
+     {
+      "passage_id": 12,
+      "vector_rank": 1,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.01639344262295082
+     },
+     {
+      "passage_id": 7,
+      "vector_rank": 2,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.016129032258064516
+     },
+     {
+      "passage_id": 2,
+      "vector_rank": 4,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.015625
+     },
+     {
+      "passage_id": 10,
+      "vector_rank": 5,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.015384615384615385
+     },
+     {
+      "passage_id": 11,
+      "vector_rank": 6,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.015151515151515152
+     },
+     {
+      "passage_id": 3,
+      "vector_rank": 7,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.014925373134328358
+     },
+     {
+      "passage_id": 6,
+      "vector_rank": 8,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.014705882352941176
+     },
+     {
+      "passage_id": 5,
+      "vector_rank": 9,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.014492753623188406
+     },
+     {
+      "passage_id": 9,
+      "vector_rank": 10,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.014285714285714285
+     },
+     {
+      "passage_id": 13,
+      "vector_rank": 11,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.014084507042253521
+     },
+     {
+      "passage_id": 4,
+      "vector_rank": 12,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.013888888888888888
+     },
+     {
+      "passage_id": 1,
+      "vector_rank": 13,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.0136986301369863
+     }
+    ]
+   },
+   "hits": [
+    {
+     "passage_id": 8,
+     "cosine": 0.3112200996198782,
+     "passage": {
+      "document_id": "ac92adb2181beff2b36a5b92301559ccef7e128d2a40efab93e7d25255a75a17",
+      "source_url": "https://source.example/4",
+      "source_sha256": "d5200fadbdbb39da8c5b909adde51545d892d21884f55eb4ffe7a1f304be4619",
+      "kind": "native",
+      "image_sha256": null,
+      "claim_index": null,
+      "start": 0,
+      "end": 34,
+      "text": "ท่าเรือนาฮะเปิดท่าเทียบเรือสองแห่ง",
+      "language": "th",
+      "regions": []
+     }
+    },
+    {
+     "passage_id": 12,
+     "cosine": 0.7124521705509187,
+     "passage": {
+      "document_id": "8219eb4e461cf22be6f12bf92c2bee74fac6fa595d9336a18af04ab2b3cfd4ed",
+      "source_url": "https://source.example/6",
+      "source_sha256": "cc9586e25ecb0d553239c3fd6cf3ac174347040d0067f034e70f75b162649803",
+      "kind": "native",
+      "image_sha256": null,
+      "claim_index": null,
+      "start": 0,
+      "end": 40,
+      "text": "Schools on the island close for the summ",
+      "language": "en",
+      "regions": []
+     }
+    },
+    {
+     "passage_id": 7,
+     "cosine": 0.4513716986292997,
+     "passage": {
+      "document_id": "e567ae1408f3c1045f2f2cd2b27c066ca67799304a288c9f2320880c229ee60f",
+      "source_url": "https://source.example/3",
+      "source_sha256": "6c90da5cded85bd3994b36b31bcdb7f4bda0ef7fd0502b7dd2f5b484fbcd7126",
+      "kind": "native",
+      "image_sha256": null,
+      "claim_index": null,
+      "start": 0,
+      "end": 31,
+      "text": "나하항은 5월에 컨테이너를 처리했다. 항만 연구 보고서.",
+      "language": "ko",
+      "regions": []
+     }
+    },
+    {
+     "passage_id": 2,
+     "cosine": 0.2648161850364573,
+     "passage": {
+      "document_id": "6b63685b05cf58f244c55c4a04be641f3576ccedef58a3e0ab542c6a169f4cfe",
+      "source_url": "https://source.example/0",
+      "source_sha256": "f9c683921457108176953d518b707bc935da03e7761c93df6712096c4e8817b0",
+      "kind": "native",
+      "image_sha256": null,
+      "claim_index": null,
+      "start": 32,
+      "end": 72,
+      "text": "ontainers in May. Port workers reopened ",
+      "language": "en",
+      "regions": []
+     }
+    },
+    {
+     "passage_id": 10,
+     "cosine": 0.21960210841556504,
+     "passage": {
+      "document_id": "98a7d4df445af7bed883e6880c7ea3fa4ef5c83790d1812742ef2a80dde03b63",
+      "source_url": "https://source.example/5",
+      "source_sha256": "17798ac8fff78f4afbe830be3a3d157e65311a5d7df28aa0874a4767326d2916",
+      "kind": "native",
+      "image_sha256": null,
+      "claim_index": null,
+      "start": 0,
+      "end": 40,
+      "text": "Порт Наха вновь открыл два причала. ПОРТ",
+      "language": "ru",
+      "regions": []
+     }
+    }
+   ],
+   "plain": [
+    [
+     12,
+     0.7124521705509187
+    ],
+    [
+     7,
+     0.4513716986292997
+    ],
+    [
+     8,
+     0.3112200996198782
+    ],
+    [
+     2,
+     0.2648161850364573
+    ],
+    [
+     10,
+     0.21960210841556504
+    ]
+   ]
+  },
+  {
+   "text": "항만",
+   "retrieval": {
+    "schema": "ghimera.retrieval-evidence/1",
+    "policy": {
+     "schema": "ghimera.hybrid-retrieval/1",
+     "tokenizer": "unicode_words_and_script_bigrams/1",
+     "reranker": "weighted_reciprocal_rank_fusion/1",
+     "vector_candidates": 20,
+     "lexical_candidates": 20,
+     "max_passages": 1000,
+     "max_text_chars": 100000,
+     "max_tokens_per_passage": 1000,
+     "rank_constant": 60.0,
+     "vector_weight": 1.0,
+     "lexical_weight": 2.0,
+     "bm25_k1": 1.2,
+     "bm25_b": 0.75
+    },
+    "passage_count": 13,
+    "text_chars": 343,
+    "ranking": [
+     {
+      "passage_id": 7,
+      "vector_rank": 11,
+      "lexical_rank": 1,
+      "lexical_score": 5.456915656346121,
+      "fused_score": 0.046871392288155164
+     },
+     {
+      "passage_id": 9,
+      "vector_rank": 1,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.01639344262295082
+     },
+     {
+      "passage_id": 12,
+      "vector_rank": 2,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.016129032258064516
+     },
+     {
+      "passage_id": 10,
+      "vector_rank": 3,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.015873015873015872
+     },
+     {
+      "passage_id": 4,
+      "vector_rank": 4,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.015625
+     },
+     {
+      "passage_id": 13,
+      "vector_rank": 5,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.015384615384615385
+     },
+     {
+      "passage_id": 2,
+      "vector_rank": 6,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.015151515151515152
+     },
+     {
+      "passage_id": 8,
+      "vector_rank": 7,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.014925373134328358
+     },
+     {
+      "passage_id": 5,
+      "vector_rank": 8,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.014705882352941176
+     },
+     {
+      "passage_id": 3,
+      "vector_rank": 9,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.014492753623188406
+     },
+     {
+      "passage_id": 11,
+      "vector_rank": 10,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.014285714285714285
+     },
+     {
+      "passage_id": 1,
+      "vector_rank": 12,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.013888888888888888
+     },
+     {
+      "passage_id": 6,
+      "vector_rank": 13,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.0136986301369863
+     }
+    ]
+   },
+   "hits": [
+    {
+     "passage_id": 7,
+     "cosine": -0.36167926290255736,
+     "passage": {
+      "document_id": "e567ae1408f3c1045f2f2cd2b27c066ca67799304a288c9f2320880c229ee60f",
+      "source_url": "https://source.example/3",
+      "source_sha256": "6c90da5cded85bd3994b36b31bcdb7f4bda0ef7fd0502b7dd2f5b484fbcd7126",
+      "kind": "native",
+      "image_sha256": null,
+      "claim_index": null,
+      "start": 0,
+      "end": 31,
+      "text": "나하항은 5월에 컨테이너를 처리했다. 항만 연구 보고서.",
+      "language": "ko",
+      "regions": []
+     }
+    },
+    {
+     "passage_id": 9,
+     "cosine": 0.548245606133611,
+     "passage": {
+      "document_id": "ac92adb2181beff2b36a5b92301559ccef7e128d2a40efab93e7d25255a75a17",
+      "source_url": "https://source.example/4",
+      "source_sha256": "d5200fadbdbb39da8c5b909adde51545d892d21884f55eb4ffe7a1f304be4619",
+      "kind": "native",
+      "image_sha256": null,
+      "claim_index": null,
+      "start": 32,
+      "end": 34,
+      "text": "่ง",
+      "language": "th",
+      "regions": []
+     }
+    },
+    {
+     "passage_id": 12,
+     "cosine": 0.47220060521044444,
+     "passage": {
+      "document_id": "8219eb4e461cf22be6f12bf92c2bee74fac6fa595d9336a18af04ab2b3cfd4ed",
+      "source_url": "https://source.example/6",
+      "source_sha256": "cc9586e25ecb0d553239c3fd6cf3ac174347040d0067f034e70f75b162649803",
+      "kind": "native",
+      "image_sha256": null,
+      "claim_index": null,
+      "start": 0,
+      "end": 40,
+      "text": "Schools on the island close for the summ",
+      "language": "en",
+      "regions": []
+     }
+    },
+    {
+     "passage_id": 10,
+     "cosine": 0.4705145734792773,
+     "passage": {
+      "document_id": "98a7d4df445af7bed883e6880c7ea3fa4ef5c83790d1812742ef2a80dde03b63",
+      "source_url": "https://source.example/5",
+      "source_sha256": "17798ac8fff78f4afbe830be3a3d157e65311a5d7df28aa0874a4767326d2916",
+      "kind": "native",
+      "image_sha256": null,
+      "claim_index": null,
+      "start": 0,
+      "end": 40,
+      "text": "Порт Наха вновь открыл два причала. ПОРТ",
+      "language": "ru",
+      "regions": []
+     }
+    },
+    {
+     "passage_id": 4,
+     "cosine": 0.2642113223715267,
+     "passage": {
+      "document_id": "5e1f62d906d54d3e574f5f8684edfcf23c69330cacf648efa0093a669e4576e2",
+      "source_url": "https://source.example/1",
+      "source_sha256": "3371fe57b128bab82ea6dcfdc0161f616ffe4bd3c2c1b7fad1ee34447724aa1d",
+      "kind": "native",
+      "image_sha256": null,
+      "claim_index": null,
+      "start": 0,
+      "end": 39,
+      "text": "那覇港は五月に１２００個のコンテナを扱った。港湾労働者は二つの岸壁を再開した。",
+      "language": "ja",
+      "regions": []
+     }
+    }
+   ],
+   "plain": [
+    [
+     9,
+     0.548245606133611
+    ],
+    [
+     12,
+     0.47220060521044444
+    ],
+    [
+     10,
+     0.4705145734792773
+    ],
+    [
+     4,
+     0.2642113223715267
+    ],
+    [
+     13,
+     0.24126238991414478
+    ]
+   ]
+  },
+  {
+   "text": "порт",
+   "retrieval": {
+    "schema": "ghimera.retrieval-evidence/1",
+    "policy": {
+     "schema": "ghimera.hybrid-retrieval/1",
+     "tokenizer": "unicode_words_and_script_bigrams/1",
+     "reranker": "weighted_reciprocal_rank_fusion/1",
+     "vector_candidates": 20,
+     "lexical_candidates": 20,
+     "max_passages": 1000,
+     "max_text_chars": 100000,
+     "max_tokens_per_passage": 1000,
+     "rank_constant": 60.0,
+     "vector_weight": 1.0,
+     "lexical_weight": 2.0,
+     "bm25_k1": 1.2,
+     "bm25_b": 0.75
+    },
+    "passage_count": 13,
+    "text_chars": 343,
+    "ranking": [
+     {
+      "passage_id": 10,
+      "vector_rank": 9,
+      "lexical_rank": 1,
+      "lexical_score": 2.8760102928546867,
+      "fused_score": 0.04727963886909005
+     },
+     {
+      "passage_id": 11,
+      "vector_rank": 12,
+      "lexical_rank": 2,
+      "lexical_score": 2.6249818611053772,
+      "fused_score": 0.04614695340501792
+     },
+     {
+      "passage_id": 3,
+      "vector_rank": 1,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.01639344262295082
+     },
+     {
+      "passage_id": 2,
+      "vector_rank": 2,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.016129032258064516
+     },
+     {
+      "passage_id": 9,
+      "vector_rank": 3,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.015873015873015872
+     },
+     {
+      "passage_id": 8,
+      "vector_rank": 4,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.015625
+     },
+     {
+      "passage_id": 4,
+      "vector_rank": 5,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.015384615384615385
+     },
+     {
+      "passage_id": 1,
+      "vector_rank": 6,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.015151515151515152
+     },
+     {
+      "passage_id": 6,
+      "vector_rank": 7,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.014925373134328358
+     },
+     {
+      "passage_id": 12,
+      "vector_rank": 8,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.014705882352941176
+     },
+     {
+      "passage_id": 13,
+      "vector_rank": 10,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.014285714285714285
+     },
+     {
+      "passage_id": 5,
+      "vector_rank": 11,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.014084507042253521
+     },
+     {
+      "passage_id": 7,
+      "vector_rank": 13,
+      "lexical_rank": null,
+      "lexical_score": 0.0,
+      "fused_score": 0.0136986301369863
+     }
+    ]
+   },
+   "hits": [
+    {
+     "passage_id": 10,
+     "cosine": -0.3119910308302089,
+     "passage": {
+      "document_id": "98a7d4df445af7bed883e6880c7ea3fa4ef5c83790d1812742ef2a80dde03b63",
+      "source_url": "https://source.example/5",
+      "source_sha256": "17798ac8fff78f4afbe830be3a3d157e65311a5d7df28aa0874a4767326d2916",
+      "kind": "native",
+      "image_sha256": null,
+      "claim_index": null,
+      "start": 0,
+      "end": 40,
+      "text": "Порт Наха вновь открыл два причала. ПОРТ",
+      "language": "ru",
+      "regions": []
+     }
+    },
+    {
+     "passage_id": 11,
+     "cosine": -0.5497757589355045,
+     "passage": {
+      "document_id": "98a7d4df445af7bed883e6880c7ea3fa4ef5c83790d1812742ef2a80dde03b63",
+      "source_url": "https://source.example/5",
+      "source_sha256": "17798ac8fff78f4afbe830be3a3d157e65311a5d7df28aa0874a4767326d2916",
+      "kind": "native",
+      "image_sha256": null,
+      "claim_index": null,
+      "start": 32,
+      "end": 50,
+      "text": "ла. ПОРТ работает.",
+      "language": "ru",
+      "regions": []
+     }
+    },
+    {
+     "passage_id": 3,
+     "cosine": 0.377574967046798,
+     "passage": {
+      "document_id": "6b63685b05cf58f244c55c4a04be641f3576ccedef58a3e0ab542c6a169f4cfe",
+      "source_url": "https://source.example/0",
+      "source_sha256": "f9c683921457108176953d518b707bc935da03e7761c93df6712096c4e8817b0",
+      "kind": "native",
+      "image_sha256": null,
+      "claim_index": null,
+      "start": 64,
+      "end": 83,
+      "text": "eopened two berths.",
+      "language": "en",
+      "regions": []
+     }
+    },
+    {
+     "passage_id": 2,
+     "cosine": 0.350113923987015,
+     "passage": {
+      "document_id": "6b63685b05cf58f244c55c4a04be641f3576ccedef58a3e0ab542c6a169f4cfe",
+      "source_url": "https://source.example/0",
+      "source_sha256": "f9c683921457108176953d518b707bc935da03e7761c93df6712096c4e8817b0",
+      "kind": "native",
+      "image_sha256": null,
+      "claim_index": null,
+      "start": 32,
+      "end": 72,
+      "text": "ontainers in May. Port workers reopened ",
+      "language": "en",
+      "regions": []
+     }
+    },
+    {
+     "passage_id": 9,
+     "cosine": 0.20213457019855585,
+     "passage": {
+      "document_id": "ac92adb2181beff2b36a5b92301559ccef7e128d2a40efab93e7d25255a75a17",
+      "source_url": "https://source.example/4",
+      "source_sha256": "d5200fadbdbb39da8c5b909adde51545d892d21884f55eb4ffe7a1f304be4619",
+      "kind": "native",
+      "image_sha256": null,
+      "claim_index": null,
+      "start": 32,
+      "end": 34,
+      "text": "่ง",
+      "language": "th",
+      "regions": []
+     }
+    }
+   ],
+   "plain": [
+    [
+     3,
+     0.377574967046798
+    ],
+    [
+     2,
+     0.350113923987015
+    ],
+    [
+     9,
+     0.20213457019855585
+    ],
+    [
+     8,
+     0.17264776833373818
+    ],
+    [
+     4,
+     0.10763896372752244
+    ]
+   ]
+  }
+ ],
+ "leads_policy": {
+  "schema": "ghimera.corpus-search/1",
+  "corpus_id": "9a36c7ff05444f788621b3a320908632",
+  "corpus_config_sha256": "84db68f1f888301263660d7ec6307ae2c7e6461c26503aa4881c81cfb5f9c743",
+  "query_encoder": {
+   "endpoint": "http://127.0.0.1:12345/v1/embeddings",
+   "approved_addresses": [
+    "127.0.0.1"
+   ],
+   "allow_plaintext": true,
+   "allow_plaintext_credentials": false,
+   "authorization": "none",
+   "model_id": "encoding-protocol-fixture",
+   "revision": "fixture-1",
+   "served_model": "fixture-encoder",
+   "timeout_seconds": 2.0,
+   "max_request_bytes": 20000,
+   "max_response_bytes": 20000,
+   "max_header_bytes": 8192,
+   "require_usage": true,
+   "max_input_chars": 4000,
+   "schema": "chimera.embedding-service/1",
+   "dimensions": 8,
+   "request_dimensions": false,
+   "max_batch_texts": 4,
+   "max_text_chars": 300,
+   "text_prefix": "query: "
+  },
+  "max_query_chars": 100,
+  "max_passage_hits": 10,
+  "max_results": 5,
+  "max_original_bytes": 100000,
+  "max_response_bytes": 30000,
+  "max_title_chars": 100,
+  "max_snippet_chars": 100,
+  "minimum_cosine": -1.0,
+  "languages": [],
+  "retrieval": {
+   "schema": "ghimera.hybrid-retrieval/1",
+   "tokenizer": "unicode_words_and_script_bigrams/1",
+   "reranker": "weighted_reciprocal_rank_fusion/1",
+   "vector_candidates": 2,
+   "lexical_candidates": 3,
+   "max_passages": 1000,
+   "max_text_chars": 100000,
+   "max_tokens_per_passage": 1000,
+   "rank_constant": 60.0,
+   "vector_weight": 1.0,
+   "lexical_weight": 2.0,
+   "bm25_k1": 1.2,
+   "bm25_b": 0.75
+  }
+ },
+ "reuse_policy": {
+  "schema": "ghimera.research-reuse/1",
+  "reader": {
+   "schema": "ghimera.corpus-evidence-config/1",
+   "corpus_id": "9a36c7ff05444f788621b3a320908632",
+   "corpus_config_sha256": "84db68f1f888301263660d7ec6307ae2c7e6461c26503aa4881c81cfb5f9c743",
+   "query_encoder": {
+    "endpoint": "http://127.0.0.1:12345/v1/embeddings",
+    "approved_addresses": [
+     "127.0.0.1"
+    ],
+    "allow_plaintext": true,
+    "allow_plaintext_credentials": false,
+    "authorization": "none",
+    "model_id": "encoding-protocol-fixture",
+    "revision": "fixture-1",
+    "served_model": "fixture-encoder",
+    "timeout_seconds": 2.0,
+    "max_request_bytes": 20000,
+    "max_response_bytes": 20000,
+    "max_header_bytes": 8192,
+    "require_usage": true,
+    "max_input_chars": 4000,
+    "schema": "chimera.embedding-service/1",
+    "dimensions": 8,
+    "request_dimensions": false,
+    "max_batch_texts": 4,
+    "max_text_chars": 300,
+    "text_prefix": "query: "
+   },
+   "max_query_chars": 100,
+   "max_passage_hits": 10,
+   "max_documents": 5,
+   "max_original_bytes": 100000,
+   "max_response_bytes": 30000,
+   "minimum_cosine": -1.0,
+   "languages": [],
+   "timeout_seconds": 10.0,
+   "source_mode": "retained_snapshot",
+   "retrieval": {
+    "schema": "ghimera.hybrid-retrieval/1",
+    "tokenizer": "unicode_words_and_script_bigrams/1",
+    "reranker": "weighted_reciprocal_rank_fusion/1",
+    "vector_candidates": 2,
+    "lexical_candidates": 3,
+    "max_passages": 1000,
+    "max_text_chars": 100000,
+    "max_tokens_per_passage": 1000,
+    "rank_constant": 60.0,
+    "vector_weight": 1.0,
+    "lexical_weight": 2.0,
+    "bm25_k1": 1.2,
+    "bm25_b": 0.75
+   }
+  },
+  "max_queries": 8,
+  "max_input_chars": 1000,
+  "max_snapshot_bytes": 16000000,
+  "max_source_documents": 10,
+  "query_mode": "intent_and_planned_queries",
+  "assess_before_discovery": true,
+  "source_age_policy": "explicit_unknown"
+ },
+ "leads": [
+  [
+   "https://source.example/5",
+   "native protocol fixture",
+   "Порт Наха вновь открыл два причала. ПОРТ"
+  ],
+  [
+   "https://source.example/4",
+   "native protocol fixture",
+   "่ง"
+  ]
+ ],
+ "originals": [
+  {
+   "schema": "ghimera.graph-retained-origin/1",
+   "document_sha256": "6b63685b05cf58f244c55c4a04be641f3576ccedef58a3e0ab542c6a169f4cfe",
+   "corpus_id": "9a36c7ff05444f788621b3a320908632",
+   "config_sha256": "84db68f1f888301263660d7ec6307ae2c7e6461c26503aa4881c81cfb5f9c743",
+   "generation": 1,
+   "bundle_sha256": "7d675a6469e7ad1f1f9ea54f86ee959b152af3e0e629e54a48cfe77954922d5a",
+   "query_sha256": "46ccd857f37de7482b3424450ee484d53b2a7b5ef32cdd0d614df8d8657093ca",
+   "encoding_call_sha256": "adc31916ef05a9160f47c215e0446202747946c276ab23609f0350182e99fce4",
+   "source_mode": "retained_snapshot",
+   "source_age": "unknown"
+  },
+  {
+   "schema": "ghimera.graph-retained-origin/1",
+   "document_sha256": "98a7d4df445af7bed883e6880c7ea3fa4ef5c83790d1812742ef2a80dde03b63",
+   "corpus_id": "9a36c7ff05444f788621b3a320908632",
+   "config_sha256": "84db68f1f888301263660d7ec6307ae2c7e6461c26503aa4881c81cfb5f9c743",
+   "generation": 1,
+   "bundle_sha256": "7d675a6469e7ad1f1f9ea54f86ee959b152af3e0e629e54a48cfe77954922d5a",
+   "query_sha256": "46ccd857f37de7482b3424450ee484d53b2a7b5ef32cdd0d614df8d8657093ca",
+   "encoding_call_sha256": "adc31916ef05a9160f47c215e0446202747946c276ab23609f0350182e99fce4",
+   "source_mode": "retained_snapshot",
+   "source_age": "unknown"
+  },
+  {
+   "schema": "ghimera.graph-retained-origin/1",
+   "document_sha256": "5e1f62d906d54d3e574f5f8684edfcf23c69330cacf648efa0093a669e4576e2",
+   "corpus_id": "9a36c7ff05444f788621b3a320908632",
+   "config_sha256": "84db68f1f888301263660d7ec6307ae2c7e6461c26503aa4881c81cfb5f9c743",
+   "generation": 1,
+   "bundle_sha256": "7d675a6469e7ad1f1f9ea54f86ee959b152af3e0e629e54a48cfe77954922d5a",
+   "query_sha256": "46ccd857f37de7482b3424450ee484d53b2a7b5ef32cdd0d614df8d8657093ca",
+   "encoding_call_sha256": "adc31916ef05a9160f47c215e0446202747946c276ab23609f0350182e99fce4",
+   "source_mode": "retained_snapshot",
+   "source_age": "unknown"
+  }
+ ],
+ "notices": [
+  {
+   "document_sha256": "6b63685b05cf58f244c55c4a04be641f3576ccedef58a3e0ab542c6a169f4cfe",
+   "source_sha256": "f9c683921457108176953d518b707bc935da03e7761c93df6712096c4e8817b0",
+   "text_sha256": "b37d91e74400ece6d76cf2ab9d2f1de2d1145324cde8becbac6a6f5b92a7d31b",
+   "source_url": "https://source.example/0",
+   "source_mode": "retained_snapshot",
+   "source_age": "unknown"
+  },
+  {
+   "document_sha256": "98a7d4df445af7bed883e6880c7ea3fa4ef5c83790d1812742ef2a80dde03b63",
+   "source_sha256": "17798ac8fff78f4afbe830be3a3d157e65311a5d7df28aa0874a4767326d2916",
+   "text_sha256": "b62175aca15b4fde1b8e254cc9955e7f8e1431b30ac91798bbbd447adef35e5b",
+   "source_url": "https://source.example/5",
+   "source_mode": "retained_snapshot",
+   "source_age": "unknown"
+  },
+  {
+   "document_sha256": "5e1f62d906d54d3e574f5f8684edfcf23c69330cacf648efa0093a669e4576e2",
+   "source_sha256": "3371fe57b128bab82ea6dcfdc0161f616ffe4bd3c2c1b7fad1ee34447724aa1d",
+   "text_sha256": "44b7ff5b4dfb77819e487d9d0de7f3c336166610a65fa0ab08312ecbfc80565e",
+   "source_url": "https://source.example/1",
+   "source_mode": "retained_snapshot",
+   "source_age": "unknown"
+  }
+ ]
+}

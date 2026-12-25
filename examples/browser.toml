@@ -1,5 +1,7 @@
 # Merge this table as `browser` in chimera.config/1. Install the browser extra
 # offline and provision the pinned artifact separately; no automatic downloads.
+# In the parent config, set http.max_redirects for sources whose resources
+# require redirects. Without an HTTP table, the renderer permits zero hops.
 schema = "chimera.browser/1"
 engine = "patchright"
 executable = "/srv/chimera/artifacts/chromium/chrome"

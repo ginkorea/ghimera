@@ -1,0 +1,26 @@
+# ghimera-native ... --browser FILE: runs the scripts of sites with render_html = true.
+# The collector starts this Chromium itself, with no network of its own, and fetches every file a page
+# asks for under the site's rules. Give the browser program itself, not a wrapper script such as
+# /usr/bin/chromium-browser, and its digest:  sha256sum /usr/lib64/chromium-browser/chromium-browser
+[browser]
+schema = "chimera.browser/1"
+engine = "devtools"
+executable = "/srv/ghimera/chromium/chromium"
+executable_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+isolator = "/usr/bin/bwrap"
+work_directory = "/srv/ghimera/state/browser"
+sandbox_work_directory = "/run/ghimera"
+max_workers = 1
+timeout_seconds = 30.0
+cleanup_timeout_seconds = 5.0
+max_input_bytes = 2000000
+max_rendered_bytes = 4000000
+max_protocol_bytes = 64000000
+max_diagnostic_bytes = 64000
+max_resources = 60
+resource_types = ["script", "stylesheet", "fetch", "xhr"]
+resource_content_types = ["application/javascript", "text/javascript", "application/x-javascript", "text/css", "application/json"]
+# ready_selector = "article"
+settle_seconds = 0.5
+viewport_width = 1280
+viewport_height = 800

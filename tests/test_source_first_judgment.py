@@ -82,7 +82,7 @@ def test_v2_exact_legacy_policy_and_wire_fingerprints(tmp_path):
             "af5c15b77330352a64fdf1667d55cc04c7c4c755d4c22550c389f41a1644748c"
         )
         assert verdict.model_call.request_sha256 == (
-            "b553b5826ef5d93c982789bb486abc237e2e530a3ebb5573a3be33d953c7dc64"
+            "a90fcef9f1d23a5f74fe16535bbab0de9a31a7b75a39a21ef45b95d25a8309f3"
         )
     finally:
         ledger.close()

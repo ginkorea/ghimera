@@ -1,0 +1,2021 @@
+#include "control.hpp"
+
+#include "research_service.hpp"
+
+#include <poll.h>
+#include <sys/eventfd.h>
+#include <sys/socket.h>
+#include <sys/statvfs.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <charconv>
+#include <chrono>
+#include <cstring>
+#include <deque>
+#include <filesystem>
+#include <future>
+#include <map>
+#include <set>
+#include <condition_variable>
+#include <iostream>
+#include <mutex>
+#include <optional>
+#include <utility>
+
+#include "publisher.hpp"
+#include "runner.hpp"
+#include "rx.hpp"
+#include "sink.hpp"
+#include "standing.hpp"
+#include "util.hpp"
+#include "url.hpp"
+
+namespace ghn {
+namespace {
+
+using json::Value;
+using namespace std::chrono_literals;
+
+class BadRequest : public std::runtime_error {
+public:
+    BadRequest(int status, const char* code) : std::runtime_error(code), status(status) {}
+    int status;
+};
+
+class Fd {
+public:
+    explicit Fd(int fd) : fd(fd) {}
+    ~Fd() { if (fd >= 0) ::close(fd); }
+    Fd(const Fd&) = delete;
+    Fd& operator=(const Fd&) = delete;
+    int fd;
+};
+
+class Listener {
+public:
+    explicit Listener(const std::string& path) : fd(::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0)), path(path) {
+        sockaddr_un address{};
+        address.sun_family = AF_UNIX;
+        if (fd.fd < 0 || path.empty() || path.size() >= sizeof(address.sun_path))
+            throw std::runtime_error("invalid control socket");
+        std::memcpy(address.sun_path, path.c_str(), path.size() + 1);
+        struct stat held{};
+        if (::lstat(path.c_str(), &held) == 0) {
+            if (!S_ISSOCK(held.st_mode) || held.st_uid != ::geteuid() ||
+                ::connect(fd.fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0 ||
+                errno != ECONNREFUSED || ::unlink(path.c_str()) != 0)
+                throw std::runtime_error("control socket path is already in use");
+        }
+        if (::bind(fd.fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0)
+            throw std::runtime_error("cannot bind control socket");
+        if (::chmod(path.c_str(), 0600) != 0 || ::listen(fd.fd, 16) != 0) {
+            ::unlink(path.c_str());
+            throw std::runtime_error("cannot listen on control socket");
+        }
+    }
+    ~Listener() { ::unlink(path.c_str()); }
+    Fd fd;
+    std::string path;
+};
+
+void wait_io(int fd, short events, std::chrono::steady_clock::time_point deadline) {
+    for (;;) {
+        auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+        if (left <= 0ms) throw BadRequest(408, "request_timeout");
+        pollfd source{fd, events, 0};
+        int result = ::poll(&source, 1, static_cast<int>(left.count()));
+        if (result > 0 && source.revents & events) return;
+        if (result < 0 && errno == EINTR) continue;
+        throw BadRequest(result == 0 ? 408 : 400, result == 0 ? "request_timeout" : "connection_closed");
+    }
+}
+
+struct Request {
+    std::string method, path, after;
+    Value body;
+};
+
+bool segment(const std::string& value) {
+    static const Regex valid("\\A[A-Za-z0-9][A-Za-z0-9_.-]{0,95}\\z");
+    return valid.search(value).has_value();
+}
+
+Request request_of(const std::string& method, const std::string& target, const std::string& body) {
+    Request request{method, target, "", Value::object()};
+    auto query = request.path.find('?');
+    if (query != std::string::npos) {
+        auto option = request.path.substr(query + 1);
+        if (!starts_with(option, "after=") || !segment(option.substr(6))) throw BadRequest(400, "invalid_cursor");
+        request.after = option.substr(6);
+        request.path.resize(query);
+    }
+    if (!body.empty()) {
+        try { request.body = json::parse(body); }
+        catch (const std::exception&) { throw BadRequest(400, "invalid_json"); }
+        if (!request.body.is_object()) throw BadRequest(400, "invalid_json");
+    }
+    return request;
+}
+
+Request receive(int fd) {
+    auto deadline = std::chrono::steady_clock::now() + 2s;
+    std::string wire;
+    auto read_more = [&] {
+        wait_io(fd, POLLIN, deadline);
+        char buffer[4096];
+        auto n = ::recv(fd, buffer, sizeof(buffer), 0);
+        if (n <= 0) throw BadRequest(400, "connection_closed");
+        wire.append(buffer, static_cast<size_t>(n));
+    };
+    size_t split_at;
+    while ((split_at = wire.find("\r\n\r\n")) == std::string::npos && wire.size() < 8192) read_more();
+    if (split_at == std::string::npos || split_at >= 8192) throw BadRequest(400, "invalid_headers");
+    auto lines = py_splitlines(wire.substr(0, split_at));
+    if (lines.empty()) throw BadRequest(400, "invalid_request_line");
+    auto first = py_split(lines.front());
+    if (first.size() != 3 || first[2] != "HTTP/1.1" || (first[0] != "POST" && first[0] != "GET"))
+        throw BadRequest(400, "invalid_request_line");
+    const size_t max_body = first[1] == "/v1/watch-requests" ? 200000 : 65536;
+    size_t length = 0;
+    bool have_length = false;
+    for (size_t i = 1; i < lines.size(); ++i) {
+        auto colon = lines[i].find(':');
+        if (colon == std::string::npos) throw BadRequest(400, "invalid_headers");
+        std::string name = ascii_lower(lines[i].substr(0, colon));
+        if (name == "transfer-encoding") throw BadRequest(400, "invalid_headers");
+        if (name != "content-length") continue;
+        auto raw = py_strip(lines[i].substr(colon + 1));
+        auto [end, error] = std::from_chars(raw.data(), raw.data() + raw.size(), length);
+        if (have_length || error != std::errc{} || end != raw.data() + raw.size() || length > max_body)
+            throw BadRequest(400, "invalid_length");
+        have_length = true;
+    }
+    if ((first[0] == "GET" && length) || (first[0] == "POST" && !length))
+        throw BadRequest(400, "invalid_length");
+    const size_t offset = split_at + 4;
+    while (wire.size() - offset < length) read_more();
+    return request_of(first[0], first[1], wire.substr(offset, length));
+}
+
+void respond(int fd, int status, const Value& result) {
+    std::string body = json::dump(result);
+    std::string wire = "HTTP/1.1 " + std::to_string(status) + " Ghimera\r\nContent-Type: application/json\r\n"
+                       "Connection: close\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
+    auto deadline = std::chrono::steady_clock::now() + 2s;
+    for (size_t sent = 0; sent < wire.size();) {
+        wait_io(fd, POLLOUT, deadline);
+        auto n = ::send(fd, wire.data() + sent, wire.size() - sent, MSG_NOSIGNAL | MSG_DONTWAIT);
+        if (n < 0 && (errno == EAGAIN || errno == EINTR)) continue;
+        if (n <= 0) return;
+        sent += static_cast<size_t>(n);
+    }
+}
+
+std::string field(const Value& v, const char* name) {
+    auto s = v.str(name);
+    if (!segment(s)) throw BadRequest(400, "invalid_identifier");
+    return s;
+}
+
+void fields(const Value& value, std::initializer_list<std::string> allowed) {
+    for (const auto& [key, ignored] : value.members())
+        if (std::find(allowed.begin(), allowed.end(), key) == allowed.end()) throw BadRequest(400, "unknown_field");
+}
+
+Value error(const char* code) {
+    Value response = Value::object();
+    response.set("error", code);
+    return response;
+}
+
+bool flag(const Value& value, const char* name) {
+    const auto* field_value = value.find(name);
+    if (!field_value) return false;
+    if (!field_value->is_bool()) throw BadRequest(400, "invalid_boolean");
+    return field_value->as_bool();
+}
+
+bool publisher_extraction_changed(const Value& previous, const Value& next) {
+    if (*previous.find("extraction") != *next.find("extraction")) return true;
+    const auto* before = previous.find("publisher_comments");
+    const auto* after = next.find("publisher_comments");
+    return before && after ? *before != *after : before != after;
+}
+
+double time_field(const Value& value, const char* field) {
+    auto* v = value.find(field);
+    return v && v->is_number() ? v->as_number() : 0;
+}
+
+struct PttStandingScope {
+    Pace pace;
+    std::set<std::string> seeds;
+};
+
+struct Work {
+    std::string id, collection, watch_id, source;
+    bool allows_parallel_http, standing, ordinary_http, shares_outlet_queue;
+    std::optional<PttStandingScope> ptt_scope;
+    std::shared_ptr<std::atomic<bool>> cancel;
+    std::shared_ptr<std::atomic<bool>> stopped_for_restart;
+    std::future<Value> result;
+    bool put_off = false;  // a mission told to stop where it is, to go on later under the same run
+};
+
+// A mission's clocks stand still while it is paused or held.
+void put_off(Value& collection, const std::string& status) {
+    collection.set("put_off_at", now_seconds());
+    collection.set("put_off_state", status == "running" ? "queued" : status);
+}
+
+void forget_putting_off(Value& collection) {
+    for (const auto* note : {"recovery_hold", "put_off_at", "put_off_state"}) collection.erase(note);
+}
+
+void take_up(Value& collection, Value& record) {
+    const auto away = std::max(0.0, now_seconds() - time_field(collection, "put_off_at"));
+    if (collection.has("deadline")) collection.set("deadline", time_field(collection, "deadline") + away);
+    if (record.is_object() && record.has("capture")) record.set("queued_at", time_field(record, "queued_at") + away);
+    collection.set("state", collection.str("put_off_state"));
+    forget_putting_off(collection);
+}
+
+bool private_acquisition(const Value& collection, const Value& record) {
+    return collection.str("mode") == "mission" && collection.integer("max_items") == 0 && !flag(record, "delivery_only");
+}
+
+bool native_stream_watch(const Spec& spec) {
+    if (spec.publisher_articles || spec.sites.empty()) return false;
+    return std::all_of(spec.sites.begin(), spec.sites.end(), [](const Site& site) {
+        if (site.render_html || !site.document_config_sha256.empty() || site.grounding || site.naver ||
+            site.conversation || site.media.capture || !site.cookies.empty()) return false;
+        if (site.first_alert) return site.first_alert->wikimedia_edits.has_value();
+        return !site.seeds.empty() && std::all_of(site.seeds.begin(), site.seeds.end(), [](const Seed& seed) {
+            return seed.jetstream.has_value();
+        });
+    });
+}
+
+bool single_site_http(const Spec& spec) {
+    if (spec.sites.size() != 1 || spec.publisher_articles || spec.record_source == "youtube") return false;
+    const auto& site = spec.sites.front();
+    if (site.render_html || !site.document_config_sha256.empty() || site.grounding || site.conversation || site.naver || site.first_alert ||
+        site.media.capture || !site.cookies.empty() || !site.session_headers.empty() || site.attended_browser || site.via_tor ||
+        site.references) return false;
+    return std::all_of(site.seeds.begin(), site.seeds.end(), [](const Seed& seed) {
+        return seed.kind == "item" || seed.kind == "list" || seed.kind == "feed";
+    });
+}
+
+bool standing_http_batch(const Spec& spec) {
+    return !spec.sites.empty() && !spec.publisher_articles &&
+        std::all_of(spec.sites.begin(), spec.sites.end(), [](const Site& site) {
+            if (site.render_html || !site.document_config_sha256.empty() || site.grounding || site.naver ||
+                site.first_alert || site.media.capture || site.attended_browser || site.via_tor || site.references) return false;
+            return !site.seeds.empty() && std::all_of(site.seeds.begin(), site.seeds.end(), [](const Seed& seed) {
+                return seed.kind == "item" || seed.kind == "list" || seed.kind == "feed" ||
+                    seed.kind == "records" || seed.kind == "index";
+            });
+        });
+}
+
+PttStandingScope ptt_standing_scope(const Spec& spec) {
+    PttStandingScope scope{spec.pace, {}};
+    for (const auto& site : spec.sites)
+        for (const auto& seed : site.seeds)
+            scope.seeds.insert(canonical_url(seed.url));
+    return scope;
+}
+
+bool shares_standing_queue(const Work& active, const Spec& spec, const std::optional<PttStandingScope>& ptt) {
+    if (active.watch_id == spec.watch_id) return false;
+    if (active.shares_outlet_queue) return true;
+    if (!active.ptt_scope || !ptt || active.ptt_scope->pace != ptt->pace) return false;
+    return std::none_of(ptt->seeds.begin(), ptt->seeds.end(), [&](const auto& seed) {
+        return active.ptt_scope->seeds.contains(seed);
+    });
+}
+
+void add_report_counts(Value& current, const Value& earlier) {
+    for (const auto& [key, count] : earlier.members()) {
+        if (count.is_int()) {
+            current.set(key, current.integer(key) + count.as_int());
+        } else if (count.is_number()) {
+            const auto* value = current.find(key);
+            current.set(key, count.as_number() + (value ? value->as_number() : 0));
+        } else if (count.is_object()) {
+            if (!current.has(key)) current.set(key, Value::object());
+            add_report_counts(*current.find(key), count);
+        }
+    }
+}
+
+void merge_standing_report(Value& current, const Value& earlier) {
+    current.set("started_at", earlier.str("started_at"));
+    current.set("newest_published_at", std::max(earlier.str("newest_published_at"),
+                                               current.str("newest_published_at")));
+    for (const auto* key : {"list_pages", "candidates", "skipped_known", "items_new",
+                            "items_changed", "items_unchanged"})
+        current.set(key, current.integer(key) + earlier.integer(key));
+    for (const auto* key : {"sites", "worker_calls", "robots_overridden", "native"}) {
+        if (const auto* prior = earlier.find(key)) {
+            if (auto* value = current.find(key)) add_report_counts(*value, *prior);
+            else current.set(key, *prior);
+        }
+    }
+    if (const auto* prior = earlier.find("hosts")) {
+        std::map<std::string, Value> hosts;
+        for (const auto& host : prior->as_array()) hosts.emplace(host.str("host"), host);
+        if (auto* observed = current.find("hosts")) {
+            for (auto& host : observed->as_array()) {
+                const auto name = host.str("host");
+                if (auto found = hosts.find(name); found != hosts.end()) {
+                    const auto& earlier_host = found->second;
+                    for (const auto* key : {"requests", "not_modified", "throttled", "errors"})
+                        host.set(key, host.integer(key) + earlier_host.integer(key));
+                    if (!host.integer("last_status")) host.set("last_status", earlier_host.integer("last_status"));
+                    if (host.str("blocked").empty()) host.set("blocked", earlier_host.str("blocked"));
+                    if (flag(earlier_host, "capped")) host.set("capped", true);
+                }
+                hosts.insert_or_assign(name, std::move(host));
+            }
+        }
+        auto merged = Value::array();
+        for (auto& [name, host] : hosts) merged.push(std::move(host));
+        current.set("hosts", std::move(merged));
+    }
+    for (const auto* key : {"refusals", "grounded", "media_pending"}) {
+        if (const auto* prior = earlier.find(key)) {
+            auto merged = *prior;
+            if (auto* value = current.find(key))
+                for (auto& item : value->as_array()) merged.push(std::move(item));
+            current.set(key, std::move(merged));
+        }
+    }
+    if (const auto* prior = earlier.find("ranked_charts")) {
+        auto merged = *prior;
+        if (auto* charts = current.find("ranked_charts"))
+            for (auto& [site, chart] : charts->members()) merged.set(site, std::move(chart));
+        current.set("ranked_charts", std::move(merged));
+    }
+    // Publisher limits already resume from their own checkpoints.
+    for (const auto* key : {"publisher_budget", "robots_decision"})
+        if (const auto* prior = earlier.find(key); prior && !current.has(key))
+            current.set(key, *prior);
+}
+
+// The files of both parts of one mission run, since each part delivered its own.
+Value add_feed(const Value& earlier, const Value& later) {
+    const auto* before = earlier.find("feed");
+    const auto* after = later.find("feed");
+    if (!before || !after) return before ? *before : Value{};
+    auto feed = *after;
+    auto batches = Value::array();
+    for (const auto* part : {before, after})
+        if (const auto* rows = part->find("batches")) for (const auto& row : rows->as_array()) batches.push(row);
+    feed.set("written", before->integer("written") + after->integer("written"));
+    feed.set("batches", std::move(batches));
+    return feed;
+}
+
+}  // namespace
+
+MissionLeadScope mission_lead_scope(const Spec& spec, const std::string& site_id, const std::string& url, bool capture) {
+    if (url.size() > 4096) return {nullptr, "invalid_lead"};
+    const auto parsed = url_split(url);
+    const auto host = parsed.hostname();
+    const auto site = std::find_if(spec.sites.begin(), spec.sites.end(), [&](const Site& candidate) {
+        return candidate.site_id == site_id && candidate.allows(host);
+    });
+    if (site != spec.sites.end() && capture && (!site->cookies.empty() || !site->session_headers.empty() || site->attended_browser))
+        return {nullptr, "capture_requires_public_site"};
+    const bool standard_port = parsed.port() < 0 ||
+        (parsed.scheme == "https" && parsed.port() == 443) || (parsed.scheme == "http" && parsed.port() == 80);
+    if (site == spec.sites.end() || !standard_port || parsed.netloc.find('@') != std::string::npos ||
+        (parsed.scheme != "https" && parsed.scheme != "http"))
+        return {nullptr, "lead_out_of_scope"};
+    if (spec.record_source == "discord") {
+        if (!site->allows_discord_public_url(url)) return {nullptr, "lead_out_of_scope"};
+    } else if (!site->stop.empty()) {
+        const auto target = spec.publisher_articles ? publisher_url(url) : url_defrag(url);
+        if (std::any_of(site->stop.begin(), site->stop.end(), [&](const auto& pattern) {
+                return Regex(pattern).search(target).has_value();
+            })) return {nullptr, "lead_out_of_scope"};
+    }
+    if (spec.record_source == "web_ranking" && url != site->seeds.front().url)
+        return {nullptr, "lead_out_of_scope"};
+    return {&*site, nullptr};
+}
+
+// Schedule, pacing and presentation can change. Source and cursor identity stay exact.
+bool standing_revision_allowed(const Spec& previous_spec, const Spec& spec) {
+    if (previous_spec.jetstream_shards != spec.jetstream_shards ||
+        previous_spec.publisher_articles != spec.publisher_articles)
+        return false;
+    auto prior_sites = *previous_spec.canonical_value.find("sites");
+    auto revised_sites = *spec.canonical_value.find("sites");
+    if (spec.record_source == "naver" && prior_sites.size() == revised_sites.size()) {
+        for (size_t index = 0; index < spec.sites.size(); ++index) {
+            auto& before = prior_sites.as_array()[index];
+            auto& after = revised_sites.as_array()[index];
+            const auto& route = spec.sites[index].naver;
+            if (!route || !route->comments || before.str("site_id") != after.str("site_id")) continue;
+            const auto& admitted = previous_spec.sites[index].hosts;
+            const auto& comments = *route->comments;
+            auto& hosts = after.find("hosts")->as_array();
+            std::erase_if(hosts, [&](const auto& host) {
+                const auto name = host.as_string();
+                return std::find(admitted.begin(), admitted.end(), name) == admitted.end() &&
+                    (name == url_host(comments.list_url) || name == url_host(comments.replies_url) ||
+                     name == url_host(comments.permalink));
+            });
+        }
+    }
+    // The evidence, growth and attachment options leave source navigation and checkpoint identity intact.
+    for (auto* sites : {&prior_sites, &revised_sites})
+        for (auto& site : sites->as_array()) {
+            site.erase("media");
+            site.erase("document_config_sha256");
+            if (auto* conversation = site.find("conversation"))
+                for (const auto* option : {"retain_origin_evidence", "follow_growth_seconds",
+                                           "growth_reads_per_run"})
+                    conversation->erase(option);
+            if (auto* naver = site.find("naver")) naver->erase("comments");
+        }
+    return prior_sites == revised_sites;
+}
+
+const char* recipe_capability_refusal(const Spec& spec, const Value& capabilities, bool mission) {
+    if (!mission && spec.wants_ptt_origin_evidence() && !flag(capabilities, "standing_ptt_origin_evidence"))
+        return "recipe_requires_ptt_origin_evidence";
+    const bool media = flag(capabilities, "watch_media") || (mission && flag(capabilities, "mission_media_admissions"));
+    const bool live_discord = spec.record_source == "discord" && !flag(capabilities, "discord_structured_replay");
+    for (const auto& site : spec.sites) {
+        if (site.grounding && !flag(capabilities, "grounding")) return "recipe_requires_grounding_worker";
+        if (site.render_html && !flag(capabilities, "render_html")) return "recipe_requires_browser_worker";
+        if (site.via_tor && !flag(capabilities, "tor")) return "recipe_requires_tor";
+        if (site.attended_browser && !flag(capabilities, "attended_browser")) return "recipe_requires_attended_browser";
+        if (!site.document_config_sha256.empty()) {
+            if (!flag(capabilities, "read_document")) return "recipe_requires_document_worker";
+            if (const auto* loaded = capabilities.find("document_policy_digests")) {
+                const auto& policies = loaded->as_array();
+                if (std::find(policies.begin(), policies.end(), Value(site.document_config_sha256)) == policies.end())
+                    return "document_policy_unavailable";
+            }
+        }
+        if (site.references && site.references->cited_by && !flag(capabilities, "search_seeds")) return "recipe_requires_search_worker";
+        if (site.media.capture && !media) return "recipe_requires_media_admissions";
+        if (site.media.pictures && site.media.pictures->reading && !flag(capabilities, "read_pictures")) return "recipe_requires_picture_reader";
+        if (site.first_alert && site.first_alert->maritime && !flag(capabilities, "first_alert_maritime"))
+            return "recipe_requires_aisstream_worker";
+        for (const auto& seed : site.seeds) {
+            if (!seed_kind_native(seed.kind)) return "recipe_requires_legacy_seed";
+            if (seed.kind == "search" && !flag(capabilities, "search_seeds")) return "recipe_requires_search_worker";
+            if (live_discord && seed.api) return "discord_structured_replay_only";
+            if (seed.jetstream && !flag(capabilities, "jetstream")) return "recipe_requires_websocket_transport";
+            if (seed.telegram && !flag(capabilities, "telegram")) return "recipe_requires_telegram_worker";
+        }
+        if (live_discord && !std::all_of(site.hosts.begin(), site.hosts.end(), discord_server_pages_host))
+            return "discord_official_public_host_required";
+    }
+    return nullptr;
+}
+
+namespace {
+
+void require_recipe_capabilities(const Spec& spec, const Value& capabilities, bool mission = false) {
+    if (const auto* reason = recipe_capability_refusal(spec, capabilities, mission))
+        throw BadRequest(409, reason);
+}
+
+class Control {
+public:
+    Control(State& state, const std::string& specs, const Value& capabilities,
+            const std::function<bool(const Spec&)>& allowed, const std::function<bool(const Spec&)>& watch_request_allowed,
+            const Acquire& acquire, const ServiceSettings& settings)
+        : state(state), specs(specs), capabilities(capabilities), checkpoint_standing_on_stop(flag(capabilities, "checkpoint_standing_on_stop")),
+          allowed(allowed),
+          watch_request_allowed(watch_request_allowed), acquire(acquire), settings(settings), policy(settings.policy_sha256()),
+          extra_missions(settings.max_active_jobs > 1 ? static_cast<size_t>(settings.max_active_jobs) : 0) {
+        settle_interrupted();
+    }
+
+    std::pair<int, Value> dispatch(const Request& req);
+    void tick(bool stopping);
+    bool working() const {
+        return work || standing_work || extra_standing_work || private_work ||
+               std::any_of(extra_missions.begin(), extra_missions.end(), [](const auto& slot) { return slot.has_value(); });
+    }
+    void put_off_missions();  // the grace of a stop is over
+
+private:
+    Value fetch(const std::string& kind, const std::string& id) {
+        auto held = state.control_get(kind, id);
+        if (!held) throw BadRequest(404, "unknown_resource");
+        return json::parse(*held);
+    }
+    void put(const std::string& kind, const std::string& id, const Value& value) {
+        state.control_set(kind, id, json::dump(value));
+    }
+    Value list(const std::string& kind, const std::string& after);
+    Value configuration(const Value& body);
+    void require_recipe_admission(const Spec& spec, bool mission) const;
+    Value resolve_mission_site(const Value& config, const Value& body);
+    Value metrics();
+    Value health();
+    Value manifest();
+    void admit_mission();  // refuses one more than max_jobs
+    void settle_interrupted();
+    const char* recovery_hold(const Value& collection, const Value& record);
+    std::vector<std::optional<Work>*> slots() {
+        std::vector<std::optional<Work>*> all{&work, &standing_work, &extra_standing_work, &private_work};
+        for (auto& slot : extra_missions) all.push_back(&slot);
+        return all;
+    }
+    Work* working_on(const std::string& collection) {
+        for (auto* slot : slots())
+            if (*slot && (*slot)->collection == collection) return &**slot;
+        return nullptr;
+    }
+    Value start(const Value& body);
+    Value activate(const Value& body, const Value& config, const Spec& spec, const std::string& id, const Value& promotion = {});
+    Value promote_site(const Value& mission, const Value& body);
+    Value start_watch_request(const Value& body);
+    Value action(Value collection, const Value& body);
+    Value publisher_refresh(Value collection, const Value& body, bool preview = false);
+    void apply_publisher_refresh(Value& collection);
+    Value queue(Value& collection, double now, const Value& leads = {}, const std::string& round_id = "",
+                bool delivery_only = false, const Value& capture = {}, std::optional<double> scheduled = {});
+    Value submit_round(Value collection, const Value& body);
+    Value acknowledge_capture(const std::string& collection, const std::string& run_id, const Value& body);
+    Value replay(const std::string& route, const Value& body, const std::function<Value()>& operation);
+    void finish(std::optional<Work>& slot);
+    void run(Value collection, Value record, std::optional<Work>& slot);
+    bool awaiting_worker(const Value& collection);
+
+    State& state;
+    const std::string& specs;
+    const Value& capabilities;
+    const bool checkpoint_standing_on_stop;
+    std::atomic<bool> stop_standing{false};
+    const std::function<bool(const Spec&)>& allowed;
+    const std::function<bool(const Spec&)>& watch_request_allowed;
+    const Acquire& acquire;
+    const ServiceSettings& settings;
+    const std::string policy;
+    std::vector<std::optional<Work>> extra_missions;
+    std::optional<Work> work, standing_work, extra_standing_work, private_work;
+    std::map<std::string, bool> worker_requirements;
+    const double started_at = now_seconds();
+};
+
+Value Control::list(const std::string& kind, const std::string& after) {
+    Value rows = Value::array(), result = Value::object();
+    std::string last;
+    auto found = state.control_list(kind, after, 51);
+    for (size_t i = 0; i < found.size() && i < 50; ++i) {
+        auto value = json::parse(found[i].second);
+        value.erase("spec");
+        if (const auto* receipt = value.find("receipt"))
+            if (const auto* calls = receipt->find("worker_calls")) value.set("worker_calls", *calls);
+        value.erase("receipt");
+        rows.push(std::move(value));
+        last = found[i].first;
+    }
+    result.set("items", rows);
+    if (found.size() > 50) result.set("next", last);
+    return result;
+}
+
+Value Control::metrics() {
+    const auto counts = state.workload_counts();
+    auto result = Value::object();
+    auto process = Value::object();
+    auto runs = Value::object();
+    auto outbox = Value::object();
+    process.set("pid", static_cast<long long>(::getpid()));
+    process.set("started_at", started_at);
+    runs.set("queued", counts.queued);
+    runs.set("running", counts.running);
+    outbox.set("entries", counts.delivery_entries);
+    outbox.set("items", counts.delivery_items);
+    outbox.set("reservations", counts.delivery_reservations);
+    result.set("schema", "ghimera.collection-metrics/1");
+    result.set("sampled_at", now_seconds());
+    result.set("process", std::move(process));
+    result.set("runs", std::move(runs));
+    result.set("outbox", std::move(outbox));
+    return result;
+}
+
+Value Control::health() {
+    auto result = Value::object(), states = Value::object(), holds = Value::object();
+    for (const auto* name : {"queued", "running", "awaiting_round", "pausing", "paused", "held", "completing", "cancelling", "completed", "failed", "cancelled"})
+        states.set(name, 0);
+    for (const auto* name : {"policy_changed", "recipe_changed", "attempts_exhausted", "manual_required"}) holds.set(name, 0);
+    long long jobs = 0, active = 0, attempts = 0;
+    for (const auto& count : state.mission_counts()) {
+        jobs += count.missions;
+        attempts += count.attempts;
+        states.set(count.state, states.integer(count.state) + count.missions);
+        if (!count.hold.empty()) holds.set(count.hold, holds.integer(count.hold) + count.missions);
+    }
+    for (auto* slot : slots()) active += *slot && !(*slot)->standing;
+    struct statvfs disk{};
+    const bool measured = !settings.state_directory.empty() && ::statvfs(settings.state_directory.c_str(), &disk) == 0;
+    std::error_code absent;
+    const auto saved = std::filesystem::file_size(settings.state_directory + "/watch-state.sqlite3", absent);
+    result.set("schema", "ghimera.collection-health/1");
+    result.set("policy_sha256", policy);
+    result.set("phase", "running");
+    result.set("jobs", jobs);
+    result.set("active", active);
+    result.set("active_capacity", settings.max_active_jobs);
+    result.set("capacity", settings.max_jobs ? Value(settings.max_jobs) : Value());
+    result.set("retained_checkpoint_bytes", absent ? Value() : Value(static_cast<long long>(saved)));
+    result.set("disk_free_bytes", measured ? Value(static_cast<long long>(disk.f_bavail) * static_cast<long long>(disk.f_frsize)) : Value());
+    result.set("states", std::move(states));
+    if (settings.recovery) {
+        result.set("adoption_attempts", attempts);
+        result.set("recovery_holds", std::move(holds));
+    }
+    return result;
+}
+
+Value Control::manifest() {
+    auto result = Value::object();
+    result.set("schema", "ghimera.collection-manifest/1");
+    result.set("policy_sha256", policy);
+    result.set("service", settings.canonical);
+    result.set("collector", settings.options);
+    result.set("capabilities", capabilities);
+    return result;
+}
+
+// Why a cut-off mission may not go on, or nothing.
+const char* Control::recovery_hold(const Value& collection, const Value& record) {
+    if (record.has("policy_sha256") && record.str("policy_sha256") != policy) return "policy_changed";
+    try {
+        const bool request = collection.integer("max_items") > 0;
+        const auto spec = spec_from_value(request ? fetch("watch_request_specs", collection.str("id")) :
+            *fetch("revision:" + collection.str("configuration_id"), collection.str("revision")).find("spec"));
+        if (spec.digest != collection.str("spec_sha256")) return "recipe_changed";
+    } catch (const std::exception&) { return "recipe_changed"; }
+    return collection.integer("recovery_attempts") >= settings.recovery->max_attempts ? "attempts_exhausted" : nullptr;
+}
+
+// A mission still marked as running was cut off: this program is only starting.
+void Control::settle_interrupted() {
+    if (!settings.recovery) return;
+    std::string after;
+    for (;;) {
+        const auto page = state.control_list("collections", after, 100);
+        for (const auto& [id, saved] : page) {
+            after = id;
+            auto collection = json::parse(saved);
+            const auto active = collection.str("active_run"), status = collection.str("state");
+            if (collection.str("mode") != "mission" || active.empty() || status == "cancelling" || status == "pausing" || status == "held") continue;
+            const auto record = fetch("runs:" + id, active);
+            if (record.str("state") != "running" || flag(record, "delivery_only")) continue;
+            const auto* hold = recovery_hold(collection, record);
+            // One started without these settings cannot be compared, so a person decides.
+            if (!hold && (settings.recovery->hold || !record.has("policy_sha256"))) hold = "manual_required";
+            if (hold) {
+                collection.set("state", "held");
+                collection.set("recovery_hold", hold);
+                put_off(collection, status);
+            } else {
+                collection.set("recovery_attempts", collection.integer("recovery_attempts") + 1);
+            }
+            put("collections", id, collection);
+        }
+        if (page.size() < 100) return;
+    }
+}
+
+void Control::put_off_missions() {
+    for (auto* slot : slots())
+        if (*slot && !(*slot)->standing) {
+            (*slot)->put_off = true;
+            (*slot)->cancel->store(true);
+        }
+}
+
+Value Control::resolve_mission_site(const Value& config, const Value& body) {
+    if (config.str("mode") != "mission") throw BadRequest(409, "mission_configuration_required");
+    fields(body, {"url", "site_ids"});
+    const auto url = body.str("url");
+    if (url.empty() || url.size() > 4096) throw BadRequest(400, "invalid_lead");
+    const auto host = public_http_host(url);
+    if (host.empty()) throw BadRequest(403, "lead_out_of_scope");
+    const auto* choices = body.find("site_ids");
+    if (!choices || !choices->is_array() || choices->size() < 2 || choices->size() > 100)
+        throw BadRequest(400, "invalid_mission_sites");
+
+    const auto spec = spec_from_value(*config.find("spec"));
+    const auto identity = [&](const std::string& value) {
+        return spec.publisher_articles ? publisher_url(value) : url_defrag(value);
+    };
+    const auto target = identity(url);
+    std::set<std::string> seen;
+    std::vector<std::string> matches;
+    for (const auto& choice : choices->as_array()) {
+        if (!choice.is_string() || !segment(choice.as_string()) || !seen.insert(choice.as_string()).second)
+            throw BadRequest(400, "invalid_mission_sites");
+        const auto& id = choice.as_string();
+        const auto site = std::find_if(spec.sites.begin(), spec.sites.end(), [&](const auto& entry) {
+            return entry.site_id == id;
+        });
+        if (site == spec.sites.end() || !site->allows(host)) throw BadRequest(403, "lead_out_of_scope");
+        const bool seed = std::any_of(site->seeds.begin(), site->seeds.end(), [&](const auto& entry) {
+            return identity(entry.url) == target;
+        });
+        const bool follow = std::any_of(site->follow.begin(), site->follow.end(), [&](const auto& pattern) {
+            return Regex(pattern).search(target).has_value();
+        });
+        if (!seed && !follow) continue;
+        const auto checked = mission_lead_scope(spec, id, url, true);
+        if (checked.refusal) throw BadRequest(403, checked.refusal);
+        matches.push_back(id);
+    }
+    auto result = Value::object();
+    result.set("state", matches.empty() ? "unmatched" : matches.size() == 1 ? "resolved" : "ambiguous");
+    if (matches.size() == 1) result.set("site_id", matches.front());
+    return result;
+}
+
+void Control::require_recipe_admission(const Spec& spec, bool mission) const {
+    if (!allowed(spec)) throw BadRequest(403, "source_not_allowed");
+    require_recipe_capabilities(spec, capabilities, mission);
+}
+
+Value Control::configuration(const Value& body) {
+    fields(body, {"id", "mode", "recipe", "max_requests", "max_seconds"});
+    const auto id = field(body, "id"), mode = field(body, "mode"), recipe = field(body, "recipe");
+    if (mode != "standing" && mode != "mission") throw BadRequest(400, "invalid_mode");
+    const auto max_requests = body.integer("max_requests"), max_seconds = body.integer("max_seconds");
+    if ((mode == "standing" && (body.has("max_requests") || body.has("max_seconds"))) ||
+        (mode == "mission" && (max_requests < 1 || max_requests > 10000 || max_seconds < 1 || max_seconds > 86400)))
+        throw BadRequest(400, "invalid_budget");
+    Spec spec;
+    try { spec = load_spec_file(specs + "/" + recipe + ".toml"); }
+    catch (const std::exception&) { throw BadRequest(400, "invalid_recipe"); }
+    require_recipe_admission(spec, mode == "mission");
+    Value value = body;
+    value.set("spec", spec.canonical_value);
+    const auto revision = sha256_hex(canonical_bytes(value));
+    value.set("revision", revision);
+    value.set("spec_sha256", spec.digest);
+    value.set("watch_id", spec.watch_id);
+    value.set("record_source", spec.record_source);
+    state.transaction([&] {
+        auto previous = state.control_get("configs", id);
+        if (previous) {
+            auto old = json::parse(*previous);
+            if (old.str("mode") != mode || old.str("watch_id") != spec.watch_id ||
+                old.str("record_source") != spec.record_source)
+                throw BadRequest(409, "configuration_identity_changed");
+            if (mode == "standing" && old.str("spec_sha256") != spec.digest) {
+                auto old_spec = fetch("revision:" + id, old.str("revision"));
+                if (!standing_revision_allowed(spec_from_value(*old_spec.find("spec")), spec))
+                    throw BadRequest(409, "standing_revision_requires_backfill");
+            }
+        }
+        put("revision:" + id, revision, value);
+        value.erase("spec");
+        put("configs", id, value);
+    });
+    return value;
+}
+
+Value Control::replay(const std::string& route, const Value& body, const std::function<Value()>& operation) {
+    auto key = field(body, "idempotency_key");
+    auto digest = sha256_hex(canonical_bytes(body));
+    Value result;
+    state.transaction([&] {
+        auto held = state.control_get("idempotency:" + route, key);
+        if (held) {
+            auto value = json::parse(*held);
+            if (value.str("request_sha256") != digest) throw BadRequest(409, "idempotency_conflict");
+            result = *value.find("response");
+            return;
+        }
+        result = operation();
+        Value value = Value::object();
+        value.set("request_sha256", digest);
+        value.set("response", result);
+        put("idempotency:" + route, key, value);
+    });
+    return result;
+}
+
+Value Control::queue(Value& collection, double now, const Value& leads, const std::string& round_id,
+                     bool delivery_only, const Value& capture, std::optional<double> scheduled) {
+    auto id = collection.str("id");
+    auto existing = collection.str("active_run");
+    if (!existing.empty()) return fetch("runs:" + id, existing);
+    const auto number = collection.integer("run_count") + 1;
+    const std::string ordinal = std::to_string(number);
+    const auto run_id = std::string(16 - ordinal.size(), '0') + ordinal;
+    Value record = Value::object();
+    record.set("id", run_id);
+    record.set("state", "queued");
+    record.set("queued_at", now);
+    if (collection.has("revision")) record.set("revision", collection.str("revision"));
+    if (scheduled) record.set("scheduled_at", *scheduled);
+    if (delivery_only) record.set("delivery_only", true);
+    if (!capture.is_null()) record.set("capture", capture);
+    if (!round_id.empty()) {
+        record.set("round_id", round_id);
+        if (!leads.is_null()) record.set("leads", leads);
+    }
+    collection.set("active_run", run_id);
+    collection.set("run_count", number);
+    put("runs:" + id, run_id, record);
+    put("collections", id, collection);
+    return record;
+}
+
+Value Control::start(const Value& body) {
+    fields(body, {"configuration_id", "revision", "idempotency_key", "run_now", "await_rounds", "defer_initial_run"});
+    return replay("start", body, [&] {
+        auto config_id = field(body, "configuration_id"), revision = field(body, "revision");
+        auto config = fetch("revision:" + config_id, revision);
+        auto id = sha256_hex("collection:" + field(body, "idempotency_key")).substr(0, 32);
+        return activate(body, config, spec_from_value(*config.find("spec")), id);
+    });
+}
+
+Value Control::activate(const Value& body, const Value& config, const Spec& spec, const std::string& id, const Value& promotion) {
+    const auto config_id = field(body, "configuration_id"), revision = field(body, "revision");
+    bool standing = config.str("mode") == "standing";
+    require_recipe_admission(spec, !standing);
+    if ((!standing && body.has("run_now")) ||
+        (standing && (body.has("await_rounds") || body.has("defer_initial_run"))))
+        throw BadRequest(400, "invalid_mode");
+    const bool deferred = flag(body, "defer_initial_run");
+    const bool planner = flag(body, "await_rounds");
+    if (deferred && !planner) throw BadRequest(400, "invalid_mode");
+    const bool run_now = standing ? flag(body, "run_now") : !deferred;
+    const auto* alert = spec.sites.size() == 1 && spec.sites.front().first_alert ? &*spec.sites.front().first_alert : nullptr;
+    if (standing) {
+        if (alert) {
+            const auto owner = state.control_get("first_alert_owner", alert->provider);
+            if (owner && *owner != spec.watch_id) throw BadRequest(409, "first_alert_provider_owned");
+            if (!owner) state.control_set("first_alert_owner", alert->provider, spec.watch_id);
+        }
+        auto owner = state.control_get("standing_owner", spec.watch_id);
+        if (owner) {
+            auto previous = fetch("collections", *owner);
+            if (previous.str("state") != "stopped" || !previous.str("active_run").empty() ||
+                previous.str("configuration_id") != config_id)
+                throw BadRequest(409, "standing_already_active_or_owned");
+            if (previous.str("revision") != revision) {
+                const auto old = fetch("revision:" + config_id, previous.str("revision"));
+                const auto& routes = old.find("spec")->find("sites")->as_array();
+                const auto& new_routes = spec.canonical_value.find("sites")->as_array();
+                for (size_t i = 0; i < spec.sites.size(); ++i) {
+                    const auto& site = spec.sites[i];
+                    const auto prior = std::find_if(routes.begin(), routes.end(), [&](const auto& route) {
+                        return route.str("site_id") == site.site_id;
+                    });
+                    if (spec.publisher_articles && prior != routes.end() &&
+                        publisher_extraction_changed(*prior, new_routes[i]))
+                        state.refresh_publisher_extraction(spec.watch_id, site.site_id);
+                    else if (!site.document_config_sha256.empty() &&
+                             (prior == routes.end() || prior->str("document_config_sha256") != site.document_config_sha256))
+                        state.refresh_discovery(spec.watch_id, site.site_id, spec.publisher_articles);
+                }
+            }
+        }
+    }
+    if (!standing) admit_mission();
+    const double now = now_seconds();
+    Value collection = Value::object();
+    collection.set("id", id);
+    collection.set("configuration_id", config_id);
+    collection.set("revision", revision);
+    collection.set("spec_sha256", spec.digest);
+    collection.set("mode", config.str("mode"));
+    collection.set("state", standing ? "active" : deferred ? "awaiting_round" : "queued");
+    collection.set("created_at", now);
+    collection.set("run_count", 0);
+    if (standing) {
+        collection.set("next_run_at", next_run_after(spec, now));
+        state.control_set("standing_owner", spec.watch_id, id);
+        if (!promotion.is_null()) collection.set("promoted_from", promotion);
+    } else {
+        collection.set("deadline", now + config.integer("max_seconds"));
+        collection.set("max_requests", config.integer("max_requests"));
+        if (body.has("await_rounds")) collection.set("await_rounds", planner);
+    }
+    if (run_now) queue(collection, now);
+    else put("collections", id, collection);
+    return collection;
+}
+
+Value Control::promote_site(const Value& mission, const Value& body) {
+    fields(body, {"run_id", "url", "configuration_id", "revision", "idempotency_key", "run_now"});
+    const auto mission_id = mission.str("id");
+    return replay("promote-site:" + mission_id, body, [&] {
+        if (mission.str("mode") != "mission" || mission.has("request_id"))
+            throw BadRequest(409, "promotion_requires_mission");
+        const auto run_id = field(body, "run_id");
+        const auto origin = public_http_origin(body.str("url"));
+        if (origin.empty()) throw BadRequest(400, "invalid_promotion_url");
+        const auto run = fetch("runs:" + mission_id, run_id);
+        const auto* receipt = run.find("receipt");
+        if (run.str("state") != "completed" || !receipt || receipt->str("run_id") != mission_id + "-" + run_id)
+            throw BadRequest(409, "promotion_requires_completed_run");
+        const auto* feed = receipt->find("feed");
+        const auto* batches = feed ? feed->find("batches") : nullptr;
+        const auto contains_origin = [&](const Value& batch) {
+            const auto* origins = batch.find("evidence_origins");
+            return batch.integer("written") > 0 && origins && origins->is_array() &&
+                   std::find(origins->as_array().begin(), origins->as_array().end(), Value(origin)) != origins->as_array().end();
+        };
+        if (!batches || !batches->is_array() || !std::any_of(batches->as_array().begin(), batches->as_array().end(), contains_origin))
+            throw BadRequest(403, "promotion_origin_not_delivered");
+        const auto config = fetch("revision:" + field(body, "configuration_id"), field(body, "revision"));
+        const auto spec = spec_from_value(*config.find("spec"));
+        if (config.str("mode") != "standing" || spec.sites.size() != 1 || spec.sites.front().seeds.empty() ||
+            !std::all_of(spec.sites.front().seeds.begin(), spec.sites.front().seeds.end(), [&](const auto& seed) {
+                return public_http_origin(seed.url) == origin;
+            })) throw BadRequest(403, "promotion_recipe_origin_mismatch");
+        auto promotion = Value::object();
+        promotion.set("collection_id", mission_id);
+        promotion.set("run_id", run_id);
+        promotion.set("origin", origin);
+        const auto id = sha256_hex("mission-promotion:" + mission_id + ":" + field(body, "idempotency_key")).substr(0, 32);
+        return activate(body, config, spec, id, promotion);
+    });
+}
+
+std::string watch_request_collection(const std::string& request_id) {
+    return sha256_hex("watch-request:" + request_id).substr(0, 32);
+}
+
+Value Control::start_watch_request(const Value& body) {
+    if (!flag(capabilities, "watch_requests")) throw BadRequest(409, "watch_requests_disabled");
+    WatchRequest request;
+    try { request = watch_request_from_value(body); }
+    catch (const SpecError&) { throw BadRequest(400, "invalid_watch_request"); }
+    if (!allowed(request.spec) || !watch_request_allowed(request.spec))
+        throw BadRequest(403, "watch_request_source_not_allowed");
+    auto command = body;
+    command.set("idempotency_key", request.id);
+    return replay("watch-request", command, [&] {
+        admit_mission();
+        const auto now = now_seconds();
+        const auto id = watch_request_collection(request.id);
+        Value collection = Value::object();
+        collection.set("id", id);
+        collection.set("mode", "mission");
+        collection.set("state", "queued");
+        collection.set("created_at", now);
+        collection.set("run_count", 0);
+        collection.set("request_id", request.id);
+        collection.set("requested_by", request.requested_by);
+        collection.set("record_source", request.spec.record_source);
+        collection.set("watch_id", request.spec.watch_id);
+        collection.set("spec_sha256", request.spec.digest);
+        collection.set("deadline_seconds", request.deadline_seconds);
+        collection.set("max_items", request.max_items);
+        put("watch_request_specs", id, request.spec.canonical_value);
+        queue(collection, now);
+        return collection;
+    });
+}
+
+void Control::admit_mission() {
+    if (!settings.max_jobs) return;
+    long long held = 0;
+    for (const auto& count : state.mission_counts()) held += count.missions;
+    if (held >= settings.max_jobs) throw BadRequest(409, "mission_capacity_exhausted");
+}
+
+Value Control::action(Value collection, const Value& body) {
+    fields(body, {"action", "idempotency_key"});
+    auto id = collection.str("id");
+    return replay("action:" + id, body, [&] {
+        auto verb = field(body, "action"), status = collection.str("state");
+        const bool waiting = status == "paused" || status == "held";
+        const bool mission = collection.str("mode") == "mission";
+        if (verb == "retry_delivery" && status != "cancelling" && !(mission && (waiting || status == "pausing")))
+            return queue(collection, now_seconds(), {}, "", true);
+        if (collection.str("mode") == "standing") {
+            if (verb == "run_now" && status == "active") return queue(collection, now_seconds());
+            if (verb == "pause" && status == "active") collection.set("state", "paused");
+            else if (verb == "resume" && status == "paused") {
+                auto config = fetch("revision:" + collection.str("configuration_id"), collection.str("revision"));
+                auto spec = spec_from_value(*config.find("spec"));
+                collection.set("next_run_at", next_run_after(spec, now_seconds()));
+                collection.set("state", "active");
+            } else if (verb == "stop" && (status == "active" || status == "paused")) collection.set("state", "stopped");
+            else throw BadRequest(409, "invalid_transition");
+        } else if (verb == "pause" && (status == "queued" || status == "running" || status == "awaiting_round")) {
+            put_off(collection, status);
+            auto* active = working_on(id);
+            collection.set("state", active ? "pausing" : "paused");
+            if (active) {
+                active->put_off = true;
+                active->cancel->store(true);
+            }
+            put("collections", id, collection);
+            return collection;
+        } else if ((verb == "resume" && status == "paused") || (verb == "recover" && status == "held")) {
+            const auto active = collection.str("active_run");
+            auto record = active.empty() ? Value{} : fetch("runs:" + id, active);
+            if (verb == "recover") {
+                if (!settings.recovery) throw BadRequest(409, "recovery_disabled");
+                if (const auto* hold = recovery_hold(collection, record)) throw BadRequest(409, hold);
+                collection.set("recovery_attempts", collection.integer("recovery_attempts") + 1);
+            }
+            take_up(collection, record);
+            if (!record.is_null()) put("runs:" + id, active, record);
+            put("collections", id, collection);
+            return collection;
+        } else if (verb == "forget" && (status == "completed" || status == "failed" || status == "cancelled") && collection.str("active_run").empty()) {
+            // The run records go; the evidence files under missions/ stay where they are.
+            state.control_clear("runs:" + id);
+            state.control_clear("unobserved_captures:" + id);
+            for (const auto* kind : {"collections", "mission_requests", "watch_request_specs", "mission-acquisition-checkpoint"}) state.control_erase(kind, id);
+            collection.set("state", "forgotten");
+            return collection;
+        } else if ((verb == "complete" || verb == "cancel") && waiting) {
+            collection.set("state", verb == "cancel" ? "cancelled" : "completed");
+            forget_putting_off(collection);
+        } else if (verb == "complete" && status == "awaiting_round") {
+            collection.set("state", "completed");
+        } else if (verb == "cancel" && status == "awaiting_round") {
+            collection.set("state", "cancelled");
+        } else if (verb == "complete" && (status == "queued" || status == "running")) {
+            collection.set("state", "completing");
+        } else if (verb == "cancel" && (status == "queued" || status == "running" || status == "completing" || status == "pausing")) {
+            collection.set("state", "cancelling");
+            forget_putting_off(collection);
+        } else {
+            throw BadRequest(409, "invalid_transition");
+        }
+        const auto active = collection.str("active_run");
+        if (!active.empty()) {
+            auto record = fetch("runs:" + id, active);
+            if ((record.str("state") == "queued" || (mission && waiting)) && (verb == "cancel" || verb == "pause" || verb == "stop" || verb == "complete")) {
+                record.set("state", "cancelled");
+                record.set("finished_at", now_seconds());
+                put("runs:" + id, active, record);
+                collection.erase("active_run");
+                if (verb == "cancel") collection.set("state", "cancelled");
+                if (verb == "complete") collection.set("state", "completed");
+            }
+        }
+        apply_publisher_refresh(collection);
+        put("collections", id, collection);
+        if (verb == "cancel") {
+            if (auto* active = mission ? working_on(id) : nullptr) active->cancel->store(true);
+        }
+        return collection;
+    });
+}
+
+Value Control::publisher_refresh(Value collection, const Value& body, bool preview) {
+    if (preview) fields(body, {"recipe", "expected_revision", "apply_extraction"});
+    else fields(body, {"recipe", "expected_revision", "idempotency_key", "expected_spec_sha256", "apply_extraction"});
+    const auto apply_extraction = flag(body, "apply_extraction");
+    const auto expected_digest = body.str("expected_spec_sha256");
+    if (body.has("expected_spec_sha256") &&
+        (expected_digest.size() != 64 || expected_digest.find_first_not_of("0123456789abcdef") != std::string::npos))
+        throw BadRequest(400, "invalid_expected_spec_sha256");
+    const auto id = collection.str("id");
+    auto prepare = [&] {
+        if (!flag(capabilities, "publisher_refresh")) throw BadRequest(409, "publisher_refresh_disabled");
+        const auto status = collection.str("state");
+        if (collection.str("mode") != "standing" || (status != "active" && status != "paused"))
+            throw BadRequest(409, "publisher_refresh_requires_standing_watch");
+        const auto config_id = collection.str("configuration_id");
+        const auto current = collection.str("revision");
+        auto desired = collection.str("pending_revision", current);
+        if (field(body, "expected_revision") != desired) throw BadRequest(409, "revision_conflict");
+        auto previous = fetch("revision:" + config_id, desired);
+        auto base = spec_from_value(*previous.find("spec"));
+        if (base.record_source != "web_news" || !base.publisher_articles || !allowed(base))
+            throw BadRequest(409, "publisher_refresh_requires_web_news");
+
+        const auto recipe = field(body, "recipe");
+        Spec incoming;
+        try { incoming = load_spec_file(specs + "/" + recipe + ".toml"); }
+        catch (const std::exception&) { throw BadRequest(400, "invalid_recipe"); }
+        if (incoming.record_source != base.record_source || !incoming.publisher_articles || incoming.watch_id != base.watch_id)
+            throw BadRequest(409, "configuration_identity_changed");
+
+        const auto hosts_key = "publisher_host_owners:" + base.watch_id;
+        const auto exact_hosts_key = "publisher_exact_hosts:" + base.watch_id;
+        const auto sites_key = "publisher_site_profiles:" + base.watch_id;
+        const auto owner_key = [](const std::string& host) {
+            if (host.starts_with('.')) throw BadRequest(409, "publisher_refresh_requires_exact_hosts");
+            return host.starts_with("www.") ? host.substr(4) : host;
+        };
+        const auto remember = [&](const Site& site, const Value& canonical) {
+            for (const auto& host : site.hosts) {
+                const auto key = owner_key(host);
+                auto owner = state.control_get(hosts_key, key);
+                if (owner && *owner != site.site_id) throw BadRequest(409, "publisher_identity_conflict");
+                if (!owner) state.control_set(hosts_key, key, site.site_id);
+                if (!state.control_get(exact_hosts_key, host)) state.control_set(exact_hosts_key, host, site.site_id);
+            }
+            put(sites_key, site.site_id, canonical);
+        };
+        const auto& profiles = base.canonical_value.find("sites")->as_array();
+        for (size_t i = 0; i < base.sites.size(); ++i) remember(base.sites[i], profiles[i]);
+
+        Value routes = Value::array();
+        Value source_ids = Value::object();
+        Value prior_ids = Value::object();
+        if (const auto* known = previous.find("manifest_site_ids")) prior_ids = *known;
+        else for (const auto& site : base.sites) prior_ids.set(site.site_id, site.site_id);
+        std::set<std::string> used;
+        const auto& recipes = incoming.canonical_value.find("sites")->as_array();
+        for (size_t i = 0; i < incoming.sites.size(); ++i) {
+            auto site = incoming.sites[i];
+            std::set<std::string> owners;
+            for (const auto& host : site.hosts)
+                if (auto owner = state.control_get(hosts_key, owner_key(host))) owners.insert(*owner);
+            if (owners.size() > 1 || (owners.empty() && state.control_get(sites_key, site.site_id)))
+                throw BadRequest(409, "publisher_identity_conflict");
+            if (!owners.empty()) site.site_id = *owners.begin();
+            if (!used.insert(site.site_id).second) throw BadRequest(409, "publisher_identity_conflict");
+            source_ids.set(site.site_id, incoming.sites[i].site_id);
+            auto route = recipes[i];
+            if (!owners.empty()) {
+                route = fetch(sites_key, site.site_id);
+                for (const auto* key : {"hosts", "seeds", "follow"}) route.set(key, *recipes[i].find(key));
+                if (const auto* policy = recipes[i].find("document_config_sha256")) route.set("document_config_sha256", *policy);
+                if (const auto* render = recipes[i].find("render_html")) route.set("render_html", *render);
+                if (const auto* parameter = recipes[i].find("paginate_query_parameter")) {
+                    route.set("paginate_query_parameter", *parameter);
+                    for (const auto* key : {"paginate", "paginate_order"}) route.set(key, *recipes[i].find(key));
+                }
+                auto& extraction = *route.find("extraction");
+                const auto& incoming_extraction = *recipes[i].find("extraction");
+                if (apply_extraction) {
+                    for (const auto& key : site.explicit_publisher_extraction_fields)
+                        extraction.set(key, *incoming_extraction.find(key));
+                    if (const auto* comments = recipes[i].find("publisher_comments")) route.set("publisher_comments", *comments);
+                } else {
+                    extraction.set("language", incoming_extraction.str("language"));
+                }
+            }
+            remember(site, route);
+            routes.push(std::move(route));
+        }
+
+        auto raw = base.canonical_value;
+        raw.set("sites", std::move(routes));
+        auto& pace = *raw.find("pace");
+        const auto minimum = std::max(base.pace.min_delay, incoming.pace.min_delay);
+        pace.set("min_delay_seconds", minimum);
+        pace.set("max_delay_seconds", std::max(base.pace.max_delay, minimum));
+        pace.set("hourly_cap", std::min(base.pace.hourly_cap, incoming.pace.hourly_cap));
+        Spec revised;
+        try { revised = spec_from_value(raw); }
+        catch (const std::exception&) { throw BadRequest(400, "invalid_publisher_revision"); }
+        require_recipe_capabilities(revised, capabilities);
+        if (!expected_digest.empty() && revised.digest != expected_digest)
+            throw BadRequest(409, "publisher_spec_digest_changed");
+        const bool changed = revised.digest != base.digest || canonical_bytes(source_ids) != canonical_bytes(prior_ids);
+        if (preview) {
+            auto result = Value::object();
+            result.set("watch_id", base.watch_id);
+            result.set("record_source", base.record_source);
+            result.set("expected_revision", desired);
+            result.set("current_spec_sha256", collection.str("spec_sha256"));
+            result.set("spec_sha256", revised.digest);
+            result.set("changed", changed);
+            return result;
+        }
+        if (!changed) return collection;
+
+        previous.erase("revision");
+        previous.set("recipe", recipe);
+        previous.set("parent_revision", desired);
+        previous.set("manifest_site_ids", std::move(source_ids));
+        previous.set("spec", revised.canonical_value);
+        previous.set("spec_sha256", revised.digest);
+        const auto revision = sha256_hex(canonical_bytes(previous));
+        previous.set("revision", revision);
+        put("revision:" + config_id, revision, previous);
+        previous.erase("spec");
+        previous.erase("manifest_site_ids");
+        put("configs", config_id, previous);
+
+        collection.set("pending_revision", revision);
+        apply_publisher_refresh(collection);
+        put("collections", id, collection);
+        return collection;
+    };
+    if (!preview) return replay("publisher-refresh:" + id, body, prepare);
+    Value proposed;
+    // The same identity merge sees a consistent view, then discards its scratch writes.
+    state.transaction([&] { proposed = prepare(); }, /*commit=*/false);
+    return proposed;
+}
+
+void Control::apply_publisher_refresh(Value& collection) {
+    const auto pending = collection.str("pending_revision");
+    if (pending.empty() || !collection.str("active_run").empty()) return;
+    const auto scope = "revision:" + collection.str("configuration_id");
+    const auto old = fetch(scope, collection.str("revision"));
+    const auto revision = fetch(scope, pending);
+    const auto spec = spec_from_value(*revision.find("spec"));
+    const auto& prior_routes = old.find("spec")->find("sites")->as_array();
+    const auto& next_routes = revision.find("spec")->find("sites")->as_array();
+    const std::array<const char*, 4> discovery_fields{"hosts", "seeds", "follow", "stop"};
+    for (size_t i = 0; i < spec.sites.size(); ++i) {
+        const auto& site = spec.sites[i];
+        const auto held = std::find_if(prior_routes.begin(), prior_routes.end(), [&](const auto& route) {
+            return route.str("site_id") == site.site_id;
+        });
+        if (held != prior_routes.end() && *held == next_routes[i]) continue;
+        std::vector<std::string> roots;
+        for (const auto& seed : site.seeds)
+            if (seed.kind == "sitemap") roots.push_back(publisher_url(seed.url));
+        const PublisherScope policy(site);
+        state.reconcile_publisher_scope(spec.watch_id, site.site_id, roots,
+            [&](const auto& url) { return policy.discovery(url); },
+            [&](const auto& url) { return policy.article(url); });
+        const bool pagination_changed = held != prior_routes.end() &&
+            (held->str("paginate_query_parameter") != site.paginate_query_parameter ||
+             *held->find("paginate") != *next_routes[i].find("paginate") ||
+             *held->find("paginate_order") != *next_routes[i].find("paginate_order"));
+        if (pagination_changed) state.set_cursor(spec.watch_id, site.site_id, "");
+        if (held != prior_routes.end() && publisher_extraction_changed(*held, next_routes[i]))
+            state.refresh_publisher_extraction(spec.watch_id, site.site_id);
+        else if (held == prior_routes.end() || pagination_changed ||
+            held->str("document_config_sha256") != site.document_config_sha256 ||
+            flag(*held, "render_html") != site.render_html ||
+            std::any_of(discovery_fields.begin(), discovery_fields.end(), [&](const auto* field) {
+            return *held->find(field) != *next_routes[i].find(field);
+        })) state.refresh_discovery(spec.watch_id, site.site_id, true);
+    }
+    collection.set("revision", pending);
+    collection.set("spec_sha256", spec.digest);
+    collection.erase("pending_revision");
+}
+
+CaptureOptions capture_options(const Value& capture) {
+    CaptureOptions options;
+    options.response_only = flag(capture, "response_only");
+    constexpr std::pair<const char*, const char*> validators[] = {
+        {"if_none_match", "If-None-Match"}, {"if_modified_since", "If-Modified-Since"},
+    };
+    for (const auto& [field, header] : validators) {
+        const auto* value = capture.find(field);
+        if (!value) continue;
+        if (!options.response_only || !value->is_string()) throw BadRequest(400, "invalid_capture");
+        const auto& text = value->as_string();
+        if (text.empty() || text.size() > 4096 || std::any_of(text.begin(), text.end(),
+            [](unsigned char byte) { return byte < ' ' || byte >= 127; }))
+            throw BadRequest(400, "invalid_capture");
+        options.validators.emplace_back(header, text);
+    }
+    return options;
+}
+
+Value Control::submit_round(Value collection, const Value& body) {
+    fields(body, {"round_id", "leads", "capture", "resume_recipe", "recover_unobserved"});
+    const auto round = field(body, "round_id");
+    const auto id = collection.str("id");
+    auto* leads = body.find("leads");
+    const auto* resume = body.find("resume_recipe");
+    if (resume && (!resume->is_bool() || !resume->as_bool() || leads || body.has("capture")))
+        throw BadRequest(400, "invalid_recipe_round");
+    if (!resume && (!leads || !leads->is_array() || !leads->size() || leads->size() > 100))
+        throw BadRequest(400, "invalid_leads");
+    const auto* capture = body.find("capture");
+    const bool recover = flag(body, "recover_unobserved");
+    if (capture) {
+        if (!capture->is_object() || leads->size() != 1)
+            throw BadRequest(400, "invalid_capture");
+        fields(*capture, {"max_bytes", "max_seconds", "response_only", "if_none_match", "if_modified_since"});
+        const auto* bytes = capture->find("max_bytes");
+        const auto* seconds = capture->find("max_seconds");
+        const auto* response_only = capture->find("response_only");
+        if (!bytes || !bytes->is_int() || bytes->as_int() < 1 ||
+            !seconds || !seconds->is_number() || seconds->as_number() <= 0 || seconds->as_number() > 86400 ||
+            (response_only && !response_only->is_bool()))
+            throw BadRequest(400, "invalid_capture");
+        capture_options(*capture);
+    }
+    if (recover && (!capture || !flag(*capture, "response_only")))
+        throw BadRequest(400, "capture_recovery_requires_original_response");
+    Value command = body;
+    command.set("idempotency_key", round);
+    std::string observation;
+    const auto observations = "unobserved_captures:" + id;
+    if (recover) {
+        // A retry may have different local limits. The accepted run retains its original ones.
+        auto& capture_identity = *command.find("capture");
+        capture_identity.erase("max_bytes");
+        capture_identity.erase("max_seconds");
+        auto key = capture_identity;
+        key.set("lead", leads->as_array().front());
+        observation = sha256_hex(canonical_bytes(key));
+    }
+    return replay("round:" + id, command, [&] {
+        if (collection.str("mode") != "mission") throw BadRequest(409, "invalid_transition");
+        if (recover) {
+            if (auto held = state.control_get(observations, observation)) {
+                auto prior = fetch("runs:" + id, *held);
+                if (!flag(prior, "observed")) {
+                    prior.erase("receipt");
+                    return prior;
+                }
+            }
+        }
+        if (collection.str("state") != "awaiting_round")
+            throw BadRequest(409, "invalid_transition");
+        if (time_field(collection, "deadline") <= now_seconds())
+            throw BadRequest(409, "mission_budget_exhausted");
+        auto config = fetch("revision:" + collection.str("configuration_id"), collection.str("revision"));
+        auto spec = spec_from_value(*config.find("spec"));
+        const json::Array no_leads;
+        for (const auto& lead : leads ? leads->as_array() : no_leads) {
+            if (!lead.is_object()) throw BadRequest(400, "invalid_lead");
+            fields(lead, {"site_id", "url"});
+            const auto admission = mission_lead_scope(spec, field(lead, "site_id"), lead.str("url"), capture != nullptr);
+            if (admission.refusal) {
+                const std::string_view reason = admission.refusal;
+                const int status = reason == "invalid_lead" ? 400 : reason == "capture_requires_public_site" ? 409 : 403;
+                throw BadRequest(status, admission.refusal);
+            }
+        }
+        collection.set("state", "queued");
+        auto record = queue(collection, now_seconds(), leads ? *leads : Value{}, round, false, capture ? *capture : Value{});
+        if (recover) {
+            record.set("recover_unobserved", true);
+            put("runs:" + id, record.str("id"), record);
+            state.control_set(observations, observation, record.str("id"));
+        }
+        return record;
+    });
+}
+
+Value Control::acknowledge_capture(const std::string& collection, const std::string& run_id, const Value& body) {
+    fields(body, {});
+    const auto scope = "runs:" + collection;
+    state.transaction([&] {
+        auto record = fetch(scope, run_id);
+        const auto status = record.str("state");
+        if (!flag(record, "recover_unobserved") ||
+            (status != "completed" && status != "failed" && status != "cancelled"))
+            throw BadRequest(409, "capture_observation_unavailable");
+        if (!flag(record, "observed")) {
+            record.set("observed", true);
+            put(scope, run_id, record);
+        }
+    });
+    auto result = Value::object();
+    result.set("observed", true);
+    return result;
+}
+
+std::pair<int, Value> Control::dispatch(const Request& req) {
+    auto p = split(req.path, '/');
+    bool get = req.method == "GET";
+    if (get && req.path == "/health") return {200, health()};
+    if (get && req.path == "/manifest") return {200, manifest()};
+    if (p.size() < 3 || !p[0].empty() || p[1] != "v1") throw BadRequest(404, "unknown_route");
+    for (size_t i = 2; i < p.size(); ++i)
+        if (!segment(p[i])) throw BadRequest(404, "unknown_route");
+    if (p[2] == "capabilities" && p.size() == 3 && get) return {200, capabilities};
+    if (p[2] == "metrics" && p.size() == 3 && get) return {200, metrics()};
+    if (p[2] == "watch-requests") {
+        if (p.size() == 3 && !get) return {202, start_watch_request(req.body)};
+        if (p.size() == 4 && get) return {200, fetch("collections", watch_request_collection(p[3]))};
+    }
+    if (p[2] == "configurations") {
+        if (p.size() == 3) return get ? std::pair{200, list("configs", req.after)} : std::pair{201, configuration(req.body)};
+        const bool preflight = p.size() == 7 && p[6] == "preflight";
+        if ((p.size() == 6 || preflight) && p[4] == "revisions" && get) {
+            auto value = fetch("revision:" + p[3], p[5]);
+            if (preflight)
+                require_recipe_admission(spec_from_value(*value.find("spec")), value.str("mode") == "mission");
+            value.erase("spec");
+            value.erase("manifest_site_ids");
+            return {200, value};
+        }
+        if (p.size() == 7 && p[4] == "revisions" && p[6] == "resolve-mission-site" && !get)
+            return {200, resolve_mission_site(fetch("revision:" + p[3], p[5]), req.body)};
+    }
+    if (p[2] == "collections") {
+        if (p.size() == 3) return get ? std::pair{200, list("collections", req.after)} : std::pair{202, start(req.body)};
+        auto collection = fetch("collections", p[3]);
+        if (p.size() == 4 && get) return {200, collection};
+        if (p.size() == 5 && p[4] == "runs" && get) return {200, list("runs:" + p[3], req.after)};
+        if (p.size() == 6 && p[4] == "runs" && get) return {200, fetch("runs:" + p[3], p[5])};
+        if (p.size() == 7 && p[4] == "runs" && p[6] == "observed" && !get)
+            return {200, acknowledge_capture(p[3], p[5], req.body)};
+        if (p.size() == 5 && p[4] == "capture-revalidation" && !get) {
+            if (collection.str("mode") != "mission") throw BadRequest(409, "invalid_transition");
+            fields(req.body, {"site_id", "url"});
+            const auto site = field(req.body, "site_id"), url = req.body.str("url");
+            if (url.empty()) throw BadRequest(400, "invalid_lead");
+            auto result = Value::object();
+            result.set("revalidated", state.capture_revalidated(p[3], site, url));
+            return {200, result};
+        }
+        if (p.size() == 5 && p[4] == "rounds" && !get) return {202, submit_round(std::move(collection), req.body)};
+        if (p.size() == 5 && p[4] == "actions" && !get) return {202, action(std::move(collection), req.body)};
+        if (p.size() == 5 && p[4] == "publisher-refresh" && !get) return {202, publisher_refresh(std::move(collection), req.body)};
+        if (p.size() == 5 && p[4] == "publisher-refresh-preview" && !get)
+            return {200, publisher_refresh(std::move(collection), req.body, true)};
+        if (p.size() == 5 && p[4] == "promotions" && !get) return {202, promote_site(collection, req.body)};
+    }
+    throw BadRequest(404, "unknown_route");
+}
+
+void Control::run(Value collection, Value record, std::optional<Work>& slot) {
+    const auto id = collection.str("id");
+    const auto run_id = record.str("id");
+    const auto watch_request_max_items = static_cast<int>(collection.integer("max_items"));
+    auto spec = watch_request_max_items > 0 ? spec_from_value(fetch("watch_request_specs", id)) :
+        spec_from_value(*fetch("revision:" + collection.str("configuration_id"), collection.str("revision")).find("spec"));
+    const bool mission = collection.str("mode") == "mission";
+    if (!mission && record.has("scheduled_at"))  // a site with its own schedule waits for it
+        keep_due_sites(spec, time_field(record, "scheduled_at"), time_field(record, "queued_at"));
+    const auto* leads = record.find("leads");
+    const auto* capture = record.find("capture");
+    // A queued round may have been saved by a build with older admission rules.
+    const char* lead_refusal = nullptr;
+    if (leads) {
+        for (const auto& lead : leads->as_array()) {
+            lead_refusal = mission_lead_scope(spec, lead.str("site_id"), lead.str("url"), capture != nullptr).refusal;
+            if (lead_refusal) break;
+        }
+    }
+    double capture_deadline = 0;
+    CaptureOptions capture_request;
+    if (capture) {
+        capture_request = capture_options(*capture);
+        const auto seconds = capture->find("max_seconds")->as_number();
+        capture_deadline = time_field(record, "queued_at") + seconds;
+        spec.max_body_bytes = std::min<long long>(spec.max_body_bytes, capture->integer("max_bytes"));
+        spec.timeout_seconds = std::min(spec.timeout_seconds, seconds);
+        spec.max_redirects = 0;
+        spec.pace.max_retries = 0;
+        for (auto& site : spec.sites) if (site.pace) site.pace->max_retries = 0;
+        spec.publisher_articles = false;
+        for (auto& site : spec.sites) {
+            site.grounding.reset();
+            site.media.capture = false;
+            site.render_html = false;
+            site.document_config_sha256.clear();
+        }
+    }
+    if (mission && !watch_request_max_items) {
+        spec.watch_id = "mission-" + id;
+        for (auto& site : spec.sites) site.revisit_after_seconds.clear();
+        if (leads) {
+            for (auto& site : spec.sites) {
+                if (site.seeds.front().ranked_chart) {
+                    if (std::none_of(leads->as_array().begin(), leads->as_array().end(), [&](const auto& lead) {
+                            return lead.str("site_id") == site.site_id && lead.str("url") == site.seeds.front().url;
+                        })) site.seeds.clear();
+                    continue;
+                }
+                site.seeds.clear();
+                site.naver.reset();
+                site.first_alert.reset();
+                for (const auto& lead : leads->as_array()) {
+                    if (site.site_id != lead.str("site_id")) continue;
+                    Seed seed;
+                    seed.kind = "item";
+                    seed.url = lead.str("url");
+                    site.seeds.push_back(std::move(seed));
+                }
+            }
+            std::erase_if(spec.sites, [](const Site& site) { return site.seeds.empty(); });
+        }
+    }
+    record.set("state", "running");
+    if (mission && settings.recovery) record.set("policy_sha256", policy);
+    if (!record.has("started_at")) record.set("started_at", now_seconds());
+    const bool delivery_only = flag(record, "delivery_only");
+    if (watch_request_max_items > 0 && !collection.has("deadline"))
+        collection.set("deadline", time_field(record, "started_at") + time_field(collection, "deadline_seconds"));
+    if (mission && !delivery_only && collection.str("state") == "queued") collection.set("state", "running");
+    state.transaction([&] {
+        put("runs:" + id, run_id, record);
+        put("collections", id, collection);
+    });
+    auto watch_id = spec.watch_id;
+    auto source = spec.record_source;
+    const bool standing = collection.str("mode") == "standing";
+    const bool allows_parallel_http = private_acquisition(collection, record) ||
+        (!delivery_only && standing && native_stream_watch(spec));
+    const bool ordinary_http = standing && !delivery_only && standing_http_batch(spec);
+    const bool shares_outlet_queue = ordinary_http && source == "outlet_fetch" &&
+        flag(capabilities, "parallel_outlet_standing");
+    std::optional<PttStandingScope> ptt_scope;
+    if (ordinary_http && source == "ptt" && flag(capabilities, "parallel_ptt_standing"))
+        ptt_scope = ptt_standing_scope(spec);
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    auto stopped_for_restart = checkpoint_standing_on_stop && standing && !delivery_only ?
+        std::make_shared<std::atomic<bool>>(false) : nullptr;
+    auto future = std::async(std::launch::async, [this, spec = std::move(spec), id, run_id,
+                                                  collection = std::move(collection), mission, cancel, delivery_only,
+                                                  stopped_for_restart, capture_deadline, watch_request_max_items, lead_refusal,
+                                                  capture_request = std::move(capture_request)] {
+        if (!allowed(spec)) return error("source_not_allowed");
+        if (watch_request_max_items > 0 && !watch_request_allowed(spec))
+            return error("watch_request_source_not_allowed");
+        if (lead_refusal) return error(lead_refusal);
+        double deadline = time_field(collection, "deadline");
+        if (capture_deadline > 0) deadline = std::min(deadline, capture_deadline);
+        auto budget = collection.integer("max_requests");
+        auto exhausted = std::make_shared<std::atomic<bool>>(false);
+        auto interrupt_fetch = [this, cancel, deadline, stopped_for_restart] {
+            if (stopped_for_restart && stop_standing.load()) {
+                stopped_for_restart->store(true);
+                return true;
+            }
+            return cancel->load() || (deadline > 0 && now_seconds() >= deadline);
+        };
+        // Request exhaustion prevents new requests. Transfers already admitted may finish.
+        auto stopped = [interrupt_fetch, exhausted, delivery_only] {
+            return delivery_only || exhausted->load() || interrupt_fetch();
+        };
+        std::function<double()> request_time;
+        if (watch_request_max_items > 0) {
+            request_time = [deadline, stopped] { return stopped() ? 0.0 : deadline - now_seconds(); };
+        } else if (mission) {
+            request_time = [this, deadline, budget, id, stopped, exhausted] {
+                if (stopped()) return 0.0;
+                double remaining = 0;
+                state.transaction([&] {
+                    double time_left = deadline - now_seconds();
+                    auto held = state.control_get("mission_requests", id);
+                    long long n = held ? std::stoll(*held) : 0;
+                    if (time_left <= 0 || n >= budget) {
+                        exhausted->store(true);
+                        return;
+                    }
+                    state.control_set("mission_requests", id, std::to_string(n + 1));
+                    remaining = time_left;
+                });
+                return remaining;
+            };
+        }
+        auto receipt = acquire(spec, id + "-" + run_id, mission && !watch_request_max_items ? id : "",
+                               stopped, interrupt_fetch, request_time, watch_request_max_items, capture_request);
+        if (watch_request_max_items > 0 && !delivery_only && !cancel->load() && now_seconds() >= deadline)
+            receipt.set("acquisition_deadline_reached", true);
+        return receipt;
+    });
+    slot.emplace(Work{run_id, id, std::move(watch_id), std::move(source), allows_parallel_http, standing,
+                      ordinary_http, shares_outlet_queue, std::move(ptt_scope), cancel, stopped_for_restart,
+                      std::move(future)});
+}
+
+void Control::finish(std::optional<Work>& slot) {
+    if (!slot || slot->result.wait_for(0s) != std::future_status::ready) return;
+    auto id = slot->collection;
+    auto run_id = slot->id;
+    Value receipt;
+    try { receipt = slot->result.get(); }
+    catch (const std::exception&) { receipt = error("acquisition_failed"); }
+    const bool resume = slot->stopped_for_restart && slot->stopped_for_restart->load();
+    const bool standing = slot->standing, put_off = slot->put_off;
+    slot.reset();
+    constexpr auto checkpoint_kind = "standing-acquisition-checkpoint";
+    const auto saved = standing ? state.control_get(checkpoint_kind, id) : std::nullopt;
+    if (saved) {
+        const auto checkpoint = json::parse(*saved);
+        if (checkpoint.str("run_id") == run_id)
+            merge_standing_report(receipt, *checkpoint.find("receipt"));
+    }
+    if (resume) {
+        // Delivery batches settle independently. Save only acquisition evidence for this segment.
+        if (receipt.str("schema") == "ghimera.watch-run/1") {
+            receipt.erase("feed");
+            auto checkpoint = Value::object();
+            checkpoint.set("run_id", run_id);
+            checkpoint.set("receipt", std::move(receipt));
+            put(checkpoint_kind, id, checkpoint);
+        }
+        return;
+    }
+    auto collection = fetch("collections", id);
+    auto record = fetch("runs:" + id, run_id);
+    constexpr auto mission_checkpoint = "mission-acquisition-checkpoint";
+    if (const auto earlier = standing ? std::nullopt : state.control_get(mission_checkpoint, id)) {
+        const auto checkpoint = json::parse(*earlier);
+        if (checkpoint.str("run_id") == run_id) {
+            const auto feed = add_feed(*checkpoint.find("receipt"), receipt);
+            merge_standing_report(receipt, *checkpoint.find("receipt"));
+            if (!feed.is_null()) receipt.set("feed", feed);
+        }
+    }
+    if (put_off && collection.str("state") != "cancelling") {
+        if (receipt.str("schema") == "ghimera.watch-run/1") {
+            auto checkpoint = Value::object();
+            checkpoint.set("run_id", run_id);
+            checkpoint.set("receipt", std::move(receipt));
+            put(mission_checkpoint, id, checkpoint);
+        }
+        if (collection.str("state") != "pausing") return;  // the program stops: its next start finds a run that was cut off
+        collection.set("state", "paused");
+        collection.set("put_off_at", now_seconds());
+        record.set("state", "queued");
+        state.transaction([&] {
+            put("runs:" + id, run_id, record);
+            put("collections", id, collection);
+        });
+        return;
+    }
+    const bool cancelled = collection.str("state") == "cancelling";
+    const bool expired = flag(receipt, "acquisition_deadline_reached");
+    const bool failed = expired || receipt.has("error") || receipt.str("event") == "error";
+    const char* result = cancelled ? "cancelled" : failed ? "failed" : "completed";
+    record.set("state", result);
+    record.set("finished_at", now_seconds());
+    collection.erase("active_run");
+    if (collection.str("mode") == "mission" && !flag(record, "delivery_only")) {
+        const auto budget = state.control_get("mission_requests", id);
+        const auto* awaiting = collection.find("await_rounds");
+        if (!cancelled && !failed && collection.str("state") != "completing" && awaiting && awaiting->as_bool() &&
+            time_field(collection, "deadline") > now_seconds() &&
+            (!budget || std::stoll(*budget) < collection.integer("max_requests"))) {
+            collection.set("state", "awaiting_round");
+        } else {
+            collection.set("state", result);
+            if (expired) collection.set("completion_reason", "deadline");
+        }
+    }
+    state.transaction([&] {
+        if (standing) {
+            const auto kind = standing_delivery_receipts(id + "-" + run_id);
+            auto batches = Value::array();
+            long long written = 0;
+            std::string after;
+            for (;;) {
+                auto saved = state.control_list(kind, after, 128);
+                for (const auto& [key, bytes] : saved) {
+                    after = key;
+                    auto batch = json::parse(bytes);
+                    written += batch.integer("written");
+                    batches.push(std::move(batch));
+                }
+                if (saved.size() < 128) break;
+            }
+            if (batches.size()) {
+                auto feed = receipt.has("feed") ? *receipt.find("feed") : Value::object();
+                if (const auto* current = feed.find("batches"))
+                    for (const auto& batch : current->as_array()) batches.push(batch);
+                feed.set("written", written + feed.integer("written"));
+                feed.set("batches", std::move(batches));
+                receipt.set("feed", std::move(feed));
+                state.control_clear(kind);
+            }
+            if (saved) state.control_erase(checkpoint_kind, id);
+        } else {
+            state.control_erase(mission_checkpoint, id);
+        }
+        record.set("receipt", std::move(receipt));
+        apply_publisher_refresh(collection);
+        put("runs:" + id, run_id, record);
+        put("collections", id, collection);
+    });
+}
+
+bool Control::awaiting_worker(const Value& collection) {
+    if (capabilities.str("worker_state") != "recovering" || collection.integer("max_items") > 0) return false;
+    const auto revision = collection.str("revision");
+    if (const auto held = worker_requirements.find(revision); held != worker_requirements.end())
+        return held->second;
+    const auto config = fetch("revision:" + collection.str("configuration_id"), revision);
+    const auto spec = spec_from_value(*config.find("spec"));
+    const bool asks_worker = !flag(capabilities, "search_seeds");
+    const bool renders = !flag(capabilities, "render_html"), attends = !flag(capabilities, "attended_browser");
+    const bool needs_worker = std::any_of(spec.sites.begin(), spec.sites.end(), [&](const Site& site) {
+        return (site.grounding && asks_worker) || (site.references && site.references->cited_by && asks_worker) || (site.render_html && renders) || (site.attended_browser && attends) || !site.document_config_sha256.empty() ||
+               (site.first_alert && site.first_alert->maritime) ||
+               std::any_of(site.seeds.begin(), site.seeds.end(), [&](const Seed& seed) { return seed.telegram.has_value() || (seed.kind == "search" && asks_worker); });
+    });
+    worker_requirements.emplace(revision, needs_worker);
+    return needs_worker;
+}
+
+void Control::tick(bool stopping) {
+    if (stopping && checkpoint_standing_on_stop) stop_standing.store(true);
+    for (auto* slot : slots()) finish(*slot);
+    if (stopping) return;
+    const auto now = now_seconds();
+    const bool overlap_sources = flag(capabilities, "parallel_standing_sources");
+    const bool parallel_sources = work && work->standing && overlap_sources;
+    const bool third_slot = capabilities.integer("standing_slots") == 3;
+    const Work* secondary = standing_work ? &*standing_work :
+        extra_standing_work ? &*extra_standing_work : nullptr;
+    auto* free_standing = !standing_work ? &standing_work : nullptr;
+    if (!free_standing && parallel_sources && !extra_standing_work && third_slot)
+        free_standing = &extra_standing_work;
+    const bool can_move_primary = third_slot && free_standing && parallel_sources && work->ordinary_http;
+    auto pending = PendingCollections::none;
+    if (!work) pending = secondary && !overlap_sources ? PendingCollections::missions : PendingCollections::all;
+    else if (free_standing && (parallel_sources ||
+                               (work->allows_parallel_http && flag(capabilities, "parallel_standing"))))
+        pending = PendingCollections::standing;
+    const bool private_available = work && work->standing && !private_work &&
+                                   flag(capabilities, "parallel_private_mission");
+    const auto select = [](std::optional<Value>& first, Value& record, const std::string& id) {
+        if (first && time_field(record, "queued_at") >= time_field(*first, "queued_at")) return false;
+        record.set("collection_id", id);
+        first = std::move(record);
+        return true;
+    };
+    const auto missions = std::count_if(extra_missions.begin(), extra_missions.end(), [](const auto& slot) { return slot.has_value(); }) +
+        (work && !work->standing) + private_work.has_value();
+    const bool more_missions = settings.max_active_jobs > 1 && missions < settings.max_active_jobs;
+    std::vector<Value> side_by_side;
+    std::optional<Value> first, private_first;
+    bool move_primary = false;
+    std::string after;
+    for (;;) {
+        auto ids = state.control_due(now, after, private_available || more_missions ? PendingCollections::all : pending);
+        if (ids.empty()) break;
+        for (const auto& id : ids) {
+            after = id;
+            if (working_on(id)) continue;
+            auto collection = fetch("collections", id);
+            auto status = collection.str("state");
+            if (collection.str("mode") == "mission" && (status == "paused" || status == "held")) continue;
+            if (status == "pausing") {  // the program ended before the run did
+                collection.set("state", "paused");
+                collection.set("put_off_at", now);
+                put("collections", id, collection);
+                continue;
+            }
+            const auto active = collection.str("active_run");
+            auto record = active.empty() ? Value{} : fetch("runs:" + id, active);
+            if (status == "cancelling" && !active.empty()) {
+                record.set("state", "cancelled");
+                record.set("finished_at", now);
+                collection.erase("active_run");
+                collection.set("state", "cancelled");
+                state.transaction([&] {
+                    put("runs:" + id, active, record);
+                    put("collections", id, collection);
+                });
+                continue;
+            }
+            const auto scheduled = time_field(collection, "next_run_at");
+            // Retrying delivery never acquires the sources due on this timer.
+            if (status == "active" && scheduled <= now && !flag(record, "delivery_only") &&
+                !awaiting_worker(collection)) {
+                auto config = fetch("revision:" + collection.str("configuration_id"), collection.str("revision"));
+                auto spec = spec_from_value(*config.find("spec"));
+                collection.set("next_run_at", next_run_after(spec, now));
+                state.transaction([&] {
+                    record = queue(collection, now, {}, "", false, {}, scheduled);
+                    put("collections", id, collection);
+                });
+            }
+            if (status == "awaiting_round" && time_field(collection, "deadline") <= now) {
+                collection.set("state", "completed");
+                collection.set("completion_reason", "deadline");
+                put("collections", id, collection);
+            }
+            if (record.is_null()) continue;
+            const auto deadline = time_field(collection, "deadline");
+            // Only settle work that never started. An interrupted running capture may have saved a receipt.
+            if (const auto* capture = record.find("capture"); capture && record.str("state") == "queued" &&
+                time_field(record, "queued_at") + time_field(*capture, "max_seconds") <= now) {
+                record.set("state", "failed");
+                record.set("finished_at", now);
+                record.set("receipt", error("capture_deadline_exceeded"));
+                collection.erase("active_run");
+                collection.set("state", deadline <= now ? "completed" : "awaiting_round");
+                if (deadline <= now) collection.set("completion_reason", "deadline");
+                state.transaction([&] {
+                    put("runs:" + id, record.str("id"), record);
+                    put("collections", id, collection);
+                });
+                continue;
+            }
+            if (pending == PendingCollections::none && !private_available && !more_missions) continue;
+            if (!flag(record, "delivery_only") && !record.has("capture") &&
+                (deadline <= 0 || deadline > now) && awaiting_worker(collection)) continue;
+            if (settings.max_active_jobs > 1 && !more_missions && private_acquisition(collection, record)) continue;
+            if (more_missions && private_acquisition(collection, record)) {
+                side_by_side.push_back(record);
+                side_by_side.back().set("collection_id", id);
+            }
+            if (private_available && private_acquisition(collection, record)) {
+                select(private_first, record, id);
+                continue;
+            }
+            const bool standing = collection.str("mode") == "standing";
+            if (pending == PendingCollections::none || (private_work && !standing)) continue;
+            const Work* concurrent = pending == PendingCollections::standing ? &*work :
+                pending == PendingCollections::all ? secondary : nullptr;
+            if (pending == PendingCollections::standing && !standing) continue;
+            bool needs_primary = false;
+            if (concurrent && standing) {
+                if (status != "active" || flag(record, "delivery_only")) continue;
+                const auto config = fetch("revision:" + collection.str("configuration_id"), collection.str("revision"));
+                const auto spec = spec_from_value(*config.find("spec"));
+                const bool ordinary_http = standing_http_batch(spec);
+                if (concurrent->standing && overlap_sources) {
+                    needs_primary = pending == PendingCollections::standing && !ordinary_http;
+                    if (needs_primary && !can_move_primary) continue;
+                } else if (!record.has("scheduled_at") || !single_site_http(spec) ||
+                           spec.watch_id == concurrent->watch_id) continue;
+                if (overlap_sources) {
+                    int same_source = 0;
+                    bool can_share = ordinary_http;
+                    std::optional<PttStandingScope> ptt_scope;
+                    if (ordinary_http && spec.record_source == "ptt" && flag(capabilities, "parallel_ptt_standing"))
+                        ptt_scope = ptt_standing_scope(spec);
+                    for (const auto* slot : {&work, &standing_work, &extra_standing_work}) {
+                        if (!*slot || !(*slot)->standing || (*slot)->source != spec.record_source) continue;
+                        ++same_source;
+                        can_share = can_share && shares_standing_queue(**slot, spec, ptt_scope);
+                    }
+                    if (same_source > 1 || (same_source == 1 && !can_share)) continue;
+                }
+            }
+            if (pending == PendingCollections::missions ||
+                (pending == PendingCollections::all && secondary && !standing)) {
+                if (!private_acquisition(collection, record) || "mission-" + id == secondary->watch_id) continue;
+            }
+            if (select(first, record, id)) move_primary = needs_primary;
+        }
+        if (ids.size() < 100) break;
+    }
+    if (private_first) run(fetch("collections", private_first->str("collection_id")), *private_first, private_work);
+    if (first) {
+        // The acquisition and its receipt keep their identity when the scheduler moves its handle.
+        if (move_primary) work.swap(*free_standing);
+        auto& slot = pending == PendingCollections::standing && !move_primary ? *free_standing : work;
+        run(fetch("collections", first->str("collection_id")), *first, slot);
+    }
+    std::stable_sort(side_by_side.begin(), side_by_side.end(), [](const auto& a, const auto& b) { return time_field(a, "queued_at") < time_field(b, "queued_at"); });
+    auto room = settings.max_active_jobs - missions - (first && work && !work->standing && work->collection == first->str("collection_id")) - private_first.has_value();
+    for (auto& record : side_by_side) {
+        const auto id = record.str("collection_id");
+        const auto free = std::find_if(extra_missions.begin(), extra_missions.end(), [](const auto& slot) { return !slot.has_value(); });
+        if (room <= 0 || free == extra_missions.end()) break;
+        if (working_on(id)) continue;
+        run(fetch("collections", id), record, *free);
+        --room;
+    }
+}
+
+// Requests from the HTTP listener's threads, answered one at a time beside the scheduler.
+class Mailbox {
+public:
+    Mailbox() : wake(::eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)) {
+        if (wake.fd < 0) throw std::runtime_error("cannot make the listener's queue");
+    }
+    std::pair<int, Value> ask(const ApiRequest& request, double seconds) {
+        auto letter = std::make_shared<Letter>();
+        letter->request = request;
+        std::unique_lock lock(mu);
+        if (closed) return {503, error("stopping")};
+        letters.push_back(letter);
+        const uint64_t one = 1;
+        [[maybe_unused]] const auto told = ::write(wake.fd, &one, sizeof one);
+        if (!answered.wait_for(lock, std::chrono::duration<double>(seconds), [&] { return letter->reply || closed; }) || !letter->reply) {
+            std::erase(letters, letter);
+            return {503, error(closed ? "stopping" : "request_timeout")};
+        }
+        return *letter->reply;
+    }
+    void serve(const std::function<std::pair<int, Value>(const ApiRequest&)>& answer) {
+        uint64_t count;
+        [[maybe_unused]] const auto drained = ::read(wake.fd, &count, sizeof count);
+        for (;;) {
+            std::unique_lock lock(mu);
+            if (letters.empty()) return;
+            const auto letter = letters.front();
+            letters.pop_front();
+            lock.unlock();
+            auto reply = answer(letter->request);
+            lock.lock();
+            letter->reply = std::move(reply);
+            answered.notify_all();
+        }
+    }
+    void close() {
+        std::lock_guard lock(mu);
+        closed = true;
+        answered.notify_all();
+    }
+    Fd wake;
+
+private:
+    struct Letter {
+        ApiRequest request;
+        std::optional<std::pair<int, Value>> reply;
+    };
+    std::mutex mu;
+    std::condition_variable answered;
+    std::deque<std::shared_ptr<Letter>> letters;
+    bool closed = false;
+};
+
+Value folder_bytes(const std::string& path) {
+    namespace fs = std::filesystem;
+    long long bytes = 0;
+    std::error_code error;
+    for (fs::recursive_directory_iterator entry(path, error), end; !error && entry != end; entry.increment(error)) {
+        std::error_code gone;
+        if (entry->is_regular_file(gone) && !entry->is_symlink(gone))
+            if (const auto size = entry->file_size(gone); !gone) bytes += static_cast<long long>(size);
+    }
+    return bytes;
+}
+
+}  // namespace
+
+void serve_control(State& state, const std::string& socket_path, const std::string& specs_directory,
+                   const Value& capabilities, const std::function<bool(const Spec&)>& allowed,
+                   const std::function<bool(const Spec&)>& watch_request_allowed,
+                   const Acquire& acquire, const std::function<bool()>& stopping,
+                   const std::function<void()>& refresh_capabilities, const ServiceSettings& settings) {
+    Listener listener(socket_path);
+    Control control(state, specs_directory, capabilities, allowed, watch_request_allowed, acquire, settings);
+    const auto answer = [&](const std::function<Request()>& read) -> std::pair<int, Value> {
+        try { return control.dispatch(read()); }
+        catch (const BadRequest& e) { return {e.status, error(e.what())}; }
+        catch (const std::exception&) {
+            // Errors may contain private site selectors, source URLs, or session details.
+            return {500, error("internal_error")};
+        }
+    };
+    Mailbox mailbox;
+    std::optional<DirectoryDeliverySink> results;
+    if (settings.delivery_destination) results.emplace(*settings.delivery_destination);
+    std::optional<PrivateApi> api;
+    if (settings.listener) {
+        api.emplace(*settings.listener, [&](const ApiRequest& request, double seconds) -> ApiReply {
+            if (results && starts_with(request.target, "/deliveries/")) return answer_delivery(*results, request);
+            if (settings.runs)
+                if (auto reply = settings.runs->answer(request)) return *reply;
+            auto reply = mailbox.ask(request, seconds);
+            if (settings.runs && request.method == "GET" && reply.first == 200) {
+                if (request.target == "/health") reply.second.set("research", settings.runs->health());
+                if (request.target == "/manifest") reply.second.set("research", settings.runs->manifest());
+            }
+            if (request.method == "GET" && request.target == "/health" && reply.first == 200)
+                reply.second.set("retained_archive_bytes", folder_bytes(settings.state_directory + "/missions"));
+            return {reply.first, json::dump(reply.second)};
+        });
+        auto ready = answer([] { return request_of("GET", "/health", ""); }).second;
+        ready.set("address", json::Array{settings.listener->host, api->port()});
+        std::cout << json::dump(ready) << std::endl;
+    }
+    struct CloseMailbox {
+        Mailbox& mailbox;
+        ~CloseMailbox() { mailbox.close(); }
+    } closing{mailbox};
+    std::optional<double> stop_at;
+    while (!stopping() || control.working()) {
+        if (!stopping()) refresh_capabilities();
+        control.tick(stopping());
+        if (stopping()) {
+            if (settings.runs) settings.runs->closing();
+            if (settings.shutdown_grace_seconds) {
+                if (!stop_at) stop_at = now_seconds() + *settings.shutdown_grace_seconds;
+                if (now_seconds() >= *stop_at) control.put_off_missions();
+            }
+            ::poll(nullptr, 0, 100);
+            continue;
+        }
+        pollfd fds[2]{{listener.fd.fd, POLLIN, 0}, {mailbox.wake.fd, POLLIN, 0}};
+        if (::poll(fds, 2, control.working() ? 100 : 1000) <= 0) continue;
+        if (fds[1].revents) mailbox.serve([&](const ApiRequest& request) {
+            return answer([&] {
+                const bool get = request.method == "GET";
+                if ((!get && request.method != "POST") || (get && !request.body.empty())) throw BadRequest(400, "invalid_request_line");
+                return request_of(request.method, request.target, request.body);
+            });
+        });
+        if (!fds[0].revents) continue;
+        Fd client(::accept4(listener.fd.fd, nullptr, nullptr, SOCK_CLOEXEC));
+        if (client.fd < 0) continue;
+        ucred peer{};
+        socklen_t size = sizeof(peer);
+        if (::getsockopt(client.fd, SOL_SOCKET, SO_PEERCRED, &peer, &size) != 0 || peer.uid != ::geteuid()) continue;
+        const auto [status, result] = answer([&] { return receive(client.fd); });
+        try { respond(client.fd, status, result); } catch (const BadRequest&) {}
+    }
+    if (settings.runs) settings.runs->stop();
+}
+
+}  // namespace ghn

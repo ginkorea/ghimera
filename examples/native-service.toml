@@ -1,0 +1,51 @@
+# For `ghimera-native api --service FILE`. Leave out a table to keep today's behaviour.
+schema = "ghimera.native-service/1"
+host = "127.0.0.1"                  # another private address also needs allow_private_address = true
+port = 8765                         # 0 takes any free port and prints it at the start
+allow_private_address = false
+credential_environment_variable = "GHIMERA_SERVICE_BEARER"  # its name here, its value never
+max_request_bytes = 1000000
+max_header_bytes = 16384
+request_timeout_seconds = 30.0
+max_connections = 16
+
+[jobs]
+max_jobs = 1000                     # saved missions, finished ones included, until they are forgotten
+max_active_jobs = 1
+shutdown_grace_seconds = 30.0
+
+[recovery]
+on_restart = "hold"                 # or "continue", at most max_attempts times for each mission
+max_attempts = 3
+
+# Research questions through POST /runs. This is the whole [service] table of examples/collection-service.toml
+# (or of a collection-service-*-recovery.toml) under the name [research]; its recipe is [research.command] config_path.
+# research_source = "web_news"      # above every table: the record source that the --decisions files name
+# [research]
+# schema = "ghimera.collection-service/2"
+# directory = "/replace/private/research"
+# max_jobs = 100
+# max_active_jobs = 1
+# max_manifest_bytes = 65536
+# rounds_per_checkpoint = 1
+# handoff_retry_seconds = 5.0
+# max_handoff_attempts = 8
+# shutdown_grace_seconds = 30.0
+# [research.recovery]
+# schema = "ghimera.service-recovery/1"
+# on_restart = "hold"               # or "adopt_acknowledged"
+# max_adoption_attempts = 3
+# [research.command]
+# schema = "ghimera.collector-command/2"
+# config_path = "/replace/private/collector.toml"
+# request_path = "/replace/private/unused-request-template.json"
+# output_directory = "/replace/private/unused-output-template"
+# run_id = "service-template"
+# max_input_bytes = 1000000
+# max_result_bytes = 50000000
+# [research.command.execution]
+# schema = "ghimera.command-execution/1"
+# operation = "run"
+
+# To take results from another collector, make the store first with `ghimera-native delivery create`.
+# [delivery_destination] takes the whole of examples/directory-delivery.toml.

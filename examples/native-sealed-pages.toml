@@ -1,0 +1,8 @@
+# For `ghimera-native serve --sealed-pages FILE` (also run, request and api). Needs bubblewrap.
+schema = "ghimera.sealed-pages/1"
+processes = 2               # pages read at the same time
+timeout_seconds = 30        # for one page, waiting for a free process included
+cpu_seconds = 20
+memory_mib = 1024           # address space of one process
+pages_per_process = 100     # then a fresh process takes its place; 1 gives every page its own
+bubblewrap = "/usr/bin/bwrap"

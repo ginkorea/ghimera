@@ -1,0 +1,634 @@
+// How a question's run comes by its pages: the recipe's routes, sessions, pacing, feeds, kept originals and the two
+// browsers, each on its own and in whole research jobs on made-up pages. No site is asked.
+#include <unistd.h>
+
+#include <filesystem>
+#include <sstream>
+
+#include "browser_fakes.hpp"
+#include "credentials.hpp"
+#include "made_documents.hpp"
+#include "ocr.hpp"
+#include "pace.hpp"
+#include "pdfium.hpp"
+#include "policy.hpp"
+#include "record_shapes.hpp"
+#include "research_check.hpp"
+#include "research_fakes.hpp"
+#include "run_tools.hpp"
+#include "runner_pages.hpp"
+#include "source_feeds.hpp"
+#include "source_rules.hpp"
+#include "source_versions.hpp"
+#include "testing.hpp"
+
+using namespace ghn::research;
+using ghn::ai::fields;
+using ghn::json::Array;
+
+namespace {
+
+using browser_fakes::holds;
+using browser_fakes::refused;
+
+const std::string kOnion = "duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion";
+
+ghn::Response answer(const std::string& body, const std::string& type = "text/html; charset=utf-8", int status = 200, const std::string& location = "") {
+    ghn::Response r;
+    r.status = status;
+    r.body = body;
+    r.headers["content-type"] = type;
+    if (!location.empty()) r.headers["location"] = location;
+    return r;
+}
+std::string words(const std::string& title, const std::string& text) {
+    return "<html><head><title>" + title + "</title></head><body><article><h1>" + title + "</h1><p>" + text + "</p><p>" + text + "</p></article></body></html>";
+}
+
+// RunnerPages by itself, over a made-up net.
+struct Pages : ghn::Transport {
+    std::string dir = temp_dir();
+    std::map<std::string, std::vector<ghn::Response>> web;  // the last answer stays
+    std::vector<ghn::FetchRequest> requests;
+    std::function<void()> asking = [] {};
+    std::vector<double> waits;
+    std::atomic<double> clock = 1800000000.0;
+    ghn::State state{dir + "/state", true};
+    ghn::Pacer pacer{state, 4, [this] { return clock.load(); }, [this](double s) { waits.push_back(s), clock = clock + s; }, 11, 1e9};
+    ghn::Decisions decisions;
+    ghn::RunnerOptions options;
+    ghn::ai::MemoryLog log;
+    ghn::ai::RunSpend spend;
+    ghn::ai::Scope scope{{"site.test", "other.test", kOnion}, {"text/html"}};
+
+    Pages() {
+        decisions.load_toml("schema = \"ghimera.decisions/1\"\n[[decision]]\nid = \"t\"\nsources = [\"web_news\"]\nhosts = [\"site.test\", \"other.test\", \"" + kOnion + "\"]\ndecision = \"collect\"\nrobots = \"obey\"\n");
+    }
+    ghn::Response get(const ghn::FetchRequest& request) override {
+        if (!request.url.ends_with("/robots.txt")) asking();
+        requests.push_back(request);
+        auto found = web.find(request.url);
+        auto r = found == web.end() ? answer("", "text/plain", 404) : found->second.front();
+        if (found != web.end() && found->second.size() > 1) found->second.erase(found->second.begin());
+        r.url = r.final_url = request.url;
+        return r;
+    }
+    std::string impersonation(const std::string&) const override { return "none"; }
+    ghn::ai::RunnerPages over(ghn::ai::RunnerPages::Settings settings) { return {*this, state, pacer, decisions, options, std::move(settings)}; }
+    ghn::ai::KeptPage read(ghn::ai::RunnerPages& pages, const std::string& url) {
+        auto page = pages.fetch(url, scope, log, spend);
+        pages.read(page);
+        return page;
+    }
+    std::string row(size_t i) const {
+        const auto& r = *log.rows().at(i);
+        return r.str("event") + " " + r.str("url") + " " + (r.str("refusal").empty() ? std::to_string(r.integer("status")) : r.str("refusal"));
+    }
+    const ghn::FetchRequest& request(const std::string& url) const {
+        for (auto i = requests.size(); i-- > 0;) if (requests[i].url == url) return requests[i];
+        throw std::runtime_error("nobody asked for " + url);
+    }
+};
+
+json::Value way(const std::string& rules = "", bool turns = false, const char* route = "direct", bool dark = true) {
+    return ghn::toml_to_json("schema = \"chimera.transport/1\"\ndefault_route = \"" + std::string(route) + "\"\nrules = [" + rules + "]\nallow_cross_network_redirects = " + (turns ? "true" : "false") +
+                             "\nallow_route_change_redirects = " + (turns ? "true" : "false") + "\n[tor]\nschema = \"chimera.tor/1\"\nproxy_endpoint = \"socks5h://127.0.0.1:9050\"\nbridge_directory = \"/run/b\"\nconnect_timeout_seconds = 30.0\n"
+                             "allow_open_web = true\nallow_onion = " + (dark ? "true" : "false") + "\nallowed_ports = [80, 443]\nisolation = \"request\"\n");
+}
+
+std::string code_of(const std::function<void()>& work) {
+    try { work(); } catch (const ghn::AiError& e) { return e.code; } catch (const std::exception& e) { return e.what(); }
+    return "";
+}
+
+const Value* only(const Value& result, const char* key) {  // the one row of the log with it
+    const Value* found = nullptr;
+    for (const auto& row : result.find("harvest")->find("ledger")->as_array())
+        if (ghn::record::given(row, key)) { CHECK(!found); found = &row; }
+    CHECK(found);
+    return found;
+}
+Value document(const Value& result, const std::string& url) {
+    for (const auto& one : result.find("harvest")->find("documents")->as_array()) if (one.str("url") == url) return one;
+    throw std::runtime_error("no page " + url);
+}
+
+struct SourceJobs : Jobs {
+    using Jobs::Jobs;
+    bool sound() {
+        std::ostringstream out, err;
+        const int code = research_command({"--check", dir + "/out", "--with-records"}, out, err, {});
+        if (code) std::cerr << out.str() << err.str();
+        return code == 0;
+    }
+    // The finished result with one of its log's rows changed.
+    std::string changed(const std::function<void(Value& row)>& change) {
+        auto result = sealed().result;
+        auto harvest = *result.find("harvest");
+        auto rows = harvest.find("ledger")->as_array();
+        for (auto& row : rows) change(row);
+        harvest.set("ledger", rows);
+        result.set("harvest", harvest);
+        try { check_result(result); } catch (const std::exception& e) { return e.what(); }
+        return "";
+    }
+};
+
+}  // namespace
+
+TEST(feeds_and_json_lists_are_read_as_the_python_core_reads_them) {
+    const auto cases = ghn::json::parse(ghn::read_file(std::string(GHN_FIXTURES) + "/source_feeds.json"));
+    for (size_t i = 0; i < cases.size(); ++i) {
+        const auto& one = cases.as_array()[i];
+        Value feed;
+        try { feed = ghn::ai::read_feed(one.str("raw"), "https://example.org/list/feed", one.str("content_type"), ghn::ai::read_source_feeds(*one.find("policy"))); } catch (const std::exception&) {}
+        if (!(feed == *one.find("evidence"))) std::cerr << "  feed " << i << ": " << ghn::json::dump(feed) << "\n";
+        CHECK(feed == *one.find("evidence"));
+        if (feed.is_null()) continue;
+        CHECK_EQ(ghn::ai::feed_title(feed), one.str("title"));
+        CHECK_EQ(ghn::ai::feed_text(feed), one.str("text"));
+        Array links;
+        for (const auto& [url, said] : ghn::ai::feed_links(feed)) links.push_back(Array{url, said});
+        CHECK(Value(links) == *one.find("links"));
+    }
+    auto policy = *cases.as_array()[0].find("policy");
+    policy.set("max_text_chars", 60);
+    policy.set("max_field_chars", 60);
+    CHECK_THROWS(ghn::ai::read_feed(cases.as_array()[0].str("raw"), "https://example.org/", "application/rss+xml", policy));
+    policy.set("max_field_chars", 61);
+    CHECK_THROWS(ghn::ai::read_source_feeds(policy));  // more for a field than for all of it
+    policy = *cases.as_array()[5].find("policy");
+    policy.set("formats", Array{"json_feed"});
+    CHECK_THROWS(ghn::ai::read_source_feeds(policy));  // [site_api] is of json_api
+}
+
+TEST(a_recipes_pages_go_over_the_route_it_names) {
+    Pages d;
+    d.web["https://site.test/a"] = {answer(words("Near", "Over the open web."))};
+    d.web["https://other.test/b"] = {answer(words("Far", "Through the other road."))};
+    d.web["http://" + kOnion + "/c"] = {answer(words("Dark", "In the dark."))};
+    d.web["https://site.test/turn"] = {answer("", "text/html", 302, "https://other.test/b")};
+    ghn::ai::RunnerPages::Settings settings;
+    settings.transport = ghn::ai::read_transport(way("{ host = \"other.test\", route = \"tor\" }"));
+    auto pages = d.over(settings);
+    CHECK_EQ(d.read(pages, "https://site.test/a").about.find("transport")->str("target_dns"), "local_pinned");
+    CHECK_EQ(d.request("https://site.test/a").proxy, "");
+    const auto far = d.read(pages, "https://other.test/b");
+    CHECK_EQ(far.about.find("transport")->str("mode") + " " + far.about.find("transport")->str("network_class") + " " + far.about.find("transport")->str("target_dns"), "tor open_web tor_remote_pinned");
+    const auto first = d.request("https://other.test/b"), rules = d.request("https://other.test/robots.txt");
+    CHECK_EQ(first.proxy, "socks5h://127.0.0.1:9050");
+    CHECK_EQ(rules.proxy, "socks5h://127.0.0.1:9050");
+    CHECK(first.tor_check && first.connect_timeout == 30);
+    d.read(pages, "https://other.test/b");
+    CHECK(d.request("https://other.test/b").isolation != first.isolation);  // a circuit of its own each time
+    CHECK_EQ(d.read(pages, "http://" + kOnion + "/c").about.find("transport")->str("target_dns"), "onion_no_dns");
+    // From one road to the other only when the recipe says so.
+    const auto asked = d.requests.size();
+    CHECK_EQ(code_of([&] { d.read(pages, "https://site.test/turn"); }), "out_of_scope");
+    CHECK_EQ(d.requests.size(), asked + 1);
+    settings.transport = ghn::ai::read_transport(way("{ host = \"other.test\", route = \"tor\" }", true));
+    auto turning = d.over(settings);
+    const auto turned = d.read(turning, "https://site.test/turn");
+    CHECK_EQ(turned.url + " " + turned.about.find("transport")->str("mode"), "https://other.test/b tor");
+    // An onion site is never asked for without Tor, and not where its rules leave it out.
+    auto plain = d.over({});
+    CHECK_EQ(code_of([&] { d.read(plain, "http://" + kOnion + "/c"); }), "tor_required");
+    settings.transport = ghn::ai::read_transport(way("", false, "tor", false));
+    auto open = d.over(settings);
+    CHECK_EQ(code_of([&] { d.read(open, "http://" + kOnion + "/c"); }), "out_of_scope");
+    CHECK(holds(refused([] { ghn::ai::read_transport(way("{ host = \"" + kOnion + "\", route = \"direct\" }")); }), "only be read through Tor"));
+    auto far_away = way();
+    far_away.find("tor")->set("proxy_endpoint", "socks5h://10.0.0.1:9050");
+    CHECK(holds(refused([&] { ghn::ai::read_transport(far_away); }), "on this machine"));
+}
+
+TEST(a_session_goes_to_the_pages_its_policy_names_and_to_no_other) {
+    ::setenv("GHN_TEST_SESSION", "Bearer secret-1", 1);
+    const auto policy = [](const char* id, const char* paths) {
+        return ghn::json::parse(std::string("{\"schema\": \"chimera.source-session/1\", \"session_id\": \"") + id + "\", \"origin\": \"https://site.test\", \"path_prefixes\": " + paths + ", \"header_names\": [\"authorization\"], \"allow_http\": false}");
+    };
+    ghn::ai::RunnerPages::Settings settings;
+    settings.sessions = ghn::ai::read_sessions(Array{policy("members", "[\"/in\"]")});
+    CHECK_THROWS(ghn::ai::check_sessions_bound(settings.sessions));
+    ghn::CredentialBindings bindings;
+    bindings.sources["members"] = {{"authorization", "GHN_TEST_SESSION"}};
+    ghn::bind_credentials(bindings);
+    const std::shared_ptr<void> undo(nullptr, [](void*) { ghn::bind_credentials({}); });
+    ghn::ai::check_sessions_bound(settings.sessions);
+    Pages d;
+    d.web["https://site.test/in/a"] = {answer("", "text/html", 302, "/out/b")};
+    d.web["https://site.test/out/b"] = {answer("", "text/html", 302, "/in/c")};
+    d.web["https://site.test/in/c"] = {answer(words("Members", "What only members read."))};
+    d.web["https://site.test/inside"] = {answer(words("Open", "What everyone reads."))};
+    auto pages = d.over(settings);
+    const auto page = d.read(pages, "https://site.test/in/a");
+    CHECK_EQ(page.about.find("source_session")->str("request_url"), "https://site.test/in/c");
+    CHECK_EQ(page.about.find("source_session")->str("policy_digest"), ghn::record::digest(settings.sessions[0]));
+    CHECK_EQ(d.request("https://site.test/in/a").credentials.size(), 1u);
+    CHECK_EQ(d.request("https://site.test/in/a").credentials[0].value, "Bearer secret-1");
+    CHECK(d.request("https://site.test/out/b").credentials.empty());
+    CHECK(d.request("https://site.test/robots.txt").credentials.empty());
+    CHECK(!d.read(pages, "https://site.test/inside").about.has("source_session"));
+    CHECK_EQ(d.spend.fetches.load(), 4LL);  // each address of a redirect is a request of its own
+    for (const auto* row : d.log.rows()) CHECK(!holds(ghn::json::dump(*row), "secret-1"));
+    ::unsetenv("GHN_TEST_SESSION");
+    CHECK_EQ(code_of([&] { d.read(pages, "https://site.test/in/c"); }), "source_session_unavailable");
+    CHECK(holds(refused([&] { ghn::ai::read_sessions(Array{policy("a", "[\"/in\"]"), policy("b", "[\"/in/deep\"]")}); }), "reaches the pages of a"));
+}
+
+TEST(a_recipes_words_pacing_and_limits_hold_for_every_page) {
+    const auto recipe = ghn::toml_to_json(
+        "user_agent = \"Ghimera/1 (contact: owner@example.invalid)\"\nper_host_delay_seconds = 3.0\nretry_budget = 1\n[http]\nmax_response_bytes = 4000\nmax_header_bytes = 9000\nmax_redirects = 1\n"
+        "[cadence]\nschema = \"ghimera.cadence/1\"\njitter_seconds = 2.0\nthrottle_statuses = [420]\nthrottle_base_seconds = 50.0\nthrottle_multiplier = 3.0\nmax_backoff_seconds = 500.0\nrespect_retry_after = false\n");
+    Pages d;
+    d.web["https://site.test/slow"] = {answer("", "text/html", 420), answer(words("Slow", "It came at the second try."))};
+    d.web["https://site.test/busy"] = {answer("", "text/html", 420)};
+    d.web["https://site.test/long"] = {answer(words("Long", "x"))};
+    d.web["https://site.test/long"].front().truncated = true;
+    d.web["https://site.test/1"] = {answer("", "text/html", 302, "/2")};
+    d.web["https://site.test/2"] = {answer("", "text/html", 302, "/3")};
+    auto pages = d.over(ghn::ai::page_settings(recipe));
+    CHECK_EQ(d.read(pages, "https://site.test/slow").title, "Slow");
+    const auto asked = d.request("https://site.test/slow");
+    CHECK_EQ(asked.user_agent, "Ghimera/1 (contact: owner@example.invalid)");
+    CHECK_EQ(d.request("https://site.test/robots.txt").user_agent, asked.user_agent);
+    CHECK_EQ(std::to_string(asked.max_bytes) + " " + std::to_string(asked.max_header_bytes), "4000 9000");
+    CHECK_EQ(d.row(0) + ", " + d.row(1), "fetch https://site.test/slow 420, fetch https://site.test/slow 200");  // every request has its row
+    CHECK(*std::max_element(d.waits.begin(), d.waits.end()) >= 50);
+    CHECK(std::all_of(d.waits.begin(), d.waits.end(), [](double s) { return s <= 5 || s >= 49; }));  // three to five seconds between two pages
+    CHECK_EQ(code_of([&] { d.read(pages, "https://site.test/busy"); }), "fetch_failed");
+    CHECK_EQ(std::count_if(d.requests.begin(), d.requests.end(), [](const auto& one) { return one.url == "https://site.test/busy"; }), 2L);  // retry_budget = 1
+    CHECK_EQ(code_of([&] { d.read(pages, "https://site.test/long"); }), "bound_exceeded");
+    CHECK_EQ(d.log.rows().back()->str("refusal"), "bound_exceeded");
+    CHECK_EQ(code_of([&] { d.read(pages, "https://site.test/1"); }), "out_of_scope");  // a second redirect
+    // What this program's reader cannot do as told is refused when the recipe is read.
+    auto wrong = recipe;
+    wrong.set("retry_budget", 6);
+    CHECK(holds(refused([&] { ghn::ai::page_settings(wrong); }), "max_retries"));
+    wrong = recipe;
+    wrong.set("user_agent", "two\nlines");
+    CHECK_THROWS(ghn::ai::page_settings(wrong));
+    wrong = recipe;
+    wrong.find("cadence")->set("throttle_base_seconds", 501.0);
+    CHECK(holds(refused([&] { ghn::ai::page_settings(wrong); }), "at most max_backoff_seconds"));
+}
+
+TEST(a_recipes_pruning_fast_reader_and_recovery_reach_the_page_reader) {
+    const std::string menu = "<div>" + [] { std::string out; for (int i = 0; i < 30; ++i) out += "<a href='/m" + std::to_string(i) + "'>Menu entry</a> "; return out; }() + "</div>";
+    const std::string page = "<html><head><title>T</title></head><body><main>" + menu + "<div><p>" + std::string("The harbour opened its new quay today, said the mayor, and ships came in. ") + "The second quay follows in the spring of next year, she added.</p></div></main></body></html>";
+    const auto text_with = [&](const std::string& more, const std::string& body) {
+        Pages d;
+        d.web["https://site.test/a"] = {answer(body)};
+        auto pages = d.over(ghn::ai::page_settings(ghn::toml_to_json("[extraction]\n" + more)));
+        const auto read = d.read(pages, "https://site.test/a");
+        CHECK_EQ(read.parse.str("raw_markdown_sha256") != read.parse.str("text_sha256"), more.find("fast_reader") == std::string::npos && more.find("pruning") != std::string::npos);
+
+        return read.text;
+    };
+    const std::string pruning = "pruning_threshold = 0.9\npruning_threshold_type = \"fixed\"\nmin_word_threshold = 0\ntimeout_seconds = 20.0\n";
+    CHECK(holds(text_with("max_links = 100\n", page), "Menu entry"));
+    const auto pruned = text_with(pruning, page);
+    CHECK(holds(pruned, "opened its new quay") && !holds(pruned, "Menu entry"));
+    CHECK(holds(text_with(pruning + "fast_reader = { schema = \"ghimera.fast-reader/1\", min_text_chars = 50 }\n", page), "Menu entry"));  // the quick reading was enough
+    const std::string profile = "profiles = [{ profile_id = \"p\", host = \"site.test\", body = \"#story\", title = \"\", byline = \"\", date = \"\" }]\n";
+    CHECK(holds(text_with(profile, page), "opened its new quay"));  // a page without its own place is read by the general rules
+    CHECK(holds(text_with(profile + "recovery = { schema = \"chimera.extraction-recovery/1\", mode = \"generic_once\" }\n", page), "opened its new quay"));
+    CHECK_EQ(code_of([&] { text_with(profile + "recovery = { schema = \"chimera.extraction-recovery/1\", mode = \"disabled\" }\n", page); }), "locator_drift");
+}
+
+TEST(a_page_that_came_before_a_stop_is_read_from_its_bytes) {
+    Pages d;
+    const std::string latin = "<html><head><title>Caf\xe9</title></head><body><article><p>Le caf\xe9 du port est ouvert toute l'ann\xe9" "e, dit-on ici.</p><a href='/next'>la suite</a></article></body></html>";
+    d.web["https://site.test/a"] = {answer(latin, "text/html; charset=iso-8859-1")};
+    d.web["https://site.test/js"] = {answer("<html><body>You need to enable JavaScript to run this app. script src=\"https://site.test/app.js\"", "text/html; charset=utf-8")};
+    d.web["https://site.test/app.js"] = {answer("<p>What the script wrote about the harbour today.</p>", "text/javascript")};
+    ghn::SealedBrowser browser(browser_fakes::sealed(d.dir + "/work"));
+    d.options.browser = &browser;
+    auto pages = d.over({});
+    for (const char* name : {"a", "js"}) {
+        const auto first = d.read(pages, "https://site.test/" + std::string(name));
+        ghn::ai::KeptPage again;  // as Collection has it from the run's store
+        again.url = first.url, again.raw = first.raw, again.sha256 = first.sha256, again.response = first.response;
+        for (const char* key : {"transport", "rendered"}) if (first.about.has(key)) again.about.set(key, *first.about.find(key));
+        const auto asked = d.requests.size();
+        auto later = d.over({});
+        later.read(again);
+        CHECK_EQ(d.requests.size(), asked);
+        CHECK_EQ(again.text, first.text);
+        CHECK(again.parse == first.parse);
+        CHECK_EQ(again.links.size(), first.links.size());
+        if (std::string(name) == "a") CHECK(holds(first.text, "caf\u00e9 du port"));
+        else CHECK(holds(first.text, "What the script wrote") && first.parse.str("rendered_sha256") == first.about.find("rendered")->str("html_sha256"));
+    }
+}
+
+// ── whole jobs ──
+
+TEST(a_research_run_reads_a_feed_and_follows_its_entries) {
+    SourceJobs d;
+    const auto cases = ghn::json::parse(ghn::read_file(std::string(GHN_FIXTURES) + "/source_feeds.json"));
+    d.answers["https://example.org/start"] = answer("<rss version=\"2.0\"><channel><title>Harbour bureau</title><item><title>ports of the bureau</title><link>https://example.org/more</link><description>The bureau spoke about new ports.</description></item></channel></rss>", "application/rss+xml");
+    CHECK_EQ(d.run(d.job()), 1);
+    CHECK_EQ(std::count(d.asked.begin(), d.asked.end(), "https://example.org/more"), 0L);  // without [source_feeds] it is no page
+    SourceJobs with;
+    with.answers = d.answers;
+    with.recipe.set("source_feeds", *cases.as_array()[0].find("policy"));
+    CHECK_EQ(with.run(with.job()), 1);
+    with.table("research").set("content_types", Array{"text/html", "application/rss+xml", "application/pdf"});
+    std::filesystem::remove_all(with.dir + "/out"), std::filesystem::remove_all(with.dir + "/runs/r1");
+    CHECK_EQ(with.run(with.job()), 2);
+    CHECK(holds(with.complaint, "application/pdf needs [document_extraction]"));
+    with.table("research").set("content_types", Array{"text/html", "application/rss+xml"});
+    CHECK_EQ(with.run(with.job()), 0);
+    CHECK_EQ(with.complaint, "");
+    const auto result = with.sealed().result;
+    const auto* row = only(result, "source_feed");
+    CHECK_EQ(row->str("reason"), "source-feed-parser/1");
+    CHECK(*document(result, "https://example.org/start").find("extracted")->find("source_feed") == *row->find("source_feed"));
+    document(result, "https://example.org/more");
+    CHECK(with.sound());
+    CHECK(!with.changed([](Value& one) { if (ghn::record::given(one, "source_feed")) one.find("source_feed")->find("policy")->set("max_links", 3); }).empty());
+}
+
+TEST(a_kept_original_is_used_again_when_the_site_says_that_it_still_holds) {
+    SourceJobs d;
+    d.more = {"--state", d.dir + "/shared"};
+    d.recipe.set("source_refresh", fields({{"schema", "ghimera.source-refresh/1"}, {"directory", d.dir + "/versions"}, {"create_if_missing", true}, {"urls", Array{"https://example.org/start"}}, {"max_versions", 10},
+                                           {"max_record_bytes", 1000000}, {"max_store_bytes", 10000000}, {"max_validator_age_seconds", 100000.0}, {"database_timeout_seconds", 5.0}}));
+    auto page = answer(d.pages["https://example.org/start"]);
+    page.headers["etag"] = "\"v1\"";
+    page.headers["set-cookie"] = "secret=1";
+    d.answers["https://example.org/start"] = page;
+    CHECK_EQ(d.run(d.job()), 0);
+    CHECK_EQ(d.complaint, "");
+    CHECK(!document(d.sealed().result, "https://example.org/start").has("source_refresh"));
+    // Another run, which shares only what the sites were asked and the store of originals.
+    d.answers["https://example.org/start"] = answer("", "text/html", 304);
+    d.clock = d.clock + 1000;
+    auto next = d.job();
+    next.set("run_id", "r2");
+    next.set("output_directory", d.dir + "/out2");
+    d.requests.clear();
+    CHECK_EQ(d.run(next), 0);  // and it reads the same pages, although the shared memory knows them
+    CHECK_EQ(d.complaint, "");
+    bool conditional = false;
+    for (const auto& one : d.requests)
+        for (const auto& [name, value] : one.headers) conditional |= one.url == "https://example.org/start" && name == "If-None-Match" && value == "\"v1\"";
+    CHECK(conditional);
+    std::filesystem::remove_all(d.dir + "/out"), std::filesystem::rename(d.dir + "/out2", d.dir + "/out");
+    const auto result = d.sealed().result;
+    const auto* row = only(result, "source_refresh");
+    CHECK_EQ(row->str("event") + " " + row->str("reason"), "policy source_refresh_revalidated");
+    const auto& before = result.find("harvest")->find("ledger")->as_array()[static_cast<size_t>(row->integer("sequence")) - 1];
+    CHECK_EQ(before.str("event") + " " + std::to_string(before.integer("status")), "fetch 304");
+    const auto kept = document(result, "https://example.org/start");
+    CHECK(*kept.find("source_refresh") == *row->find("source_refresh"));
+    CHECK_EQ(ghn::record::unpack(kept.str("raw")), d.pages["https://example.org/start"]);
+    CHECK_EQ(result.find("harvest")->find("documents")->size(), 3u);
+    CHECK(!holds(ghn::json::dump(result), "secret=1"));
+    CHECK(d.sound());
+    CHECK(holds(d.changed([](Value& one) { if (one.integer("status") == 304) one.set("status", 200); }), "still holds"));
+}
+
+TEST(a_research_run_uses_its_sessions_and_says_so_without_the_secret) {
+    ::setenv("GHN_TEST_SESSION", "Bearer secret-2", 1);
+    const std::shared_ptr<void> undo(nullptr, [](void*) { ghn::bind_credentials({}); ::unsetenv("GHN_TEST_SESSION"); });
+    SourceJobs d;
+    d.recipe.set("source_sessions", Array{fields({{"schema", "chimera.source-session/1"}, {"session_id", "members"}, {"origin", "https://example.org"}, {"path_prefixes", Array{"/lead"}}, {"header_names", Array{"authorization"}}, {"allow_http", false}})});
+    CHECK_EQ(d.run(d.job()), 2);
+    CHECK(holds(d.complaint, "does not hold the headers of the session members"));
+    write_file_atomic(d.dir + "/bindings.json", R"({"schema": "chimera.command-credentials/1", "sources": [{"session_id": "members", "headers": [{"name": "authorization", "environment_variable": "GHN_TEST_SESSION"}]}]})");
+    auto job = d.job();
+    job.set("bindings_path", d.dir + "/bindings.json");
+    CHECK_EQ(d.run(job), 0);
+    CHECK_EQ(d.complaint, "");
+    const auto result = d.sealed().result;
+    CHECK_EQ(only(result, "source_session")->str("url"), "https://example.org/lead");
+    CHECK_EQ(document(result, "https://example.org/lead").find("source_session")->str("session_id"), "members");
+    CHECK(!holds(ghn::json::dump(result), "secret-2"));
+    CHECK(d.sound());
+    CHECK(holds(d.changed([](Value& one) { if (ghn::record::given(one, "source_session")) one.set("url", "https://example.org/other"); }), "session"));
+}
+
+TEST(a_research_run_through_tor_says_which_way_each_page_came) {
+    SourceJobs d;
+    d.recipe.set("transport", way("", false, "tor"));
+    CHECK_EQ(d.run(d.job()), 0);
+    CHECK_EQ(d.complaint, "");
+    for (const auto& request : d.requests) CHECK_EQ(request.proxy, "socks5h://127.0.0.1:9050");
+    CHECK_EQ(document(d.sealed().result, "https://example.org/lead").find("transport")->str("mode"), "tor");
+    CHECK(d.sound());
+    CHECK(holds(d.changed([](Value& one) { if (one.str("route") == "tor") one.set("route", "http"), one.find("transport")->set("mode", "direct"); }), "another route"));
+}
+
+TEST(a_research_run_has_the_scripts_of_a_page_run_in_its_sealed_browser) {
+    SourceJobs d;
+    d.answers["https://example.org/more"] = answer("<html><body>You need to enable JavaScript to run this app. script src=\"https://example.org/app.js\"");
+    d.answers["https://example.org/app.js"] = answer("<article><p>Ports are described by the bureau in this longer report about ports.</p></article>", "text/javascript");
+    d.recipe.set("browser", browser_fakes::sealed(d.dir + "/work"));
+    CHECK_EQ(d.run(d.job()), 0);
+    CHECK_EQ(d.complaint, "");
+    const auto result = d.sealed().result;
+    const auto* row = only(result, "rendered");
+    const auto page = document(result, "https://example.org/more");
+    CHECK(*page.find("rendered") == *row->find("rendered"));
+    CHECK(holds(page.find("extracted")->str("text"), "described by the bureau"));
+    CHECK_EQ(page.find("extracted")->find("extraction")->str("rendered_sha256"), page.find("rendered")->str("html_sha256"));
+    CHECK_EQ(std::count(d.asked.begin(), d.asked.end(), "https://example.org/app.js"), 1L);
+    CHECK(d.sound());
+    // A page whose rendering does not fit the log is refused, not kept without its proof.
+    SourceJobs small;
+    small.answers = d.answers;
+    small.recipe.set("browser", *d.recipe.find("browser"));
+    small.answers["https://example.org/more"].body += std::string(9000, 'x');
+    small.table("journal").set("max_record_bytes", 16000);
+    small.table("model_work").find("results")->set("max_result_bytes", 8000);
+    small.run(small.job());
+    CHECK(small.complaint.empty() || holds(small.complaint, "max_record_bytes"));
+}
+
+TEST(a_research_run_reads_through_the_persons_browser_and_asks_them_at_a_login) {
+    SourceJobs d;
+    browser_fakes::FakeTab tab;
+    for (const char* name : {"start", "lead"}) tab.web["https://example.org/" + std::string(name)] = {d.pages["https://example.org/" + std::string(name)]};
+    tab.web["https://example.org/more"] = {browser_fakes::kLogin};
+    d.browser = tab.connect();
+    auto policy = browser_fakes::asks(browser_fakes::person(), 1, 0.3);
+    policy.set("origins", Array{browser_fakes::origin("https://example.org", {"/"})});
+    d.recipe.set("human_browser", policy);
+    CHECK_EQ(d.run(d.job()), 2);
+    CHECK(holds(d.complaint, "needs [human_assistance]"));
+    auto job = d.job();
+    const auto terminal = fields({{"schema", "ghimera.terminal-assistance/1"}, {"max_response_bytes", 200}, {"max_response_attempts", 2}});
+    job.set("human_assistance", terminal);
+    CHECK_EQ(d.run(job), 2);
+    CHECK(holds(d.complaint, "ghimera.collector-command/3"));
+    job.set("schema", "ghimera.collector-command/3");
+    check_job(ghn::record::read("CommandOptions", job));
+    job.erase("human_assistance");
+    CHECK_THROWS(check_job(ghn::record::read("CommandOptions", job)));
+    job = d.job();
+    job.set("human_assistance", fields({{"schema", "ghimera.assistance-directory/1"}, {"directory", d.dir + "/help"}}));
+    CHECK_EQ(d.run(job), 1);  // a site that asks for a login is left alone from there on
+    CHECK_EQ(d.complaint, "");
+    CHECK(std::none_of(d.asked.begin(), d.asked.end(), [](const auto&) { return true; }));  // no page was asked for beside the tab
+    const auto result = d.sealed().result;
+    const auto page = document(result, "https://example.org/start");
+    CHECK_EQ(page.find("human_browser")->str("final_url"), page.str("url"));
+    CHECK(!ghn::record::given(page, "transport"));
+    const auto* asked = only(result, "human_assistance");
+    CHECK_EQ(asked->str("url") + " " + asked->str("refusal") + " " + asked->find("human_assistance")->as_array()[0].str("action"), "https://example.org/more login_wall timeout");
+    // A move is counted when it is entered, and the page it led to is not counted again.
+    long long moves = 0, reads = 0;
+    for (const auto& row : result.find("harvest")->find("ledger")->as_array()) moves += ghn::record::given(row, "browser_action"), reads += row.str("route") == "human_browser_dom";
+    CHECK_EQ(moves, 2);
+    CHECK_EQ(reads, 2);
+    CHECK_EQ(result.find("harvest")->find("receipt")->integer("fetches"), moves + result.integer("search_calls"));
+    CHECK(d.sound());
+    CHECK(!d.changed([](Value& one) { if (ghn::record::given(one, "browser_action")) one.set("browser_action", {}); }).empty());
+}
+
+// A run over PDFs, a scan that two models read, a picture and a file of one's own, with the graph that shows them.
+struct DocumentJobs : SourceJobs {
+    std::string own = temp_dir(), mine = pdf({at(50, 700, "My own notes: the bureau spoke about new ports.")});
+    std::string scan = pdf({"10 10 100 100 re f"});
+    explicit DocumentJobs(bool pictures) {
+        ghn::write_file_atomic(own + "/notes.pdf", mine);
+        ghn::write_file_atomic(dir + "/documents.toml", "schema = \"ghimera.native-documents/1\"\nbubblewrap = \"" + kBwrap + "\"\nwork_directory = \"" + temp_dir() + "/helpers\"\npdfium_library = \"" + kPdfium + "\"\n" +
+                                    (pictures ? "tesseract_library = \"" + kTesseract + "\"\ntessdata_directory = \"" + kTessdata + "\"\ntesseract_languages = [\"eng\"]\n" : ""));
+        more = {"--documents", dir + "/documents.toml"};
+        ghn::write_file_atomic(dir + "/question.json", ghn::json::dump(fields({{"intent", "How did the harbour bureau describe new ports"}, {"seeds", Array{}}, {"languages", Array{"en"}},
+            {"local_documents", Array{fields({{"path", own + "/notes.pdf"}, {"sha256", ghn::sha256_hex(mine)}, {"content_type", "application/pdf"}})}}})));
+        recipe.set("local_inputs", fields({{"schema", "ghimera.local-inputs/1"}, {"allowed_roots", Array{own}}, {"max_input_bytes", 100000}}));
+        recipe.set("document_extraction", document_extraction());
+        for (auto& [name, role] : table("models").members())
+            if (role.is_object())
+                for (const auto& [key, most] : {std::pair{"max_documents", 8}, {"max_chars", 2400}}) role.find("context")->set(key, most);
+        const auto model = [&](const char* name) {
+            auto one = *table("models").find("judge");
+            one.set("model_id", name);
+            one.set("served_model", name);
+            one.set("max_request_bytes", 1000000);
+            return one;
+        };
+        recipe.set("pdf_transcription", fields({{"schema", "ghimera.pdf-transcription/1"}, {"mode", "native_refused"}, {"language_hint", "en"}, {"max_document_text_chars", 1000},
+            {"pages", fields({{"schema", "ghimera.page-transcription/1"}, {"languages", Array{"en"}}, {"max_lines", 10}, {"max_text_chars", 500}, {"max_uncertain_regions", 2}, {"max_concurrent_pages", 1},
+                              {"renderer", ghn::toml_to_json("schema = \"ghimera.page-render/1\"\nworker_python = \"/unused\"\nwork_directory = \"/unused\"\nrenderer_package_version = \"ghimera-native/1\"\nimage_package_version = \"ghimera-native/1\"\n"
+                                           "scale = 1.0\nmax_input_bytes = 1000000\nmax_pages = 5\nmax_pixels_per_page = 1000000\nmax_image_bytes = 1000000\nmax_total_image_bytes = 3000000\nmax_workers = 1\ntimeout_seconds = 20.0\n"
+                                           "cleanup_timeout_seconds = 1.0\nmax_output_bytes = 5000000\nmax_diagnostic_bytes = 1000\n")},
+                              {"transcriber", model("scribe")}, {"reviewer", model("proof")}})}}));
+        table("research").set("content_types", Array{"text/html", "application/pdf"});
+        auto graph = *ghn::json::parse(ghn::read_file(std::string(GHN_FIXTURES) + "/research_golden.json")).find("runs")->as_array().at(1).find("recipe")->find("graph");
+        graph.set("sink_path", dir + "/graph");
+        if (pictures) {
+            auto roles = graph.find("roles")->as_array(), relations = graph.find("relations")->as_array();
+            roles.push_back(fields({{"name", "visual_observation"}, {"kind", "observation"}}));
+            relations.push_back(fields({{"name", "visual_evidence"}, {"predicate", "visual_evidence"}, {"source_roles", Array{"document"}}, {"target_roles", Array{"visual_observation"}}, {"semantic", false}}));
+            graph.set("roles", roles);
+            graph.set("relations", relations);
+            graph.set("visual_projection", fields({{"schema", "ghimera.visual-projection/1"}, {"observation_role", "visual_observation"}, {"evidence_rule", "visual_evidence"}, {"max_spans_per_image", 100}, {"max_reading_chars", 2000}}));
+        }
+        recipe.set("graph", graph);
+        wire.answer = [this](const FakeWire::Call& call) {
+            const auto request = call.policy.endpoint.ends_with("/chat/completions") ? ghn::json::parse(call.request.body) : fields({{"model", ""}});
+            const auto who = request.str("model");
+            if (who != "scribe" && who != "proof") return ResearchDesk::answer(call);
+            before(who);
+            const auto prompt = request.find("messages")->as_array()[0].find("content")->as_array()[0].str("text");
+            const auto asked = ghn::json::parse(prompt.substr(prompt.rfind('\n', prompt.size() - 2) + 1));
+            const auto& image = *asked.find("image_sha256");
+            return completed(who, who == "scribe" ? fields({{"image_sha256", image}, {"lines", Array{"The bureau scanned a page about ports"}}, {"uncertain_regions", Array{}}})
+                                                  : fields({{"image_sha256", image}, {"proposal_sha256", asked.str("proposal_sha256")}, {"accepted_line_indices", Array{0}}, {"uncertain_line_indices", Array{}}, {"omitted_regions", Array{}}}));
+        };
+        answers["https://example.org/plan.pdf"] = ::answer(pdf({at(50, 700, "Ports plan", 20) + at(50, 660, "The bureau says that dredging for new ports starts in May.")}), "application/pdf");
+        answers["https://example.org/scan.pdf"] = ::answer(scan, "application/pdf");
+        page("start", "The harbour bureau spoke about new ports today.", "<img src='/chart.png' alt='Port chart'><a href='/plan.pdf'>ports plan of the bureau</a> <a href='/scan.pdf'>ports scan of the bureau</a>");
+    }
+    static const Value& node(const Value& result, const std::string& url) {
+        for (const auto& one : result.find("harvest")->find("graph")->find("nodes")->as_array())
+            if (one.str("role") == "document" && one.str("source_url") == url) return one;
+        throw std::runtime_error("the graph has no " + url);
+    }
+};
+
+TEST(a_research_run_reads_pdfs_scans_and_files_of_ones_own) {
+    if (skipped(kBwrap, "bubblewrap") || skipped(kPdfium, "PDFium")) return;
+    DocumentJobs d(false);
+    d.more.clear();
+    CHECK_EQ(d.run(d.job()), 2);
+    CHECK(holds(d.complaint, "--documents FILE"));
+    d.more = {"--documents", d.dir + "/documents.toml"};
+    // Stopped after the scan was read: neither it nor the file is read again.
+    bool stop = false;
+    std::map<std::string, int> asked;
+    d.cancelled = [&] { return stop; };
+    d.before = [&](const std::string& what) { ++asked[what], stop = stop || what == "assessment"; };
+    CHECK_EQ(d.run(d.job()), 130);
+    CHECK_EQ(d.word(), "command_interrupted");
+    stop = false;
+    d.before = [&](const std::string& what) { ++asked[what]; };
+    d.more.push_back("--go-on");
+    CHECK_EQ(d.run(d.job()), 0);
+    CHECK_EQ(d.complaint, "");
+    const auto result = d.sealed().result;
+    CHECK_EQ(document(result, "https://example.org/plan.pdf").find("extracted")->str("text"), "## Ports plan\n\nThe bureau says that dredging for new ports starts in May.");
+    const auto scan = document(result, "https://example.org/scan.pdf");
+    CHECK_EQ(scan.find("extracted")->str("text"), "The bureau scanned a page about ports");
+    CHECK(DocumentJobs::node(result, "https://example.org/scan.pdf").has("pdf_reading") && !DocumentJobs::node(result, "https://example.org/plan.pdf").has("pdf_reading"));
+    CHECK_EQ(std::to_string(asked["scribe"]) + " " + std::to_string(asked["proof"]), "1 1");
+    const auto local = "urn:ghimera:local:" + ghn::sha256_hex(d.mine);
+    CHECK_EQ(document(result, local).find("local_input")->str("sha256"), ghn::sha256_hex(d.mine));
+    CHECK(DocumentJobs::node(result, local).has("local_input"));
+    CHECK_EQ(only(result, "local_input")->str("event"), "local_input");
+    long long models = 0;
+    for (const auto& row : result.find("harvest")->find("ledger")->as_array()) {
+        CHECK(ghn::json::dump(row).find(d.own) == std::string::npos);  // the file's place is never written down
+        if (const auto* intent = row.find("model_intent")) models += holds(intent->str("phase"), "transcri");
+    }
+    CHECK_EQ(models, 2);
+    CHECK(d.sound());
+    // A file outside the folders that the recipe allows is no file of this run.
+    DocumentJobs other(false);
+    other.table("local_inputs").set("allowed_roots", Array{temp_dir()});
+    CHECK_EQ(other.run(other.job()), 2);
+    CHECK(holds(other.complaint, "outside local_inputs.allowed_roots"));
+}
+
+TEST(a_research_run_shows_the_words_of_a_picture_in_its_graph) {
+    if (skipped(kBwrap, "bubblewrap") || skipped(kPdfium, "PDFium") || skipped(kTesseract, "Tesseract")) return;
+    DocumentJobs d(true);
+    const ghn::docs::Pdfium library(kPdfium);
+    const auto chart = ghn::docs::png(ghn::docs::Pdf(library, pdf({at(60, 700, "PORT CAPACITY 42", 40)})).draw(0, 1, 10000000));
+    d.answers["https://example.org/chart.png"] = answer(chart, "image/png");
+    d.recipe.set("visuals", ghn::toml_to_json("schema = \"ghimera.visual/1\"\nmax_candidates_per_page = 10\nmax_images_per_page = 3\nmax_image_bytes = 20000000\nmax_pixels = 1000000\nmin_width = 20\nmin_height = 20\nmax_ocr_chars = 1000\nmax_ocr_spans = 100\n"
+        "min_word_confidence = 30.0\nexcluded_tokens = [\"logo\"]\ncandidate_terms = [\"chart\"]\nallowed_hosts = []\nimage_types = [\"image/png\"]\ntesseract = \"" + kTesseract + "\"\ntessdata_directory = \"" + kTessdata + "\"\nlanguages = [\"eng\"]\n"
+        "fallback_languages = [\"eng\"]\nworker_python = \"/unused\"\nwork_directory = \"/unused\"\nmax_workers = 1\ntimeout_seconds = 20.0\ncleanup_timeout_seconds = 1.0\nmax_output_bytes = 1000000\nmax_diagnostic_bytes = 1000\npage_segmentation = 11\ncpu_threads = 1\n"));
+    CHECK_EQ(d.run(d.job()), 0);
+    CHECK_EQ(d.complaint, "");
+    const auto result = d.sealed().result;
+    const auto page = document(result, "https://example.org/start");
+    const auto& pictures = page.find("images")->as_array();
+    CHECK_EQ(pictures.size(), size_t{1});
+    CHECK_EQ(pictures.at(0).str("sha256"), ghn::sha256_hex(chart));
+    std::string shown;
+    for (const auto& one : result.find("harvest")->find("graph")->find("nodes")->as_array()) if (one.str("role") == "visual_observation") shown += one.str("label") + " ";
+    CHECK(holds(shown, "CAPACITY"));
+    CHECK(DocumentJobs::node(result, "https://example.org/start").has("visual_readings"));
+    CHECK_EQ(std::count(d.asked.begin(), d.asked.end(), "https://example.org/chart.png"), 1L);
+    CHECK(d.sound());
+}
+
+TEST(a_human_check_is_recorded_and_left_alone_and_challenges_stays_refused) {
+    SourceJobs d;
+    d.recipe.set("challenges", fields({{"schema", "ghimera.challenges/1"}}));
+    CHECK_EQ(d.run(d.job()), 2);
+    CHECK(holds(d.complaint, "does not get past a site's human check"));
+    d.recipe.erase("challenges");
+    d.answers["https://example.org/more"] = answer("<html><title>Just a moment...</title><div id='challenge-form'>Verify you are human</div></html>", "text/html", 403);
+    d.run(d.job());
+    const auto result = d.sealed().result;
+    CHECK_EQ(std::count(d.asked.begin(), d.asked.end(), "https://example.org/more"), 1L);
+    bool told = false;
+    for (const auto& row : result.find("harvest")->find("ledger")->as_array()) told |= row.str("event") == "refusal" && row.str("url") == "https://example.org/more" && row.str("refusal") == "challenge_not_solved";
+    CHECK(told);
+}

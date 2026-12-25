@@ -1,0 +1,28 @@
+# How ghimera-native reads PDF, Word and picture files itself: ghimera-native … --documents FILE.
+# A site uses it when its document_config_sha256 is this file's digest, which
+#   ghimera-native document policy --documents examples/native-documents.toml
+# prints. A site with a Python worker's digest keeps using that worker.
+schema = "ghimera.native-documents/1"
+bubblewrap = "/usr/bin/bwrap"
+work_directory = "/var/lib/ghimera/documents"  # empty, private to the collector
+pdfium_library = "/opt/ghimera/libpdfium.so"
+tesseract_library = "/usr/lib64/libtesseract.so.5.5"
+tessdata_directory = "/usr/share/tesseract/tessdata"
+tesseract_languages = ["eng", "osd"]
+# layouts_directory = "/var/lib/ghimera/layouts"  # keeps each document's full structure and where its links stood
+max_workers = 2
+timeout_seconds = 120.0
+
+[ocr]  # pages without text of their own
+languages = ["eng"]
+orientation = "detect"
+
+[media]
+schema = "ghimera.document-media/1"
+pdf_download_types = ["application/octet-stream"]
+
+# Once one file is pinned, every file the engines are made of must be.
+# [[files]]
+# path = "/opt/ghimera/libpdfium.so"
+# sha256 = "…"
+# size_bytes = 0

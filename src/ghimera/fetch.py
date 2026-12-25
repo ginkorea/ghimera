@@ -615,7 +615,7 @@ class FetchLadder:
         page: Page | None = None
         for retry in range(spend.config.retry_budget + 1):
             try:
-                page = await self._attempt(route, url, spend, ledger, headers)
+                page = await self._attempt(route, url, spend, ledger, headers, scope=scope)
                 if not conditional_cache_permitted(page.headers):
                     self._cache.pop(cache_key, None)
                 # Refusals and no-store responses must not resurrect an older version.

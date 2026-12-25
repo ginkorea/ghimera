@@ -36,7 +36,8 @@ export TMPDIR="${TMPDIR:-$GHIMERA_GATE_WORK/tmp}"
 # Chromium puts a Unix socket here. Reject an overlong operator path before
 # spending eleven minutes on a suite whose browser process cannot launch.
 "$GHIMERA_GATE_PYTHON" -c 'import os,sys; path=os.fsencode(os.environ["TMPDIR"])+b"/org.chromium.Chromium.XXXXXX/SingletonSocket"; sys.exit("Set TMPDIR to a shorter owned directory: Chromium socket path exceeds Linux sun_path" if len(path)>107 else 0)'
-unset PLATFORM_TOKEN PLATFORM_ACCESS_TOKEN
+# No test may see a credential of the machine it runs on.
+for gate_secret in $(compgen -e | grep -E '(^|_)(TOKEN|SECRET|PASSWORD|API_KEY)$' || true); do unset "$gate_secret"; done
 mkdir -p "$GHIMERA_GATE_WORK" "$TMPDIR"
 printf 'Gate work directory: %s\n' "$GHIMERA_GATE_WORK"
 

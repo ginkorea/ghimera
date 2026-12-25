@@ -1,0 +1,224 @@
+# A whole recipe of the graph's own sections, for tests: names and relations with their meaning, a second AI's
+# check, what the next plan sees, and same-name decisions. The servers are not real.
+[graph]
+schema = "chimera.graph-config/1"
+enabled = true
+profile = "research"
+profile_version = "2"
+identity_namespace = "my-research"
+projection_mode = "research"
+sink_path = "/tmp/ghimera-graphs/"
+max_batch_bytes = 2097152
+max_nodes = 10000
+max_edges = 20000
+capture_semantics = true
+semantic_min_confidence = 1
+source_audiences = ["owner"]
+handling_labels = []
+
+[[graph.roles]]
+name = "intent"
+kind = "research_intent"
+[[graph.roles]]
+name = "source"
+kind = "source"
+[[graph.roles]]
+name = "document"
+kind = "content"
+[[graph.roles]]
+name = "body"
+kind = "organization"
+
+[[graph.relations]]
+name = "discovered"
+predicate = "discovered_from"
+source_roles = ["source"]
+target_roles = ["intent", "document"]
+semantic = false
+[[graph.relations]]
+name = "retrieved"
+predicate = "retrieved_from"
+source_roles = ["document"]
+target_roles = ["source"]
+semantic = false
+[[graph.relations]]
+name = "mentions"
+predicate = "mentions"
+source_roles = ["document"]
+target_roles = ["body"]
+semantic = true
+[[graph.relations]]
+name = "reports_to"
+predicate = "reports_to"
+source_roles = ["body"]
+target_roles = ["body"]
+semantic = true
+
+[graph.identity_resolution]
+schema = "ghimera.identity-resolution/1"
+roles = ["body"]
+max_decisions = 1000
+max_members_per_decision = 20
+max_evidence_per_decision = 20
+max_reason_chars = 4096
+
+[semantics]
+schema = "ghimera.semantics/6"
+prompt_profile = "reviewed_graph_bound_native_spans"
+model_role = "analyst"
+window_chars = 1000
+max_windows_per_document = 3
+max_mentions_per_window = 8
+max_relations_per_window = 8
+entity_roles = ["body"]
+relation_rules = ["reports_to"]
+mention_rule = "mentions"
+[[semantics.role_definitions]]
+name = "body"
+definition = "A named institution in the source, not a generic population or topic."
+[[semantics.relation_definitions]]
+name = "reports_to"
+definition = "The source says that the first institution reports to the second."
+[semantics.verification]
+schema = "ghimera.semantic-verification/4"
+model_role = "reviewer"
+max_coverage_findings = 4
+max_mentions_per_call = 4
+max_relations_per_call = 4
+[semantics.failure]
+schema = "ghimera.semantic-failure-policy/1"
+action = "record_gap"
+allowed_refusals = ["semantic_extraction_failed", "model_unavailable"]
+max_failed_windows_per_run = 2
+
+[identity_automation]
+schema = "ghimera.identity-automation/1"
+roles = ["body"]
+proposer_role = "analyst"
+reviewer_role = "reviewer"
+require_distinct_models = true
+max_mentions = 8
+max_pairs_per_pass = 12
+max_context_chars = 64000
+max_evidence_chars = 12000
+max_reason_chars = 1000
+as_of = 2026-10-08
+
+[research.graph_context]
+schema = "ghimera.graph-planning/5"
+entity_roles = ["body"]
+relation_rules = ["reports_to"]
+selection = "identity_first"
+max_entities = 16
+max_relations = 12
+max_gaps = 4
+max_evidence_chars = 20000
+max_context_chars = 120000
+resolved_as_of = 2026-10-08
+[research.graph_context.identity]
+schema = "ghimera.identity-planning/1"
+candidate_strategy = "exact_surface_and_role"
+alias_rules = []
+exclusive_relations = ["reports_to"]
+unknown_time_policy = "report_possible"
+max_groups = 8
+max_members_per_group = 8
+max_disputes = 8
+max_pair_checks = 64
+
+[journal]
+[model_work]
+schema = "ghimera.model-work/1"
+uncertain_policy = "hold"
+results = { schema = "ghimera.model-results/1", max_result_bytes = 200000 }
+
+[models]
+schema = "chimera.model-bindings/1"
+
+[models.planner]
+schema = "chimera.model-service/1"
+endpoint = "http://127.0.0.1:8769/v1/chat/completions"
+approved_addresses = ["127.0.0.1"]
+allow_plaintext = true
+allow_plaintext_credentials = false
+authorization = "none"
+model_id = "planner-model"
+revision = "1"
+served_model = "planner"
+timeout_seconds = 60
+max_request_bytes = 1000000
+max_response_bytes = 1000000
+max_header_bytes = 8192
+max_output_tokens = 2048
+temperature = 0
+top_p = 1
+response_format = "json_schema"
+require_usage = true
+max_input_chars = 200000
+context = { schema = "chimera.evidence-context/1", max_documents = 8, max_chars = 3000, window_chars = 1000, max_windows_per_document = 2, overlap_chars = 50 }
+
+[models.analyst]
+schema = "chimera.model-service/1"
+endpoint = "http://127.0.0.1:8769/v1/chat/completions"
+approved_addresses = ["127.0.0.1"]
+allow_plaintext = true
+allow_plaintext_credentials = false
+authorization = "none"
+model_id = "analyst-model"
+revision = "1"
+served_model = "analyst"
+timeout_seconds = 60
+max_request_bytes = 1000000
+max_response_bytes = 1000000
+max_header_bytes = 8192
+max_output_tokens = 2048
+temperature = 0
+top_p = 1
+response_format = "json_schema"
+require_usage = true
+max_input_chars = 200000
+context = { schema = "chimera.evidence-context/1", max_documents = 8, max_chars = 3000, window_chars = 1000, max_windows_per_document = 2, overlap_chars = 50 }
+
+[models.reviewer]
+schema = "chimera.model-service/1"
+endpoint = "http://127.0.0.1:8769/v1/chat/completions"
+approved_addresses = ["127.0.0.1"]
+allow_plaintext = true
+allow_plaintext_credentials = false
+authorization = "none"
+model_id = "reviewer-model"
+revision = "1"
+served_model = "reviewer"
+timeout_seconds = 60
+max_request_bytes = 1000000
+max_response_bytes = 1000000
+max_header_bytes = 8192
+max_output_tokens = 2048
+temperature = 0
+top_p = 1
+response_format = "json_schema"
+require_usage = true
+max_input_chars = 200000
+context = { schema = "chimera.evidence-context/1", max_documents = 8, max_chars = 3000, window_chars = 1000, max_windows_per_document = 2, overlap_chars = 50 }
+
+[models.judge]
+schema = "chimera.model-service/1"
+endpoint = "http://127.0.0.1:8769/v1/chat/completions"
+approved_addresses = ["127.0.0.1"]
+allow_plaintext = true
+allow_plaintext_credentials = false
+authorization = "none"
+model_id = "judge-model"
+revision = "1"
+served_model = "judge"
+timeout_seconds = 60
+max_request_bytes = 1000000
+max_response_bytes = 1000000
+max_header_bytes = 8192
+max_output_tokens = 2048
+temperature = 0
+top_p = 1
+response_format = "json_schema"
+require_usage = true
+max_input_chars = 200000
+context = { schema = "chimera.evidence-context/1", max_documents = 8, max_chars = 3000, window_chars = 1000, max_windows_per_document = 2, overlap_chars = 50 }

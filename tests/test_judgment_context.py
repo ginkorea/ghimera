@@ -476,7 +476,7 @@ def test_scored_judgment_v1_exact_policy_and_wire_fingerprints(tmp_path):
             "def7b4a56980489046ee772923db5e1c01a0aa33abd5b3c94a837fc6bd417f52"
         )
         assert verdict.model_call.request_sha256 == (
-            "00df9616806bc57405eeca9dda5540941ccd7e2950705d7cf5e69d1b7e8e6d75"
+            "9915c22a46923b55ac68a7a57be1e1cf5583b725702752c61195a074642ce72b"
         )
         assert verdict.model_call.prompt_revision == "ghimera-scored-document-judgment/1"
     finally:

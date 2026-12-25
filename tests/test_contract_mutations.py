@@ -134,9 +134,8 @@ def test_contract_mutation(tmp_path, module, old, new, witness):
     original = file.read_text()
     assert original.count(old) == 1, "mutation anchor changed: revise the witness, do not skip it"
     file.write_text(original.replace(old, new))
-    env = dict(os.environ, PYTHONPATH=str(copied), PYTHONDONTWRITEBYTECODE="1")
-    env.pop("PLATFORM_TOKEN", None)
-    env.pop("PLATFORM_ACCESS_TOKEN", None)
+    env = {key: value for key, value in os.environ.items() if not key.endswith("_TOKEN")}
+    env.update(PYTHONPATH=str(copied), PYTHONDONTWRITEBYTECODE="1")
     result = subprocess.run(
         [
             sys.executable,

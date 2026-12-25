@@ -1,0 +1,6 @@
+# For `ghimera-native api --worker "python -m ghimera.native_worker" --worker-pool FILE`.
+schema = "ghimera.worker-pool/1"
+processes = 2
+directory = "/srv/ghimera/worker"   # private to this collector, made 0700 when absent
+packages = []                       # like ["/srv/ghimera/src/ghimera"]: run a read-only copy of this code
+environment = []                    # names of variables the helper may see; it sees no others of ours

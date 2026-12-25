@@ -111,18 +111,27 @@ representative language accuracy nor complete acceptance. See
 `PACIFIC_PDF_CANDIDATE.md`; pack admission and passing configuration tests
 must not be reported as accepted document quality.
 
-The worker needs the package's lightweight core (`pydantic`, `curl-cffi`,
-`protego`) as well as the declared document dependencies. Install into a private
-worker, never into a shared runtime. The verified CPU recipe used:
+Install the lightweight core (`pydantic`, `curl-cffi`, `protego`) and document
+dependencies in the private worker environment. Include the explicit OpenCV
+dependency when enabling TableFormer. The standard CPU recipe uses the
+headless build, which provides `cv2` without desktop GUI libraries.
 
 ```bash
 uv pip install --python /path/to/private/worker/bin/python --torch-backend cpu \
   'pydantic==2.13.5' 'curl-cffi==0.16.3' 'protego==0.7.0' \
   'docling-slim[convert-core,format-docx,format-pdf,models-local]==2.134.0' \
   'docling-core==2.99.0' 'lingua-language-detector==2.1.1' \
+  'docling-ibm-models==4.0.3' 'opencv-python-headless==4.13.0.92' \
   'torch==2.9.1' 'torchvision==0.24.1' 'transformers==4.57.6' \
   'onnxruntime==1.23.2' 'rapidocr==3.9.1'
 ```
+
+For the Pacific profile, install `tesserocr==2.11.0` in place of RapidOCR and
+check that its bundled engine reports `tesseract 5.5.1`. The ARM64 CPython 3.13
+Torchvision wheel from PyTorch's CPU index reports `0.24.1`. Pin that exact
+version in `pdf_models.runtime_packages` for this environment. A change to
+the pin changes the document policy digest, so use the new digest when
+registering the collector recipe.
 
 Provisioning is separate from collection. The layout repository is pinned to
 `40bde044036bb181c130ddf6c51792187268748f`; the accurate TableFormer files came

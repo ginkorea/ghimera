@@ -20,7 +20,7 @@ from ghimera.embedding import SelfHostedEncoder
 from ghimera.embedding_types import EmbeddingReferences
 from ghimera.extraction import HtmlExtractor
 from ghimera.fetch import FetchLadder, FetchRoute
-from ghimera.http import CurlRoute
+from ghimera.http import CurlRoute, OriginalAcquirer
 from ghimera.human_browser import ChromiumHumanSession
 from ghimera.human_browser_route import HumanBrowserRoute
 from ghimera.human_browser_types import AuthorizedBrowserSession, HumanAssistant
@@ -78,6 +78,7 @@ class Collector:
         query_encoder_credential: SecretStr | None = None,
         source_credentials: Mapping[str, SourceCredentials] | None = None,
         source_resolver: Resolver | None = None,
+        original_acquirer: OriginalAcquirer | None = None,
         human_assistant: HumanAssistant | None = None,
         human_browser_session: AuthorizedBrowserSession | None = None,
         mcp_client: McpLeadClient | None = None,
@@ -241,7 +242,8 @@ class Collector:
             else None
         )
         scorer = EmbeddingScorer(config.scoring, encoder, references, query_encoder=query_encoder)
-        route = CurlRoute(config, resolver=source_resolver, source_credentials=source_credentials)
+        route = CurlRoute(config, resolver=source_resolver, source_credentials=source_credentials,
+                          original_acquirer=original_acquirer)
         routes: tuple[FetchRoute, ...] = (route,)
         if human_session is not None and config.human_browser is not None:
             routes = (HumanBrowserRoute(config.human_browser, human_session), route)
@@ -330,6 +332,7 @@ class Collector:
         encoder_credential: SecretStr | None = None,
         source_credentials: Mapping[str, SourceCredentials] | None = None,
         source_resolver: Resolver | None = None,
+        original_acquirer: OriginalAcquirer | None = None,
         human_assistant: HumanAssistant | None = None,
         human_browser_session: AuthorizedBrowserSession | None = None,
         mcp_client: McpLeadClient | None = None,
@@ -352,6 +355,7 @@ class Collector:
             encoder_credential=encoder_credential,
             source_credentials=source_credentials,
             source_resolver=source_resolver,
+            original_acquirer=original_acquirer,
             human_assistant=human_assistant,
             human_browser_session=human_browser_session,
             mcp_client=mcp_client,

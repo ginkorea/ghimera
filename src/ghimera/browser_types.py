@@ -25,6 +25,23 @@ class BrowserRecord(BaseModel):
     )
 
 
+class BrowserDocument(BrowserRecord):
+    """Only the original HTTP response fields the isolated renderer consumes."""
+
+    final_url: Text
+    status: Annotated[int, Field(strict=True, ge=100, le=599)]
+    content_type: Literal["text/html"]
+    body: Annotated[bytes, Field(min_length=1)]
+    headers: tuple[tuple[str, str], ...] = ()
+
+
+class BrowserRequest(BrowserRecord):
+    config: BrowserConfig
+    page: BrowserDocument
+    user_agent: str
+    parent_network_namespace: str
+
+
 class ResourceRequest(BrowserRecord):
     event: Literal["resource"] = "resource"
     sequence: Annotated[int, Field(strict=True, ge=0)]

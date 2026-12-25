@@ -174,20 +174,26 @@ def test_timeout_releases_worker_slot(tmp_path):
     assert exc.value.code == RefusalCode.BOUND_EXCEEDED
 
 
-def native_pdf():
+def native_pdf(*, links=()):
     """A real PDF with a cross-reference table and native text; no mock converter."""
     content = (
         b"BT /F1 12 Tf 50 750 Td (Port infrastructure report) Tj 0 -20 Td "
         b"(The port authority describes maritime transport and terminal construction.) Tj "
         b"0 -20 Td (Analysts reviewed evidence of shipping capacity and investment.) Tj ET"
     )
+    references = " ".join(f"{index} 0 R" for index in range(6, 6 + len(links)))
+    annotations = f" /Annots [{references}]".encode() if references else b""
     objects = (
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
         b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
-        b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R" + annotations + b" >>",
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
         f"<< /Length {len(content)} >>\nstream\n".encode() + content + b"\nendstream",
+    ) + tuple(
+        f"<< /Type /Annot /Subtype /Link /Rect [50 740 150 760] "
+        f"/A << /S /URI /URI <{link.encode().hex()}> >> >>".encode()
+        for link in links
     )
     data = bytearray(b"%PDF-1.4\n")
     offsets = []
@@ -195,10 +201,11 @@ def native_pdf():
         offsets.append(len(data))
         data.extend(f"{number} 0 obj\n".encode() + value + b"\nendobj\n")
     xref = len(data)
-    data.extend(b"xref\n0 6\n0000000000 65535 f \n")
+    count = len(objects) + 1
+    data.extend(f"xref\n0 {count}\n0000000000 65535 f \n".encode())
     for offset in offsets:
         data.extend(f"{offset:010d} 00000 n \n".encode())
-    data.extend(f"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode())
+    data.extend(f"trailer\n<< /Size {count} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode())
     return bytes(data)
 
 

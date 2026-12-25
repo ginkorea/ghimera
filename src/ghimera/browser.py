@@ -1,5 +1,7 @@
 """Networkless browser worker; the parent exclusively owns every HTTP/Tor fetch."""
 
+from __future__ import annotations
+
 import asyncio
 import hashlib
 import os
@@ -9,22 +11,25 @@ import sys
 import tempfile
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
-from ghimera.browser_config import BrowserConfig
 from ghimera.browser_types import (
+    BrowserDocument,
     RenderResource,
     RenderResult,
     ResourceRequest,
     ResourceResponse,
     WorkerResult,
 )
-from ghimera.config import GhimeraConfig
-from ghimera.models import Page, Record, Scope
+from ghimera.browser_types import BrowserRequest as BrowserRequest
 from ghimera.passive_worker import private_directory, read_bounded
 from ghimera.refusals import BoundExceeded, GhimeraRefused, RefusalCode
 from ghimera.response import REDIRECT_STATUSES, redirect_target
 from ghimera.worker_package import admit_package
+
+if TYPE_CHECKING:
+    from ghimera.config import GhimeraConfig
+    from ghimera.models import Page, Scope
 
 
 class ResourceFetcher(Protocol):
@@ -45,13 +50,6 @@ class PageRenderer(Protocol):
         *,
         timeout_seconds: float,
     ) -> RenderResult: ...
-
-
-class BrowserRequest(Record):
-    config: BrowserConfig
-    page: Page
-    user_agent: str
-    parent_network_namespace: str
 
 
 class IsolatedBrowserRenderer:
@@ -110,7 +108,13 @@ class IsolatedBrowserRenderer:
         request = (
             BrowserRequest(
                 config=self.config,
-                page=page,
+                page=BrowserDocument(
+                    final_url=page.final_url,
+                    status=page.status,
+                    content_type="text/html",
+                    body=page.body,
+                    headers=page.headers,
+                ),
                 user_agent=self._user_agent,
                 parent_network_namespace=os.readlink("/proc/self/ns/net"),
             )

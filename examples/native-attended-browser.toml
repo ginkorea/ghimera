@@ -1,0 +1,54 @@
+# ghimera-native ... --attended-browser FILE: reads sites with attended_browser = true in one tab of a
+# browser that a person started and keeps open. Start it with a profile of its own:
+#   chromium --remote-debugging-port=9222 --user-data-dir=$HOME/ghimera-browser
+# control_endpoint is webSocketDebuggerUrl in http://127.0.0.1:9222/json/version, and target_id the id of
+# the chosen tab in http://127.0.0.1:9222/json/list. Both are new each time that browser starts.
+[human_browser]
+schema = "ghimera.human-browser/1"
+adapter = "devtools"
+adapter_revision = "ghimera-human-chromium/1"
+driver_version = "ghimera-devtools/1"
+session_id = "research-desk"
+control_endpoint = "ws://127.0.0.1:9222/devtools/browser/REPLACE-BROWSER-ID"
+target_id = "REPLACE-TAB-ID"
+lifecycle = "caller_managed"
+network_boundary = "operator_managed_browser"
+declared_route = "direct"
+assistance_reasons = ["login_wall", "challenge_not_solved", "paywall"]
+max_assistance_attempts = 2
+timeout_seconds = 60.0
+assistance_timeout_seconds = 600.0
+cleanup_timeout_seconds = 5.0
+max_dom_bytes = 4000000
+
+[[human_browser.origins]]
+origin = "https://publisher.example"
+path_prefixes = ["/"]
+allow_http = false
+
+# Checks every move of the tab's page (scope, terms, robots, pace) before it is made.
+[human_browser.navigation]
+schema = "ghimera.browser-navigation/1"
+adapter_revision = "ghimera-chromium-navigation-guard/1"
+interception_owner = "exclusive_main_frame_during_operation"
+max_redirects = 5
+admission_timeout_seconds = 120.0
+cleanup_timeout_seconds = 5.0
+
+[human_browser.downloads]
+schema = "ghimera.browser-downloads/1"
+adapter_revision = "ghimera-devtools-response-stream/1"
+max_file_bytes = 30000000
+read_chunk_bytes = 262144
+navigation_content_types = ["application/pdf"]
+
+[human_browser.downloads.inline]
+schema = "ghimera.browser-inline/1"
+adapter_revision = "ghimera-devtools-response-stream/1"
+content_types = ["application/pdf"]
+
+# How the person is asked. For a collector started in a terminal:
+#   schema = "ghimera.terminal-assistance/1", max_response_bytes = 256, max_response_attempts = 3
+[human_assistance]
+schema = "ghimera.assistance-directory/1"
+directory = "/srv/ghimera/assistance"

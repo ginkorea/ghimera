@@ -1,0 +1,100 @@
+# ghimera-native: the one collector's native core (docs/NATIVE.md).
+# Conventions: CMake >= 3.20, Ninja, -Wall -Wextra,
+# a sanitizer option, ctest. C++20 for std::chrono time zones.
+cmake_minimum_required(VERSION 3.20)
+project(ghimera_native LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE RelWithDebInfo)
+endif()
+
+option(GHN_SANITIZE "Build with AddressSanitizer and UBSan" OFF)
+option(GHN_IMPERSONATE "Link libcurl-impersonate (a real browser's TLS/HTTP2 fingerprint)" OFF)
+set(GHN_IMPERSONATE_DIR "" CACHE PATH "Directory holding libcurl-impersonate.so and include/")
+
+if(GHN_SANITIZE)
+  add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all)
+  add_link_options(-fsanitize=address,undefined)
+endif()
+add_compile_options(-Wall -Wextra -Wno-unused-parameter)
+
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(LIBXML2 REQUIRED IMPORTED_TARGET libxml-2.0)
+pkg_check_modules(SQLITE3 REQUIRED IMPORTED_TARGET sqlite3)
+pkg_check_modules(PCRE2 REQUIRED IMPORTED_TARGET libpcre2-8)
+pkg_check_modules(ZLIB REQUIRED IMPORTED_TARGET zlib)
+pkg_check_modules(MINIZIP REQUIRED IMPORTED_TARGET minizip)
+pkg_check_modules(OPENSSL REQUIRED IMPORTED_TARGET libcrypto)
+find_package(Threads REQUIRED)
+
+add_library(ghn_core STATIC
+  src/json.cpp src/names.cpp src/util.cpp src/rx.cpp src/url.cpp src/schedule.cpp src/spec.cpp src/dates.cpp
+  src/html.cpp src/publisher.cpp src/publisher_state.cpp src/sitemap.cpp src/index.cpp src/records.cpp src/api.cpp src/bluesky.cpp src/bluesky_state.cpp src/youtube.cpp src/youtube_import.cpp src/telegram.cpp src/naver.cpp src/naver_comments.cpp src/naver_import.cpp src/first_alert.cpp src/first_alert_state.cpp src/state.cpp src/policy.cpp src/fetch.cpp src/pace.cpp src/forum.cpp src/item.cpp
+  src/sink.cpp src/media.cpp src/movement.cpp src/pageviews.cpp src/ranking.cpp src/sse.cpp src/runner.cpp src/try.cpp src/golive.cpp src/running_api.cpp src/control.cpp src/worker.cpp src/service.cpp src/search.cpp src/standing.cpp src/decision_book.cpp src/watch_files.cpp src/listing.cpp src/tor.cpp src/nfkc.cpp src/reading.cpp src/sealed.cpp src/pages.cpp src/language.cpp src/copies.cpp src/pictures.cpp
+  src/retrieval.cpp src/rerank.cpp src/corpus_records.cpp src/corpus.cpp src/rerank_run.cpp src/recall.cpp src/store_command.cpp
+  src/private_store.cpp src/record_shapes.cpp src/run_journal.cpp src/model_log.cpp src/search_history.cpp src/source_work.cpp src/source_versions.cpp src/run_log.cpp src/records_command.cpp
+  src/delivery.cpp src/delivery_sinks.cpp src/delivery_worker.cpp src/delivery_command.cpp src/private_api.cpp src/credentials.cpp src/refusals.cpp src/service_settings.cpp
+  src/graph_records.cpp src/graph.cpp src/graph_jobs.cpp src/graph_semantics.cpp src/graph_identity.cpp src/graph_planning.cpp src/graph_command.cpp
+  src/record_json.cpp src/reply_shape.cpp src/reply_rules.cpp src/ai_texts.cpp src/ai_prompt.cpp src/model_config.cpp src/ai_client.cpp src/evidence.cpp src/ai_role.cpp
+  src/devtools.cpp src/browser_records.cpp src/browser_log.cpp src/source_feeds.cpp src/sealed_browser.cpp src/attended.cpp src/assistance.cpp
+  src/run_steps.cpp src/run_vectors.cpp src/scoring.cpp src/judgment.cpp src/collect.cpp src/collect_scope.cpp src/references.cpp src/page_record.cpp
+  src/research_records.cpp src/research_recipe.cpp src/research.cpp src/research_check.cpp src/research_command.cpp src/research_service.cpp src/result_archive.cpp src/source_rules.cpp src/runner_pages.cpp src/question.cpp
+  src/doc_tree.cpp src/docx.cpp src/pdf_layout.cpp src/page_models.cpp src/raster.cpp src/pdfium.cpp src/ocr.cpp src/document_helper.cpp src/documents.cpp src/document_command.cpp src/local_inputs.cpp src/vision.cpp src/page_transcriber.cpp src/picture_words.cpp src/picture_stage.cpp src/question_documents.cpp src/run_tools.cpp src/source_check.cpp)
+target_include_directories(ghn_core PUBLIC src)
+target_link_libraries(ghn_core PUBLIC PkgConfig::LIBXML2 PkgConfig::SQLITE3 PkgConfig::PCRE2 PkgConfig::ZLIB
+  PkgConfig::OPENSSL PkgConfig::MINIZIP Threads::Threads ${CMAKE_DL_LIBS})
+
+if(GHN_IMPERSONATE)
+  if(NOT GHN_IMPERSONATE_DIR)
+    message(FATAL_ERROR "GHN_IMPERSONATE needs GHN_IMPERSONATE_DIR (libcurl-impersonate release directory)")
+  endif()
+  target_include_directories(ghn_core PUBLIC ${GHN_IMPERSONATE_DIR}/include)
+  target_compile_definitions(ghn_core PUBLIC GHN_IMPERSONATE=1)
+  target_link_libraries(ghn_core PUBLIC ${GHN_IMPERSONATE_DIR}/libcurl-impersonate.so)
+  # the build finds the release directory; an installed bundle finds lib/ beside bin/
+  set(CMAKE_BUILD_RPATH "${GHN_IMPERSONATE_DIR};\$ORIGIN/../lib")
+else()
+  pkg_check_modules(CURL REQUIRED IMPORTED_TARGET libcurl)
+  target_link_libraries(ghn_core PUBLIC PkgConfig::CURL)
+endif()
+
+add_executable(ghimera-native src/main.cpp)
+set_target_properties(ghimera-native PROPERTIES
+  INSTALL_RPATH "\$ORIGIN/../lib"
+  INSTALL_RPATH_USE_LINK_PATH FALSE)
+target_link_libraries(ghimera-native PRIVATE ghn_core)
+install(TARGETS ghimera-native RUNTIME DESTINATION bin)
+
+enable_testing()
+add_executable(ghn_tests tests/test_main.cpp tests/test_core.cpp tests/test_names.cpp tests/test_runner.cpp tests/test_forum.cpp
+  tests/test_sink.cpp tests/test_media.cpp tests/test_stream.cpp tests/test_reach.cpp tests/test_search.cpp tests/test_watch.cpp tests/test_golive.cpp tests/test_language.cpp tests/test_pages.cpp tests/test_fetching.cpp tests/test_read.cpp tests/test_store.cpp tests/test_records.cpp
+  tests/test_delivery.cpp tests/test_service.cpp tests/test_graph.cpp
+  tests/test_ai.cpp tests/test_collect.cpp tests/test_research.cpp tests/test_research_command.cpp tests/test_research_service.cpp tests/test_question.cpp tests/test_browser.cpp tests/test_browser_real.cpp tests/test_documents.cpp tests/test_vision.cpp tests/test_page_models.cpp tests/test_sources.cpp)
+target_link_libraries(ghn_tests PRIVATE ghn_core)
+# The engines that read documents are no build dependency. Tests that need one are skipped, with a word
+# saying so, unless it is named here or found in the Python version's own environment.
+file(GLOB GHN_FOUND_PDFIUM $ENV{HOME}/workspace/*/.venv/lib/python3*/site-packages/pypdfium2_raw/libpdfium.so)
+find_file(GHN_FOUND_TESSERACT NAMES libtesseract.so.5 libtesseract.so.5.5 PATHS /usr/lib64 /usr/lib/x86_64-linux-gnu /usr/lib/aarch64-linux-gnu)
+find_path(GHN_FOUND_TESSDATA eng.traineddata PATHS /usr/share/tesseract/tessdata /usr/share/tesseract-ocr/5/tessdata)
+set(GHN_TEST_PDFIUM "${GHN_FOUND_PDFIUM}" CACHE STRING "PDFium library for the tests")
+target_compile_definitions(ghn_tests PRIVATE GHN_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+  GHN_PDFIUM="${GHN_TEST_PDFIUM}" GHN_TESSERACT="$<$<BOOL:${GHN_FOUND_TESSERACT}>:${GHN_FOUND_TESSERACT}>" GHN_TESSDATA="$<$<BOOL:${GHN_FOUND_TESSDATA}>:${GHN_FOUND_TESSDATA}>")
+add_test(NAME ghn_tests COMMAND ghn_tests)
+
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME ghn_control COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_control.py
+    $<TARGET_FILE:ghimera-native>)
+  add_test(NAME ghn_service_command COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_service_command.py
+    $<TARGET_FILE:ghimera-native>)
+  add_test(NAME ghn_watch_command COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_watch_command.py
+    $<TARGET_FILE:ghimera-native>)
+  add_test(NAME ghn_golive_api COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_golive_api.py
+    $<TARGET_FILE:ghimera-native>)
+  # Against the Python version itself; passes with a note where that is not installed.
+  add_test(NAME ghn_records_python COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_records_python.py
+    $<TARGET_FILE:ghimera-native> $<TARGET_FILE:ghn_tests>)
+endif()

@@ -2213,6 +2213,15 @@ class ResearchLoop:
                 if exc.code == RefusalCode.UNSUPPORTED_ANSWER:
                     # A subsequent plan sees a gap, not an apparently complete assessment.
                     assessment = None
+                    # A refused answer is not evidence either: without this count, a reviewer
+                    # that keeps refusing kept the run going for good.
+                    new_documents = len(
+                        {doc.sha256 for doc in session.evidence_documents} - before_documents
+                    )
+                    empty_rounds = 0 if new_documents else empty_rounds + 1
+                    if empty_rounds >= self._policy.effective_saturation_rounds:
+                        reason = "saturated"
+                        break
                     continue
                 reason = "failed"
                 break

@@ -16,8 +16,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ghimera.browser import BrowserRequest
 from ghimera.browser_types import (
+    BrowserRequest,
     RenderResource,
     RenderResult,
     ResourceRequest,
@@ -181,8 +181,6 @@ async def render(request: BrowserRequest) -> RenderResult:
                     not navigation_seen and url == page.final_url and method == "GET"
                 ):
                     navigation_seen = True
-                    if page.status is None:
-                        raise GhimeraRefused(RefusalCode.ADAPTER_CONTRACT)
                     await fulfill(
                         incoming.request_id, page.status, page.content_type, page.body, page.headers
                     )

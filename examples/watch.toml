@@ -1,0 +1,38 @@
+# A standing watch (ghimera.watch/1). Check it offline:
+#   ghimera-watch check examples/watch.toml
+# Run it once, or serve a directory of watches on their schedules:
+#   ghimera-watch run   --state /private/state --out /private/out examples/watch.toml
+#   ghimera-watch serve --state /private/state --out /private/out --specs /private/specs
+# Replace the example hosts and patterns with your own; robots are honored by default.
+schema = "ghimera.watch/1"
+watch_id = "example_daily"
+title = "Example: one publisher's daily report list"
+record_source = "example_daily"
+schedule = "*/20 * * * *"            # minute hour day-of-month month day-of-week (UTC)
+accept_language = "en;q=0.9"
+
+[pace]                               # a fast human pace: one request at a time per host
+min_delay_seconds = 4.0
+max_delay_seconds = 9.0
+hourly_cap = 200
+
+[[sites]]
+site_id = "example.reports"
+hosts = ["www.example.org"]          # exact hosts; ".example.org" admits every subdomain
+seeds = [{ url = "https://www.example.org/reports/list/1", kind = "list" }]
+follow = ['^https://www\.example\.org/reports/\d+$']
+stop = ['/reports/\d+/print$']
+paginate = ['^https://www\.example\.org/reports/list/\d+$']
+paginate_order = "ascending"
+item_id_pattern = '/reports/(?P<id>\d+)$'
+max_pages_per_run = 2
+backfill_pages_per_run = 2
+max_items_per_run = 40
+
+[sites.extraction]
+title = ["h1"]
+published = ["time[datetime]", "span.date"]
+body = ["article", "div.content"]
+author_pattern = 'Issued by: (?P<author>.+)'
+timezone = "UTC"
+language = "en"

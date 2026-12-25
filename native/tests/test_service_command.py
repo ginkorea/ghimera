@@ -1,0 +1,527 @@
+"""The api command with --service, and the delivery command, as programs. Loopback and made-up pages only."""
+
+import base64
+import contextlib
+import gzip
+import hashlib
+import http.client
+import http.server
+import json
+import os
+import signal
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+from test_control import request, wait_until
+
+TOKEN = "fixture-owner"
+TARGET = 'schema = "ghimera.delivery-target/1"\nid = "far_side"\nrevision = "1"\n'
+STORE = "max_items = 100\nmax_item_bytes = 1000000\nmax_total_item_bytes = 10000000\ndatabase_timeout_seconds = 5.0\n"
+
+WORKER = '''import base64, hashlib, json, sys, time
+from pathlib import Path
+
+root = Path(__file__).parent
+for line in sys.stdin:
+    ask = json.loads(line)
+    out = {"schema": ask["schema"], "id": ask["id"], "ok": True}
+    if ask["op"] == "hello":
+        out["ops"] = ["render"]
+    else:
+        name = ask["url"].rsplit("/", 1)[-1]
+        if name.startswith("held"):
+            (root / ("began-" + name)).touch()
+            deadline = time.monotonic() + 20
+            while not (root / ("free-" + name)).exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+        body = base64.b64decode(ask["body_b64"])
+        digest = hashlib.sha256(body).hexdigest()
+        out.update(html=body.decode(), source_sha256=digest, html_sha256=digest, config_digest="0" * 64,
+                   browser_sha256="1" * 64, driver_revision="fixture", resources=0, resources_refused=0)
+    print(json.dumps(out), flush=True)
+'''
+
+
+def recipe(name):
+    seeds = ", ".join(f'{{kind = "item", url = "https://{name}.test/{page}"}}' for page in ("plain", f"held-{name}"))
+    return f'''schema = "ghimera.watch/2"
+watch_id = "{name}"
+title = "Service fixture"
+record_source = "outlet_fetch"
+schedule = "0 0 29 2 *"
+[[sites]]
+site_id = "{name}"
+hosts = ["{name}.test"]
+seeds = [{seeds}]
+render_html = true
+[sites.extraction]
+language = "en"
+'''
+
+
+class Fixture:
+    names = ("one", "two", "three")
+
+    def __init__(self, binary, root):
+        self.binary, self.root, self.sock = binary, root, root / "api.sock"
+        (root / "bodies").mkdir()
+        (root / "bodies/robots").write_text("User-agent: *\nAllow: /\n")
+        rows = []
+        for name in self.names:
+            (root / f"{name}.toml").write_text(recipe(name))
+            rows.append((f"https://{name}.test/robots.txt", "robots", "text/plain"))
+            for page in ("plain", f"held-{name}"):
+                (root / "bodies" / f"{name}-{page}").write_text(f"<article><h1>{name} {page}</h1><p>Evidence.</p></article>")
+                rows.append((f"https://{name}.test/{page}", f"{name}-{page}", "text/html"))
+        (root / "index.jsonl").write_text("".join(
+            json.dumps({"url": url, "status": 200, "body": body, "headers": {"content-type": kind}}) + "\n" for url, body, kind in rows))
+        hosts = json.dumps([f"{name}.test" for name in self.names])
+        (root / "decisions.toml").write_text(f'''schema = "ghimera.decisions/1"
+[[decision]]
+id = "fixture"
+sources = ["outlet_fetch"]
+hosts = {hosts}
+decision = "collect"
+robots = "obey"
+''')
+        (root / "worker.py").write_text(WORKER)
+        self.port = 0
+
+    def settings(self, more=""):
+        (self.root / "service.settings").write_text(
+            'schema = "ghimera.native-service/1"\nport = 0\ncredential_environment_variable = "GHN_FIXTURE_TOKEN"\n' + more)
+
+    @contextlib.contextmanager
+    def running(self, *options, kill=False):
+        command = [self.binary, "api", "--socket", str(self.sock), "--specs", str(self.root), "--state", str(self.root / "state"),
+                   "--out", str(self.root / "out"), "--allow-sources", "outlet_fetch", "--decisions", str(self.root / "decisions.toml"),
+                   "--replay", str(self.root), "--worker", f"{sys.executable} {self.root / 'worker.py'}", "--worker-pool", str(self.root / "pool.settings"),
+                   "--service", str(self.root / "service.settings"), *options]
+        (self.root / "pool.settings").write_text(f'schema = "ghimera.worker-pool/1"\nprocesses = 3\ndirectory = "{self.root / "private"}"\n')
+        with (self.root / "log").open("w") as log, (self.root / "errors").open("w") as errors:
+            proc = subprocess.Popen(command, stdout=log, stderr=errors, env=dict(os.environ, GHN_FIXTURE_TOKEN=TOKEN))
+        try:
+            ready = json.loads(wait_until(lambda: (self.root / "log").read_text(), lambda text: "\n" in text or proc.poll() is not None).splitlines()[0])
+            assert ready["schema"] == "ghimera.collection-health/1", ready
+            self.port = ready["address"][1]
+            yield proc
+            if not kill and proc.poll() is None:
+                proc.terminate()
+                assert proc.wait(timeout=15) == 0, (self.root / "errors").read_text()
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+            assert TOKEN not in (self.root / "log").read_text() + (self.root / "errors").read_text()
+
+    def http(self, method, route, payload=None, *, token=TOKEN, status=200):
+        with contextlib.closing(http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)) as conn:
+            body = payload if isinstance(payload, (bytes, type(None))) else json.dumps(payload)
+            conn.request(method, route, body, {"Authorization": f"Bearer {token}"})
+            reply = conn.getresponse()
+            text = reply.read()
+            assert reply.status == status, (reply.status, status, text)
+            assert TOKEN.encode() not in text
+            return json.loads(text)
+
+    def mission(self, name, key=None, status=202, **more):
+        config = self.http("POST", "/v1/configurations", {"id": name, "mode": "mission", "recipe": name, "max_requests": 50, "max_seconds": 60}, status=201)
+        return self.http("POST", "/v1/collections", {"configuration_id": name, "revision": config["revision"], "idempotency_key": key or name, **more}, status=status)
+
+    def act(self, mission, action, status=202, key=None):
+        return self.http("POST", f"/v1/collections/{mission['id']}/actions", {"action": action, "idempotency_key": key or action}, status=status)
+
+    def reach(self, mission, state):
+        return wait_until(lambda: self.http("GET", f"/v1/collections/{mission['id']}"), lambda value: value["state"] == state)
+
+    def began(self, name):
+        wait_until((self.root / f"began-held-{name}").exists, bool)
+
+    def free(self, name):
+        (self.root / f"free-held-{name}").touch()
+
+    def items(self, mission):
+        run, = self.http("GET", f"/v1/collections/{mission['id']}/runs")["items"]
+        receipt = self.http("GET", f"/v1/collections/{mission['id']}/runs/{run['id']}")["receipt"]
+        assert receipt["feed"]["written"] == 2, receipt
+        return receipt
+
+
+@contextlib.contextmanager
+def fixture(binary):
+    with tempfile.TemporaryDirectory(prefix="ghn-") as directory:
+        yield Fixture(binary, Path(directory))
+
+
+def test_the_http_port_health_and_settings_report(binary):
+    with fixture(binary) as f:
+        f.settings()
+        with f.running():
+            f.http("GET", "/health", token="wrong", status=401)
+            health = f.http("GET", "/health")
+            assert health["phase"] == "running" and health["jobs"] == 0 and health["capacity"] is None
+            assert health["disk_free_bytes"] > 0 and health["retained_archive_bytes"] == 0 and "recovery_holds" not in health
+            manifest = f.http("GET", "/manifest")
+            assert manifest["service"]["max_connections"] == 16 and manifest["service"]["host"] == "127.0.0.1"
+            assert manifest["collector"]["worker"] == sys.executable and str(f.root / "worker.py") not in json.dumps(manifest)
+            assert manifest["policy_sha256"] == health["policy_sha256"]
+            assert f.http("GET", "/v1/capabilities") == request(f.sock, "capabilities")
+            assert f.http("GET", "/v1/nothing", status=404) == {"error": "unknown_route"}
+            f.http("PUT", "/v1/configurations", {"id": "x"}, status=400)
+            f.http("GET", "/deliveries/" + "0" * 64, status=404)
+            f.free("one")
+            done = f.mission("one")
+            f.reach(done, "completed")
+            f.items(done)
+            health = f.http("GET", "/health")
+            assert health["states"]["completed"] == 1 and health["retained_archive_bytes"] > 0
+            assert f.act(done, "forget")["state"] == "forgotten"
+            assert f.http("GET", "/health")["jobs"] == 0
+            f.http("GET", f"/v1/collections/{done['id']}", status=404)
+            assert list((f.root / "state/missions" / done["id"]).rglob("*.items.jsonl.gz"))
+
+
+def test_a_mission_pauses_where_it_is_and_goes_on_under_the_same_run(binary):
+    with fixture(binary) as f:
+        f.settings()
+        with f.running():
+            mission = f.mission("one")
+            f.began("one")
+            before = f.http("GET", f"/v1/collections/{mission['id']}")
+            assert f.act(mission, "pause")["state"] == "pausing"
+            f.act(mission, "resume", 409, "too-early")
+            f.free("one")
+            paused = f.reach(mission, "paused")
+            assert paused["active_run"] == before["active_run"]
+            time.sleep(1.2)
+            assert f.http("GET", f"/v1/collections/{mission['id']}") == paused
+            f.act(mission, "retry_delivery", 409)
+            resumed = f.act(mission, "resume")
+            assert resumed["deadline"] - before["deadline"] >= 1.2 and "put_off_at" not in resumed
+            f.reach(mission, "completed")
+            receipt = f.items(mission)
+            assert receipt["run_id"].endswith(before["active_run"])
+
+            waiting = f.mission("two", defer_initial_run=True, await_rounds=True)
+            assert f.act(waiting, "pause")["state"] == "paused"
+            f.http("POST", f"/v1/collections/{waiting['id']}/rounds", {"round_id": "r", "leads": [{"site_id": "two", "url": "https://two.test/plain"}]}, status=409)
+            assert f.act(waiting, "resume")["state"] == "awaiting_round"
+            f.act(waiting, "pause", key="again")
+            assert f.act(waiting, "cancel")["state"] == "cancelled"
+
+            stopped = f.mission("three")
+            f.began("three")
+            f.act(stopped, "pause")
+            f.act(stopped, "cancel")
+            f.free("three")
+            assert "put_off_at" not in f.reach(stopped, "cancelled")
+
+
+def test_missions_run_side_by_side_up_to_the_limit(binary):
+    with fixture(binary) as f:
+        f.settings("[jobs]\nmax_jobs = 3\nmax_active_jobs = 2\nshutdown_grace_seconds = 0.2\n")
+        with f.running():
+            missions = {}
+            for name in f.names:
+                missions[name] = f.mission(name)
+                if name != "three":
+                    f.began(name)
+            time.sleep(1.2)
+            health = f.http("GET", "/health")
+            assert health["active"] == 2 and health["states"]["running"] == 2 and health["states"]["queued"] == 1, health
+            assert not (f.root / "began-held-three").exists()
+            assert f.mission("one", "one-too-many", 409) == {"error": "mission_capacity_exhausted"}
+            f.free("two")
+            f.reach(missions["two"], "completed")
+            f.began("three")
+            f.act(missions["two"], "forget")
+            f.mission("two", "there-is-room-again", defer_initial_run=True, await_rounds=True)
+            stopping = time.monotonic()
+        assert time.monotonic() - stopping < 10
+        with sqlite3.connect(f.root / "state/watch-state.sqlite3") as db:
+            left = [state for state, in db.execute("SELECT json_extract(value,'$.state') FROM native_control WHERE kind LIKE 'runs:%'")]
+        assert left == ["running", "running"], left  # cut short by the grace, not failed
+        f.free("one")
+        f.free("three")
+        with f.running():  # without [recovery] they are picked up again by themselves
+            for name in ("one", "three"):
+                f.reach(missions[name], "completed")
+                f.items(missions[name])
+
+
+def test_a_mission_cut_off_by_a_crash_waits_for_a_person(binary):
+    with fixture(binary) as f:
+        held = '[recovery]\non_restart = "hold"\nmax_attempts = 1\n'
+        f.settings(held)
+        with f.running(kill=True):
+            mission = f.mission("one")
+            f.began("one")
+        with f.running(kill=True):
+            job = f.http("GET", f"/v1/collections/{mission['id']}")
+            assert job["state"] == "held" and job["recovery_hold"] == "manual_required"
+            health = f.http("GET", "/health")
+            assert health["states"]["held"] == 1 and health["recovery_holds"]["manual_required"] == 1
+            (f.root / "began-held-one").unlink()
+            time.sleep(1.2)
+            assert not (f.root / "began-held-one").exists()
+            assert f.act(mission, "recover")["recovery_attempts"] == 1
+            f.began("one")
+        with f.running():
+            assert f.http("GET", f"/v1/collections/{mission['id']}")["recovery_hold"] == "attempts_exhausted"
+            assert f.act(mission, "recover", 409, "second") == {"error": "attempts_exhausted"}
+        with f.running("--egress", "elsewhere"):
+            assert f.act(mission, "recover", 409, "changed") == {"error": "policy_changed"}
+        f.free("one")
+        f.settings(held.replace("max_attempts = 1", "max_attempts = 2"))
+        with f.running():
+            assert f.act(mission, "recover", key="third")["recovery_attempts"] == 2
+            f.reach(mission, "completed")
+        # The killed runs told nobody what they had delivered; the pages themselves are there once each.
+        rows = [json.loads(line) for path in (f.root / "state/missions" / mission["id"]).rglob("*.items.jsonl.gz")
+                for line in gzip.decompress(path.read_bytes()).splitlines()]
+        assert sorted(row["url"] for row in rows) == ["https://one.test/held-one", "https://one.test/plain"]
+
+
+def test_a_mission_cut_off_by_a_crash_goes_on_by_itself_a_limited_number_of_times(binary):
+    with fixture(binary) as f:
+        f.settings('[recovery]\non_restart = "continue"\nmax_attempts = 1\n')
+        with f.running(kill=True):
+            mission = f.mission("one")
+            f.began("one")
+        (f.root / "began-held-one").unlink()
+        with f.running(kill=True):
+            f.began("one")
+            assert f.http("GET", "/health")["adoption_attempts"] == 1
+        with f.running():
+            assert f.http("GET", f"/v1/collections/{mission['id']}")["recovery_hold"] == "attempts_exhausted"
+
+
+def delivery_file(path, queue, destination, schema):
+    path.write_text(f'''schema = "ghimera.delivery-command/{schema}"
+status_seconds = 0.05
+[outbox]
+schema = "ghimera.delivery-outbox/1"
+directory = "{queue}"
+{STORE}max_ack_bytes = 4096
+max_attempt_records = 100
+max_attempts = 5
+max_claims_per_dispatch = 4
+dispatch_concurrency = 2
+delivery_timeout_seconds = 5.0
+claim_seconds = 10.0
+retry_delay_seconds = 0.1
+[outbox.target]
+{TARGET}{destination}[destination.target]
+{TARGET}[worker]
+schema = "ghimera.delivery-worker/2"
+poll_seconds = 0.05
+shutdown_grace_seconds = 5.0
+retention = "prune_acknowledged"
+max_prunes_per_cycle = 4
+acknowledged_age_seconds = 0.0
+''')
+
+
+def test_collected_files_cross_to_another_collector(binary):
+    """run --delivery-queue here, `delivery run` over HTTP, and the api on the far side keeping them."""
+    with fixture(binary) as f:
+        near, far = f.root / "near.settings", f.root / "far.settings"
+        store = f'[destination]\nschema = "ghimera.directory-delivery/1"\ndirectory = "{f.root / "results"}"\n{STORE}'
+        delivery_file(far, f.root / "far-queue", store, 1)
+        env = dict(os.environ, GHN_FIXTURE_TOKEN=TOKEN)
+
+        def command(*args, code=0):
+            done = subprocess.run([binary, *map(str, args)], capture_output=True, text=True, env=env, timeout=30)
+            assert done.returncode == code and TOKEN not in done.stdout + done.stderr, (done.returncode, done.stdout, done.stderr)
+            return [json.loads(line) for line in done.stdout.splitlines()]
+
+        command("delivery", "create", "--config", far)
+        f.settings(f'[delivery_destination]\nschema = "ghimera.directory-delivery/1"\ndirectory = "{f.root / "results"}"\n{STORE}[delivery_destination.target]\n{TARGET}')
+        with f.running():
+            delivery_file(near, f.root / "queue", f'''[destination]
+schema = "ghimera.remote-delivery/1"
+endpoint = "http://127.0.0.1:{f.port}/deliveries"
+approved_addresses = ["127.0.0.1"]
+allow_plaintext = true
+allow_plaintext_credentials = true
+authorization = "bearer"
+credential_environment_variable = "GHN_FIXTURE_TOKEN"
+timeout_seconds = 5.0
+max_request_bytes = 1000000
+max_response_bytes = 65536
+max_header_bytes = 16384
+''', 2)
+            command("delivery", "create", "--config", near)
+            f.free("two")
+            common = ["--decisions", f.root / "decisions.toml", "--replay", f.root, "--worker", f"{sys.executable} {f.root / 'worker.py'}", f.root / "two.toml"]
+            receipt, = command("run", "--state", f.root / "near", "--delivery-queue", near, *common)
+            assert receipt["feed"]["written"] == 2 and receipt["feed"]["batches"][0]["store"] == "queue:far_side@1", receipt
+            command("run", "--state", f.root / "near", "--delivery-queue", near, "--out", f.root / "x", *common, code=1)
+            assert command("delivery", "status", "--config", near)[0]["pending"] == 1
+            with (f.root / "status").open("w") as status:
+                sender = subprocess.Popen([binary, "delivery", "run", "--config", str(near)], stdout=status, env=env)
+            try:
+                wait_until(lambda: (f.root / "status").read_text(), lambda text: '"pruned_items":1' in text)
+            finally:
+                sender.send_signal(signal.SIGTERM)
+                assert sender.wait(timeout=10) == 0
+            last = json.loads((f.root / "status").read_text().splitlines()[-1])
+            assert last["phase"] == "stopped" and last["acknowledged_items"] == 1 and last["queue"]["retained_payload_bytes"] == 0, last
+            f.http("PUT", "/deliveries/" + "0" * 64, b"{}", status=409)
+        key, = receipt["feed"]["batches"][0]["keys"]
+        assert command("delivery", "unpack", "--config", far, "--out", f.root / "files")[0]["written"] == 1
+        body = (f.root / "files" / key["key"]).read_bytes()
+        assert hashlib.sha256(body).hexdigest() == key["sha256"]
+
+
+def test_named_secrets_must_be_there_before_anything_starts(binary):
+    with fixture(binary) as f:
+        f.settings()
+        names = f.root / "names.json"
+        names.write_text(json.dumps({"schema": "chimera.command-credentials/1", "completions": [
+            {"endpoint": "http://127.0.0.1:1/v1", "environment_variable": "GHN_NOT_SET"}]}))
+        command = [binary, "run", "--state", str(f.root / "state"), "--out", str(f.root / "out"), "--decisions", str(f.root / "decisions.toml"),
+                   "--replay", str(f.root), "--credentials", str(names), str(f.root / "one.toml")]
+        refused = subprocess.run(command, capture_output=True, text=True, timeout=10)
+        assert refused.returncode == 1 and "GHN_NOT_SET" in refused.stdout, refused
+        assert not (f.root / "state").exists()
+        reasons = subprocess.run([binary, "refusals"], capture_output=True, text=True, timeout=10).stdout.splitlines()
+        assert len(reasons) == 25 and json.loads(reasons[0])["reason"] == "robots_disallowed"
+
+
+def toml(value):
+    """A recipe that was kept as JSON, as inline tables; what is null is left out."""
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{key} = {toml(one)}" for key, one in value.items() if one is not None) + "}"
+    if isinstance(value, list):
+        return "[" + ", ".join(map(toml, value)) + "]"
+    return json.dumps(value)
+
+
+class Models(http.server.BaseHTTPRequestHandler):
+    """A search engine that finds nothing and a model that plans, on loopback."""
+
+    hold = None  # keeps the next plan waiting
+
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        self.reply({"results": []})
+
+    def do_POST(self):
+        asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if "input" in asked:
+            return self.reply({"object": "list", "model": asked["model"], "usage": {"prompt_tokens": 1, "total_tokens": 1},
+                               "data": [{"object": "embedding", "index": i, "embedding": [1.0] + [0.0] * 7} for i in range(len(asked["input"]))]})
+        assert self.headers["Authorization"] == "Bearer fixture-model-key"
+        if self.server.hold is not None:
+            self.server.waiting.set()
+            self.server.hold.wait(20)
+        task = json.loads(asked["messages"][-1]["content"])["task"]
+        text = json.dumps({"coverage": [{"question_id": "q1", "status": "unresolved", "reason": "nothing read"}]} if task == "assessment" else {"questions": [{"id": "q1", "text": "What happened?"}], "queries": [{"text": "what happened", "question_ids": ["q1"], "language": "en"}]})
+        self.reply({"id": "x", "model": asked["model"], "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                    "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}]})
+
+    def reply(self, value):
+        body = json.dumps(value).encode()
+        with contextlib.suppress(OSError):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+
+def test_research_questions_run_as_processes_of_their_own(binary):
+    golden = json.loads((Path(__file__).parent / "fixtures/research_golden.json").read_text())["runs"]
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Models)
+    server.hold, server.waiting = None, threading.Event()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    with fixture(binary) as f, contextlib.closing(server.socket):
+        base = f"http://127.0.0.1:{server.server_port}"
+        plan = dict(golden[0]["recipe"], **{key: golden[1]["recipe"][key] for key in ("continuation", "research_recovery", "source_work")})
+        (f.root / "runs").mkdir(mode=0o700)
+        plan["journal"] = dict(plan["journal"], directory=str(f.root / "runs"))
+        plan["search"] = dict(plan["search"], endpoint=base + "/search")
+        plan["models"] = {role: dict(one, endpoint=base + "/v1/chat/completions", authorization="bearer", allow_plaintext_credentials=True) if isinstance(one, dict) else one
+                          for role, one in plan["models"].items()}
+        for encoder in ("encoder", "query_encoder"):
+            if isinstance(plan["scoring"].get(encoder), dict):
+                plan["scoring"][encoder] = dict(plan["scoring"][encoder], endpoint=base + "/v1/embeddings")
+        (f.root / "research.recipe").write_text("".join(f"{key} = {toml(value)}\n" for key, value in plan.items() if value is not None))
+        (f.root / "names.json").write_text(json.dumps({"schema": "chimera.command-credentials/1", "completions": [
+            {"endpoint": base + "/v1/chat/completions", "environment_variable": "GHN_FIXTURE_MODEL"}]}))
+        f.settings(f'''
+[research]
+schema = "ghimera.collection-service/2"
+directory = "{f.root / "research"}"
+max_jobs = 10
+max_active_jobs = 1
+max_manifest_bytes = 65536
+rounds_per_checkpoint = 1
+handoff_retry_seconds = 1.0
+max_handoff_attempts = 2
+shutdown_grace_seconds = 0.2
+[research.recovery]
+schema = "ghimera.service-recovery/1"
+on_restart = "adopt_acknowledged"
+max_adoption_attempts = 2
+[research.command]
+schema = "ghimera.collector-command/2"
+config_path = "{f.root / "research.recipe"}"
+request_path = "/unused"
+output_directory = "/unused"
+run_id = "template"
+max_input_bytes = 1000000
+max_result_bytes = 50000000
+bindings_path = "{f.root / "names.json"}"
+[research.command.execution]
+schema = "ghimera.command-execution/1"
+operation = "run"
+''')
+        os.environ["GHN_FIXTURE_MODEL"] = "fixture-model-key"
+        try:
+            def job(run_id, phase):
+                found = wait_until(lambda: f.http("GET", "/runs/" + run_id), lambda one: one["phase"] in (phase, "failed"))
+                assert found["phase"] == phase, (found, (f.root / "research" / (run_id + ".log")).read_text())
+                return found
+
+            with f.running() as proc:
+                first = f.http("POST", "/runs", {"intent": "What happened?", "languages": ["en"]}, status=202)["run_id"]
+                done = job(first, "completed")
+                assert done["archive"]["status"] == "partial" and done["checkpoint"]["completed_rounds"] >= 1, done
+                result = (f.root / "research" / (first + ".output") / "result.json").read_bytes()
+                assert hashlib.sha256(result).hexdigest() == done["archive"]["result_sha256"] and b"fixture-model-key" not in result
+                health = f.http("GET", "/health")
+                assert health["research"]["states"]["completed"] == 1 and "states" in health
+                assert f.http("GET", "/manifest")["research"]["service"]["max_jobs"] == 10
+                f.http("GET", "/runs/" + first, token="another", status=401)
+
+                server.hold = threading.Event()
+                second = f.http("POST", "/runs", {"intent": "And then?"}, status=202)["run_id"]
+                assert server.waiting.wait(10)
+                proc.kill()  # the run's own process goes with it, in the middle of a call
+                proc.wait(timeout=5)
+            wait_until(lambda: subprocess.run(["pgrep", "-f", f"{second}.job"], capture_output=True).returncode, lambda code: code == 1)
+            server.hold.set()
+            server.hold = None
+            with f.running():
+                held = job(second, "held")
+                assert held["recovery_hold"] == "not_admissible", held  # nobody knows what became of that call
+                assert f.http("POST", f"/runs/{second}/cancel")["phase"] == "cancelled"
+        finally:
+            del os.environ["GHN_FIXTURE_MODEL"]
+            server.shutdown()
+
+
+if __name__ == "__main__":
+    for name, test in list(globals().items()):
+        if name.startswith("test_") and callable(test):
+            test(sys.argv[1])
+            print("ok  ", name, flush=True)

@@ -1,0 +1,228 @@
+# Collects pages that help answer a question:
+#   ghimera-native question examples/native-question.toml --question "..." --start https://... --decisions FILE --out DIR
+# Every address and name below is made up. Put in your own model and encoding servers, with their exact addresses.
+schema = "chimera.config/1"
+grade_interval = 20        # after so many fetches the judge is asked whether the pages are enough
+grade_threshold = 0.9      # how sure it must be to end the run
+saturation_window = 20     # of so many pages fetched,
+saturation_min_new = 2     # at least so many must be new, or the run ends
+max_links_per_page = 10
+min_link_score = 0.3       # 0 to 1: links below it are not followed
+per_host_delay_seconds = 4.0
+
+[model_retry]              # a server that is busy or loading is asked again
+schema = "ghimera.model-retry/1"
+max_wait_seconds = 180.0
+initial_backoff_seconds = 1.0
+max_backoff_seconds = 30.0
+
+[research]
+allowed_hosts = []         # hosts besides those of the start pages
+allowed_ports = [80, 443]
+content_types = ["text/html", "application/xhtml+xml"]
+max_depth = 2              # links followed from a start page
+require_distinct_reviewer = true
+
+# Several pages at a time. Leave this table out to read one page after another.
+[execution]
+schema = "ghimera.execution/1"
+active_sources = 4
+extraction_workers = 2
+scoring_workers = 2
+judge_workers = 1
+semantic_workers = 1
+visual_workers = 1
+
+# Passages and links are compared with the question by meaning. Without [scoring], links are ranked by shared words.
+[scoring]
+schema = "ghimera.scoring/3"
+reference_source = "intent"
+window_chars = 1000
+overlap_chars = 100
+max_windows = 8
+max_links = 20
+max_reference_chunks = 1
+max_anchor_chars = 300
+keyword_weight = 0.2       # the share of a link's score that shared words give
+
+[scoring.run_encoding_recovery]  # a run that goes on after a stop does not pay for its vectors again
+schema = "ghimera.run-encoding-recovery/1"
+max_result_bytes = 4194304
+unknown_policy = "hold"
+
+[scoring.encoder]
+schema = "chimera.embedding-service/1"
+endpoint = "https://encoder.private.invalid/v1/embeddings"
+approved_addresses = ["10.0.0.10"]
+allow_plaintext = false
+allow_plaintext_credentials = false
+authorization = "none"
+model_id = "your-encoder"
+revision = "your-revision"
+served_model = "your-encoder"
+timeout_seconds = 60.0
+max_request_bytes = 1048576
+max_response_bytes = 4194304
+max_header_bytes = 32768
+require_usage = false
+max_input_chars = 32000
+dimensions = 1024
+request_dimensions = false
+max_batch_texts = 16
+max_text_chars = 2000
+text_prefix = "passage: "
+
+[scoring.query_encoder]
+schema = "chimera.embedding-service/1"
+endpoint = "https://encoder.private.invalid/v1/embeddings"
+approved_addresses = ["10.0.0.10"]
+allow_plaintext = false
+allow_plaintext_credentials = false
+authorization = "none"
+model_id = "your-encoder"
+revision = "your-revision"
+served_model = "your-encoder"
+timeout_seconds = 60.0
+max_request_bytes = 1048576
+max_response_bytes = 4194304
+max_header_bytes = 32768
+require_usage = false
+max_input_chars = 32000
+dimensions = 1024
+request_dimensions = false
+max_batch_texts = 16
+max_text_chars = 2000
+text_prefix = "query: "
+
+# Long pages are judged on their best passages instead of their beginning.
+[document_judgment]
+schema = "ghimera.document-judgment/3"
+selection = "scored_native_windows"
+max_windows = 4
+first_look_max_chars = 4000
+expanded_look_max_chars = 12000
+padding_chars = 200
+incomplete_rejection = "hold"
+keep_at_or_above = 0.8
+prompt_profile = "contribution_relevance"
+input_layout = "source_first"
+
+# Each role has its own server and model. The reviewer is never the analyst's model.
+[models]
+schema = "chimera.model-bindings/1"
+
+[models.planner]
+schema = "chimera.model-service/1"
+endpoint = "https://planner.private.invalid/v1/chat/completions"
+approved_addresses = ["10.0.0.11"]
+allow_plaintext = false
+allow_plaintext_credentials = false
+authorization = "none"     # bearer needs credential_env, the name of the environment variable with the token
+model_id = "your-planner"
+revision = "your-revision"
+served_model = "your-planner"
+timeout_seconds = 180.0
+max_request_bytes = 2097152
+max_response_bytes = 2097152
+max_header_bytes = 32768
+max_output_tokens = 4096
+temperature = 0.0
+top_p = 1.0
+response_format = "json_schema"
+require_usage = false
+max_input_chars = 60000
+
+[models.planner.context]
+schema = "chimera.evidence-context/1"
+max_documents = 20
+max_chars = 40000
+window_chars = 3000
+max_windows_per_document = 6
+overlap_chars = 200
+
+[models.analyst]
+schema = "chimera.model-service/1"
+endpoint = "https://analyst.private.invalid/v1/chat/completions"
+approved_addresses = ["10.0.0.11"]
+allow_plaintext = false
+allow_plaintext_credentials = false
+authorization = "none"     # bearer needs credential_env, the name of the environment variable with the token
+model_id = "your-analyst"
+revision = "your-revision"
+served_model = "your-analyst"
+timeout_seconds = 180.0
+max_request_bytes = 2097152
+max_response_bytes = 2097152
+max_header_bytes = 32768
+max_output_tokens = 4096
+temperature = 0.0
+top_p = 1.0
+response_format = "json_schema"
+require_usage = false
+max_input_chars = 60000
+
+[models.analyst.context]
+schema = "chimera.evidence-context/1"
+max_documents = 20
+max_chars = 40000
+window_chars = 3000
+max_windows_per_document = 6
+overlap_chars = 200
+
+[models.reviewer]
+schema = "chimera.model-service/1"
+endpoint = "https://reviewer.private.invalid/v1/chat/completions"
+approved_addresses = ["10.0.0.11"]
+allow_plaintext = false
+allow_plaintext_credentials = false
+authorization = "none"     # bearer needs credential_env, the name of the environment variable with the token
+model_id = "your-reviewer"
+revision = "your-revision"
+served_model = "your-reviewer"
+timeout_seconds = 180.0
+max_request_bytes = 2097152
+max_response_bytes = 2097152
+max_header_bytes = 32768
+max_output_tokens = 4096
+temperature = 0.0
+top_p = 1.0
+response_format = "json_schema"
+require_usage = false
+max_input_chars = 60000
+
+[models.reviewer.context]
+schema = "chimera.evidence-context/1"
+max_documents = 20
+max_chars = 40000
+window_chars = 3000
+max_windows_per_document = 6
+overlap_chars = 200
+
+[models.judge]
+schema = "chimera.model-service/1"
+endpoint = "https://judge.private.invalid/v1/chat/completions"
+approved_addresses = ["10.0.0.11"]
+allow_plaintext = false
+allow_plaintext_credentials = false
+authorization = "none"     # bearer needs credential_env, the name of the environment variable with the token
+model_id = "your-judge"
+revision = "your-revision"
+served_model = "your-judge"
+timeout_seconds = 180.0
+max_request_bytes = 2097152
+max_response_bytes = 2097152
+max_header_bytes = 32768
+max_output_tokens = 4096
+temperature = 0.0
+top_p = 1.0
+response_format = "json_schema"
+require_usage = false
+max_input_chars = 60000
+
+[models.judge.context]
+schema = "chimera.evidence-context/1"
+max_documents = 20
+max_chars = 40000
+window_chars = 3000
+max_windows_per_document = 6
+overlap_chars = 200

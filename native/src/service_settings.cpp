@@ -1,0 +1,50 @@
+#include "service_settings.hpp"
+
+#include "util.hpp"
+
+namespace ghn {
+
+std::string ServiceSettings::policy_sha256() const {
+    auto held = options;
+    held.erase("version");  // an upgrade is not a change of settings
+    return sha256_hex(canonical_bytes(held));
+}
+
+ServiceSettings read_service_settings(const json::Value& raw) {
+    strict::Model m(raw, "service");
+    ServiceSettings s;
+    m.literal("schema", "", {"ghimera.native-service/1"}, true);
+    s.listener = read_listener(m);
+    if (const auto* store = m.get("delivery_destination")) {
+        s.delivery_destination = read_directory_delivery(*store, "service.delivery_destination");
+        m.put("delivery_destination", s.delivery_destination->canonical);
+    }
+    if (const auto* table = m.get("jobs")) {
+        strict::Model jobs(*table, "service.jobs");
+        s.max_jobs = jobs.integer("max_jobs", 1000, 1, 1'000'000);
+        s.max_active_jobs = static_cast<int>(jobs.integer("max_active_jobs", 1, 1, 16));
+        s.shutdown_grace_seconds = jobs.flt("shutdown_grace_seconds", 30, 0, true, 86400);
+        jobs.finish();
+        if (s.max_active_jobs > s.max_jobs) strict::refuse("service.jobs.max_active_jobs", "is above max_jobs");
+        m.put("jobs", jobs.out());
+    }
+    if (const auto* table = m.get("recovery")) {
+        strict::Model recovery(*table, "service.recovery");
+        s.recovery.emplace();
+        s.recovery->hold = recovery.literal("on_restart", "", {"hold", "continue"}, true) == "hold";
+        s.recovery->max_attempts = recovery.integer("max_attempts", 3, 1, 1000);
+        recovery.finish();
+        m.put("recovery", recovery.out());
+    }
+    if (const auto* table = m.get("research")) {
+        if (!s.listener) strict::refuse("service.research", "is reached through the port, which needs its own settings");
+        s.research = *table;
+        m.put("research", *table);
+        s.research_source = m.str("research_source", "web_news");
+    }
+    m.finish();
+    s.canonical = m.out();
+    return s;
+}
+
+}  // namespace ghn

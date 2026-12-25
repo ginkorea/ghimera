@@ -142,10 +142,7 @@ def test_child_environment_has_no_credentials_and_refuses_input_bytes_before_sta
     environment = captured["environment"]
     assert environment["HF_HUB_OFFLINE"] == environment["TRANSFORMERS_OFFLINE"] == "1"
     assert environment["CUDA_VISIBLE_DEVICES"] == ""
-    assert (
-        not {"PLATFORM_TOKEN", "PLATFORM_ACCESS_TOKEN", "HTTP_PROXY", "HTTPS_PROXY"}
-        & environment.keys()
-    )
+    assert not any(key.endswith(("_TOKEN", "_PROXY")) for key in environment)
 
 
 def test_each_prepare_and_score_revalidates_native_worker_recipe(tmp_path, monkeypatch):

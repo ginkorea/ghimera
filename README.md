@@ -9,28 +9,31 @@ the model services, search providers, authorized source sessions, networking and
 storage. It does not launch models, discover credentials, allocate compute or
 silently fall back to an external LLM.
 
-**Release 0.4.12.** The core has no run ceilings, input bounds cut or refuse
-one input and never end a round, failed readers and judges keep the page,
-transient model refusals retry, and pages can be read in-process in
-milliseconds; see [0.4.12 changes](#0412-changes) and
-[release acceptance](docs/RELEASE_0412.md). Publication readback is a separate
-step. These checks do not establish live multilingual model quality, complete
-publisher coverage or recovery from every interruption.
+**Release 0.6.0.** In preparation: there is no tag or wheel yet. ghimera comes in two parts that share their formats: the Python
+library and commands, and `ghimera-native`, a C++20 collector for scheduled standing
+watches, bounded missions and research questions. The C++ collector now does 180 of the
+192 things the Python version can do, and Python still does the rest: see
+[what is left](docs/FINISHING.md). Both are in this repository. See the
+[changelog](CHANGELOG.md).
+
+The C++ collector is about to be reorganised, so that a site is a collector type plus the
+abilities its config lists. [NEXT-STEPS.md](NEXT-STEPS.md) has the plan, what is wrong today and the list
+of all 192 capabilities.
 
 ## Installation
 
-Python **3.11+** is required. Use a dedicated environment:
+The Python package requires **3.11+**. Install the wheel in a dedicated environment.
 
 ```bash
 python3.11 -m venv .venv
 . .venv/bin/activate
-python -m pip install 'ghimera==0.4.12'
+python -m pip install ./ghimera-0.6.0-py3-none-any.whl
 ```
 
 Install the adapters you intend to configure:
 
 ```bash
-python -m pip install 'ghimera[html,documents,browser]==0.4.12'
+python -m pip install './ghimera-0.6.0-py3-none-any.whl[html,documents,browser]'
 ```
 
 The base package supplies typed collection/research contracts, HTTP/Tor
@@ -40,9 +43,24 @@ server, browser binary, Tor daemon or PDF/OCR model artifacts. The isolated
 browser adapter requires Linux, an explicitly supplied compatible Chromium
 binary and Bubblewrap; other operating systems have not been accepted for it.
 
+## Native collector
+
+Install the companion C++20 executable separately using the
+[native build and Raspberry Pi installation guide](native/BUILD.md). The
+[local collection API](docs/COLLECTION-API.md) covers configuration revisions,
+starting a standing watch or mission, and reading and controlling its runs.
+
+Reuse publisher extraction and comment profiles across outlets and override
+individual selectors or field mappings in each private recipe. Ordinary HTTP
+collection runs in the native process. Recipes can use configured Python workers
+for capabilities such as browser rendering and PDF text extraction. Supply the
+site recipes, source decisions, and destination settings through deployment
+configuration. If the system that reads the output has its own names for formats and
+folders, give them in [one file](docs/NAMES.md).
+
 ## Configure and run an intent
 
-Start with the [0.4.12 examples](https://github.com/ginkorea/ghimera/tree/v0.4.12/examples),
+Start with the [examples](examples) in this release,
 especially `collector.toml`. Templates are non-active: replace invalid endpoints,
 private paths, model identifiers and contact details. Use examples matching your
 installed version; a different source checkout does not update an installed wheel.
@@ -191,6 +209,15 @@ does not itself create or bind a disk corpus. `PersistentCollector` composes
 collection with acknowledged corpus handoff; a failed handoff retains completed
 work for persistence-only retry rather than another crawl.
 
+## Standing watches (0.4.18)
+
+`ghimera-watch` runs standing, scheduled, targeted collection: per-site seeds,
+link patterns and extraction, conditional requests and content digests so only
+new or changed documents are emitted with stable ids, one request at a time per
+host at a jittered human pace with hourly caps and throttle backoff, robots
+honored unless a reasoned override is recorded, and blocks recorded rather than
+bypassed. See [standing watches](docs/WATCH.md) and `examples/watch.toml`.
+
 ## Unattended service, delivery and continuation
 
 Adapt the published `collection-service.toml`: choose private storage, bounded
@@ -290,9 +317,7 @@ captures establish different things; none substitutes for those requirements.
 
 Use the [core completion tracker](docs/PRD_INFRASTRUCTURE.md) for current gaps,
 [architecture](docs/C0.md) for the original contracts, and [CHANGELOG](CHANGELOG.md)
-for release history. The [v0.4.12 tree](https://github.com/ginkorea/ghimera/tree/v0.4.12)
-is the matching source reference for this package version; later development
-recipes may require a newer release.
+for release history.
 
 ## Migration
 
