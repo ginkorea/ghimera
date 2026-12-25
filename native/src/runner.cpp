@@ -28,6 +28,7 @@
 #include "copies.hpp"
 #include "documents.hpp"
 #include "forum.hpp"
+#include "forum_growth.hpp"
 #include "html.hpp"
 #include "item.hpp"
 #include "item_evidence.hpp"
@@ -1291,7 +1292,7 @@ std::vector<std::tuple<std::string, std::string, std::string>> Runner::candidate
                 if (site.conversation->follow_growth_seconds)
                     state_.transaction([&] {
                         for (size_t i = 0; i < new_leads.size(); ++i)
-                            if (known.count(keys[i])) note_forum_growth(spec, *forum, keys[i], new_leads[i]);
+                            if (known.count(keys[i])) forum_growth::note(state_, spec, *forum, keys[i], new_leads[i]);
                     });
             } else if (durable_discovery) {
                 state_.queue_watch_leads(spec.watch_id, site.site_id, new_leads, pacer_.now());
@@ -1395,80 +1396,6 @@ void Runner::emit_listing(Run& run, const Site& site, const Seed& seed, const st
         std::lock_guard<std::mutex> lock(run.mu);
         run.raw.push_back(std::move(raw));
     }
-}
-
-// Threads outlive their scheduled revisits. The board list says how many posts each has, so a thread
-// is queued only when it grew. The queue is durable: a list that stops changing keeps its pending reads.
-void Runner::note_forum_growth(const Spec& spec, const ForumAdapter& forum, const std::string& key,
-                               const State::PublisherLead& lead) {
-    const auto& [url, text, _] = lead;
-    const auto listed = forum.listed_posts(text);
-    if (!listed) return;
-    const auto conversation = state_.conversation(spec.watch_id, key);
-    if (conversation && conversation->closed) return;
-    const auto counted = state_.control_get("forum_listed:" + spec.watch_id, key);
-    if (!conversation && !counted) {
-        // Known before posts were kept: its growth starts here, and its older posts stay uncollected.
-        state_.control_set("forum_listed:" + spec.watch_id, key, std::to_string(*listed));
-        return;
-    }
-    // The count at the last growth read also bounds it, so a list that overstates a thread is read once.
-    if (*listed <= std::max(conversation ? conversation->post_count : 0, counted ? std::stoi(*counted) : 0)) return;
-    const auto scope = "forum_growth:" + spec.watch_id;
-    auto pending = json::parse(state_.control_get(scope, key).value_or("{}"));
-    if (pending.integer("listed") == *listed) return;
-    pending.set("url", url);
-    pending.set("listed", *listed);
-    state_.control_set(scope, key, json::dump(pending));
-}
-
-std::vector<Runner::ForumGrowth> Runner::due_forum_growth(Run& run, const Site& site) {
-    const Spec& spec = run.spec;
-    const auto scope = "forum_growth:" + spec.watch_id;
-    const auto prefix = site.site_id + ":";
-    const double interval = site.conversation->follow_growth_seconds;
-    const double now = pacer_.now();
-    const double scheduled = site.revisit_after_seconds.empty() ? 0 : site.revisit_after_seconds.back();
-    std::vector<ForumGrowth> due;
-    int waiting = 0;
-    for (std::string after = prefix;;) {
-        const auto rows = state_.control_list(scope, after, 500);
-        bool more = rows.size() == 500;
-        for (const auto& [key, value] : rows) {
-            if (!starts_with(key, prefix)) { more = false; break; }
-            after = key;
-            const auto known = state_.item(spec.watch_id, key);
-            if (!known) { state_.control_erase(scope, key); continue; }
-            // While revisits are still scheduled, they already cover the thread.
-            if (known->revisits < static_cast<int>(site.revisit_after_seconds.size()) &&
-                now - known->first_seen < scheduled + interval) continue;
-            const auto pending = json::parse(value);
-            if (const auto held = state_.conversation(spec.watch_id, key);
-                held && (held->closed || held->post_count >= pending.integer("listed"))) {
-                state_.control_erase(scope, key);  // a scheduled revisit read it first
-                continue;
-            }
-            ++waiting;
-            const auto* attempted = pending.find("attempted_at");
-            const double last = std::max(known->last_seen, attempted ? attempted->as_number() : 0.0);
-            if (now - last < interval) continue;
-            due.push_back({key, pending.str("url"), static_cast<int>(pending.integer("listed")), last});
-        }
-        if (!more) break;
-    }
-    // The longest wait goes first, so a busy board cannot starve its quiet threads.
-    std::stable_sort(due.begin(), due.end(), [](const auto& a, const auto& b) { return a.last_read < b.last_read; });
-    if (due.size() > static_cast<size_t>(site.conversation->growth_reads_per_run))
-        due.resize(static_cast<size_t>(site.conversation->growth_reads_per_run));
-    if (waiting) run.count(site, "growth_waiting", waiting);
-    return due;
-}
-
-void Runner::finish_forum_growth(const Spec& spec, const ForumGrowth& growth) {
-    state_.transaction([&] {
-        state_.control_set("forum_listed:" + spec.watch_id, growth.key, std::to_string(growth.listed));
-        state_.control_erase("forum_growth:" + spec.watch_id, growth.key);
-    });
 }
 
 int Runner::discover_publisher_sitemaps(Run& run, const Site& site, const std::vector<std::string>& roots, int page_limit) {
@@ -1864,7 +1791,7 @@ void Runner::site(Run& run, const Site& site) {
     const auto pending_comments = Comments(*this).resume(visit, cands);
     PageRevisits revisits(visit, forum != nullptr, cands);
     apply_abilities(site, Discovery{visit, cands, revisits});
-    std::map<std::string, ForumGrowth> grown;
+    std::map<std::string, forum_growth::Read> grown;
     std::set<std::string> unfinished;  // long threads whose later pages are still to read
     const auto listed_count = static_cast<std::ptrdiff_t>(cands.size());
     if (described) {
@@ -1877,11 +1804,14 @@ void Runner::site(Run& run, const Site& site) {
         }
         if (!unfinished.empty()) run.count(site, "threads_unfinished", static_cast<int>(rows.size()));
     }
-    if (forum && site.conversation->follow_growth_seconds)
-        for (auto& growth : due_forum_growth(run, site)) {
+    if (forum && site.conversation->follow_growth_seconds) {
+        auto ready = forum_growth::due(state_, spec, site, pacer_.now());
+        if (ready.waiting) run.count(site, "growth_waiting", ready.waiting);
+        for (auto& growth : ready.reads) {
             cands.emplace_back(growth.url, "", "");
             grown.emplace(growth.key, std::move(growth));
         }
+    }
     if (described && static_cast<std::ptrdiff_t>(cands.size()) > listed_count) {
         // A busy board always lists more new threads than a run has room for, so known ones take every other turn.
         const std::vector due(std::make_move_iterator(cands.begin() + listed_count), std::make_move_iterator(cands.end()));
@@ -2022,11 +1952,7 @@ void Runner::site(Run& run, const Site& site) {
         ++fetched;
         if (growth != grown.end()) {
             run.count(site, "growth_reads");
-            json::Value pending = json::Value::object();
-            pending.set("url", growth->second.url);
-            pending.set("listed", growth->second.listed);
-            pending.set("attempted_at", pacer_.now());
-            state_.control_set("forum_growth:" + spec.watch_id, key, json::dump(pending));
+            forum_growth::attempt(state_, spec, growth->second, pacer_.now());
         }
         if (index) state_.attempt_index_link(spec.watch_id, site.site_id, raw_url, pacer_.now());
         if (watch_lead) state_.attempt_watch_lead(spec.watch_id, site.site_id, raw_url, pacer_.now());
@@ -2059,7 +1985,7 @@ void Runner::site(Run& run, const Site& site) {
                     state_.control_set("forum_full_retry", known->item_id, "1");
                     complete = false;
                 } else {
-                    if (growth != grown.end()) finish_forum_growth(spec, growth->second);
+                    if (growth != grown.end()) forum_growth::finish(state_, spec, growth->second);
                     if (revisit && direct_response(got.response, fetch_url)) revisits.defer(key);
                     finish_lead();
                 }
@@ -2090,7 +2016,7 @@ void Runner::site(Run& run, const Site& site) {
                     state_.control_get("forum_listed:" + spec.watch_id, key) : std::nullopt;
                 SourceReaders(*this).emit_conversation(run, site, *forum, key, known, revisit, url, got.response, got, index,
                                   counted ? std::stoi(*counted) : 0);
-                if (growth != grown.end()) finish_forum_growth(spec, growth->second);
+                if (growth != grown.end()) forum_growth::finish(state_, spec, growth->second);
                 if (forum_full_retry) state_.control_erase("forum_full_retry", known->item_id);
                 if (known) revisits.succeeded(key);
             } else emit_page(run, site, key, known, revisit, url, link_text, got.response, got, index, nullptr,

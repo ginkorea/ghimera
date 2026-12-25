@@ -17,6 +17,7 @@
 #include "publisher_state.hpp"
 #include "records.hpp"
 #include "runner.hpp"
+#include "page_revisits.hpp"
 #include "revisit.hpp"
 #include "spec.hpp"
 #include "state.hpp"
@@ -803,6 +804,34 @@ TEST(a_5ch_thread_that_grows_after_its_last_revisit_is_read_again) {
     h.clock += 90'000;
     CHECK(h.run(spec).items.empty());
     CHECK_EQ(h.net.count(kThread) + h.net.count(kThread + "4-n") + h.net.count(kThread + "6-n"), after);
+}
+
+TEST(forum_growth_retains_only_the_oldest_eligible_reads_across_batches) {
+    Harness h;
+    growth_board(h, 3);
+    auto spec = growth_spec("follow_growth_seconds = 3600\ngrowth_reads_per_run = 2\n");
+    spec.sites.front().revisit_after_seconds.clear();
+    const auto& site = spec.sites.front();
+    const auto url = [](int i) { return "https://forum.fivech.test/test/read.cgi/fixture/" + std::to_string(1800000000 + i) + "/"; };
+    const auto key = [&](int i) { return page_item_key(spec, site, url(i)); };
+    const auto scope = "forum_growth:" + spec.watch_id;
+    h.state.transaction([&] {
+        for (int i = 0; i < 1503; ++i) {
+            const auto name = key(i);
+            h.state.save_item(spec.watch_id, name, name, url(i), "", "", "digest", 1, h.clock - 90000 - i / 3, true, false);
+            h.state.control_set(scope, name, "{\"listed\":4,\"url\":\"" + url(i) + "\"}");
+        }
+        h.state.control_set(scope, site.site_id + ":orphan", "{}");
+    });
+    for (int i = 1496; i < 1503; ++i) h.net.page(url(i), "", "text/html", 503);
+    const auto attempted = [&](int i) {
+        return json::parse(h.state.control_get(scope, key(i)).value()).has("attempted_at");
+    };
+    h.run(spec);
+    CHECK(!h.state.control_get(scope, site.site_id + ":orphan"));
+    CHECK(attempted(1500) && attempted(1501) && !attempted(1502));
+    h.run(spec);
+    CHECK(attempted(1502) && attempted(1497) && !attempted(1498));
 }
 
 TEST(growth_is_left_alone_unless_the_recipe_asks_for_it) {

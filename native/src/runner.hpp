@@ -225,16 +225,6 @@ private:
                    const std::string& url, const std::string& link_text, const Response& response, const Got& got,
                    const IndexLink* index = nullptr, const GroundedPage* grounding = nullptr,
                    const std::string& date_hint = {}, bool publisher_link_refresh = false, int* publisher_comments_room = nullptr);
-    struct ForumGrowth {
-        std::string key, url;
-        int listed = 0;
-        double last_read = 0;
-    };
-    void note_forum_growth(const Spec& spec, const ForumAdapter& forum, const std::string& key,
-                           const State::PublisherLead& lead);
-    std::vector<ForumGrowth> due_forum_growth(Run& run, const Site& site);
-    void finish_forum_growth(const Spec& spec, const ForumGrowth& growth);
-
     Transport& transport_;
     State& state_;
     Pacer& pacer_;

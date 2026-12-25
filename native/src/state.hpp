@@ -164,6 +164,13 @@ public:
     void control_set(const std::string& kind, const std::string& key, const std::string& value);
     void control_erase(const std::string& kind, const std::string& key);
     void control_clear(const std::string& kind);
+    struct PendingGrowth {
+        std::string key, value;
+        bool known, closed;
+        int revisits, posts;
+        double first_seen, last_seen;
+    };
+    std::vector<PendingGrowth> pending_growth(const std::string& watch_id, const std::string& after, int limit);
     std::vector<std::pair<std::string, std::string>> control_list(
         const std::string& kind, const std::string& after = "", int limit = 100);
     std::vector<std::string> control_due(double now, const std::string& after, PendingCollections pending);

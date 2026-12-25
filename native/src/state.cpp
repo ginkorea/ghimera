@@ -686,6 +686,27 @@ void State::control_clear(const std::string& kind) {
     stmt.text(1, kind).step();
 }
 
+// One ordered, bounded read instead of preparing two extra statements per thread.
+// Use the same key order and exclusive cursor as control_list.
+std::vector<State::PendingGrowth> State::pending_growth(const std::string& watch, const std::string& after, int limit) {
+    std::lock_guard<std::recursive_mutex> lock(mu_);
+    Stmt rows(db_, R"SQL(
+        SELECT p.id,p.value,i.item_key IS NOT NULL,coalesce(c.closed,0),i.revisits,
+               coalesce(c.post_count,-1),i.first_seen,i.last_seen
+        FROM native_control AS p
+        LEFT JOIN items AS i ON i.watch_id=? AND i.item_key=p.id
+        LEFT JOIN native_conversations AS c ON c.watch_id=? AND c.item_key=p.id
+        WHERE p.kind=? AND p.id>? ORDER BY p.id LIMIT ?
+    )SQL");
+    rows.text(1, watch).text(2, watch).text(3, "forum_growth:" + watch).text(4, after).integer(5, limit);
+    std::vector<PendingGrowth> result;
+    while (rows.step()) {
+        result.push_back({rows.col_text(0), rows.col_text(1), rows.col_int(2) != 0, rows.col_int(3) != 0,
+                          static_cast<int>(rows.col_int(4)), static_cast<int>(rows.col_int(5)), rows.col_real(6), rows.col_real(7)});
+    }
+    return result;
+}
+
 std::vector<std::pair<std::string, std::string>> State::control_list(
     const std::string& kind, const std::string& after, int limit) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
