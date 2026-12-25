@@ -55,6 +55,42 @@ const std::vector<Known>& table() {
         {"ur", Arabic, "ٹڈڑںےگچپژہھی", "کے کی میں ہے سے کا کو اور پر نہیں یہ ہیں نے کہ ایک کیا لیے"},
         {"hi", Devanagari, "", "के की में है से का को और पर नहीं यह हैं ने कि एक किया लिए या हो गया करें कर रहा त्रुटि फ़ाइल इस था"},
         {"mr", Devanagari, "ळ", "आहे आणि या ते व नाही आहेत हे ची चे च्या साठी करा झाले किंवा एक येथे असे होते त्रुटी आपण तर"},
+        {"af", Latin, "êë", "die en van het vir wat met nie ook op om aan deur hierdie maar word dat hulle nog soos ons uit daar as by sal na gesê sy hy is"},
+        {"az", Latin, "əğıçşöü", "və bu bir ilə üçün olan ki da də onun görə daha var deyil sonra həmin haqqında kimi olub bildirib azərbaycan"},
+        {"bs", Latin, "ćčžšđ", "je se da su za na iz u koji kao nije biti od prema što će nakon tokom između također gdje vijesti općina sedmica sa"},
+        {"ca", Latin, "àçèéíïòóúü", "el els les la de del que per amb una al es un ha com més dels també aquest aquesta seva però fins des entre"},
+        {"cs", Latin, "ěščřžýáíéúůďťň", "a v se na je že pro jsou z který jeho ale s ve do to jak také už nebo při bude po této není podle jako od k"},
+        {"cy", Latin, "ŵŷ", "yr yn y ar ac mae i o wedi ei am a gan bod roedd gyda fel fod bydd nid hyn eu ond sydd cymru hefyd neu rhwng"},
+        {"da", Latin, "æøå", "og i det er at en for til af med som de den på har fra ikke der om kan bliver også efter ved sig var men eller"},
+        {"eo", Latin, "ĉĝĥĵŝŭ", "la de en kaj estas por kiuj kiu ke kun al pri el ne ĝi oni sur ankaŭ kiel aŭ tiu sia sed estis pli per"},
+        {"et", Latin, "äöõü", "ja on et ei ka kui selle oli ning üks mis saab veel oma või kes pärast seda üle kuid aastal jaoks tema siis"},
+        {"eu", Latin, "", "eta da ez dira izan bat ere zuen dute duten baina bere du egin daude baino zen artean dela dago behar gaur hori hau"},
+        {"fi", Latin, "äö", "ja on ei että se myös tai oli joka sen kun hän ovat mutta kuin mukaan vielä voi nyt jälkeen niin jo tämä sekä yksi"},
+        {"ga", Latin, "áéíóú", "an na agus ar ag le go i sa a bhfuil ón is chun mar atá sé sí seo bhí faoi ach gur ní níos siad don idir"},
+        {"hr", Latin, "ćčžšđ", "je se da su za na iz u koji kao nije biti od prema što će nakon tijekom između također gdje vijesti općina tjedan hrvatske izvješće"},
+        {"hu", Latin, "áéíóöőúüű", "a az és hogy nem is egy meg mint de van aki volt már még szerint csak után ha vagy ezt több azt új két"},
+        {"is", Latin, "ðþæáíóúýö", "og í að er á fyrir til sem um við með ekki var það frá hefur hann þær þetta eftir einnig en hafa því"},
+        {"la", Latin, "āēīōū", "et in est non ad sed quod qui cum per de ut sunt ex atque eius etiam quae autem enim aut ab esse quam"},
+        {"lg", Latin, "", "ne nga mu ku bwe nti ba okuva era waliwo oba naye nnyo okuba abantu kino ssaza mukutu ogwa"},
+        {"lt", Latin, "ąčęėįšųūž", "ir į kad yra su iš tai už o ne kaip buvo dėl nuo jau po apie bei dar tačiau kuris šis bus"},
+        {"lv", Latin, "āčēģīķļņšūž", "un ir ka ar par no uz kas kā arī vai to bija bet nav pēc lai jau vēl viņš pie līdz var šis tika"},
+        {"mi", Latin, "āēīōū", "te ngā me i o ki he e mō ko ka kua kei tēnei ana mai atu nā tā rātou tētahi tērā ai a"},
+        {"nb", Latin, "æøå", "og i det er at en for til av med som de den på har fra ikke om kan også etter blir ved seg var men eller sier nå"},
+        {"nn", Latin, "æøå", "og i det er at ein for til av med som dei den på har frå ikkje om kan også etter blir ved seg var men eller seier no"},
+        {"ro", Latin, "ăâîșțşţ", "de și în la cu o a din pe că este pentru un care se au mai al fost sau sunt după nu între acesta prin"},
+        {"sk", Latin, "áäčďéíĺľňóôŕšťúýž", "a v sa na je že pre sú z ktorý jeho ale s vo do to ako aj už alebo pri bude po tejto nie podľa od k"},
+        {"sl", Latin, "čšž", "in je da se na za so v ki z s tudi pa bo kot iz po bil še ali ni med od leta lahko"},
+        {"sn", Latin, "", "uye kuti mu asi ivo vari kubva kana vanhu zviri ichi pamusoro nyika iyi zvakare zvino kusvika rimwe chete kwete nezve pamwe yavo"},
+        {"so", Latin, "", "iyo ee in ka la oo ku ah ay waxaa waxa uu si aan ayaa ama dalka kadib sida ugu sheegay markii dadka waa"},
+        {"sq", Latin, "ëç", "të dhe në e për është nga një me që ka së më si edhe janë do u nuk pas tyre ndaj gjatë"},
+        {"st", Latin, "", "le ho ba ka ya eo hore tse ke ha se sa tsa ena di e jwalo empa kapa batho motse tsona hona bona lona naha"},
+        {"sv", Latin, "åäö", "och i att det är en för av till som på med den de har från inte om kan också efter blir vid sig var men eller säger"},
+        {"sw", Latin, "", "na ya kwa wa katika ni kuwa hiyo kama za au hii kutoka lakini pia yake baada watu zaidi alisema kila kwamba mwaka kuhusu"},
+        {"tn", Latin, "", "le go ya mo ka ba ke gore ga e o se wa tsa mme kgotsa batho tsotlhe jaaka fela lefatshe kwa eno kgatlhanong puso"},
+        {"ts", Latin, "", "na ku ka ya hi leswaku va eka ni swa ta vanhu lowu loko naswona swi ri kambe leswi kumbe vona laha tiko"},
+        {"xh", Latin, "", "kwaye ukuba le nto abantu eli ngenxa kunye kodwa kwi yaye kukho emva kokuba ngexesha kwakunye ke yabo okanye lo"},
+        {"yo", Latin, "ẹọṣ", "àti ní pé fún ti náà láti àwọn sí jẹ́ ó tàbí yìí kan kò nípa ohun wọ́n gẹ́gẹ́ bí nínú pẹ̀lú"},
+        {"zu", Latin, "", "futhi ukuthi le nto abantu ngenxa kanye kodwa uma izwe kukhona ngemva ngesikhathi ngoba lokhu phakathi noma lapho kusho yabo"},
         {"en", Latin, "", "the of and to in is that for it with as was on are be this by from or an have not which at you they has were been their will can would could should when if there what who more about after into than its but all only one no we he she his her our your do does did how also other any these those over must cannot new please use used using being while during where without between same such because through first last many most some each may might said failed unable every under both own very just before until against so me my i"},
         {"fr", Latin, "œéèêàçùûîôâëï", "le la les des et est une du dans que pour pas sur qui au par avec ce il sont ne se plus ou aux cette être été ont mais comme sans fait elle nous vous leur ses son sa aussi peut tout tous entre après cet ces était deux même si où lors votre aucun impossible en de un à a d l n s qu vos chaque doit non veuillez quand selon encore toujours plusieurs avoir peuvent leurs vers depuis sous contre pendant quel quelle tous toutes toute autres autre notre nos je il elles moins très déjà"},
         {"de", Latin, "äöüß", "der die und das den von zu ist mit sich des auf für nicht ein eine als auch es an werden aus er hat dass sie nach wird bei einer um am sind noch wie einem über einen so zum war haben nur oder aber vor zur bis mehr durch man sein wurde kann diese dieser dieses wenn keine kein im in ihr wir ich muss können unter vom beim ihre ihren ihrer ihnen alle allen welche bereits ob beide zwei soll sollte keinen ohne gegen seit jedoch bitte konnte mehrere viele neue neuen neuer neues wo was war waren hatte sondern dabei damit anderen andere derzeit etwas uns mich dies"},
@@ -73,15 +109,18 @@ const std::vector<Known>& table() {
     return all;
 }
 
+using Mask = __uint128_t;  // one bit for each of up to 128 candidate languages
+
 struct Vocabulary {
-    std::unordered_map<std::string, uint64_t> words;  // a bit for each language of the table
-    std::unordered_map<uint32_t, uint64_t> own;
+    std::unordered_map<std::string, Mask> words;  // a bit for each language of the table
+    std::unordered_map<uint32_t, Mask> own;
 };
 
 const Vocabulary& vocabulary() {
     static const Vocabulary all = [] {
         Vocabulary v;
-        uint64_t bit = 1;
+        if (table().size() > sizeof(Mask) * 8) throw std::logic_error("too many language candidates");
+        Mask bit = 1;
         for (const auto& one : table()) {
             for (const auto& word : py_split(one.words)) v.words[word] |= bit;
             for (const auto letter : utf8_decode(one.own)) v.own[letter] |= bit;
@@ -150,14 +189,14 @@ LanguageGuess guess_language(const std::string& text, const LanguageRules& rules
         word_script = Other;
     };
     const auto& vocabulary_ = vocabulary();
-    std::vector<std::pair<uint64_t, const Known*>> everyone;
+    std::vector<std::pair<Mask, const Known*>> everyone;
     std::vector<const Known*> candidates;
     for (const auto& one : table()) {
-        everyone.emplace_back(uint64_t{1} << everyone.size(), &one);
+        everyone.emplace_back(Mask{1} << everyone.size(), &one);
         if (std::find(rules.languages.begin(), rules.languages.end(), one.code) != rules.languages.end()) candidates.push_back(&one);
     }
-    uint64_t own = 0;
-    std::map<uint64_t, int> own_words;
+    Mask own = 0;
+    std::map<Mask, int> own_words;
     for (const auto c : lower) {
         const auto script = script_of(c);
         const bool unspaced = script == Han || script == Kana || script == Thai;
@@ -188,7 +227,7 @@ LanguageGuess guess_language(const std::string& text, const LanguageRules& rules
     // Japanese is Han with kana among it; a stray の in Chinese is not enough.
     if (has("ja") && (japanese >= 0.08 || !has("zh"))) { weight[Kana] += weight[Han]; weight[Han] = 0; }
     else { weight[Han] += weight[Kana]; weight[Kana] = 0; }
-    std::map<uint64_t, int> word_hits;
+    std::map<Mask, int> word_hits;
     for (const auto& one : words)
         if (const auto found = vocabulary_.words.find(one); found != vocabulary_.words.end()) ++word_hits[found->second];
     std::vector<std::pair<double, const Known*>> ranked;
@@ -211,6 +250,9 @@ LanguageGuess guess_language(const std::string& text, const LanguageRules& rules
             bool any = false;
             for (const auto& [mask, count] : word_hits) if (mask & bit) { hits += count; any = true; }
             for (const auto& [mask, count] : own_words) if (mask & bit) { hits += 1.5 * count; any = true; }
+            // Unrequested languages with no matching feature contribute no evidence.
+            // Counting each as a competitor made confidence depend on table size.
+            if (!asked && !any) continue;
             if (!any) hits -= 0.7;
             standing.emplace_back(hits, asked ? language : nullptr);
         }

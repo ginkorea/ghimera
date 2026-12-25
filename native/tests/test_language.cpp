@@ -1,6 +1,7 @@
 // Telling the language of a text here: which script it is written in, whose common words it has, and
 // when to leave it open.
 #include <map>
+#include <set>
 
 #include "language.hpp"
 #include "testing.hpp"
@@ -57,4 +58,20 @@ TEST(a_declared_language_disagrees_only_when_it_is_another_language) {
     CHECK(!languages_differ("", "en"));
     CHECK(!languages_differ("en", "und"));
     CHECK(languages_differ("en-US", "ja"));
+}
+
+TEST(all_candidate_languages_are_selectable_and_low_evidence_is_inconclusive) {
+    const auto& all = known_languages();
+    CHECK_EQ(std::set<std::string>(all.begin(), all.end()).size(), size_t(75));
+    const LanguageRules rules{.languages = all};
+    for (const auto& [code, news] : std::map<std::string, std::string>{
+            {"fi", "Satama on nyt auki ja myös uusi reitti on jo käytössä."},
+            {"sv", "Det är en ny väg och den är öppen för alla som bor här."},
+            {"cy", "Mae yr adeilad wedi bod ar gau ac mae hyn yn newid hefyd."},
+            {"sw", "Watu katika mji huu walisema kwamba hii ni habari ya mwaka kwa watu wote."},
+            {"hu", "Az új híd még nem volt nyitva és csak két nap után nyílik meg."},
+            {"az", "Bu gün şəhər üçün yeni bir yol və daha bir körpü açılıb."},
+            {"zu", "Kukhona abantu futhi lokhu kusho ukuthi izwe kanye nabo."}})
+        CHECK_EQ(guess_language(news, rules).language, code);
+    CHECK(!guess_language("Lima Oslo Cebu Riga Bern Tokyo", rules).decided());
 }
