@@ -39,7 +39,7 @@ add_library(ghn_core STATIC
   src/comments.cpp src/article_comments.cpp src/thread_comments.cpp src/video_comments.cpp src/rows_reader.cpp src/try.cpp src/golive.cpp src/running_api.cpp src/profiles.cpp src/triggers.cpp src/maintenance.cpp src/operations.cpp src/control.cpp src/worker.cpp src/service.cpp src/search.cpp src/standing.cpp src/decision_book.cpp src/watch_files.cpp src/listing.cpp src/tor.cpp src/nfkc.cpp src/reading.cpp src/sealed.cpp src/pages.cpp src/page_collector.cpp src/language.cpp src/copies.cpp src/pictures.cpp
   src/retrieval.cpp src/rerank.cpp src/corpus_records.cpp src/corpus.cpp src/rerank_run.cpp src/recall.cpp src/store_command.cpp
   src/private_store.cpp src/record_shapes.cpp src/run_journal.cpp src/model_log.cpp src/search_history.cpp src/source_work.cpp src/source_versions.cpp src/run_log.cpp src/records_command.cpp
-  src/delivery.cpp src/delivery_sinks.cpp src/delivery_worker.cpp src/delivery_command.cpp src/private_api.cpp src/credentials.cpp src/refusals.cpp src/service_settings.cpp
+  src/delivery.cpp src/delivery_sinks.cpp src/delivery_worker.cpp src/delivery_command.cpp src/private_api.cpp src/credentials.cpp src/refusals.cpp src/service_settings.cpp src/resources.cpp
   src/graph_records.cpp src/graph.cpp src/graph_jobs.cpp src/graph_semantics.cpp src/graph_identity.cpp src/graph_planning.cpp src/graph_command.cpp
   src/record_json.cpp src/reply_shape.cpp src/reply_rules.cpp src/ai_texts.cpp src/ai_prompt.cpp src/model_config.cpp src/ai_client.cpp src/evidence.cpp src/ai_role.cpp
   src/devtools.cpp src/browser_records.cpp src/browser_log.cpp src/source_feeds.cpp src/sealed_browser.cpp src/attended.cpp src/assistance.cpp

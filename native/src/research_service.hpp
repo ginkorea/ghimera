@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "delivery.hpp"
+#include "resources.hpp"
 #include "private_api.hpp"
 #include "profiles.hpp"
 #include "research_command.hpp"
@@ -31,7 +32,7 @@ Executor own_process(const std::string& program, const std::string& directory, J
 class RunService {
 public:
     // `table` is [research]. `run` in place of own_process and `services` in place of the network are for tests.
-    RunService(const Value& table, JobOptions options, Executor run = {}, ServiceWire* services = nullptr);
+    RunService(const Value& table, JobOptions options, Executor run = {}, ServiceWire* services = nullptr, std::shared_ptr<Resources> resources = {});
     ~RunService();  // stops
     // Nothing when the address is not one of these routes.
     std::optional<ApiReply> answer(const ApiRequest& request);
@@ -73,6 +74,7 @@ private:
     Recipe effective(const Value& job) const;
     std::string binding(const std::string& snapshot, const std::string& request) const;
     std::string snapshot_path(const std::string& id) const { return directory_ + "/" + id + ".profile"; }
+    std::shared_ptr<Resources> resources_;
     std::string source_;
     std::vector<std::string> decisions_;
     Value cancel(const std::string& run_id, std::unique_lock<std::recursive_mutex>& lock);

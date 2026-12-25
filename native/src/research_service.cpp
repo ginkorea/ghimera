@@ -153,7 +153,8 @@ Recipe RunService::read_base(const Value& command) {
     return Recipe::read(toml_to_json(bounded_file(command.str("config_path"), command.integer("max_input_bytes"))));
 }
 
-RunService::RunService(const Value& table, JobOptions options, Executor run, ServiceWire* services) : run_(std::move(run)), services_(services) {
+RunService::RunService(const Value& table, JobOptions options, Executor run, ServiceWire* services, std::shared_ptr<Resources> resources) : run_(std::move(run)), services_(services) {
+    resources_ = std::move(resources);
     source_ = options.source;
     decisions_ = options.decisions;
     config_ = [&] {
@@ -291,12 +292,32 @@ void RunService::launch(const std::string& run_id) {
 void RunService::work() {
     for (;;) {
         std::string next;
+        Permit permit;
         {
             Lock lock(mu_);
             changed_.wait(lock, [&] { return closing_ || !waiting_.empty(); });
             if (closing_) return;  // what waits stays queued for the next start
-            next = waiting_.front();
-            waiting_.pop_front();
+            auto selected = waiting_.begin();
+            if (resources_) {
+                for (; selected != waiting_.end(); ++selected) {
+                    const auto& job = at(*selected).record;
+                    Demand demand{"research", source_, job.str("recipe_sha256"), {}};
+                    // The installed recipe bounds all derived recipes. Open discovery
+                    // must be charged against every host.
+                    const auto& policy = recipe_->research();
+                    if (policy.str("source_policy") == "configured_only")
+                        for (const auto& host : policy.find("allowed_hosts")->as_array())
+                            demand.hosts.insert(host.as_string());
+                    permit = resources_->acquire(std::move(demand));
+                    if (permit) break;
+                }
+                if (!permit) {
+                    changed_.wait_for(lock, std::chrono::milliseconds(100));
+                    continue;
+                }
+            }
+            next = *selected;
+            waiting_.erase(selected);
         }
         run(next);
         const Lock lock(mu_);
@@ -574,6 +595,7 @@ Value RunService::enqueue(const Value& request, const Recipe& recipe, const std:
         need(held.str("policy_sha256") == policy && request_of(run_id) == request, "profile admission key conflict");
         return held;
     }
+    need(!resources_ || !resources_->pressure(), "storage_pressure");
     need(!draining_, "the service is draining");
     need(static_cast<long long>(jobs_.size()) < config_.integer("max_jobs"), "research.max_jobs jobs are kept already");
     static const std::map<std::string, const char*> forms{{"", "1"}, {"1", "2"}, {"3", "2"}, {"2", "3"}, {"4", "5"}, {"5", "6"}, {"6", "7"}, {"7", "8"}};

@@ -316,3 +316,19 @@ TEST(helper_processes_run_side_by_side_from_a_pinned_copy_and_without_the_collec
     CHECK(says(with("environment = [\"LD_PRELOAD\"]\n"), "LD_"));
     CHECK(says(with("environment = [\"A=b\"]\n"), "never values"));
 }
+
+TEST(resource_reservations_leave_both_schedulers_room_and_release_on_exit) {
+    ghn::Resources gate(ghn::json::parse(R"({"max_active":3,"reserved_research":1,"reserved_collection":1})"));
+    const ghn::Demand mission{"mission", "web", "one", {"one.test"}};
+    const ghn::Demand question{"research", "web", "two", {}};
+    CHECK(!gate.acquire(question));
+    gate.start(".", {});
+    auto first = gate.acquire(mission), second = gate.acquire(mission);
+    CHECK(first && second && !gate.acquire(mission));
+    auto third = gate.acquire(question);
+    CHECK(third && !gate.acquire(question));
+    first.reset();
+    auto fourth = gate.acquire(question);
+    second.reset();
+    CHECK(fourth && !gate.acquire(question) && gate.acquire(mission));
+}

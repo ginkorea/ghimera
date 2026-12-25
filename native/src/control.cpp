@@ -228,6 +228,7 @@ struct Work {
     std::shared_ptr<std::atomic<bool>> cancel;
     std::shared_ptr<std::atomic<bool>> stopped_for_restart;
     std::future<Value> result;
+    Permit permit;
     std::jthread worker;
     bool put_off = false;  // a mission told to stop where it is, to go on later under the same run
 };
@@ -512,6 +513,10 @@ public:
         if (settings.runs) settings.runs->drain(draining);
         load_catalog();
         settle_interrupted();
+        const auto saved = state.control_get("operations", "limits");
+        if (settings.resources)
+            settings.resources->start(settings.state_directory, saved ? json::parse(*saved) : Value{});
+        else if (saved) throw std::runtime_error("saved limits require service.resources");
     }
 
     Fd completed{::eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)};
@@ -549,7 +554,9 @@ private:
     profiles::Catalog catalog;
     Value rules = Value::object(), research_policies = Value::object();
     bool pending_events = false, draining = false;
-    bool full() { return settings.max_queued && state.workload_counts().queued >= settings.max_queued; }
+    bool pressure() const { return settings.resources && settings.resources->pressure(); }
+    bool full() { return pressure() || (settings.max_queued && state.workload_counts().queued >= settings.max_queued); }
+    Demand demand(const Value& collection);
     std::string blocked(const Value& collection);
     Value operations(const Request& req, const std::vector<std::string>& path);
     void require_recipe_admission(const Spec& spec, bool mission) const;
@@ -1132,6 +1139,7 @@ Value Control::queue(Value& collection, double now, const Value& leads, const st
     auto existing = collection.str("active_run");
     if (!existing.empty()) return fetch("runs:" + id, existing);
     if (draining && !delivery_only) throw BadRequest(409, "service_draining");
+    if (pressure()) throw BadRequest(409, "storage_pressure");
     if (full()) throw BadRequest(409, "queue_full");
     const auto number = collection.integer("run_count") + 1;
     const std::string ordinal = std::to_string(number);
@@ -1731,7 +1739,26 @@ Value Control::acknowledge_capture(const std::string& collection, const std::str
     return result;
 }
 
+Demand Control::demand(const Value& collection) {
+    const auto id = collection.str("configuration_id");
+    auto value = collection.integer("max_items") > 0 ? fetch("watch_request_specs", collection.str("id")) :
+        *fetch("revision:" + id, collection.str("revision")).find("spec");
+    Demand result{collection.str("mode"), value.str("record_source"), collection.str("profile", id), {}};
+    for (const auto& site : value.find("sites")->as_array()) {
+        if (const auto* refs = site.find("references"); refs && flag(*refs, "outside")) {
+            result.hosts.clear();
+            break;
+        }
+        for (const auto& host : site.find("hosts")->as_array()) result.hosts.insert(host.as_string());
+    }
+    return result;
+}
+
 std::string Control::blocked(const Value& collection) {
+    if (settings.resources) {
+        const auto reason = settings.resources->check(demand(collection));
+        if (!reason.empty()) return reason;
+    }
     if (!settings.max_active_collections && !settings.max_active_per_source && !settings.max_active_per_profile) return {};
     const auto identity = [](const Value& value) { return value.str("profile", value.str("configuration_id")); };
     const auto profile = identity(collection);
@@ -1755,6 +1782,20 @@ std::string Control::blocked(const Value& collection) {
 
 Value Control::operations(const Request& req, const std::vector<std::string>& path) {
     const bool get = req.method == "GET";
+    if (!get && path.size() == 4 && path[3] == "limits") {
+        if (!settings.resources) throw BadRequest(409, "resources_not_configured");
+        fields(req.body, {"revision", "limits"});
+        if (req.body.str("revision") != settings.resources->status().str("revision"))
+            throw BadRequest(409, "limits_changed");
+        const auto* limits = req.body.find("limits");
+        if (!limits || !limits->is_object() || limits->size() != settings.resources->ceiling().size()) throw BadRequest(400, "missing_limits");
+        try {
+            settings.resources->update(*limits, [&](const std::string& encoded) {
+                state.control_set("operations", "limits", encoded);
+            });
+        } catch (const SpecError&) { throw BadRequest(400, "invalid_resource_limits"); }
+        return settings.resources->status();
+    }
     if (!get && path.size() == 4 && (path[3] == "drain" || path[3] == "resume")) {
         fields(req.body, {});
         const bool stop = path[3] == "drain";
@@ -1773,6 +1814,7 @@ Value Control::operations(const Request& req, const std::vector<std::string>& pa
             {"metrics", metrics()}, {"missions", health()}, {"catalog", catalog_request(req, "")},
             {"limits", ai::fields({{"max_queued", settings.max_queued}, {"max_active_collections", settings.max_active_collections},
                 {"max_active_per_profile", settings.max_active_per_profile}, {"max_active_per_source", settings.max_active_per_source}})}});
+        if (settings.resources) report.set("scheduler", settings.resources->status());
         if (settings.runs) report.set("research", settings.runs->health());
         return report;
     }
@@ -1867,6 +1909,11 @@ std::pair<int, Value> Control::dispatch(const Request& req) {
 void Control::run(Value collection, Value record, std::optional<Work>& slot) {
     if (!blocked(collection).empty()) return;  // another slot may have started in this tick
     const auto id = collection.str("id");
+    Permit permit;
+    if (settings.resources) {
+        permit = settings.resources->acquire(demand(collection));
+        if (!permit) return;
+    }
     const auto run_id = record.str("id");
     const auto watch_request_max_items = static_cast<int>(collection.integer("max_items"));
     auto spec = watch_request_max_items > 0 ? spec_from_value(fetch("watch_request_specs", id)) :
@@ -2023,7 +2070,7 @@ void Control::run(Value collection, Value record, std::optional<Work>& slot) {
     });
     slot.emplace(Work{run_id, id, std::move(watch_id), std::move(source), allows_parallel_http, standing,
                       ordinary_http, shares_outlet_queue, std::move(ptt_scope), cancel, stopped_for_restart,
-                      std::move(future), std::move(worker)});
+                      std::move(future), std::move(permit), std::move(worker)});
 }
 
 void Control::finish(std::optional<Work>& slot) {
@@ -2178,8 +2225,12 @@ void Control::tick(bool stopping) {
         pending = PendingCollections::standing;
     const bool private_available = work && work->standing && !private_work &&
                                    flag(capabilities, "parallel_private_mission");
-    const auto select = [](std::optional<Value>& first, Value& record, const std::string& id) {
-        if (first && time_field(record, "queued_at") >= time_field(*first, "queued_at")) return false;
+    const auto rank = [&](const Value& r, const std::string& id) {
+        const double bonus = settings.resources ? settings.resources->priority(true) : 0;
+        return time_field(r, "queued_at") - (bonus && fetch("collections", id).str("mode") == "standing" ? bonus : 0);
+    };
+    const auto select = [&](std::optional<Value>& first, Value& record, const std::string& id) {
+        if (first && rank(record, id) >= rank(*first, first->str("collection_id"))) return false;
         record.set("collection_id", id);
         first = std::move(record);
         return true;

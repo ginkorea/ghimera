@@ -1808,7 +1808,7 @@ int cmd_api(const Options& o) {
     settings.options = options_in_force(o);
     settings.state_directory = o.state;
     if (!settings.research.is_null())  // before any thread runs, since it binds the secrets its recipe names
-        settings.runs = std::make_shared<research::RunService>(settings.research, research::JobOptions{o.decisions, o.test_servers, settings.research_source, "", "", false, o.documents});
+        settings.runs = std::make_shared<research::RunService>(settings.research, research::JobOptions{o.decisions, o.test_servers, settings.research_source, "", "", false, o.documents}, research::Executor{}, nullptr, settings.resources);
     signal(SIGTERM, on_signal);
     signal(SIGINT, on_signal);
     Core core(o, true);

@@ -269,6 +269,41 @@ def test_offline_maintenance_preserves_admission_and_delivery(binary):
         maintain("audit", state, ok=False)
 
 
+def test_shared_resources(binary):
+    with fixture(binary) as f:
+        f.settings("[jobs]\nmax_active_jobs=3\n[resources]\nmax_active=2\nmax_per_host=1\n")
+        with f.running():
+            def change(scheduler, status=200, **overrides):
+                return f.http("POST", "/v1/operations/limits", dict(
+                    revision=scheduler["revision"], limits={**scheduler["limits"], **overrides}), status=status)
+
+            base = f.http("GET", "/v1/operations")["scheduler"]
+            change(base, 400, max_active=3)
+            first = f.mission("one")
+            f.began("one")
+            other = f.mission("one", "again")
+            assert f.http("GET", "/v1/operations/" + other["id"])["waiting_for"] == "host_capacity"
+            second = f.mission("two")
+            f.began("two")
+            tight = change(base, max_active=1)
+            assert tight["active"] == 2
+            change(base, 409)
+            f.free("one")
+            f.reach(first, "completed")
+            assert f.http("GET", "/v1/operations/" + other["id"])["waiting_for"] == "global_capacity"
+            f.free("two")
+            f.reach(second, "completed")
+            f.reach(other, "completed")
+            low = change(tight, min_free_bytes=2**55)
+            assert low["storage_pressure"]
+            assert f.mission("three", status=409)["error"] == "storage_pressure"
+        with f.running():
+            assert f.http("GET", "/v1/operations")["scheduler"]["revision"] == low["revision"]
+            change(low, min_free_bytes=0)
+            f.free("three")
+            f.reach(f.mission("three"), "completed")
+
+
 def test_operations_enforce_limits_drain_and_recover(binary):
     with fixture(binary) as f:
         f.settings("[jobs]\nmax_active_jobs = 3\nmax_active_per_source = 1\nmax_queued = 1\n")
@@ -841,6 +876,10 @@ def test_research_questions_run_as_processes_of_their_own(binary):
         (f.root / "names.json").write_text(json.dumps({"schema": "chimera.command-credentials/1", "completions": [
             {"endpoint": base + "/v1/chat/completions", "environment_variable": "GHN_FIXTURE_MODEL"}]}))
         f.settings(f'''
+[resources]
+max_active = 3
+reserved_research = 1
+reserved_collection = 1
 [recovery]
 on_restart = "continue"
 max_attempts = 2

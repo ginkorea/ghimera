@@ -7,6 +7,7 @@
 #include <string>
 
 #include "delivery.hpp"
+#include "resources.hpp"
 #include "private_api.hpp"
 
 namespace ghn {
@@ -33,6 +34,7 @@ struct ServiceSettings {
 
     json::Value options = json::Value::object();  // the program's options in force, no secret among them
     std::string state_directory;
+    std::shared_ptr<Resources> resources;
     // What a cut-off mission must find unchanged to go on. The limits here are not part of it, so raising
     // max_attempts lets a person take up a mission that used up its attempts.
     std::string policy_sha256() const;

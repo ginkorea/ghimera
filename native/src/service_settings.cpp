@@ -14,6 +14,10 @@ ServiceSettings read_service_settings(const json::Value& raw) {
     strict::Model m(raw, "service");
     ServiceSettings s;
     m.literal("schema", "", {"ghimera.native-service/1"}, true);
+    if (const auto* table = m.get("resources")) {
+        s.resources = std::make_shared<Resources>(*table);
+        m.put("resources", s.resources->ceiling());
+    }
     s.listener = read_listener(m);
     if (const auto* store = m.get("delivery_destination")) {
         s.delivery_destination = read_directory_delivery(*store, "service.delivery_destination");
