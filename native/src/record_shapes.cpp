@@ -25,6 +25,19 @@ const json::Value& shape_named(const std::string& name) {
         // old recipe digests and stored documents remain byte-compatible.
         out.at("LocatorProfile").find("fields")->push(json::parse(
             R"(["comments",{"t":"dict","of":"any"},{},1])"));
+        out.at("LocatorProfile").find("fields")->push(json::parse(
+            R"(["native_reader",{"t":"dict","of":"any"},{},1])"));
+        out.emplace("NativeRow", json::parse(R"({"extra":"forbid","fields":[
+            ["id","str"],["text","str"],["source_sha256","str"],["parents",{"t":"list","of":"str"},[]],
+            ["url","str",""]
+        ]})"));
+        out.at("Extracted").find("fields")->push(json::parse(
+            R"(["native_rows",{"t":"list","of":"@NativeRow"},[],1])"));
+        out.emplace("MediaPosition", json::parse(R"({"extra":"forbid","fields":[
+            ["url","str"],["kind","str"],["source_sha256","str"],["ordinal","int"]
+        ]})"));
+        out.at("Extracted").find("fields")->push(json::parse(
+            R"(["media_positions",{"t":"list","of":"@MediaPosition"},[],1])"));
         out.emplace("InlineComment", json::parse(R"({"extra":"forbid","fields":[
             ["item_id","str"],["text","str"],["source_sha256","str"],["parent_id","str","",1]
         ]})"));

@@ -1,0 +1,10 @@
+#pragma once
+#include "runner_pages.hpp"
+
+namespace ghn::ai {
+void install_reader(RunnerPages::Settings&, const json::Value& profile, const json::Value& recipe);
+const Seed* seed_at(const Site&, const std::string& url);
+bool stopped(const Site&, const std::string& url);
+void select_leads(const Site&, KeptPage&);
+bool read_rows(const Site&, const RunnerPages::Settings&, const std::string& type, KeptPage&);
+}  // namespace ghn::ai

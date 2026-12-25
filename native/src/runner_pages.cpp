@@ -13,6 +13,8 @@
 #include "html.hpp"
 #include "pace.hpp"
 #include "policy.hpp"
+#include "profile_reader.hpp"
+#include "media.hpp"
 #include "record_json.hpp"
 #include "record_shapes.hpp"
 #include "refusals.hpp"
@@ -146,6 +148,9 @@ RunnerPages::Settings page_settings(const json::Value& recipe) {
     if (const auto* raw = m.get("transport"); raw && !raw->is_null()) out.transport = read_transport(*raw);
     if (const auto* raw = m.get("source_sessions"); raw && !raw->is_null()) out.sessions = read_sessions(*raw);
     if (const auto* raw = m.get("http"); raw && raw->is_object()) read_http(*raw, out);
+    if (const auto* raw = recipe.find("extraction"); raw && raw->is_object() && raw->find("profiles"))
+        for (const auto& profile : raw->find("profiles")->as_array())
+            if (profile.has("native_reader")) install_reader(out, profile, recipe);
     // Tried on a made-up page, so that a setting the reader does not take is said before anything is asked.
     auto site = json::Value::object();
     for (const auto& [key, value] : std::initializer_list<json::Member>{{"site_id", "recipe"}, {"hosts", strings({"page.invalid"})}, {"extraction", out.extraction}, {"pace", out.pace},
@@ -361,6 +366,11 @@ Spec RunnerPages::spec(const std::string& url, const Scope& scope, long long max
     if (route == "tor" && !tor && !tabbed) throw PageRefused("tor_required", host + " is read through Tor, and the recipe has no [transport.tor]");
     if (tor && !tor->find(onion(host) ? "allow_onion" : "allow_open_web")->as_bool()) throw PageRefused("out_of_scope", std::string("transport.tor.") + (onion(host) ? "allow_onion" : "allow_open_web") + " is false");
     auto hosts = scope.allowed_hosts;
+    const auto reader = settings_.readers.find(host);
+    if (reader != settings_.readers.end()) {
+        if (stopped(reader->second, url)) throw PageRefused("out_of_scope", "address excluded by site stop patterns");
+        std::erase_if(hosts, [&](const auto& h) { return !reader->second.allows(h); });
+    }
     std::erase_if(hosts, [&](const auto& one) { return route_of(one) != route_of(host); });
     auto robots = settings_.robots;
     const auto overridden = [&](const std::string& host) { return std::find(settings_.overridden_hosts.begin(), settings_.overridden_hosts.end(), host) != settings_.overridden_hosts.end(); };
@@ -379,6 +389,11 @@ Spec RunnerPages::spec(const std::string& url, const Scope& scope, long long max
             else extraction.set(key, value.is_string() ? json::Value(json::Array{value}) : value);
     for (const auto& [key, value] : std::initializer_list<json::Member>{{"site_id", site_id}, {"hosts", strings(hosts)}, {"seeds", json::Array{fields({{"url", url}, {"kind", "item"}})}},
                                                                         {"extraction", extraction}, {"content_types", strings(scope.content_types)}}) site.set(key, value);
+    if (reader != settings_.readers.end()) {
+        site.set("stop", strings(reader->second.stop));
+        if (const auto* seed = seed_at(reader->second, url); seed && seed->kind == "list")
+            site.find("extraction")->set("body", strings({"body"}));
+    }
     json::Array ports;
     for (const auto port : scope.allowed_ports) {
         const auto& through = tor ? tor->find("allowed_ports")->as_array() : json::Array{};
@@ -541,18 +556,33 @@ void RunnerPages::read(KeptPage& page) {
     }
     const auto found = held ? std::move(*held) : read_again(page);
     const auto type = browser::essence(found.response.header("content-type"));
+    const auto reader = settings_.readers.find(url_host(page.url));
+    const Site* site = reader == settings_.readers.end() ? nullptr : &reader->second;
+    const auto* seed = site ? seed_at(*site, page.url) : nullptr;
+    if (site) {
+        try {
+            if (read_rows(*site, settings_, type, page)) return;
+        } catch (const PageRefused&) { throw; }
+        catch (const std::exception& e) { throw PageRefused("extraction_failed", refusal_detail(e.what())); }
+    }
     if (settings_.feeds.is_object() && !given(page.about, "rendered") && !given(page.about, "human_browser"))
         if (const auto types = texts_of(*settings_.feeds.find("content_types")); std::find(types.begin(), types.end(), type) != types.end()) {
             json::Value feed;
             try { feed = read_feed(page.raw, page.url, type, settings_.feeds); } catch (const std::exception& e) { throw PageRefused("extraction_failed", refusal_detail(e.what())); }
+            if (seed && ((seed->kind == "sitemap" && feed.str("format") != "sitemap") ||
+                         (seed->kind == "feed" && (feed.str("format") == "sitemap" || feed.str("format") == "json_api"))))
+                throw PageRefused("extraction_failed", "source format differs from requested reader");
             page.title = feed_title(feed);
             page.text = feed_text(feed);
             page.language = "und";
             for (const auto& [url, words] : feed_links(feed)) page.links.push_back({url, words, 0});
             page.parsed_as = "source_feed";
             page.parse = std::move(feed);
+            if (site) select_leads(*site, page);
             return;
         }
+    if (type == "application/json" || type == "text/csv" || (seed && (seed->kind == "feed" || seed->kind == "sitemap")))
+        throw PageRefused("content_type_unwanted", "no approved reader for this response");
     if (!found.refusal.is_null()) throw PageRefused("extraction_failed", found.refusal.str("detail", found.refusal.str("reason")));
     if (py_strip(found.item.str("text")).empty()) throw PageRefused("extraction_failed", "the page has no text");
     if (found.item.find("provider_record")->has("document_parse")) {
@@ -562,6 +592,7 @@ void RunnerPages::read(KeptPage& page) {
         return;
     }
     read_html(page, found);
+    if (site) select_leads(*site, page);
 }
 
 void RunnerPages::read_html(KeptPage& page, const Item& found) {
@@ -600,6 +631,12 @@ void RunnerPages::read_html(KeptPage& page, const Item& found) {
         auto rows = *comments;
         for (auto& row : rows.as_array()) row.set("source_sha256", page.sha256);
         more.set("comments", std::move(rows));
+    }
+    if (const auto at = settings_.readers.find(url_host(page.url)); at != settings_.readers.end() && at->second.media.capture) {
+        json::Array pictures;
+        for (const auto& pos : find_media(doc, page.url, at->second.media))
+            pictures.push_back(fields({{"url", pos.url}, {"kind", pos.kind}, {"source_sha256", page.sha256}, {"ordinal", pos.ordinal}}));
+        if (!pictures.empty()) more.set("media_positions", pictures);
     }
     if (more.size()) page.about.set("extracted", more);
     page.parse = fields({{"schema", "chimera.extraction-evidence/1"}, {"source_sha256", page.sha256}, {"source_url", page.url}, {"text_sha256", sha256_hex(page.text)},

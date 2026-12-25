@@ -33,6 +33,7 @@ public:
         std::vector<std::string> overridden_hosts;
         std::string robots_note;  // what the run's log says each time
         std::map<std::string, json::Value> profiles;  // by host: where its pages hold the title, text, author and date
+        std::map<std::string, Site> readers;  // validated once, also used for replay
         bool profiles_only = false;  // a page without its host's own text is refused, not read by the general rules
         std::string extraction_sha256;  // the digest of a whole [extraction], which a page's evidence then names
         std::optional<DocumentRules> documents;

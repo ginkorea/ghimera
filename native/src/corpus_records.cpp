@@ -209,11 +209,17 @@ Original read_original(const Value& document) {
                                     "challenge_use?", "local_input?", "human_browser?", "images?", "duplicate_urls", "occurrences"});
     const auto& extracted = member(document, "extracted");
     in_order(extracted, "extracted", {"title", "text", "language", "links", "byline", "date", "canonical_url", "extraction", "document_parse",
-                                      "document_layout", "pdf_transcription?", "source_feed?", "references", "comments?"});
+                                      "document_layout", "pdf_transcription?", "source_feed?", "references", "native_rows?", "media_positions?", "comments?"});
     Original o;
     o.record = document;
     o.url = words(document, "url");
     o.sha256 = words(document, "sha256");
+    for (const char* field : {"native_rows", "media_positions"})
+        if (const auto* rows = held(extracted, field)) {
+            if (!rows->is_array() || !held(extracted, "extraction")) not_a_page("invalid page relationships");
+            for (const auto& row : rows->as_array())
+                if (words(row, "source_sha256") != o.sha256) not_a_page("mismatched row source");
+        }
     if (const auto* comments = held(extracted, "comments")) {
         if (!comments->is_array() || comments->size() > 500 || !held(extracted, "extraction"))
             not_a_page("invalid inline comments");

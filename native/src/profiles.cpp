@@ -41,19 +41,26 @@ Value research_plan(Model& model, const Spec& spec, const Value& definitions) {
         const auto& raw = *definitions.find(site.site_id);
         static const std::set<std::string> supported{
             "hosts", "seeds", "extraction", "comments", "abilities", "max_pages_per_run", "max_items_per_run",
-            "revisit_after_seconds"};
+            "revisit_after_seconds", "follow", "stop", "paginate", "max_links_per_page", "thread",
+            "document_config_sha256", "media"};
         for (const auto& [key, _] : raw.members())
             if (!supported.contains(key)) refuse(where + "." + key, "cannot be applied by the research page reader");
-        if (site.hosts.size() != 1 || site.hosts.front().starts_with('.') || !seen.insert(site.hosts.front()).second)
-            refuse(where, "research needs a distinct exact host for each site");
-        const auto& host = site.hosts.front();
-        hosts.push(host);
+        bool shared = site.thread.has_value() || !site.follow.empty() || !site.stop.empty() ||
+                      !site.paginate.empty() || site.max_links_per_page || !site.document_config_sha256.empty() || raw.has("media");
+        std::set<std::string> urls;
         for (const auto& seed : site.seeds) {
-            if (seed.kind != "item" || url_host(seed.url) != host)
-                refuse(where, "research needs HTML item seeds on the declared host");
+            if (seed.kind != "item" && seed.kind != "list" && seed.kind != "feed" &&
+                seed.kind != "sitemap" && !seed.records)
+                refuse(where, seed.kind + " requires a dedicated collector and cannot be read as a research page");
+            if (seed.api && (!seed.api->credential_env.empty() || !seed.api->cursor_path.empty() ||
+                             !seed.api->quota_scope.empty() || !seed.api->quota_error_path.empty()))
+                refuse(where, "use a bounded mission for a credentialed, paginated or metered API");
+            if (!site.allows(url_host(seed.url)) || !urls.insert(url_defrag(seed.url)).second)
+                refuse(where, "research seeds need distinct URLs on declared hosts");
+            shared |= seed.kind != "item";
             seeds.push(seed.url);
         }
-        auto mapping = fields({{"profile_id", site.site_id}, {"host", host}});
+        auto mapping = fields({{"profile_id", site.site_id}});
         const std::map<std::string, std::string> selectors{
             {"title", "title"}, {"author", "byline"}, {"published", "date"}, {"body", "body"}};
         if (auto extraction = raw.find("extraction"))
@@ -62,9 +69,16 @@ Value research_plan(Model& model, const Spec& spec, const Value& definitions) {
                     refuse(where + ".extraction." + key, "research supports one body, title, author or published selector");
                 mapping.set(selectors.at(key), values.as_array().front());
             }
-        if (mapping.str("body").empty()) refuse(where, "research requires an explicit body selector");
+        if (mapping.str("body").empty()) mapping.set("body", "body");
         if (auto comments = raw.find("comments")) mapping.set("comments", *comments);
-        profiles.push(mapping);
+        if (shared) mapping.set("native_reader", fields({{"source", spec.record_source}, {"site", raw}}));
+        for (const auto& host : site.hosts) {
+            if (host.starts_with('.') || !seen.insert(host).second)
+                refuse(where, "each research host must be exact and belong to one site");
+            mapping.set("host", host);
+            profiles.push(mapping);
+            hosts.push(host);
+        }
     }
     const auto intent = model.str("intent", "", true);
     if (py_strip(intent).empty()) refuse(model.where(), "research requires an objective");

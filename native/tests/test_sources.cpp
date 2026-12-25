@@ -10,6 +10,8 @@
 #include "made_documents.hpp"
 #include "ocr.hpp"
 #include "pace.hpp"
+#include "profiles.hpp"
+#include "page_record.hpp"
 #include "page_collector.hpp"
 #include "pdfium.hpp"
 #include "policy.hpp"
@@ -852,4 +854,66 @@ TEST(mapped_row_pictures_wait_for_admission_and_recheck_an_unchanged_document) {
     auto& row = *recipe.find("sites")->as_array().front().find("seeds")->as_array().front().find("records");
     row.erase("links_path");
     CHECK_THROWS(ghn::spec_from_value(recipe));
+}
+
+TEST(shared_research_readers_parse_and_replay_original_bytes) {
+    using namespace ghn;
+    for (const std::string kind : {"list", "item", "records", "api", "csv", "sitemap"}) {
+        Pages d;
+        const std::string url = "https://site.test/start";
+        std::string mime = "text/html", body = "<html><body><h1>Port</h1><a href='/yes'>Read</a><a href='/no'>Skip</a></body></html>";
+        auto seed = fields({{"kind", kind == "csv" ? "records" : kind}, {"url", url}});
+        auto site = fields({{"hosts", Array{"site.test"}}, {"follow", Array{"/yes$"}}, {"stop", Array{"/no$"}}});
+        if (kind == "records" || kind == "api" || kind == "csv") {
+            auto mapping = fields({{"id", "{id}"}, {"title", "{title}"}, {"published", "date"}});
+            mime = "application/json";
+            body = R"([{"id":"a","title":"Harbour","date":"2026-01-02"}])";
+            if (kind == "api") seed.set("api", json::Value::object());
+            if (kind == "csv") {
+                mapping.set("format", "csv");
+                mime = "text/csv";
+                body = "id,title,date\na,Harbour,2026-01-02\n";
+            }
+            seed.set("records", mapping);
+        } else if (kind == "item") {
+            site.set("thread", fields({{"post", "div"}, {"id", "i"}, {"body", "p"}}));
+            body = "<html><head><title>Topic</title></head><body><div><i>123</i><p>Harbour</p></div></body></html>";
+        } else if (kind == "sitemap") {
+            mime = "application/xml";
+            body = R"(<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://site.test/yes</loc></url></urlset>)";
+        }
+        site.set("seeds", Array{seed});
+        auto raw = profiles::read(std::string(GHN_FIXTURES) + "/../../../examples/profiles.toml");
+        raw.find("sites")->set("port", site);
+        raw.find("profiles")->find("collect")->erase("overrides");
+        auto plan = profiles::compile(raw).plans.at("investigate");
+        auto extraction = fields({{"profiles", *plan.research.find("profiles")}});
+        auto config = fields({{"extraction", extraction}, {"research", fields({{"content_types", Array{mime}}})}});
+        if (kind == "sitemap") {
+            CHECK_THROWS(ai::page_settings(config));
+            const auto cases = json::parse(read_file(std::string(GHN_FIXTURES) + "/source_feeds.json"));
+            config.set("source_feeds", *cases.as_array().front().find("policy"));
+        }
+        d.scope.content_types = {mime};
+        d.web[url] = {answer(body, mime)};
+        auto pages = d.over(ai::page_settings(config));
+        auto page = d.read(pages, url);
+        const auto before = ai::extracted_record(page);
+        if (kind == "list" || kind == "sitemap") {
+            CHECK_EQ(page.links.size(), 1U);
+            CHECK_EQ(page.links.front().url, "https://site.test/yes");
+        } else {
+            CHECK(page.text.find("Harbour") != std::string::npos);
+            CHECK_EQ(before.find("native_rows")->as_array().front().str("source_sha256"), page.sha256);
+        }
+        const auto asked = d.requests.size();
+        ai::KeptPage replay;
+        replay.url = url;
+        replay.raw = body;
+        replay.sha256 = page.sha256;
+        replay.response = page.response;
+        pages.read(replay);
+        CHECK(ai::extracted_record(replay) == before);
+        CHECK_EQ(asked, d.requests.size());
+    }
 }

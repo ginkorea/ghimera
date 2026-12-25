@@ -128,7 +128,7 @@ void check_sources(const Recipe& recipe) {
         for (const auto& one : tab->find("origins")->as_array())
             need(ai::transport_route(*transport, url_host(one.str("origin"))) == tab->str("declared_route"), "human_browser.declared_route", "is not the route that [transport] gives " + one.str("origin"));
     // A type of page needs what reads it.
-    std::set<std::string> read{"text/html", "application/xhtml+xml"};
+    std::set<std::string> read{"text/html", "application/xhtml+xml", "text/csv", "application/json"};
     if (documents) {
         read.insert({"application/pdf", std::string(browser::kDocx)});
         if (given(*documents, "media")) for (const auto& type : ai::texts_of(*documents->find("media")->find("pdf_download_types"))) read.insert(type);
@@ -189,7 +189,7 @@ Recipe Recipe::read(const Value& raw) {
     check_sources(recipe);
     if (const auto* profiles = whole.find("extraction")->find("profiles"))
         for (const auto& profile : profiles->as_array())
-            if (profile.has("comments")) {
+            if (profile.has("comments") || profile.has("native_reader")) {
                 ai::page_settings(raw);  // check all selector mappings before the first request
                 break;
             }

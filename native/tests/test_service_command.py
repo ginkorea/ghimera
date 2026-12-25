@@ -415,6 +415,14 @@ class Models(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path == "/notices":
+            body = self.server.feed.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/rss+xml")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path in ("/robots.txt", "/start"):
             body = ("User-agent: *\nAllow: /\n" if self.path == "/robots.txt" else self.server.page).encode()
             self.send_response(200)
@@ -527,8 +535,11 @@ def profile_demo(f, server, base):
     page = f.root / "bodies/start"
     page.write_text(original)
     server.page = changed
+    server.feed = (f'<rss version="2.0"><channel><title>Harbour notices</title><item><title>Dock bulletin</title>'
+                   f'<link>{base}/start</link><description>Work at the eastern port began today.</description></item></channel></rss>')
+    (f.root / "bodies/notices").write_text(server.feed)
     with (f.root / "index.jsonl").open("a") as responses:
-        for path, name, mime in (("/start", "start", "text/html"), ("/robots.txt", "robots", "text/plain")):
+        for path, name, mime in (("/notices", "notices", "application/rss+xml"), ("/start", "start", "text/html"), ("/robots.txt", "robots", "text/plain")):
             print(json.dumps({"url": base + path, "status": 200, "body": name,
                               "headers": {"content-type": mime}}), file=responses)
     with (f.root / "decisions.toml").open("a") as decisions:
@@ -538,7 +549,8 @@ def profile_demo(f, server, base):
     source = Path(__file__).parents[2] / "examples/profiles.toml"
     catalog = tomllib.loads(source.read_text())
     sites = catalog["sites"]
-    sites["port"].update(hosts=["localhost.localdomain"], seeds=[{"kind": "item", "url": base + "/start"}])
+    sites["port"].update(hosts=["localhost.localdomain"], follow=["/start$"],
+                         seeds=[{"kind": "item", "url": base + "/start"}, {"kind": "feed", "url": base + "/notices"}])
     sites["bulletins"] = {"hosts": ["one.test"], "render_html": True, "extraction": {"body": ["article"]},
                           "seeds": [{"kind": "item", "url": "https://one.test/held-one"}]}
     sites["other"] = {"hosts": ["two.test"], "seeds": [{"kind": "item", "url": "https://two.test/plain"}]}
@@ -611,10 +623,12 @@ def profile_demo(f, server, base):
         bounded, research = jobs["collect"], jobs["investigate"]
         f.began("one")
         study = wait_until(lambda: f.http("GET", "/runs/" + research),
-                           lambda job: job["phase"] in ("completed", "failed", "held"))
+                           lambda job: job["phase"] in ("completed", "failed", "held"), timeout=45)
         assert study["phase"] == "completed", (study, (f.root / "research" / (research + ".log")).read_text())
         result = json.loads((f.root / "research" / (research + ".output/result.json")).read_text())
         document, = [doc for doc in result["harvest"]["documents"] if doc["url"] == base + "/start"]
+        feed, = [doc for doc in result["harvest"]["documents"] if doc["url"] == base + "/notices"]
+        assert feed["extracted"]["source_feed"]["source_sha256"] == feed["sha256"]
         comment, = document["extracted"]["comments"]
         assert comment["text"] == "Reader response." and comment["source_sha256"] == document["sha256"]
     f.free("one")
@@ -657,7 +671,7 @@ def profile_demo(f, server, base):
             if name == "collect":
                 f.reach(job, "completed")
             else:
-                wait_until(lambda: f.http("GET", "/runs/" + identifier), lambda result: result["phase"] == "completed")
+                wait_until(lambda: f.http("GET", "/runs/" + identifier), lambda result: result["phase"] == "completed", timeout=45)
         assert request(f.sock, "events")["items"] == decisions
 
 
@@ -671,6 +685,8 @@ def test_research_questions_run_as_processes_of_their_own(binary):
         plan = dict(golden[0]["recipe"], **{key: golden[1]["recipe"][key] for key in ("continuation", "research_recovery", "source_work")})
         (f.root / "runs").mkdir(mode=0o700)
         plan["research"]["allowed_ports"].append(server.server_port)
+        plan["research"]["content_types"].append("application/rss+xml")
+        plan["source_feeds"] = json.loads((Path(__file__).parent / "fixtures/source_feeds.json").read_text())[0]["policy"]
         plan["journal"] = dict(plan["journal"], directory=str(f.root / "runs"))
         plan["search"] = dict(plan["search"], endpoint=base + "/search")
         plan["models"] = {role: dict(one, endpoint=base + "/v1/chat/completions", authorization="bearer", allow_plaintext_credentials=True) if isinstance(one, dict) else one

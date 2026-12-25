@@ -154,6 +154,10 @@ private:
         for (const auto& page : sources_) if (page->parsed_as == "extraction" && page->parse.is_object()) {
             read(page->parse);
             const auto* extracted = page->about.find("extracted");
+            for (const char* field : {"native_rows", "media_positions"})
+                if (const auto* rows = extracted ? extracted->find(field) : nullptr)
+                    for (const auto& row : rows->as_array())
+                        holds(row.str("source_sha256") == page->sha256, "a row names different source bytes");
             if (const auto* comments = extracted ? extracted->find("comments") : nullptr)
                 for (const auto& row : comments->as_array())
                     holds(row.str("source_sha256") == page->sha256, "a comment names different source bytes");
