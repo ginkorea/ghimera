@@ -1,0 +1,76 @@
+#include "reader_policy.hpp"
+
+#include <algorithm>
+
+#include "bluesky.hpp"
+#include "publisher.hpp"
+#include "publisher_state.hpp"
+#include "rx.hpp"
+#include "url.hpp"
+#include "util.hpp"
+#include "youtube.hpp"
+
+namespace ghn {
+
+bool plain_article_source(const Spec& spec) {
+    return !spec.publisher_articles &&
+        (spec.record_source == "outlet_fetch" || spec.record_source == "official_media" || spec.record_source == "web_news");
+}
+
+static bool wikimedia_watch(const Site& site) {
+    return site.first_alert && (site.first_alert->pageviews || site.first_alert->wikimedia_edits);
+}
+
+ReaderPolicy::ReaderPolicy(const Spec& spec, const Site& site)
+    : public_paths(spec.rules().public_paths_only), ranked(spec.record_source == "web_ranking"),
+      public_scope(public_paths || ranked || spec.publisher_articles || site.naver || site.elsewhere ||
+                   site.first_alert || site.render_html),
+      declared_agent(public_paths || wikimedia_watch(site) || (site.first_alert && site.first_alert->movement)),
+      record_response(!site.first_alert), robots_limit(wikimedia_watch(site) ? 512 * 1024 : 0) {}
+
+bool ReaderPolicy::allows(Visit& visit, const std::string& url) const {
+    const auto& site = visit.site;
+    if (public_paths) {
+        const auto access = site.discord_page_access(url);
+        if (access != DiscordPageAccess::allowed ||
+            (!discord_server_pages_host(url_host(url)) && !visit.replaying())) {
+            visit.refuse(url, "discord_public_page_out_of_scope",
+                       access == DiscordPageAccess::excluded ? "excluded by site stop rules" : "");
+            return false;
+        }
+    }
+    if (ranked && std::any_of(site.stop.begin(), site.stop.end(), [&](const auto& pattern) {
+            return Regex(pattern).search(url).has_value();
+        })) {
+        visit.refuse(url, "out_of_scope", "chart URL matches a site stop rule");
+        return false;
+    }
+    return true;
+}
+
+bool item_access_refused(const Site& site, const std::string& url, const Response& response) {
+    // Public Café article lookups may give a members-only result for one item.
+    return response.status == 401 && site.naver && site.naver->kind == "cafe" &&
+        response.content_type() == "application/json" &&
+        starts_with(url, site.naver->article_url.substr(0, site.naver->article_url.find('{')));
+}
+
+bool matches_legacy_item(const Spec& spec, const Extracted& ex, const EventRecord* event, const SeenItem& known) {
+    const bool matches_youtube = event && spec.record_source == "youtube" &&
+        (starts_with(known.content_sha256, "youtube-comment:") || starts_with(known.content_sha256, "youtube-video:")) &&
+        (!event->item_id.empty() && known.content_sha256 == youtube_legacy_fingerprint(*event));
+    const bool matches_bluesky = event && ex.method == "jetstream" &&
+        starts_with(known.content_sha256, "bluesky:") &&
+        known.content_sha256 == "bluesky:" + bluesky_writer_digest(*event);
+    const bool matches_telegram = event && ex.method == "telegram" &&
+        known.content_sha256 == "telegram:" + event->revision;
+    return matches_youtube || matches_bluesky || matches_telegram;
+}
+
+std::string observation_scope(const Spec& spec, const Site& site, const Extracted& ex) {
+    if (ex.method == "jetstream") return bluesky_state_watch(spec, site);
+    if (publisher_comment_method(ex.method)) return publisher_comment_state_watch(spec.watch_id);
+    return spec.watch_id;
+}
+
+}  // namespace ghn

@@ -23,7 +23,7 @@
 
 #include "api.hpp"
 #include "attended.hpp"
-#include "bluesky.hpp"
+#include "reader_policy.hpp"
 #include "browser_records.hpp"
 #include "copies.hpp"
 #include "documents.hpp"
@@ -59,7 +59,6 @@
 #include "url.hpp"
 #include "util.hpp"
 #include "worker.hpp"
-#include "youtube.hpp"
 
 namespace ghn {
 
@@ -144,11 +143,6 @@ std::string content_digest(const std::string& title, const std::string& publishe
 namespace {
 std::string publication_discovery_scope(const Spec& spec) {
     return (spec.publisher_articles ? "publisher_discovery:" : "watch_discovery_date:") + spec.watch_id;
-}
-
-bool plain_article_source(const Spec& spec) {
-    return !spec.publisher_articles &&
-        (spec.record_source == "outlet_fetch" || spec.record_source == "official_media" || spec.record_source == "web_news");
 }
 
 std::string article_validator_binding(const std::string& url, const SeenItem& item) {
@@ -254,10 +248,6 @@ static bool network_change_allowed(const Site& site, const std::string& from, co
     return site.tor.cross_network_redirects || ends_with(url_host(from), ".onion") == ends_with(url_host(to), ".onion");
 }
 
-static bool wikimedia_watch(const Site& site) {
-    return site.first_alert && (site.first_alert->pageviews || site.first_alert->wikimedia_edits);
-}
-
 Runner::RobotsEntry Runner::robots_for(Run& run, const Site& site, const std::string& url, const Gate& gate, bool cited,
                                       const std::function<double()>& resource_time) {
     Url u = url_split(url);
@@ -286,10 +276,10 @@ Runner::RobotsEntry Runner::robots_for(Run& run, const Site& site, const std::st
     }
     Response r;
     auto entry = std::make_shared<RobotsEntry>();
-    const auto wiki_robots_cap = wikimedia_watch(site) ? 512 * 1024 : 0;
-    bool got = paced(run, site, origin + "/robots.txt", {}, r, true, gate, cited, nullptr, nullptr, wiki_robots_cap,
+    const auto robots_limit = ReaderPolicy(run.spec, site).robots_limit;
+    bool got = paced(run, site, origin + "/robots.txt", {}, r, true, gate, cited, nullptr, nullptr, robots_limit,
                      nullptr, nullptr, resource_time);
-    if (!got || (wiki_robots_cap && r.truncated)) {
+    if (!got || (robots_limit && r.truncated)) {
         entry->rules = RobotsRules::deny_all();
         entry->status = "wait";  // unreachable or throttled: wait, never "no robots" (kit fix)
     } else if (redirect_status(r.status) && !r.header("location").empty()) {
@@ -504,15 +494,14 @@ bool Runner::paced(Run& run, const Site& site, const std::string& url, const Hea
     req.max_header_bytes = spec.max_header_bytes;
     req.user_agent = site.user_agent;
     // Site stop rules need the destination at the runner's per-hop decision point.
-    req.follow_redirects = spec.record_source != "discord" && !api_seed && (robots_txt ||
-        (!original && !options_.watch_request_max_items && !output && !body_sink && !spec.publisher_articles &&
-         !site.naver && !site.first_alert && !site.render_html && !site.elsewhere && site.stop.empty() && spec.record_source != "web_ranking"));
+    const ReaderPolicy policy(spec, site);
+    req.follow_redirects = !policy.public_paths && !api_seed && (robots_txt ||
+        (!original && !options_.watch_request_max_items && !output && !body_sink && !policy.public_scope && site.stop.empty()));
     req.keep_header_list = original || (site.render_html && !robots_txt);
-    req.record = !original && !api_seed && !site.first_alert;
+    req.record = !original && !api_seed && policy.record_response;
     req.profile = spec.impersonation_profile;
     req.accept_language = spec.accept_language;
-    req.declared_ua = spec.record_source == "discord" || (gate.decision && gate.decision->ua == "declared") || wikimedia_watch(site) ||
-                      (site.first_alert && site.first_alert->movement);
+    req.declared_ua = policy.declared_agent || (gate.decision && gate.decision->ua == "declared");
     req.request_time = options_.request_time;
     req.cancelled = options_.interrupt_fetch;
     auto cancelled = options_.cancelled;
@@ -654,10 +643,7 @@ bool Runner::paced(Run& run, const Site& site, const std::string& url, const Hea
             return true;
         }
         int st = response.status;
-        if (st == 401 && barrier.empty() && site.naver && site.naver->kind == "cafe" &&
-            response.content_type() == "application/json" &&
-            starts_with(url, site.naver->article_url.substr(0, site.naver->article_url.find('{')))) {
-            // A public Café lookup may return an article-specific members-only result.
+        if (barrier.empty() && item_access_refused(site, url, response)) {
             out = std::move(response);
             return true;
         }
@@ -775,9 +761,8 @@ Got Runner::get_through(Run& run, const Site& site, const std::string& url, cons
         run.refuse(url, "item_unavailable", "HTTP 304 to a request that asked for the whole page");
         return {};
     }
-    const bool legacy_redirects = run.spec.record_source != "discord" && run.spec.record_source != "web_ranking" &&
-        !options_.watch_request_max_items &&
-        !output && !body_sink && !run.spec.publisher_articles && !site.naver && !site.first_alert && !site.render_html && !site.elsewhere;
+    const bool legacy_redirects = !ReaderPolicy(run.spec, site).public_scope &&
+        !options_.watch_request_max_items && !output && !body_sink;
     const bool plain = legacy_redirects && site.stop.empty();
     std::vector<std::string> hops;
     double elapsed = 0;
@@ -806,7 +791,7 @@ Got Runner::get_through(Run& run, const Site& site, const std::string& url, cons
             run.refuse(url, "redirect_out_of_scope", "redirect limit, scheme, or host scope");
             return {};
         }
-        if (run.spec.record_source != "discord" && !site.stop.empty()) {
+        if (!run.spec.rules().public_paths_only && !site.stop.empty()) {
             const auto destination = run.spec.publisher_articles ? publisher_url(target) : target;
             const auto archive_upgrade = [&] {
                 if (!index_archive) return false;
@@ -843,25 +828,10 @@ Got Runner::get_origin(Run& run, const Site& site, const std::string& url, const
                                const std::function<double()>& resource_time, bool item) {
     Got got;
     const bool watch_request = options_.watch_request_max_items > 0;
-    const bool discord = run.spec.record_source == "discord";
-    if (discord) {
-        const auto access = site.discord_page_access(url);
-        if (access != DiscordPageAccess::allowed ||
-            (!discord_server_pages_host(url_host(url)) && !dynamic_cast<ReplayTransport*>(&transport_))) {
-            run.refuse(url, "discord_public_page_out_of_scope",
-                       access == DiscordPageAccess::excluded ? "excluded by site stop rules" : "");
-            return got;
-        }
-    }
-    const bool ranked = run.spec.record_source == "web_ranking";
-    if (ranked && std::any_of(site.stop.begin(), site.stop.end(), [&](const auto& pattern) {
-            return Regex(pattern).search(url).has_value();
-        })) {
-        run.refuse(url, "out_of_scope", "chart URL matches a site stop rule");
-        return got;
-    }
-    const bool public_scope = discord || ranked || cited || watch_request || output || body_sink || run.spec.publisher_articles || site.naver || site.elsewhere ||
-                              site.first_alert || site.render_html || options_.response_only;
+    const ReaderPolicy policy(run.spec, site);
+    Visit visit(*this, run, site);
+    if (!policy.allows(visit, url)) return got;
+    const bool public_scope = policy.public_scope || cited || watch_request || output || body_sink || options_.response_only;
     const bool honor_robots = site.robots.mode == "honor" || options_.response_only;
     const auto host = public_scope ? public_http_host(url) : url_host(url);
     if (host.empty() || !is_http_url(url)) {
@@ -886,8 +856,8 @@ Got Runner::get_origin(Run& run, const Site& site, const std::string& url, const
         run.refuse(url, got.gate.code, got.gate.detail);
         return got;
     }
-    if (discord || !options_.allow_robots_override || site.render_html || options_.response_only) got.gate.robots_override = false;
-    if (discord || ranked || watch_request || output || site.render_html || options_.response_only) got.gate.api_terms = false;
+    if (policy.public_paths || !options_.allow_robots_override || site.render_html || options_.response_only) got.gate.robots_override = false;
+    if (policy.public_paths || policy.ranked || watch_request || output || site.render_html || options_.response_only) got.gate.api_terms = false;
     if (!got.gate.api_terms) {
         RobotsEntry rules = robots_for(run, site, url, got.gate, public_scope, resource_time);
         got.robots = std::make_shared<RobotsEntry>(rules);
@@ -906,7 +876,7 @@ Got Runner::get_origin(Run& run, const Site& site, const std::string& url, const
     }
     const auto* redirect_rules = got.robots && honor_robots && !got.gate.robots_override
                                      ? &got.robots->rules : nullptr;
-    got.declared_ua = discord || wikimedia_watch(site) || (site.first_alert && site.first_alert->movement);
+    got.declared_ua = policy.declared_agent;
     if (auto held = item && run.log ? run.log->saved(url) : std::nullopt) {
         got.response = std::move(*held);
         for (const auto& header : site.session_headers)
@@ -919,7 +889,7 @@ Got Runner::get_origin(Run& run, const Site& site, const std::string& url, const
     }
     got.ok = paced(run, site, url, headers, got.response, false, got.gate, public_scope, redirect_rules, output, media_cap,
                    nullptr, body_sink, resource_time);
-    if (discord && got.ok && got.response.status == 200 &&
+    if (policy.public_paths && got.ok && got.response.status == 200 &&
         got.response.content_type() != "text/html" && got.response.content_type() != "application/xhtml+xml") {
         run.refuse(url, "discord_public_html_required");
         got.ok = false;
@@ -1092,7 +1062,7 @@ std::vector<std::tuple<std::string, std::string, std::string>> Runner::candidate
     const Spec& spec = run.spec;
     const PageCollector collector(spec, site, *pages_);
     const PageNavigation navigation(site);
-    const bool bind_discovery_validators = spec.publisher_articles || spec.record_source == "discord";
+    const bool bind_discovery_validators = spec.publisher_articles || spec.rules().public_paths_only;
     std::vector<std::tuple<std::string, std::string, std::string>> found;
     std::map<std::string, size_t> found_urls;
     struct Q {
@@ -1184,7 +1154,7 @@ std::vector<std::tuple<std::string, std::string, std::string>> Runner::candidate
             page_key = "watch discovery " + spec.watch_id + " " + site.site_id + " " + q.url;
         } else if (bind_discovery_validators || !site.document_config_sha256.empty()) {
             const auto prefix = spec.publisher_articles ? "publisher:" :
-                spec.record_source == "discord" ? "discord:" : "document:";
+                spec.rules().public_paths_only ? "discord:" : "document:";
             const auto kind = bind_discovery_validators ? " discovery " : " ";
             page_key = prefix + spec.watch_id + ":" + site.site_id + kind + q.url;
         }
@@ -2042,7 +2012,7 @@ void Runner::site(Run& run, const Site& site) {
             }
         } else if (known && !continuing_comments && !document_refresh && !discord_refresh && !publisher_link_refresh && !plain_link_refresh &&
                    !site.media.capture && !site.render_html && !discovery_refresh &&
-                   (spec.record_source != "discord" || discord_has_validator(state_, spec, key, fetch_url, *known)) &&
+                   (!spec.rules().public_paths_only || discord_has_validator(state_, spec, key, fetch_url, *known)) &&
                    (!spec.publisher_articles || publisher_discovery.str("validator_binding") == binding)) {
             if (!known->etag.empty()) headers.emplace_back("If-None-Match", known->etag);
             if (!known->last_modified.empty()) headers.emplace_back("If-Modified-Since", known->last_modified);
@@ -2071,7 +2041,7 @@ void Runner::site(Run& run, const Site& site) {
         if (!got.ok) { complete = false; continue; }
         // Forum reads are unconditional. An incomplete response must leave the saved prefix and revisit due.
         if (got.response.status == 304 && known && !forum && !publisher_link_refresh && !discord_refresh && !discovery_refresh &&
-            ((!plain_articles && !spec.publisher_articles && spec.record_source != "discord") ||
+            ((!plain_articles && !spec.publisher_articles && !spec.rules().public_paths_only) ||
              (!headers.empty() && !got.response.truncated && direct_response(got.response, fetch_url)))) {
             state_.touch_item(spec.watch_id, key, pacer_.now(), revisit);
             finish_lead();
@@ -2080,7 +2050,7 @@ void Runner::site(Run& run, const Site& site) {
             continue;
         }
         if (got.response.status != 200 ||
-            ((forum || spec.publisher_articles || spec.record_source == "discord" || index || watch_lead ||
+            ((forum || spec.publisher_articles || spec.rules().public_paths_only || index || watch_lead ||
               discovery_refresh || plain_link_refresh) &&
              got.response.truncated)) {
             if (got.response.status == 404 || got.response.status == 410) {
@@ -2216,7 +2186,7 @@ void Runner::emit_page(Run& run, const Site& site, const std::string& key, const
         extracted.language_source = !site.extraction.language.empty() ? "declared" :
             !bcp47(extracted.language).empty() ? "detected" : "undetermined";
         extracted.method = "document_worker";
-        if (run.spec.record_source != "ptt") append_worker_links(extracted, result);
+        if (run.spec.rules().links_from_text) append_worker_links(extracted, result);
         return *evidence;
     };
     if (!document && !publisher_pdf(response.body, response.content_type())) {
@@ -2350,7 +2320,7 @@ void Runner::emit_page(Run& run, const Site& site, const std::string& key, const
         args.set("body_b64", base64_encode(response.body));
         auto result = run.call_worker(*worker, "publisher_pdf", std::move(args), 0, options_.cancelled);
         article.body = result.str("text");
-        if (run.spec.record_source != "ptt") append_worker_links(article, result);
+        if (run.spec.rules().links_from_text) append_worker_links(article, result);
         article.title = result.str("title", title);
         article.language = result.str("language", site.extraction.language);
         article.language_source = article.language.empty() ? "undetermined" : "declared";
@@ -2530,7 +2500,7 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
                 ex.method = "pdf";
                 if (!ex.published) ex.published = parse_date(py_prefix(ex.body, 2000), site.extraction.timezone);
             }
-            if (spec.record_source != "ptt") append_worker_links(ex, result);
+            if (spec.rules().links_from_text) append_worker_links(ex, result);
         } catch (const std::exception& e) {
             run.refuse(url, "worker_failed", e.what());
         }
@@ -2548,7 +2518,7 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
                     if (!ex.published)
                         ex.published = parse_date(py_prefix(ex.body, 2000), site.extraction.timezone);
                 }
-                if (spec.record_source != "ptt") append_worker_links(ex, result);
+                if (spec.rules().links_from_text) append_worker_links(ex, result);
             }
         } catch (const std::exception& e) {
             run.refuse(url, "worker_failed", e.what());
@@ -2560,7 +2530,7 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
     }
     std::erase_if(ex.links, [](const auto& link) { return !is_authored_http_url(link); });
     // The extracted and redacted body is the source of literal links.
-    if (spec.record_source != "ptt" && (!event || event->provider.has("render") || event->provider.has("document_parse") || spec.publisher_articles ||
+    if (spec.rules().links_from_text && (!event || event->provider.has("render") || event->provider.has("document_parse") || spec.publisher_articles ||
                                         ex.method == "api" || ex.method == "records"))
         append_http_links(ex.links, plain_http_links(ex.body), static_cast<size_t>(site.extraction.max_links ? site.extraction.max_links : 200));
     std::string published_at = ex.published ? ex.published->iso : "";
@@ -2601,21 +2571,13 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
         version_digest = known->content_sha256;
     const bool rendered_publisher = spec.publisher_articles && event && event->provider.has("render");
     // HTTP validators describe the source bytes. Keep the next raw read unconditional if rendering is disabled.
-    const bool discord_summary = spec.record_source == "discord" && !event;
+    const bool discord_summary = spec.rules().public_paths_only && !event;
     const bool defer_validators = rendered_publisher || (event && event->defer_validators) ||
         (discord_summary && !direct_response(response, url));
     std::string etag = defer_validators ? "" : response.header("etag");
     std::string modified = defer_validators ? "" : response.header("last-modified");
     double now = pacer_.now();
     const double fetched_at = event ? event->fetched_at.value_or(now) : now;
-    const bool matches_youtube = known && event && spec.record_source == "youtube" &&
-        (starts_with(known->content_sha256, "youtube-comment:") || starts_with(known->content_sha256, "youtube-video:")) &&
-        (!event->item_id.empty() && known->content_sha256 == youtube_legacy_fingerprint(*event));
-    const bool matches_bluesky = known && event && ex.method == "jetstream" &&
-        starts_with(known->content_sha256, "bluesky:") &&
-        known->content_sha256 == "bluesky:" + bluesky_writer_digest(*event);
-    const bool matches_telegram = known && event && ex.method == "telegram" &&
-        known->content_sha256 == "telegram:" + event->revision;
     // The incumbent fingerprint covers article text. Native links and pinned parse evidence
     // need a delivery even when that fingerprint still matches.
     const bool matches_publisher = known && spec.publisher_articles && ex.method != "document_worker" &&
@@ -2624,8 +2586,7 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
         known->content_sha256 == "publisher:" + publisher_legacy_digest(url, ex.title, ex.body, bcp47(ex.language),
                                                                        published_at, ex.author);
     const bool publisher_comment = publisher_comment_method(ex.method);
-    const auto state_watch = ex.method == "jetstream" ? bluesky_state_watch(spec, site) :
-        publisher_comment ? publisher_comment_state_watch(spec.watch_id) : spec.watch_id;
+    const auto state_watch = observation_scope(spec, site, ex);
     const auto& state_url = spec.publisher_articles && event && !publisher_comment ? event->item_id : url;
     std::string link_scope;
     bool authored_links_changed = false;
@@ -2650,7 +2611,7 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
                                                ex.method == "html_messages") && known->url != url;
     const bool same_digest = known && known->content_sha256 == version_digest && !record_url_changed && !authored_links_changed &&
         !(publisher_link_refresh && !ex.links.empty());
-    if (known && (same_digest || matches_youtube || matches_bluesky || matches_telegram ||
+    if (known && (same_digest || matches_legacy_item(spec, ex, event, *known) ||
                   matches_publisher)) {
         auto unchanged = [&] {
             state_.save_item(state_watch, key, known->item_id, state_url, etag, modified, version_digest, known->version, now, false, revisit);
@@ -2727,7 +2688,7 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
     item.set("text", ex.body);
     item.set("language", bcp47(ex.language));
     item.set("published_at", published_at);
-    if (spec.record_source != "discord" && !ex.author.empty()) {
+    if (!spec.rules().public_paths_only && !ex.author.empty()) {
         json::Value a = json::Value::object();
         a.set("name", ex.author);
         item.set("author", a);
@@ -2736,7 +2697,7 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
     if (event && !event->thread.is_null()) item.set("thread", event->thread);
     json::Value community = json::Value::object();
     community.set("id", site.site_id);
-    community.set("kind", spec.record_source == "discord" ? "channel" : "outlet");
+    community.set("kind", spec.rules().public_paths_only ? "channel" : "outlet");
     if (event && !event->community.is_null()) community = event->community;
     item.set("community", community);
     if (event && !event->media.is_null()) item.set("media", event->media);
@@ -2761,7 +2722,7 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
     if (event && event->provider.is_object())
         for (const auto& [name, value] : event->provider.members()) provider.set(name, value);
     if (ex.reading.is_object()) provider.set("reading", ex.reading);
-    if (ex.language_check.is_object() && !withdrawn && spec.record_source != "ptt") provider.set("language_check", ex.language_check);
+    if (ex.language_check.is_object() && !withdrawn && spec.rules().links_from_text) provider.set("language_check", ex.language_check);
     if (duplicates.size()) provider.set("duplicates", std::move(duplicates));
     auto pictures = json::Value::array();
     for (const auto& position : ex.media) if (position.about.is_object()) pictures.push(position.about);
