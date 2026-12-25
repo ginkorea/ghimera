@@ -1,6 +1,7 @@
 """The api command with --service, and the delivery command, as programs. Loopback and made-up pages only."""
 
 import base64
+import concurrent.futures
 import contextlib
 import gzip
 import hashlib
@@ -40,6 +41,9 @@ for line in sys.stdin:
             deadline = time.monotonic() + 20
             while not (root / ("free-" + name)).exists() and time.monotonic() < deadline:
                 time.sleep(0.02)
+        if name == "held-one" and (root / "fail-once").exists():
+            (root / "fail-once").unlink()
+            sys.exit(7)
         body = base64.b64decode(ask["body_b64"])
         digest = hashlib.sha256(body).hexdigest()
         out.update(html=body.decode(), source_sha256=digest, html_sha256=digest, config_digest="0" * 64,
@@ -280,6 +284,44 @@ def test_offline_maintenance_preserves_admission_and_delivery(binary):
         with sqlite3.connect(state / "watch-state.sqlite3") as db:
             db.execute("INSERT INTO native_control VALUES ('trigger-pending','missing','1')")
         maintain("audit", state, ok=False)
+
+
+def test_storage_contention_and_worker_exit_are_isolated(binary):
+    with fixture(binary) as f:
+        f.settings("[jobs]\nmax_active_jobs=2\n[resources]\nmax_active=2\n")
+        (f.root / "fail-once").touch()
+        with f.running():
+            first = f.mission("one")
+            f.began("one")
+            second = f.mission("two")
+            f.began("two")
+            f.free("one")
+            f.reach(first, "completed")
+            assert not (f.root / "fail-once").exists()
+            route = "/v1/collections/" + first["id"] + "/runs/0000000000000001"
+            receipt = f.http("GET", route)["receipt"]
+            assert receipt["worker_calls"]["render"]["failed"] == 1, receipt
+            assert receipt["feed"]["written"] == 1 and receipt["refusals"], receipt
+
+            # A real conflicting writer must not consume a second idempotency
+            # key or cause the original admission to be lost.
+            with contextlib.closing(sqlite3.connect(f.root / "state/watch-state.sqlite3")) as db:
+                db.execute("BEGIN IMMEDIATE")
+                with concurrent.futures.ThreadPoolExecutor(1) as submit:
+                    pending = submit.submit(f.mission, "one", "later")
+                    time.sleep(0.2)
+                    blocked = not pending.done()
+                    db.rollback()
+                    later = pending.result(timeout=10)
+                    assert blocked
+            f.free("two")
+            for job in (second, later):
+                f.reach(job, "completed")
+                f.items(job)
+            assert f.mission("one", "later") == later
+            assert f.http("GET", route)["receipt"] == receipt
+        assert json.loads(subprocess.check_output([
+            binary, "maintenance", "audit", f.root / "state"]))["checked_batches"] == 3
 
 
 def test_shared_resources(binary):
@@ -780,6 +822,8 @@ def profile_demo(f, server, base):
         finished(watch)
         assert not request(f.sock, "events")["items"]
         page.write_text(changed)
+        server.waiting.clear()
+        server.hold = threading.Event()
         queued = f.act(watch, "run_now")
         finished(watch)
         assert f.act(watch, "run_now") == queued
@@ -799,6 +843,17 @@ def profile_demo(f, server, base):
         jobs = {row["target"]: row["job_id"] for row in events}
         bounded, research = jobs["collect"], jobs["investigate"]
         f.began("one")
+        assert server.waiting.wait(10)
+        try:
+            # The bounded mission has a held worker. The other pool is
+            # simultaneously occupied by the authorized research request.
+            report = request(f.sock, "operations")
+            assert report["scheduler"]["active"] == 2
+            assert [row["collection"] for row in report["active"]] == [bounded]
+            assert f.http("GET", "/runs/" + research)["phase"] == "running"
+        finally:
+            server.hold.set()
+            server.hold = None
         # A larger allowance changes only this template's approval. It cannot
         # enlarge the admitted mission or take authority from the other rule.
         budget = plans["collect"]["limits"]
