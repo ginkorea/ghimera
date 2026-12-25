@@ -9,6 +9,7 @@ import resource
 import signal
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "native/tests"))
@@ -160,28 +161,64 @@ def verify(stage, previous, pressure=False):
         with running(previous or binary, not previous):
             original = collect("before")
             if pressure:
+
+                def expect_refusal(reason):
+                    report = request(f.sock, "operations")
+                    assert report["scheduler"]["pressure_reason"] == reason
+                    assert report["alerts"][0]["reason"] == reason
+                    refused = request(
+                        f.sock,
+                        "collections",
+                        dict(
+                            configuration_id="first",
+                            revision=original[0]["revision"],
+                            idempotency_key=reason,
+                        ),
+                        409,
+                    )
+                    assert refused["error"] == reason, refused
+
+                def recovered(reason):
+                    assert not request(f.sock, "operations")["scheduler"]["pressure_reason"]
+                    assert collect(reason) == collect(reason)
+                    print(f"{reason} recovered")
+
                 for mount, size, reason in (
                     ("/scratch", 4 << 20, "temporary_storage_pressure"),
                     ("/tmp", 32 << 20, "storage_pressure"),
                 ):
                     with fill(Path(mount), size):
-                        assert (
-                            request(f.sock, "operations")["scheduler"]["pressure_reason"] == reason
-                        )
-                        refused = request(
-                            f.sock,
-                            "collections",
-                            dict(
-                                configuration_id="first",
-                                revision=original[0]["revision"],
-                                idempotency_key=reason,
-                            ),
-                            409,
-                        )
-                        assert refused["error"] == reason, refused
-                    assert not request(f.sock, "operations")["scheduler"]["pressure_reason"]
-                    assert collect(reason) == collect(reason)
-                    print(f"{reason} recovered")
+                        expect_refusal(reason)
+                    recovered(reason)
+                for mount, setting, reason in (
+                    ("/scratch", "min_temp_free_inodes", "temporary_inode_pressure"),
+                    ("/tmp", "min_free_inodes", "inode_pressure"),
+                ):
+                    scheduler = request(f.sock, "operations")["scheduler"]
+                    remaining = os.statvfs(mount).f_favail
+                    assert remaining > 8192
+                    tight = request(
+                        f.sock,
+                        "operations/limits",
+                        dict(
+                            revision=scheduler["revision"],
+                            limits={**scheduler["limits"], setting: remaining - 32},
+                        ),
+                    )
+                    assert not tight["pressure_reason"]
+                    with tempfile.TemporaryDirectory(dir=mount) as small:
+                        for n in range(64):
+                            (Path(small) / str(n)).touch()
+                        expect_refusal(reason)
+                    request(
+                        f.sock,
+                        "operations/limits",
+                        dict(
+                            revision=tight["revision"],
+                            limits=scheduler["limits"],
+                        ),
+                    )
+                    recovered(reason)
         if pressure:
             # Leave space to create the staging tree, then force a short copy.
             with (state / "payload").open("xb") as payload:

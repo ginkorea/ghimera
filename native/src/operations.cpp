@@ -26,10 +26,14 @@ Value alerts(const Value& report) {
         out.push(fields({{"reason", reason}, {"remedy", remedy}}));
     };
     const auto* gate = report.find("scheduler");
-    if (gate && gate->find("storage_pressure")->as_bool())
+    if (gate && gate->str("pressure_reason") == "storage_pressure")
         warn("storage_pressure", "Check available space and the approved disk floor before admitting work");
     if (gate && gate->str("pressure_reason") == "temporary_storage_pressure")
         warn("temporary_storage_pressure", "Check available space and permissions for the service temporary directory");
+    if (gate && gate->str("pressure_reason") == "inode_pressure")
+        warn("inode_pressure", "Check free inodes on the state filesystem and archive verified data before resuming");
+    if (gate && gate->str("pressure_reason") == "temporary_inode_pressure")
+        warn("temporary_inode_pressure", "Check free inodes on the service temporary filesystem");
     if (gate && gate->str("pressure_reason") == "memory_pressure")
         warn("memory_pressure", "Check process RSS, procfs visibility and current worker limits");
     if (const auto* queue = report.find("delivery_queue")) {

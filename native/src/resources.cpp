@@ -5,6 +5,8 @@
 #include <filesystem>
 #include <fstream>
 #include <unistd.h>
+#include <sys/statvfs.h>
+#include <limits>
 
 #include "strict.hpp"
 #include "util.hpp"
@@ -12,7 +14,8 @@
 namespace ghn {
 namespace {
 using json::Value;
-constexpr const char* optional_limits[] = {"max_delivery_backlog", "max_process_rss_bytes", "min_temp_free_bytes"};
+constexpr const char* optional_limits[] = {"max_delivery_backlog", "max_process_rss_bytes", "min_temp_free_bytes",
+                                     "min_free_inodes", "min_temp_free_inodes"};
 Value read_limits(const Value& value) {
     strict::Model m(value, "service.resources");
     const auto total = m.integer("max_active", 16, 1, 128);
@@ -29,10 +32,22 @@ Value read_limits(const Value& value) {
     return m.out();
 }
 
-long long available(const std::string& directory) {
-    std::error_code ec;
-    const auto info = std::filesystem::space(directory, ec);
-    return ec ? -1 : static_cast<long long>(info.available);
+struct Capacity {
+    long long bytes = -1;
+    // Filesystems such as Btrfs allocate inodes dynamically and advertise
+    // no fixed pool. Distinguish that from an empty pool or a stat failure.
+    std::optional<long long> inodes = -1;
+};
+
+Capacity available(const std::filesystem::path& directory) {
+    struct statvfs info{};
+    if (::statvfs(directory.c_str(), &info)) return {};
+    constexpr auto largest = static_cast<unsigned long long>(std::numeric_limits<long long>::max());
+    const auto bytes = info.f_frsize && info.f_bavail > largest / info.f_frsize
+        ? largest : info.f_bavail * info.f_frsize;
+    Capacity capacity{static_cast<long long>(bytes), std::nullopt};
+    if (info.f_files) capacity.inodes = static_cast<long long>(std::min<unsigned long long>(info.f_favail, largest));
+    return capacity;
 }
 
 long long resident_bytes() {
@@ -44,19 +59,28 @@ long long resident_bytes() {
 
 std::string pressure_at(const Value& limits, const std::string& directory, Value* status = nullptr) {
     const auto minimum = limits.integer("min_free_bytes");
-    const auto free = (minimum || status) ? available(directory) : 0;
-    const bool disk = minimum && free < minimum;
+    const auto files = limits.integer("min_free_inodes");
+    const auto free = (minimum || files || status) ? available(directory) : Capacity{};
+    const bool disk = minimum && free.bytes < minimum;
+    const bool inodes = files && free.inodes && *free.inodes < files;
     if (status) {
-        status->set("available_bytes", free);
-        status->set("storage_pressure", disk);
+        status->set("available_bytes", free.bytes);
+        status->set("available_inodes", free.inodes ? Value(*free.inodes) : Value());
+        status->set("storage_pressure", disk || inodes);
     }
-    bool temp = false, memory = false;
-    if (limits.has("min_temp_free_bytes") || status) {
+    bool temp = false, temp_inodes = false, memory = false;
+    const auto scratch = limits.integer("min_temp_free_bytes");
+    const auto scratch_files = limits.integer("min_temp_free_inodes");
+    if (scratch || scratch_files || status) {
         std::error_code error;
         const auto path = std::filesystem::temp_directory_path(error);
-        const auto space = error ? -1 : available(path.string());
-        temp = limits.has("min_temp_free_bytes") && space < limits.integer("min_temp_free_bytes");
-        if (status) status->set("temp_available_bytes", space);
+        const auto space = error ? Capacity{} : available(path);
+        temp = scratch && space.bytes < scratch;
+        temp_inodes = scratch_files && space.inodes && *space.inodes < scratch_files;
+        if (status) {
+            status->set("temp_available_bytes", space.bytes);
+            status->set("temp_available_inodes", space.inodes ? Value(*space.inodes) : Value());
+        }
     }
     if (limits.has("max_process_rss_bytes") || status) {
         const auto rss = resident_bytes();
@@ -64,7 +88,9 @@ std::string pressure_at(const Value& limits, const std::string& directory, Value
         if (status) status->set("process_rss_bytes", rss);
     }
     if (disk) return "storage_pressure";
+    if (inodes) return "inode_pressure";
     if (temp) return "temporary_storage_pressure";
+    if (temp_inodes) return "temporary_inode_pressure";
     if (memory) return "memory_pressure";
     return {};
 }

@@ -13,6 +13,8 @@ max_per_host = 1
 max_per_profile = 1
 max_per_source = 2
 min_free_bytes = 536870912
+min_free_inodes = 4096
+min_temp_free_inodes = 1024
 standing_priority_seconds = 5
 
 [recovery]

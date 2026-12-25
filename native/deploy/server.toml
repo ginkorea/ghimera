@@ -14,6 +14,8 @@ max_per_source = 6
 max_per_profile = 3
 max_mission = 6
 min_free_bytes = 2147483648
+min_free_inodes = 4096
+min_temp_free_inodes = 1024
 standing_priority_seconds = 10
 
 [recovery]
