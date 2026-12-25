@@ -49,6 +49,11 @@ public:
     bool stopped() const;
     void refuse(const std::string& url, const std::string& reason, const std::string& detail = "");
     void count(const std::string& what, int n = 1);
+    bool read_site();
+    void read_seeds();
+    void stream(const Seed&);
+    void channel(const Seed&);
+    void video_channel(const Seed&);
     void candidate();
     void list_page();
     void unchanged();
@@ -78,9 +83,6 @@ public:
     // Called once for each of the site's seeds of this kind, in order, on one object per run.
     virtual void read(Visit& visit, const Seed& seed) = 0;
 };
-
-// The reader for a seed kind; null for the kinds the runner still reads itself.
-std::unique_ptr<SiteReader> make_reader(const std::string& kind);
 
 std::optional<ApiCredential> api_credential(const ApiRecipe& api);
 bool direct_response(const Response& response, const std::string& requested_url);

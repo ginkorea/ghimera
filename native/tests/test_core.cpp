@@ -16,6 +16,7 @@
 #include "pace.hpp"
 #include "policy.hpp"
 #include "publisher.hpp"
+#include "registry.hpp"
 #include "rx.hpp"
 #include "schedule.hpp"
 #include "spec.hpp"
@@ -821,4 +822,46 @@ TEST(public_address_guard) {
     CHECK(!is_public_address("::ffff:10.0.0.1"));
     CHECK(is_public_address("2606:4700::1111"));
     CHECK_THROWS(resolve_public("localhost", 80));
+}
+
+TEST(ability_plans_check_requirements_and_use_engine_order) {
+    const std::string recipe = R"(schema = "ghimera.watch/2"
+watch_id = "harbour"
+title = "Harbour notices"
+schedule = "0 * * * *"
+record_source = "web_news"
+[[sites]]
+site_id = "harbour.notices"
+hosts = ["harbour.example.test"]
+seeds = [{ kind = "item", url = "https://harbour.example.test/news/" }]
+abilities = ["pictures", "revisit"]
+revisit_after_seconds = [3600, 86400]
+[sites.media]
+capture = true
+)";
+    const auto s = load_spec_toml(recipe);
+    CHECK_EQ(s.digest, spec_from_value(s.canonical_value).digest);
+    CHECK_EQ(s.digest, load_spec_toml(replace_all(recipe, R"("pictures", "revisit")", R"("revisit", "pictures")")).digest);
+    const auto legacy = load_spec_toml(replace_all(recipe, R"(abilities = ["pictures", "revisit"])", ""));
+    const auto plan = plan_abilities(legacy.sites.front());
+    CHECK_EQ(plan.ordered.size(), 2U);
+    CHECK(plan.ordered.front()->id == Ability::revisit);
+    CHECK(plan.has(Ability::pictures));
+    CHECK_THROWS(load_spec_toml(replace_all(recipe, "capture = true", "capture = false")));
+    CHECK_THROWS(load_spec_toml(replace_all(recipe, "pictures", "made_up")));
+    CHECK_THROWS(load_spec_toml(replace_all(recipe, "pictures", "revisit")));
+    CHECK_THROWS(load_spec_toml(replace_all(recipe, "\"pictures\", ", "")));
+    Site site;
+    site.site_id = "sample";
+    site.seeds.emplace_back().kind = "jetstream";
+    for (auto rule : ability_registry()) {
+        std::vector<std::string> names{rule.name};
+        CHECK_THROWS(plan_abilities(site, &names));
+    }
+    site.seeds.front().kind = "list";
+    site.conversation.emplace();
+    std::vector<std::string> comments{"comments"};
+    CHECK_THROWS(plan_abilities(site, &comments));
+    for (const auto& name : seed_kinds()) CHECK(reader_for(name) != nullptr);
+    CHECK(!reader_for("unknown"));
 }

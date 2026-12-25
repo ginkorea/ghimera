@@ -1,7 +1,9 @@
 #include "reader.hpp"
 
-#include <map>
+#include <algorithm>
+#include <set>
 
+#include "registry.hpp"
 #include "rows_reader.hpp"
 
 namespace ghn {
@@ -9,15 +11,126 @@ namespace ghn {
 namespace {
 template <class Reader>
 std::unique_ptr<SiteReader> make() { return std::make_unique<Reader>(); }
+
+template <void (Visit::*read_seed)(const Seed&)>
+struct ProtocolReader final : SiteReader {
+    void read(Visit& visit, const Seed& seed) override { (visit.*read_seed)(seed); }
+};
+
+using enum ReaderKind;
+using enum Route;
+constexpr Reader readers[] = {
+    {"list", pages, listing}, {"feed", pages, listing}, {"sitemap", pages, discovery},
+    {"item", pages, listing}, {"index", pages, listing},
+    {"records", rows, dedicated, make<DocumentReader>},
+    {"api", rows, dedicated, make<ApiReader>},
+    {"youtube_atom", rows, dedicated, make<ProtocolReader<&Visit::video_channel>>},
+    {"jetstream", stream, dedicated, make<ProtocolReader<&Visit::stream>>},
+    {"telegram", channel, dedicated, make<ProtocolReader<&Visit::channel>>},
+    {"naver_search", pages, site}, {"naver_rss", pages, site}, {"naver_section", pages, site},
+    {"first_alert", rows, site}, {"ranked_html", rows, site},
+    {"search", pages, discovery}, {"json", pages, listing},
+};
+
+constexpr ReaderKind articles[] = {pages, forum};
+constexpr ReaderKind illustrated[] = {pages, forum, rows};
+constexpr ReaderKind discussions[] = {pages, rows};
+constexpr AbilityRule abilities[] = {
+    {Ability::revisit, "revisit", Stage::discover, articles,
+     [](const Site& s) { return !s.revisit_after_seconds.empty(); }, "set revisit_after_seconds"},
+    {Ability::pictures, "pictures", Stage::read, illustrated,
+     [](const Site& s) { return s.media.capture; }, "set media.capture = true"},
+    {Ability::comments, "comments", Stage::related, discussions,
+     [](const Site& s) {
+         return s.publisher_comments.has_value() || (s.naver && s.naver->comments) ||
+             std::any_of(s.seeds.begin(), s.seeds.end(), [](const Seed& seed) {
+                 return seed.youtube_atom && seed.youtube_atom->comments;
+             });
+     }, "configure a comment mapping for the reader"},
+};
+static_assert(std::is_sorted(std::begin(abilities), std::end(abilities),
+    [](const auto& a, const auto& b) { return a.stage < b.stage; }));
 }  // namespace
 
-std::unique_ptr<SiteReader> make_reader(const std::string& kind) {
-    static const std::map<std::string, std::unique_ptr<SiteReader> (*)()> readers{
-        {"records", make<DocumentReader>},
-        {"api", make<ApiReader>},
-    };
-    const auto found = readers.find(kind);
-    return found == readers.end() ? nullptr : found->second();
+const Reader* reader_for(std::string_view seed) {
+    for (const auto& reader : readers) if (reader.seed == seed) return &reader;
+    return nullptr;
+}
+
+bool seed_kind_native(const std::string& kind) { return reader_for(kind) != nullptr; }
+
+const std::vector<std::string>& seed_kinds() {
+    static const auto names = [] {
+        std::vector<std::string> result;
+        for (const auto& reader : readers) result.emplace_back(reader.seed);
+        return result;
+    }();
+    return names;
+}
+
+std::span<const AbilityRule> ability_registry() { return abilities; }
+
+AbilityPlan plan_abilities(const Site& s, const std::vector<std::string>* selected) {
+    std::set<std::string> pending;
+    const auto fail = [&](const std::string& reason) { throw SpecError(s.site_id + ".abilities: " + reason); };
+    if (selected)
+        for (const auto& name : *selected)
+            if (!pending.insert(name).second) fail("duplicate ability '" + name + "'");
+    for (const auto& name : pending)
+        if (std::none_of(std::begin(abilities), std::end(abilities), [&](const auto& a) { return name == a.name; }))
+            fail("unknown ability '" + name + "'");
+    AbilityPlan result;
+    for (const auto& rule : abilities) {
+        const bool configured = rule.configured(s);
+        if (selected) {
+            if (!pending.erase(rule.name)) {
+                if (configured) fail(std::string("settings for unlisted ability '") + rule.name + "'");
+                continue;
+            }
+            const bool fits = std::any_of(s.seeds.begin(), s.seeds.end(), [&](const Seed& seed) {
+                const auto* reader = reader_for(seed.kind);
+                if (!reader) return false;
+                const auto type = s.conversation ? ReaderKind::forum : reader->kind;
+                return std::find(rule.readers.begin(), rule.readers.end(), type) != rule.readers.end();
+            });
+            if (!fits) fail(std::string("'") + rule.name + "' does not fit " +
+                (s.conversation ? "forum. Replies are already collected as posts" : "these seeds"));
+            if (!configured) fail(std::string("'") + rule.name + "' requires settings. Please " + rule.requires_setting);
+        }
+        if (configured) result.ordered.push_back(&rule);
+    }
+    return result;
+}
+
+bool Visit::read_site() {
+    if (!site.seeds.empty() && site.seeds.front().ranked_chart)
+        runner_.emit_ranked_chart(run_, site, site.seeds.front());
+    else if (site.first_alert) runner_.emit_first_alert(run_, site);
+    else if (site.naver) runner_.emit_naver(run_, site);
+    else if (site.discord_messages && !site.discord_messages->next.empty()) runner_.read_discord_pages(run_, site);
+    else return false;
+    return true;
+}
+
+void Visit::read_seeds() {
+    std::map<std::string, std::unique_ptr<SiteReader>> readers;
+    for (const auto& seed : site.seeds) {
+        if (stopped()) break;
+        const auto* descriptor = reader_for(seed.kind);
+        if (!descriptor || !descriptor->create) continue;
+        auto& reader = readers[seed.kind];
+        if (!reader) reader = descriptor->create();
+        reader->read(*this, seed);
+    }
+}
+
+void Visit::stream(const Seed& seed) { runner_.emit_jetstream(run_, site, seed); }
+void Visit::channel(const Seed& seed) { runner_.emit_telegram(run_, site, seed); }
+void Visit::video_channel(const Seed& seed) {
+    int emitted = 0;
+    int batches = seed.youtube_atom->enrichment ? seed.youtube_atom->enrichment->batches_per_run : 0;
+    if (batches) runner_.emit_youtube_backlog(run_, site, *seed.youtube_atom, emitted, batches);
+    if (emitted < site.max_items_per_run) runner_.emit_youtube_atom(run_, site, seed, emitted, batches);
 }
 
 }  // namespace ghn

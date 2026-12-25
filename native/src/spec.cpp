@@ -1,3 +1,4 @@
+#include "registry.hpp"
 #include "spec.hpp"
 
 #include <algorithm>
@@ -304,8 +305,7 @@ Seed read_seed(const json::Value& raw, const std::string& where, json::Value& ou
     Model m(raw, where);
     Seed s;
     s.url = m.str("url", "", true);
-    s.kind = m.literal("kind", "list", {"list", "feed", "sitemap", "item", "index", "records", "api", "youtube_atom", "jetstream", "telegram",
-                                           "naver_search", "naver_rss", "naver_section", "first_alert", "ranked_html", "search", "json"});
+    s.kind = m.literal("kind", "list", seed_kinds());
     if (s.kind == "search") {
         if (!v2) refuse(where + ".kind", "search seeds require ghimera.watch/2");
         s.query = m.str("query", "", true);
@@ -1235,6 +1235,14 @@ Site read_site(const json::Value& raw, const std::string& where, bool v2, bool p
             if (!s.allows(url_host(plan.videos_url)) || !s.allows(url_host(plan.channels_url)))
                 refuse(w, "YouTube enrichment endpoint hosts must be listed under sites.hosts");
         }
+    }
+    if (m.get("abilities")) {
+        if (!v2) refuse(w + ".abilities", "requires ghimera.watch/2");
+        const auto selected = m.strs("abilities");
+        const auto plan = plan_abilities(s, &selected);
+        json::Array ordered;
+        for (const auto* rule : plan.ordered) ordered.emplace_back(rule->name);
+        m.put("abilities", std::move(ordered));
     }
     if (needs_follow && s.follow.empty()) refuse(w, "a site with list, feed or index seeds names follow patterns");
     m.finish();

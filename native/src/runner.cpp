@@ -1,3 +1,4 @@
+#include "registry.hpp"
 #include "runner.hpp"
 
 #include <functional>
@@ -160,13 +161,6 @@ std::string observed_content_digest(const std::string& title, const std::string&
 
 bool direct_response(const Response& response, const std::string& requested_url) {
     return response.final_url == requested_url && response.hops.empty();
-}
-
-bool seed_kind_native(const std::string& kind) {
-    return kind == "list" || kind == "feed" || kind == "sitemap" || kind == "item" || kind == "records" || kind == "index" ||
-           kind == "api" || kind == "youtube_atom" || kind == "jetstream" || kind == "telegram" ||
-           kind == "naver_search" || kind == "naver_rss" || kind == "naver_section" || kind == "first_alert" ||
-           kind == "ranked_html" || kind == "search" || kind == "json";
 }
 
 std::string item_key(const Site& site, const std::string& url) {
@@ -1472,8 +1466,7 @@ std::vector<std::tuple<std::string, std::string, std::string>> Runner::candidate
     };
     std::vector<Q> queue;
     for (const auto& seed : site.seeds)
-        if (seed.kind != "records" && seed.kind != "api" && seed.kind != "youtube_atom" &&
-            seed.kind != "jetstream" && seed.kind != "telegram" && seed.kind != "sitemap" && seed.kind != "search" &&
+        if (const auto* reader = reader_for(seed.kind); reader && reader->route == Route::listing &&
             !(spec.publisher_articles && spec.publisher_limits && seed.kind == "item"))
             queue.push_back({&seed, spec.publisher_articles ? publisher_url(seed.url) : seed.url, false});
     if (index_first)
@@ -2172,13 +2165,9 @@ void Runner::discover_publisher_site(Run& run, const Site& site) {
 
 void Runner::site(Run& run, const Site& site) {
     if (const auto why = pages_->unsupported(site); !why.empty()) { run.refuse(site.seeds.front().url, "sealed_pages_unsupported", why); return; }
-    if (!site.seeds.empty() && site.seeds.front().ranked_chart) {
-        emit_ranked_chart(run, site, site.seeds.front());
-        return;
-    }
-    if (site.first_alert) { emit_first_alert(run, site); return; }
-    if (site.naver) { emit_naver(run, site); return; }
-    if (site.discord_messages && !site.discord_messages->next.empty()) { read_discord_pages(run, site); return; }
+    Visit visit(*this, run, site);
+    if (visit.read_site()) return;
+    const auto abilities = plan_abilities(site);
     const auto described = pages_->sealed() && site.conversation ? pages_->forum(run.spec, site) : site.thread ? recipe_forum(site) : nullptr;
     const auto* forum = described ? described.get() :
         site.conversation ? &forum_adapter(site.conversation->dialect) : nullptr;
@@ -2288,7 +2277,8 @@ void Runner::site(Run& run, const Site& site) {
         if (!listed.count(url)) ++held_revisits;
         return false;
     };
-    if (std::any_of(site.seeds.begin(), site.seeds.end(), [](const auto& seed) { return seed.kind != "records"; }))
+    if (abilities.has(Ability::revisit) && std::any_of(site.seeds.begin(), site.seeds.end(),
+            [](const auto& seed) { return seed.kind != "records"; }))
         for (const auto& u : state_.due_revisits(spec.watch_id, site.site_id, site.revisit_after_seconds,
                                                  pacer_.now(), 500, from_url))
             if (!listed.count(u)) cands.emplace_back(u, "", "");
@@ -2564,22 +2554,7 @@ void Runner::site(Run& run, const Site& site) {
             state_.transaction([&] { for (const auto& checkpoint : checkpoints) checkpoint(); });
         if (index_first) state_.set_index_first(spec.watch_id, site.site_id, !*index_first);
     }
-    Visit visit(*this, run, site);
-    std::map<std::string, std::unique_ptr<SiteReader>> readers;
-    for (const auto& seed : site.seeds) {
-        if (options_.cancelled && options_.cancelled()) break;
-        auto& reader = readers.try_emplace(seed.kind, nullptr).first->second;
-        if (!reader) reader = make_reader(seed.kind);
-        if (reader) reader->read(visit, seed);
-        else if (seed.kind == "jetstream") emit_jetstream(run, site, seed);
-        else if (seed.kind == "telegram") emit_telegram(run, site, seed);
-        else if (seed.kind == "youtube_atom") {
-            int emitted = 0;
-            int batches = seed.youtube_atom->enrichment ? seed.youtube_atom->enrichment->batches_per_run : 0;
-            if (batches) emit_youtube_backlog(run, site, *seed.youtube_atom, emitted, batches);
-            if (emitted < site.max_items_per_run) emit_youtube_atom(run, site, seed, emitted, batches);
-        }
-    }
+    visit.read_seeds();
 }
 
 // ── items ──
