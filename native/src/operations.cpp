@@ -28,6 +28,12 @@ Value alerts(const Value& report) {
     const auto* gate = report.find("scheduler");
     if (gate && gate->find("storage_pressure")->as_bool())
         warn("storage_pressure", "Check available space and the approved disk floor before admitting work");
+    if (const auto* queue = report.find("delivery_queue")) {
+        if (queue->has("reason"))
+            warn(queue->str("reason").c_str(), "Check the queue, delivery worker and destination before resuming standing runs");
+        if (queue->integer("exhausted"))
+            warn("delivery_exhausted", "Reconcile exhausted deliveries against destination receipts before retrying");
+    }
     const auto& metrics = *report.find("metrics");
     if (metrics.find("outbox")->integer("entries"))
         warn("delivery_backlog", "Inspect pending receipts and destination health before retrying");

@@ -26,6 +26,7 @@ public:
     void start(std::string directory, const json::Value& saved);
     void update(const json::Value& limits, const std::function<void(const std::string&)>& save);
     bool pressure() const;
+    long long delivery_limit() const;
     std::string check(const Demand& demand, bool waiting = false);
     Permit acquire(Demand demand);
     json::Value status();

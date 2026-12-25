@@ -187,7 +187,7 @@ public:
     explicit DeliveryOutbox(DeliveryOutboxConfig config, bool create = false, std::function<double()> clock = now_seconds);
     const DeliveryOutboxConfig& config() const { return config_; }
 
-    DeliveryState enqueue(const std::string& payload);  // the same result again changes nothing
+    DeliveryState enqueue(const std::string& payload, long long max_backlog = 0);  // the same result again changes nothing
     DeliveryState state(const std::string& delivery_id);
     std::string result(const std::string& delivery_id);
     DeliveryQueue summary();
@@ -245,6 +245,8 @@ private:
 class QueueStore : public ObjectStore {
 public:
     QueueStore(DeliveryOutboxConfig config, bool leaves_machine);
+    void backlog_limit(std::function<long long()> limit) { limit_ = std::move(limit); }
+    json::Value status();
     bool put_new(const std::string& key, const std::string& payload, const std::string& content_type) override;
     bool put_new_file(const std::string& key, std::FILE* data, uint64_t bytes, const std::string& digest,
                       const std::string& content_type) override;
@@ -260,6 +262,9 @@ private:
     };
     DeliveryOutbox outbox_;
     bool leaves_machine_;
+    std::function<long long()> limit_;
+    std::chrono::steady_clock::time_point refresh_{};
+    DeliveryQueue queue_;
     std::mutex mu_;
     std::map<std::string, Entry> entries_;
 };

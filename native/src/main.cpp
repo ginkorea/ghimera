@@ -1614,6 +1614,8 @@ int cmd_preflight(const Options& o) {
     for (const auto& file : o.decisions) decisions.load_file(file);
     std::unique_ptr<Worker> worker;
     const auto service = o.service.empty() ? ServiceSettings{} : read_service_settings(toml_to_json(read_file(o.service)));
+    if (o.delivery_queue.empty() && service.resources && service.resources->delivery_limit())
+        throw std::runtime_error("service.resources.max_delivery_backlog needs --delivery-queue");
     if (!o.delivery_queue.empty()) load_delivery_file(o.delivery_queue);
     if (!o.worker_pool.empty()) read_worker_pool(toml_to_json(read_file(o.worker_pool)));
     if (!o.worker.empty()) {
@@ -1813,6 +1815,12 @@ int cmd_api(const Options& o) {
     signal(SIGTERM, on_signal);
     signal(SIGINT, on_signal);
     Core core(o, true);
+    if (auto* queue = dynamic_cast<QueueStore*>(core.store.get())) {
+        if (settings.resources) queue->backlog_limit([limits = settings.resources] { return limits->delivery_limit(); });
+        settings.delivery_status = [queue] { return queue->status(); };
+    } else if (settings.resources && settings.resources->delivery_limit()) {
+        throw std::runtime_error("service.resources.max_delivery_backlog needs --delivery-queue");
+    }
     auto announced = core.worker.load();
     const bool text_streams = core.transport->text_streams();
     auto capabilities = collection_capabilities(o, text_streams, announced.get(), core.documents.get());

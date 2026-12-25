@@ -102,9 +102,9 @@ robots = "obey"
             'schema = "ghimera.native-service/1"\nport = 0\ncredential_environment_variable = "GHN_FIXTURE_TOKEN"\n' + more)
 
     @contextlib.contextmanager
-    def running(self, *options, kill=False):
+    def running(self, *options, kill=False, queue=None):
         command = [self.binary, "api", "--socket", str(self.sock), "--specs", str(self.root), "--state", str(self.root / "state"),
-                   "--out", str(self.root / "out"), "--allow-sources", "outlet_fetch", "--decisions", str(self.root / "decisions.toml"),
+                   *(["--delivery-queue", str(queue)] if queue else ["--out", str(self.root / "out")]), "--allow-sources", "outlet_fetch", "--decisions", str(self.root / "decisions.toml"),
                    "--replay", str(self.root), "--worker", f"{sys.executable} {self.root / 'worker.py'}", "--worker-pool", str(self.root / "pool.settings"),
                    "--service", str(self.root / "service.settings"), *options]
         (self.root / "pool.settings").write_text(f'schema = "ghimera.worker-pool/1"\nprocesses = 3\ndirectory = "{self.root / "private"}"\n')
@@ -505,6 +505,43 @@ retention = "prune_acknowledged"
 max_prunes_per_cycle = 4
 acknowledged_age_seconds = 0.0
 ''')
+
+
+def test_delivery_backpressure_defers_standing_work_but_not_private_missions(binary):
+    with fixture(binary) as f:
+        config = f.root / "delivery.settings"
+        store = f'[destination]\nschema = "ghimera.directory-delivery/1"\ndirectory = "{f.root / "results"}"\n{STORE}'
+        delivery_file(config, f.root / "queue", store, 1)
+        subprocess.run([binary, "delivery", "create", "--config", config], check=True, capture_output=True)
+        f.settings("[jobs]\nmax_active_jobs=2\n[resources]\nmax_delivery_backlog=2\n")
+        f.free("one")
+        f.free("two")
+        with f.running(queue=config):
+            def watch(name):
+                recipe = f.http("POST", "/v1/configurations", dict(id="watch-" + name, recipe=name, mode="standing"), status=201)
+                return f.http("POST", "/v1/collections", dict(configuration_id="watch-" + name, revision=recipe["revision"],
+                              idempotency_key="watch-" + name, run_now=True), status=202)
+            def report():
+                return f.http("GET", "/v1/operations")
+            scheduler = report()["scheduler"]
+            f.http("POST", "/v1/operations/limits", dict(revision=scheduler["revision"],
+                   limits=dict(scheduler["limits"], max_delivery_backlog=1)))
+            watch("one")
+            held = wait_until(report, lambda x: x["delivery_queue"]["pending"] == 1)
+            assert any(alert["reason"] == "delivery_backpressure" for alert in held["alerts"])
+            second = watch("two")
+            def progress():
+                return f.http("GET", "/v1/operations/" + second["id"])
+            wait_until(progress, lambda x: x.get("waiting_for") == "delivery_backpressure")
+            f.reach(f.mission("one", "private"), "completed")
+            assert progress()["waiting_for"] == "delivery_backpressure"
+            sender = subprocess.Popen([binary, "delivery", "run", "--config", config], stdout=subprocess.DEVNULL)
+            try:
+                wait_until(report, lambda x: x["delivery_queue"]["acknowledged"] == 2)
+            finally:
+                sender.terminate()
+                assert sender.wait(timeout=10) == 0
+            assert report()["delivery_queue"]["pending"] == 0
 
 
 def test_collected_files_cross_to_another_collector(binary):

@@ -1777,6 +1777,10 @@ Demand Control::demand(const Value& collection) {
 }
 
 std::string Control::blocked(const Value& collection, bool waiting) {
+    if (settings.delivery_status && collection.str("mode") == "standing") {
+        const auto reason = settings.delivery_status().str("reason");
+        if (!reason.empty()) return reason;
+    }
     if (settings.resources) {
         const auto reason = settings.resources->check(demand(collection), waiting);
         if (!reason.empty()) return reason;
@@ -1837,6 +1841,7 @@ Value Control::operations(const Request& req, const std::vector<std::string>& pa
             {"limits", ai::fields({{"max_queued", settings.max_queued}, {"max_active_collections", settings.max_active_collections},
                 {"max_active_per_profile", settings.max_active_per_profile}, {"max_active_per_source", settings.max_active_per_source}})}});
         if (settings.resources) report.set("scheduler", settings.resources->status());
+        if (settings.delivery_status) report.set("delivery_queue", settings.delivery_status());
         if (settings.runs) report.set("research", settings.runs->health());
         report.set("alerts", ops::alerts(report));
         return report;

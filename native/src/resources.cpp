@@ -19,6 +19,7 @@ Value read_limits(const Value& value) {
     m.integer("reserved_collection", 0, 0, total - research);
     if (m.out().integer("reserved_collection") >= total)
         strict::refuse("service.resources.reserved_collection", "must leave room for research");
+    if (m.get("max_delivery_backlog")) m.integer("max_delivery_backlog", 1, 1);
     m.integer("min_free_bytes", 0, 0);
     m.integer("standing_priority_seconds", 0, -3600, 3600);
     m.finish();
@@ -32,6 +33,8 @@ long long available(const std::string& directory) {
 }
 
 void validate(const Value& limits, const Value& cap) {
+    if (limits.has("max_delivery_backlog") != cap.has("max_delivery_backlog"))
+        strict::refuse("service.resources.max_delivery_backlog", "must remain present when installed");
     for (const auto& [name, value] : cap.members()) {
         const bool minimum = name == "min_free_bytes" || name.starts_with("reserved_");
         if (name != "standing_priority_seconds" &&
@@ -47,6 +50,8 @@ void Resources::start(std::string directory, const Value& saved) {
     std::lock_guard lock(mutex_);
     if (!saved.is_null()) {
         auto limits = read_limits(saved);
+        if (ceiling_.has("max_delivery_backlog") && !limits.has("max_delivery_backlog"))
+            limits.set("max_delivery_backlog", *ceiling_.find("max_delivery_backlog"));
         validate(limits, ceiling_);
         limits_ = std::move(limits);
     }
@@ -59,6 +64,11 @@ void Resources::update(const Value& value, const std::function<void(const std::s
     std::lock_guard lock(mutex_);
     save(json::dump(next));
     limits_ = std::move(next);
+}
+
+long long Resources::delivery_limit() const {
+    std::lock_guard lock(mutex_);
+    return limits_.integer("max_delivery_backlog");
 }
 
 bool Resources::pressure() const {

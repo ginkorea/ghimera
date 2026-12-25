@@ -168,6 +168,30 @@ int delivery_command(const std::vector<std::string>& arguments, const std::atomi
 
 QueueStore::QueueStore(DeliveryOutboxConfig config, bool leaves_machine) : outbox_(std::move(config)), leaves_machine_(leaves_machine) {}
 
+json::Value QueueStore::status() {
+    // Admission is advisory. The insert transaction enforces the limit even
+    // when a separate sender or another producer changes the queue in between.
+    const auto limit = limit_ ? limit_() : 0;
+    std::lock_guard lock(mu_);
+    const auto now = std::chrono::steady_clock::now();
+    if (now >= refresh_) {
+        try { queue_ = outbox_.summary(); }
+        catch (const std::exception&) {
+            auto error = json::Value::object();
+            error.set("reason", "delivery_unavailable");
+            return error;
+        }
+        refresh_ = now + std::chrono::milliseconds(250);
+    }
+    auto report = queue_.value();
+    report.set("max_items", outbox_.config().max_items);
+    report.set("dispatch_concurrency", outbox_.config().dispatch_concurrency);
+    report.set("max_backlog", limit);
+    if (limit && queue_.delivering + queue_.pending >= limit) report.set("reason", "delivery_backpressure");
+    else if (queue_.items >= outbox_.config().max_items) report.set("reason", "delivery_capacity");
+    return report;
+}
+
 std::string QueueStore::describe() const { return "queue:" + outbox_.config().target.id + "@" + outbox_.config().target.revision; }
 
 bool QueueStore::put_new(const std::string& key, const std::string& payload, const std::string& content_type) {
@@ -178,9 +202,10 @@ bool QueueStore::put_new(const std::string& key, const std::string& payload, con
     object.set("sha256", sha256_hex(payload));
     object.set("body_base64", base64_encode(payload));
     DeliveryState state;
-    try { state = outbox_.enqueue(json::dump(object)); }
+    try { state = outbox_.enqueue(json::dump(object), limit_ ? limit_() : 0); }
     catch (const DeliveryRefused& e) { throw SinkRefused("store_failed", e.what()); }
     std::lock_guard lock(mu_);
+    refresh_ = {};
     // Reading back proves the queue holds it; one delivered and dropped before is proved by its record.
     auto& entry = entries_[key];
     entry = {state.delivery_id, state.payload_retained ? "" : payload, entry.unread + 1};

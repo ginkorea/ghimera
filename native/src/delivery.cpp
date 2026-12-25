@@ -398,7 +398,7 @@ void DeliveryOutbox::accepts(const DeliverySink& sink) const {
     if (directory && directory->config().directory == config_.directory) throw DeliveryRefused("the queue and its destination need separate directories");
 }
 
-DeliveryState DeliveryOutbox::enqueue(const std::string& payload) {
+DeliveryState DeliveryOutbox::enqueue(const std::string& payload, long long max_backlog) {
     const DeliveryItem item{config_.target, delivery_payload(payload)};
     const auto bytes = item.bytes(), id = item.identity();
     if (static_cast<long long>(bytes.size()) > config_.max_item_bytes)
@@ -407,6 +407,11 @@ DeliveryState DeliveryOutbox::enqueue(const std::string& payload) {
     auto db = open();
     db->transaction([&] {
         if (db->query("SELECT 1 FROM items WHERE id=?").text(id).step()) return;
+        if (max_backlog) {
+            auto pending = db->query("SELECT COUNT(*) FROM items WHERE state IN ('pending','delivering')");
+            pending.step();
+            if (pending.number(0) >= max_backlog) throw DeliveryRefused("delivery backlog at service limit");
+        }
         auto held = db->query("SELECT COUNT(*),COALESCE(SUM(length(payload)),0) FROM items");
         held.step();
         if (held.number(0) >= config_.max_items || held.number(1) + static_cast<long long>(bytes.size()) +
@@ -466,6 +471,11 @@ std::optional<std::pair<DeliveryItem, std::string>> DeliveryOutbox::claim() {
     auto db = open();
     std::optional<std::pair<DeliveryItem, std::string>> claimed;
     db->transaction([&] {
+        // Serialize this check with the claim, including across native dispatch
+        // processes sharing the queue. A crashed lease holds capacity until expiry.
+        auto live = db->query("SELECT COUNT(*) FROM items WHERE state='delivering' AND lease_until>?");
+        live.real(at).step();
+        if (live.number(0) >= config_.dispatch_concurrency) return;
         auto next = db->query("SELECT id,attempts FROM items WHERE payload IS NOT NULL AND attempts<?"
                               " AND ((state='pending' AND next_attempt<=?) OR (state='delivering' AND lease_until<=?)) ORDER BY rowid LIMIT 1");
         if (!next.integer(config_.max_attempts).real(at).real(at).step()) return;

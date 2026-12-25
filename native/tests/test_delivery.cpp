@@ -222,6 +222,29 @@ TEST(a_copy_that_arrived_before_a_crash_is_acknowledged_and_not_written_again) {
     CHECK_EQ(sink.writes.load(), 1);
 }
 
+TEST(native_senders_share_claim_capacity_and_producers_keep_idempotency_under_pressure) {
+    Bench b;
+    DeliveryOutbox peer(b.box.config(), false, [&] { return b.now; });
+    const auto id = b.box.enqueue(another(1), 1).delivery_id;
+    CHECK_EQ(peer.enqueue(another(1), 1).delivery_id, id);
+    CHECK_THROWS(peer.enqueue(another(2), 1));
+    const auto second = peer.enqueue(another(2), 2).delivery_id;
+    InterruptedSink sink(store_config(b.dir + "/shared"), true);
+    std::atomic<bool> stopped{false};
+    std::thread sending([&] { b.box.dispatch(sink, &stopped); });
+    const auto started = eventually([&] { return sink.writes == 1; });
+    stopped = true;
+    sending.join();
+    CHECK(started);
+    DirectoryDeliverySink receiver(store_config(b.dir + "/shared"));
+    CHECK(peer.dispatch(receiver).empty());
+    CHECK_EQ(peer.state(second).attempts, 0);
+    b.now += 11;
+    CHECK_EQ(peer.dispatch(receiver).at(0).delivery_id, id);
+    CHECK_EQ(b.box.dispatch(receiver).at(0).delivery_id, second);
+    CHECK_EQ(peer.summary().acknowledged, 2);
+}
+
 TEST(a_slow_delivery_does_not_hold_up_the_one_beside_it) {
     struct Slow : DirectoryDeliverySink {
         using DirectoryDeliverySink::DirectoryDeliverySink;
