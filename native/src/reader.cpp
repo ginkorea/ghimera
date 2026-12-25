@@ -102,9 +102,15 @@ AbilityPlan plan_abilities(const Site& s, const std::vector<std::string>* select
             const bool fits = std::any_of(s.seeds.begin(), s.seeds.end(), [&](const Seed& seed) {
                 const auto* reader = reader_for(seed.kind);
                 if (!reader) return false;
+                if (rule.id == Ability::revisit && reader->route == Route::site) return false;
+                if (rule.id == Ability::pictures && reader->kind == ReaderKind::rows)
+                    return seed.records && !seed.records->links_path.empty();
                 const auto type = s.conversation ? ReaderKind::forum : reader->kind;
                 return std::find(rule.readers.begin(), rule.readers.end(), type) != rule.readers.end();
             });
+            if (!fits && rule.id == Ability::pictures && std::any_of(s.seeds.begin(), s.seeds.end(),
+                [](const Seed& seed) { return seed.records.has_value(); }))
+                fail("'pictures' on rows needs records.links_path pointing to an array of media URLs");
             if (!fits) fail(std::string("'") + rule.name + "' does not fit " +
                 (s.conversation ? "forum. Replies are already collected as posts" : "these seeds"));
             if (!configured) fail(std::string("'") + rule.name + "' requires settings. Please " + rule.requires_setting);

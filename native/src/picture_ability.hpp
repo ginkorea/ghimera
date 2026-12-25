@@ -4,6 +4,9 @@
 
 namespace ghn {
 
+std::vector<MediaPosition> row_media(const std::string& base, const MediaRecipe&,
+                                     const std::vector<std::string>& links);
+
 // Capture attachments only after a parent identity and admission are known.
 class PictureAbility {
     using Run = Runner::Run;

@@ -123,6 +123,12 @@ RecordsMapping read_records(const json::Value& raw, const std::string& where, js
         r.require = m.strs("require");
         r.has_require = true;
     }
+    if (!api_rows && m.get("links_path")) {
+        r.links_path = m.str("links_path", "");
+        static const Regex path(R"(\A[^\W\d]\w*(?:[.][^\W\d]\w*)*\Z)");
+        if (!path.search(r.links_path) || r.format == "csv")
+            refuse(where + ".links_path", "needs a dotted path to a JSON array of URLs");
+    }
     if (api_rows) {
         r.author_id = m.str("author_id", "");
         r.author_name = m.str("author_name", "");

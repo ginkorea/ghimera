@@ -824,3 +824,32 @@ TEST(research_job_persists_inline_comments_in_the_verified_document) {
     if (rows) CHECK_EQ(rows->as_array()[0].str("source_sha256"), page.str("sha256"));
     CHECK(d.sound());
 }
+
+TEST(mapped_row_pictures_wait_for_admission_and_recheck_an_unchanged_document) {
+    Pages d;
+    const std::string url = "https://site.test/rows";
+    auto doc = answer(R"([{"id":1,"title":"Opening","date":"2026-03-01","images":["https://site.test/p.jpg","https://site.test/p.jpg","https://site.test/story"]}])", "application/json");
+    doc.headers["etag"] = "same";
+    d.web[url] = {doc};
+    const auto fields_of_row = fields({{"id", "{id}"}, {"title", "{title}"}, {"published", "date"}, {"links_path", "images"}});
+    auto recipe = fields({
+        {"schema", "ghimera.watch/2"}, {"watch_id", "row-pictures"}, {"title", "News"},
+        {"schedule", "0 * * * *"}, {"record_source", "web_news"},
+        {"sites", Array{fields({{"site_id", "harbour"}, {"hosts", Array{"site.test"}},
+            {"seeds", Array{fields({{"url", url}, {"kind", "records"}, {"records", fields_of_row}})}},
+            {"abilities", Array{"pictures"}}, {"media", fields({{"capture", true}, {"kinds", Array{"image"}}})}})}}
+    });
+    const auto spec = ghn::spec_from_value(recipe);
+    ghn::Runner watch(d, d.state, d.pacer, d.decisions, d.options);
+    auto first = watch.run(spec, "first");
+    CHECK_EQ(first.items.size(), 1u);
+    CHECK(first.receipt.has("media_pending"));
+    auto again = watch.run(spec, "again");
+    CHECK(again.items.empty());
+    CHECK(again.receipt.has("media_pending"));
+    for (const auto& request : d.requests) CHECK(request.url == url || request.url.ends_with("/robots.txt"));
+    for (const auto& header : d.request(url).headers) CHECK(header.first != "If-None-Match");
+    auto& row = *recipe.find("sites")->as_array().front().find("seeds")->as_array().front().find("records");
+    row.erase("links_path");
+    CHECK_THROWS(ghn::spec_from_value(recipe));
+}

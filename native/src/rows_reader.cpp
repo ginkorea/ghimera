@@ -5,6 +5,7 @@
 #include <set>
 
 #include "api.hpp"
+#include "picture_ability.hpp"
 #include "url.hpp"
 #include "util.hpp"
 
@@ -23,8 +24,11 @@ std::optional<EventRecord> RowsReader::row(Visit& visit, const Seed& seed, const
 
 Extracted RowsReader::content(const Visit& visit, EventRecord& event, const char* method) {
     const auto& language = visit.site.extraction.language;
-    return {event.title, event.published, event.organiser, event.body, language.empty() ? "und" : language,
+    Extracted read{event.title, event.published, event.organiser, event.body, language.empty() ? "und" : language,
             language.empty() ? "undetermined" : "declared", std::move(event.links), {}, method};
+    if (visit.site.media.capture && !event.withdrawn && !read.links.empty())
+        read.media = row_media(event.url, visit.site.media, read.links);
+    return read;
 }
 
 void DocumentReader::read(Visit& visit, const Seed& seed) {
@@ -36,7 +40,9 @@ void DocumentReader::read(Visit& visit, const Seed& seed) {
     const auto projection_revision = "event-fields/1:" + spec.digest;
     const auto projection = state.control_get(projection_scope, page_key);
     const auto saved = state.page(page_key);
-    const auto* held = saved && projection == projection_revision ? &*saved : nullptr;
+    // A decision can change even when the document bytes have not.
+    const bool attachments = site.media.capture && !mapping.links_path.empty();
+    const auto* held = !attachments && saved && projection == projection_revision ? &*saved : nullptr;
     Headers headers;
     if (held && held->response_url == seed.url) {
         if (!held->etag.empty()) headers.emplace_back("If-None-Match", held->etag);
@@ -96,18 +102,17 @@ void DocumentReader::read(Visit& visit, const Seed& seed) {
         const auto known = state.item(spec.watch_id, key);
         if (kept >= site.max_items_per_run) {
             const auto published = event->published ? event->published->iso : "";
-            std::vector<std::string> authored;
+            auto authored = event->links;
             if (spec.rules().links_from_text) append_http_links(authored, plain_http_links(event->body), 200);
             auto links = json::Value::array();
             for (const auto& link : authored) links.push(link);
-            if (!known || known->url != event->url ||
+            if (attachments || !known || known->url != event->url ||
                 known->content_sha256 != observed_content_digest(event->title, published, event->body, links, event_fields(*event))) {
                 visit.count("deferred");
                 caught_up = false;
             }
             continue;
         }
-        event->links.clear();
         auto read = content(visit, *event, "records");
         if (visit.keep(key, known, event->url, got, std::move(read), raw, *event)) visit.flush_after(++kept);
     }

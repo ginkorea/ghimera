@@ -11,6 +11,7 @@
 
 #include "html.hpp"
 #include "pictures.hpp"
+#include "picture_ability.hpp"
 #include "sink.hpp"
 #include "state.hpp"
 #include "url.hpp"
@@ -202,7 +203,7 @@ std::string MediaAdmissions::thread_revision(const std::string& source, const st
     return basis.empty() ? std::string{} : sha256_hex(basis);
 }
 
-std::vector<MediaPosition> find_media(const HtmlDoc& doc, const std::string& base, const MediaRecipe& recipe,
+static std::vector<MediaPosition> positions(const HtmlDoc* doc, const std::string& base, const MediaRecipe& recipe,
                                       const std::vector<std::string>& authored_links, xmlNode* scope) {
     if (!recipe.capture) return {};
     const std::array<std::string, 4> kinds{"image", "gif", "video", "audio"};
@@ -233,7 +234,7 @@ std::vector<MediaPosition> find_media(const HtmlDoc& doc, const std::string& bas
             if (about.is_object()) said[url] = std::move(about);
         }
     };
-    for (auto* node : doc.iter({"img", "video", "audio", "a"}, scope)) {
+    if (doc) for (auto* node : doc->iter({"img", "video", "audio", "a"}, scope)) {
         const auto tag = tag_of(node);
         if (tag == "a") {
             if (!rules || wanted_picture(attr(node, "href") + " " + text_content(node) + " " + attr(node, "class"), *rules)) add(attr(node, "href"), "");
@@ -246,19 +247,30 @@ std::vector<MediaPosition> find_media(const HtmlDoc& doc, const std::string& bas
         auto src = attr(node, "data-src");
         if (src.empty()) src = attr(node, "src");
         if (src.empty() && (tag == "video" || tag == "audio")) {
-            for (const auto& child : doc.select("xpath:./source[@src]", node)) {
+            for (const auto& child : doc->select("xpath:./source[@src]", node)) {
                 src = attr(child.node, "src");
                 if (!src.empty()) break;
             }
         }
         add(src, tag == "img" ? "image" : tag);
     }
-    for (const auto& link : authored_links) add(link, "");
+    for (const auto& link : authored_links)
+        if (doc || !rules || wanted_picture(link, *rules)) add(link, "");
     std::vector<MediaPosition> out;
     for (size_t i = 0; i < kinds.size(); ++i)
         for (size_t j = 0; j < urls[i].size() && out.size() < static_cast<size_t>(recipe.max_positions); ++j)
             out.push_back({static_cast<int>(out.size()), static_cast<int>(j), kinds[i], urls[i][j], said[urls[i][j]]});
     return out;
+}
+
+std::vector<MediaPosition> find_media(const HtmlDoc& doc, const std::string& base, const MediaRecipe& recipe,
+                                      const std::vector<std::string>& authored_links, xmlNode* scope) {
+    return positions(&doc, base, recipe, authored_links, scope);
+}
+
+std::vector<MediaPosition> row_media(const std::string& base, const MediaRecipe& recipe,
+                                     const std::vector<std::string>& links) {
+    return positions(nullptr, base, recipe, links, nullptr);
 }
 
 std::string media_content_digest(const std::string& digest, const std::vector<MediaPosition>& positions) {

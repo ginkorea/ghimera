@@ -242,6 +242,17 @@ EventRecord read_record(const json::Value& row, const RecordsMapping& mapping, c
     if (!event.start && !event.published) throw std::invalid_argument("record has no date");
     event.organiser = mapping.organiser;
     auto detail = render(mapping.body, row, mapping.api_rows);
+    if (!mapping.links_path.empty()) {
+        const auto* links = field_at(row, mapping.links_path, true);
+        if (links && links->is_array()) {
+            std::set<std::string> seen;
+            for (const auto& link : links->as_array()) {
+                if (link.is_string() && !public_http_host(link.as_string()).empty() &&
+                    seen.insert(link.as_string()).second) event.links.push_back(link.as_string());
+                if (event.links.size() >= 200) break;
+            }
+        }
+    }
     if (mapping.api_rows) {
         const auto author = render(mapping.author_id, row, true);
         const auto name = render(mapping.author_name, row, true);
@@ -270,17 +281,6 @@ EventRecord read_record(const json::Value& row, const RecordsMapping& mapping, c
             }
             if (!root.empty()) event.thread.set("root_id", root);
             if (!mapping.post_kind.empty()) event.thread.set("post_kind", mapping.post_kind);
-        }
-        if (!mapping.links_path.empty()) {
-            const auto* links = field_at(row, mapping.links_path, true);
-            if (links && links->is_array()) {
-                std::set<std::string> seen;
-                for (const auto& link : links->as_array()) {
-                    if (link.is_string() && !public_http_host(link.as_string()).empty() &&
-                        seen.insert(link.as_string()).second) event.links.push_back(link.as_string());
-                    if (event.links.size() >= 200) break;
-                }
-            }
         }
         if (!event.start) {
             event.body = std::move(detail);
