@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Native development, integration and release checks from the same build.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mode=${1:-fast}
+case "$mode" in
+    fast|native|release|bench) ;;
+    *) echo 'Usage: scripts/verify.sh [fast|native|release|bench]' >&2; exit 2 ;;
+esac
+
+build=${GHIMERA_NATIVE_BUILD:-"$PWD/gate-work/build"}
+python=${GHIMERA_GATE_PYTHON:-"$PWD/.venv/bin/python"}
+if [[ ! -x "$python" ]]; then python=$(command -v python3); fi
+for name in $(compgen -e | grep -E '(^|_)(TOKEN|SECRET|PASSWORD|API_KEY)$' || true); do
+    unset "$name"
+done
+mkdir -p "$build"
+"$python" scripts/capabilities.py > "$build/capabilities.json"
+cmake -S native -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DPython3_EXECUTABLE="$python"
+cmake --build "$build" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
+
+case "$mode" in
+    fast)
+        for group in one_page_collector page_navigation revisit mixed_index kept_pages; do
+            "$build/ghn_tests" "$group" 2>&1 | tee "$build/$group.log"
+            grep -Eq '^[1-9][0-9]* tests, 0 failures' "$build/$group.log"
+        done ;;
+    bench)
+        "$python" scripts/benchmark.py "$build/ghn_tests" ;;
+    native|release)
+        export CTEST_PARALLEL_LEVEL=${CTEST_PARALLEL_LEVEL:-3}
+        ctest --test-dir "$build" --no-tests=error --output-on-failure
+        if [[ "$mode" == release ]]; then
+            if grep -F "skipped:" "$build/Testing/Temporary/LastTest.log"; then
+                echo "Install the missing native test dependencies before release." >&2
+                exit 1
+            fi
+            bash scripts/gate.sh
+        fi ;;
+esac

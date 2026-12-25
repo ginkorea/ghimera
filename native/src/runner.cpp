@@ -35,6 +35,8 @@
 #include "naver.hpp"
 #include "naver_comments.hpp"
 #include "pageviews.hpp"
+#include "page_collector.hpp"
+#include "revisit.hpp"
 #include "picture_words.hpp"
 #include "publisher.hpp"
 #include "publisher_state.hpp"
@@ -1456,6 +1458,8 @@ std::vector<std::tuple<std::string, std::string, std::string>> Runner::candidate
     Run& run, const Site& site, std::vector<std::function<void()>>& checkpoints, bool& complete, int page_limit,
     bool durable_discovery, std::optional<bool> index_first, const ForumAdapter* forum) {
     const Spec& spec = run.spec;
+    const PageCollector collector(spec, site, *pages_);
+    const PageNavigation navigation(site);
     const bool bind_discovery_validators = spec.publisher_articles || spec.record_source == "discord";
     std::vector<std::tuple<std::string, std::string, std::string>> found;
     std::map<std::string, size_t> found_urls;
@@ -1606,18 +1610,9 @@ std::vector<std::tuple<std::string, std::string, std::string>> Runner::candidate
             unchanged = held && held->body_sha256 == body_sha && !q.backfill && !leads_on &&
                         (!bind_discovery_validators || held->response_url == response.final_url);
             if (!unchanged) {
-                if (seed.lists_entries()) {
-                    auto read = pages_->feed(spec, site, seed, response.body, response.final_url);
-                    links = std::move(read.links);
-                    listing = std::move(read.listing);
-                } else if (rendered.empty()) {
-                    links = pages_->list(spec, site, response.body, response.header("content-type"), response.final_url);
-                } else {
-                    links = pages_->list(spec, site, rendered, "text/html; charset=utf-8", response.final_url);
-                }
-                if (seed.attachments)
-                    for (const auto& entry : listing->entries)
-                        if (entry.attachment && !entry.url.empty()) links.emplace_back(entry.url, entry.title, "");
+                auto read = collector.discover(seed, response, rendered);
+                links = std::move(read.links);
+                listing = std::move(read.listing);
                 if (seed.keep_document) emit_listing(run, site, seed, q.url, got, *listing);
             }
         } catch (const BlockedPage&) {
@@ -1643,36 +1638,14 @@ std::vector<std::tuple<std::string, std::string, std::string>> Runner::candidate
         std::vector<std::pair<double, std::string>> sections;
         const auto page_start = found.size();
         for (const auto& [link, text, date_text] : links) {
-            auto target = spec.publisher_articles ? publisher_url(url_join(response.final_url, link)) : link;
+            const auto [target, section, article, next] = navigation.classify(
+                seed, response.final_url, link, text, spec.publisher_articles, durable_discovery);
             if (target.empty()) continue;
-            if (durable_discovery) {
-                const auto address = url_split(target);
-                if ((address.scheme != "http" && address.scheme != "https") ||
-                    address.netloc.find('@') != std::string::npos) continue;
-            }
-            bool stopped = false;
-            for (const auto& p : site.stop)
-                if (Regex(p).search(target)) { stopped = true; break; }
-            if (stopped) continue;
-            std::string host = url_host(target);
-            bool wanted = site.terms.empty();
-            std::string hay = ascii_lower(text + " " + target);
-            for (const auto& term : site.terms)
-                if (hay.find(ascii_lower(term)) != std::string::npos) wanted = true;
-            const bool section = !site.explore.empty() && std::any_of(site.explore.begin(), site.explore.end(),
-                [&](const auto& p) { return Regex(p).search(target).has_value(); });
-            // Without follow, an API's rows are pages, except those that lead to further answers of the API.
-            bool follows = site.follow.empty() && (seed.kind == "json" ? !section : spec.publisher_articles && seed.kind == "feed");
-            for (const auto& p : site.follow)
-                if (Regex(p).search(target)) { follows = true; break; }
-            bool paginates = false;
-            for (const auto& p : site.paginate)
-                if (Regex(p).search(target)) { paginates = true; break; }
-            if (leads_on && section && site.allows(host) && !visited.count(target)) {
+            if (leads_on && section && !visited.count(target)) {
                 const auto read = state_.control_get(section_scope, sha256_hex(site.site_id + "\n" + target));
                 sections.emplace_back(read ? std::stod(*read) : 0.0, target);
             }
-            if (follows && site.allows(host) && wanted) {
+            if (article) {
                 auto [position, inserted] = found_urls.emplace(target, found.size());
                 auto date = date_text;
                 if (durable_discovery && !date.empty() && !parse_date(date, site.extraction.timezone)) date.clear();
@@ -1688,7 +1661,7 @@ std::vector<std::tuple<std::string, std::string, std::string>> Runner::candidate
                             state_.queue_watch_leads(spec.watch_id, site.site_id, {&lead, 1}, pacer_.now());
                     }
                 }
-            } else if (paginates && site.allows(host)) {
+            } else if (next) {
                 page_next.push_back(target);
             }
         }
@@ -2430,8 +2403,7 @@ void Runner::site(Run& run, const Site& site) {
         bool revisit = false;
         if (known && !document_refresh && !discord_refresh && !watched.count(raw_url) &&
             !(spec.publisher_articles && listed.count(raw_url))) {
-            revisit = known->revisits < static_cast<int>(site.revisit_after_seconds.size()) &&
-                      now - known->first_seen >= site.revisit_after_seconds[static_cast<size_t>(known->revisits)];
+            revisit = Revisit(site.revisit_after_seconds).due(known->first_seen, known->revisits, now);
             if (revisit && ptt_revisit_held(key)) {
                 finish_lead();  // The existing article checkpoint keeps the revisit pending.
                 run.count(site, "ptt_revisits_deferred");
@@ -2801,12 +2773,14 @@ void Runner::emit_page(Run& run, const Site& site, const std::string& key, const
             event->provider.set("document_parse", read_document(ex));
         } else if (renders(site, response)) {
             const auto rendered = render_page(run, site, response);
-            ex = pages_->item(run.spec, site, {rendered.html, "text/html; charset=utf-8", response.final_url, link_text, published_hint, drifted}, fields);
+            ex = PageCollector(run.spec, site, *pages_).article(
+                response, &rendered.html, link_text, published_hint, drifted, fields);
             event.emplace();
             event->provider = json::Value::object();
             event->provider.set("render", rendered.evidence);
         } else {
-            ex = pages_->item(run.spec, site, {response.body, response.header("content-type"), response.final_url, link_text, published_hint, drifted}, fields);
+            ex = PageCollector(run.spec, site, *pages_).article(
+                response, nullptr, link_text, published_hint, drifted, fields);
         }
         if (drifted) {
             if (ex.reading.is_object()) ex.reading.set("selectors_set_aside", true);
@@ -3141,10 +3115,7 @@ void Runner::read_publisher_comment_pages(Run& run, const Site& site, int& item_
                 entry = replacement;
                 due = now_seconds();
             } else if (reschedule && !entry.empty() && started_at && started_at->is_number() && allows_page(entry)) {
-                const auto start = started_at->as_number();
-                const auto& offsets = plan.revisit_after_seconds;
-                const auto next = std::upper_bound(offsets.begin(), offsets.end(), now_seconds() - start);
-                if (next != offsets.end()) due = start + *next;
+                due = Revisit(plan.revisit_after_seconds).after_scan(started_at->as_number(), now_seconds());
             }
             if (due) {
                 progress.set("entry", entry);

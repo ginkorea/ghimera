@@ -33,7 +33,7 @@ find_package(Threads REQUIRED)
 add_library(ghn_core STATIC
   src/json.cpp src/names.cpp src/util.cpp src/rx.cpp src/url.cpp src/schedule.cpp src/spec.cpp src/dates.cpp
   src/html.cpp src/publisher.cpp src/publisher_state.cpp src/sitemap.cpp src/index.cpp src/records.cpp src/api.cpp src/bluesky.cpp src/bluesky_state.cpp src/youtube.cpp src/youtube_import.cpp src/telegram.cpp src/naver.cpp src/naver_comments.cpp src/naver_import.cpp src/first_alert.cpp src/first_alert_state.cpp src/state.cpp src/policy.cpp src/fetch.cpp src/pace.cpp src/forum.cpp src/item.cpp
-  src/sink.cpp src/media.cpp src/movement.cpp src/pageviews.cpp src/ranking.cpp src/sse.cpp src/runner.cpp src/reader.cpp src/rows_reader.cpp src/try.cpp src/golive.cpp src/running_api.cpp src/control.cpp src/worker.cpp src/service.cpp src/search.cpp src/standing.cpp src/decision_book.cpp src/watch_files.cpp src/listing.cpp src/tor.cpp src/nfkc.cpp src/reading.cpp src/sealed.cpp src/pages.cpp src/language.cpp src/copies.cpp src/pictures.cpp
+  src/sink.cpp src/media.cpp src/movement.cpp src/pageviews.cpp src/ranking.cpp src/sse.cpp src/runner.cpp src/reader.cpp src/rows_reader.cpp src/try.cpp src/golive.cpp src/running_api.cpp src/control.cpp src/worker.cpp src/service.cpp src/search.cpp src/standing.cpp src/decision_book.cpp src/watch_files.cpp src/listing.cpp src/tor.cpp src/nfkc.cpp src/reading.cpp src/sealed.cpp src/pages.cpp src/page_collector.cpp src/language.cpp src/copies.cpp src/pictures.cpp
   src/retrieval.cpp src/rerank.cpp src/corpus_records.cpp src/corpus.cpp src/rerank_run.cpp src/recall.cpp src/store_command.cpp
   src/private_store.cpp src/record_shapes.cpp src/run_journal.cpp src/model_log.cpp src/search_history.cpp src/source_work.cpp src/source_versions.cpp src/run_log.cpp src/records_command.cpp
   src/delivery.cpp src/delivery_sinks.cpp src/delivery_worker.cpp src/delivery_command.cpp src/private_api.cpp src/credentials.cpp src/refusals.cpp src/service_settings.cpp
@@ -76,10 +76,15 @@ add_executable(ghn_tests tests/test_main.cpp tests/test_core.cpp tests/test_name
 target_link_libraries(ghn_tests PRIVATE ghn_core)
 # The engines that read documents are no build dependency. Tests that need one are skipped, with a word
 # saying so, unless it is named here or found in the Python version's own environment.
-file(GLOB GHN_FOUND_PDFIUM $ENV{HOME}/workspace/*/.venv/lib/python3*/site-packages/pypdfium2_raw/libpdfium.so)
+get_filename_component(GHN_PROJECT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+file(GLOB GHN_FOUND_PDFIUM "${GHN_PROJECT_ROOT}/.venv/lib/python3*/site-packages/pypdfium2_raw/libpdfium.so")
+list(LENGTH GHN_FOUND_PDFIUM GHN_PDFIUM_COUNT)
+if(NOT GHN_PDFIUM_COUNT EQUAL 1)
+  set(GHN_FOUND_PDFIUM "")
+endif()
 find_file(GHN_FOUND_TESSERACT NAMES libtesseract.so.5 libtesseract.so.5.5 PATHS /usr/lib64 /usr/lib/x86_64-linux-gnu /usr/lib/aarch64-linux-gnu)
 find_path(GHN_FOUND_TESSDATA eng.traineddata PATHS /usr/share/tesseract/tessdata /usr/share/tesseract-ocr/5/tessdata)
-set(GHN_TEST_PDFIUM "${GHN_FOUND_PDFIUM}" CACHE STRING "PDFium library for the tests")
+set(GHN_TEST_PDFIUM "${GHN_FOUND_PDFIUM}" CACHE FILEPATH "PDFium library for the tests")
 target_compile_definitions(ghn_tests PRIVATE GHN_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
   GHN_PDFIUM="${GHN_TEST_PDFIUM}" GHN_TESSERACT="$<$<BOOL:${GHN_FOUND_TESSERACT}>:${GHN_FOUND_TESSERACT}>" GHN_TESSDATA="$<$<BOOL:${GHN_FOUND_TESSDATA}>:${GHN_FOUND_TESSDATA}>")
 add_test(NAME ghn_tests COMMAND ghn_tests)

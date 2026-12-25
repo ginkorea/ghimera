@@ -539,29 +539,35 @@ def test_index_reads_a_new_archive_while_an_older_article_is_held(tmp_path: Path
     held = "https://held.example.gov/news/item/1"
     ready = "https://www.example.gov/news/item/3"
     plain = {"content-type": "text/plain"}
-    site.pages.update({
-        "https://catalog.example.org/robots.txt": (200, plain, b"User-agent: *\nAllow: /"),
-        "https://held.example.gov/robots.txt": (200, plain, b"User-agent: *\nAllow: /"),
-        pointer: (200, plain, first_file.encode()),
-        first_file: (200, plain, held.encode()),
-        next_file: (200, plain, ready.encode()),
-        held: (403, HTML, b""),
-    })
+    site.pages.update(
+        {
+            "https://catalog.example.org/robots.txt": (200, plain, b"User-agent: *\nAllow: /"),
+            "https://held.example.gov/robots.txt": (200, plain, b"User-agent: *\nAllow: /"),
+            pointer: (200, plain, first_file.encode()),
+            first_file: (200, plain, held.encode()),
+            next_file: (200, plain, ready.encode()),
+            held: (403, HTML, b""),
+        }
+    )
     watch, state = runner(tmp_path, site, clock)
-    spec = WatchSpec.model_validate(spec_toml(
-        site={
-            "hosts": [".example.gov", "catalog.example.org"],
-            "follow": [r"/news/item/"],
-            "max_items_per_run": 1,
-            "seeds": [{
-                "url": pointer,
-                "kind": "index",
-                "index_pointer_pattern": r"\.tsv$",
-                "index_url_column": 0,
-                "index_files_per_run": 1,
-            }],
-        },
-    ))
+    spec = WatchSpec.model_validate(
+        spec_toml(
+            site={
+                "hosts": [".example.gov", "catalog.example.org"],
+                "follow": [r"/news/item/"],
+                "max_items_per_run": 1,
+                "seeds": [
+                    {
+                        "url": pointer,
+                        "kind": "index",
+                        "index_pointer_pattern": r"\.tsv$",
+                        "index_url_column": 0,
+                        "index_files_per_run": 1,
+                    }
+                ],
+            },
+        )
+    )
     _, items = asyncio.run(watch.run(spec, "held"))
     assert not items and state.host("held.example.gov").blocked_reason
     site.pages[pointer] = (200, plain, next_file.encode())
@@ -591,21 +597,32 @@ def test_mixed_index_and_feed_share_budgets_across_restart(tmp_path: Path, page_
     def show_feed(url: str, tag: str) -> None:
         row = f"<item><link>{url}</link><title>Feed article</title></item>" if url else ""
         body = f"<rss><channel>{row}</channel></rss>"
-        site.pages[feed] = (200, {"content-type": "application/rss+xml", "etag": tag}, body.encode())
+        site.pages[feed] = (
+            200,
+            {"content-type": "application/rss+xml", "etag": tag},
+            body.encode(),
+        )
 
-    spec = WatchSpec.model_validate(spec_toml(site={
-        "hosts": ["www.example.gov"],
-        "follow": [r"/news/item/"],
-        "max_pages_per_run": page_cap,
-        "max_items_per_run": 1,
-        "seeds": [
-            {"url": feed, "kind": "feed"},
-            {
-                "url": pointer, "kind": "index", "index_pointer_pattern": r"\.tsv$",
-                "index_url_column": 0, "index_files_per_run": 1,
-            },
-        ],
-    }))
+    spec = WatchSpec.model_validate(
+        spec_toml(
+            site={
+                "hosts": ["www.example.gov"],
+                "follow": [r"/news/item/"],
+                "max_pages_per_run": page_cap,
+                "max_items_per_run": 1,
+                "seeds": [
+                    {"url": feed, "kind": "feed"},
+                    {
+                        "url": pointer,
+                        "kind": "index",
+                        "index_pointer_pattern": r"\.tsv$",
+                        "index_url_column": 0,
+                        "index_files_per_run": 1,
+                    },
+                ],
+            }
+        )
+    )
     scope = (spec.watch_id, spec.sites[0].site_id)
     checked = watch_discovery_prefix(*scope) + feed
     site.pages[pointer] = (200, plain, archive.encode())
@@ -642,32 +659,60 @@ def test_mixed_index_and_feed_share_budgets_across_restart(tmp_path: Path, page_
 
 @pytest.mark.parametrize("interrupt_run", [False, True])
 def test_archive_spool_retries_a_staged_article_through_the_watch_command(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, interrupt_run: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    interrupt_run: bool,
 ) -> None:
     from ghimera import watch_command, watch_sink
 
     clock = Clock()
     site = origin(clock)
     host = "https://www.example.gov"
-    pointer, archive, item_url = (f"{host}{path}" for path in (
-        "/latest", "/archive.tsv", "/news/item/3",
-    ))
+    pointer, archive, item_url = (
+        f"{host}{path}"
+        for path in (
+            "/latest",
+            "/archive.tsv",
+            "/news/item/3",
+        )
+    )
     plain = {"content-type": "text/plain"}
     site.pages[pointer] = (200, plain, archive.encode())
     site.pages[archive] = (200, plain, item_url.encode())
-    spec = WatchSpec.model_validate(spec_toml(record_source="outlet_fetch", site={
-        "seeds": [{
-            "kind": "index", "url": pointer,
-            "index_pointer_pattern": r"\.tsv$", "index_url_column": 0,
-        }],
-    }))
+    spec = WatchSpec.model_validate(
+        spec_toml(
+            record_source="outlet_fetch",
+            site={
+                "seeds": [
+                    {
+                        "kind": "index",
+                        "url": pointer,
+                        "index_pointer_pattern": r"\.tsv$",
+                        "index_url_column": 0,
+                    }
+                ],
+            },
+        )
+    )
     monkeypatch.setattr(watch_command._Transports, "for_spec", lambda *_: site)
-    monkeypatch.setattr(watch_command, "HostPacer", lambda state: HostPacer(
-        state, clock=clock, sleep=clock.sleep,
-    ))
-    monkeypatch.setattr(watch_command, "WatchRunner", lambda *args, **kwargs: WatchRunner(
-        *args, **kwargs, clock=clock,
-    ))
+    monkeypatch.setattr(
+        watch_command,
+        "HostPacer",
+        lambda state: HostPacer(
+            state,
+            clock=clock,
+            sleep=clock.sleep,
+        ),
+    )
+    monkeypatch.setattr(
+        watch_command,
+        "WatchRunner",
+        lambda *args, **kwargs: WatchRunner(
+            *args,
+            **kwargs,
+            clock=clock,
+        ),
+    )
 
     out = tmp_path / "out"
     out.mkdir()
@@ -697,7 +742,7 @@ def test_archive_spool_retries_a_staged_article_through_the_watch_command(
     try:
         pending = state.archive_delivery(spec.watch_id)
         assert pending is not None and pending.complete == (not interrupt_run)
-        staged_payload, = state.archive_delivery_items(spec.watch_id, run_id)
+        (staged_payload,) = state.archive_delivery_items(spec.watch_id, run_id)
         staged = WatchItem.model_validate_json(staged_payload)
         assert staged.version == 1 and staged.index_discovery is not None
         assert staged.index_discovery.file_url == archive
@@ -707,7 +752,7 @@ def test_archive_spool_retries_a_staged_article_through_the_watch_command(
     if interrupt_run:
         assert not list(out.rglob("*.items.jsonl"))
     else:
-        ready, = out.rglob("*.items.jsonl")
+        (ready,) = out.rglob("*.items.jsonl")
         assert ready.read_text() == staged_payload + "\n"
     assert not list(out.rglob("*.receipt.json"))
 
@@ -719,9 +764,9 @@ def test_archive_spool_retries_a_staged_article_through_the_watch_command(
     assert not list(wrong_spool.iterdir())
     assert asyncio.run(watch_command._run_once([spec], state_dir, out, "test", run_id)) == 0
     assert len(site.requests) == requests
-    recovered, = out.rglob("*.items.jsonl")
+    (recovered,) = out.rglob("*.items.jsonl")
     assert recovered.read_text() == staged_payload + "\n"
-    receipt, = out.rglob("*.receipt.json")
+    (receipt,) = out.rglob("*.receipt.json")
     final = json.loads(receipt.read_text())
     assert final["items_new"] == 1 and final["run_id"] == run_id
     assert bool(final["refusals"]) is interrupt_run
@@ -885,9 +930,7 @@ BOARD_CALENDAR = json.dumps(
         "code": "0",
         "message": "操作成功",
         "data": {
-            "calendarList": [
-                {"calendarId": 56, "date": "20261128", "title": "115年港區年度大會"}
-            ]
+            "calendarList": [{"calendarId": 56, "date": "20261128", "title": "115年港區年度大會"}]
         },
     },
     ensure_ascii=False,
@@ -1002,8 +1045,7 @@ def test_records_seed_makes_one_dated_item_per_record_then_only_changes(tmp_path
     assert election.published_at == "" and election.language == "zh-Hant"
     day = by_start["2026-11-08T00:00:00+08:00"]
     assert (
-        day.body.splitlines()[0]
-        == "2026-11-08 海港市政廳：市政廳每日活動行程 中華民國115年11月8日"
+        day.body.splitlines()[0] == "2026-11-08 海港市政廳：市政廳每日活動行程 中華民國115年11月8日"
     )
     assert "市長：14:00　「北港碼頭」開幕典禮;" in day.body
     line = json.loads(day.line())
@@ -1214,7 +1256,11 @@ def test_a_blocked_site_is_grounded_and_the_cited_hosts_are_read_with_provenance
     tmp_path: Path,
 ) -> None:
     clock = Clock()
-    page = (200, HTML, article("8", "The 12th Harbour Forum is held in Springfield on 16-18 November."))
+    page = (
+        200,
+        HTML,
+        article("8", "The 12th Harbour Forum is held in Springfield on 16-18 November."),
+    )
     sucuri = (307, HTML, b"<html><title>You are being redirected...</title>sucuri_cloudproxy_js")
     site = Site(
         clock,
@@ -1500,14 +1546,21 @@ REDIRECT = "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIY
 GEMINI_ANSWER = {
     "candidates": [
         {
-            "content": {"parts": [{"text": "The 12th Harbour Forum is in Springfield, 16-18 November."}]},
+            "content": {
+                "parts": [{"text": "The 12th Harbour Forum is in Springfield, 16-18 November."}]
+            },
             "groundingMetadata": {
                 "webSearchQueries": ["12th Harbour Forum 2026 Springfield dates"],
                 "groundingChunks": [
                     {"web": {"uri": REDIRECT + "1", "title": "fixture notice"}},
                     {"web": {"uri": REDIRECT + "2", "title": "local"}},
                     {"web": {"uri": REDIRECT + "3", "title": "fixture notice"}},
-                    {"web": {"uri": "https://outlet.example.test/public/updates/forum", "title": "fixture outlet"}},
+                    {
+                        "web": {
+                            "uri": "https://outlet.example.test/public/updates/forum",
+                            "title": "fixture outlet",
+                        }
+                    },
                 ],
             },
         }

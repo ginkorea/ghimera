@@ -65,32 +65,52 @@ def test_document_worker_uses_verified_bytes_and_the_existing_parser(monkeypatch
     url = "https://document.test/report.docx"
     digest = hashlib.sha256(content).hexdigest()
     request = {
-        "op": "read_document", "url": url, "final_url": url, "status": 200,
+        "op": "read_document",
+        "url": url,
+        "final_url": url,
+        "status": 200,
         "content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "body_b64": base64.b64encode(content).decode(), "source_sha256": digest,
+        "body_b64": base64.b64encode(content).decode(),
+        "source_sha256": digest,
         "config_digest": binding.document_extraction.content_digest(),
     }
     unbound = ask(op="hello")
     assert "read_document" not in unbound["ops"] and "document_timeout_seconds" not in unbound
     assert "document_policy_digests" not in unbound
     inputs = [
-        {"op": "hello"}, {**request, "source_sha256": "1" * 64},
-        {**request, "config_digest": "2" * 64}, request,
+        {"op": "hello"},
+        {**request, "source_sha256": "1" * 64},
+        {**request, "config_digest": "2" * 64},
+        request,
         {**request, "config_digest": replacement.document_extraction.content_digest()},
     ]
-    lines = (json.dumps({"schema": native_worker.SCHEMA, "id": str(i), **item})
-             for i, item in enumerate(inputs))
+    lines = (
+        json.dumps({"schema": native_worker.SCHEMA, "id": str(i), **item})
+        for i, item in enumerate(inputs)
+    )
     monkeypatch.setattr(sys, "stdin", io.StringIO("\n".join(lines)))
-    assert native_worker.main([
-        "--document-config", str(tmp_path / "previous.toml"),
-        "--document-config", str(tmp_path / "replacement.toml"),
-    ]) == 0
-    hello, wrong_body, wrong_policy, result, rotated = map(json.loads, capsys.readouterr().out.splitlines())
+    assert (
+        native_worker.main(
+            [
+                "--document-config",
+                str(tmp_path / "previous.toml"),
+                "--document-config",
+                str(tmp_path / "replacement.toml"),
+            ]
+        )
+        == 0
+    )
+    hello, wrong_body, wrong_policy, result, rotated = map(
+        json.loads, capsys.readouterr().out.splitlines()
+    )
     assert "read_document" in hello["ops"]
     assert hello["document_timeout_seconds"] == 245.0
-    assert hello["document_policy_digests"] == sorted([
-        binding.document_extraction.content_digest(), replacement.document_extraction.content_digest(),
-    ])
+    assert hello["document_policy_digests"] == sorted(
+        [
+            binding.document_extraction.content_digest(),
+            replacement.document_extraction.content_digest(),
+        ]
+    )
     assert wrong_body["code"] == "document_source_mismatch"
     assert wrong_policy["code"] == "document_config_mismatch"
     assert result["ok"] and result["title"] == "Port infrastructure report"
@@ -100,7 +120,10 @@ def test_document_worker_uses_verified_bytes_and_the_existing_parser(monkeypatch
     assert evidence["text_sha256"] == hashlib.sha256(result["text"].encode()).hexdigest()
     assert evidence["pipeline"] == "docx"
     assert rotated["ok"] and rotated["text"] == result["text"]
-    assert rotated["document_parse"]["config_digest"] == replacement.document_extraction.content_digest()
+    assert (
+        rotated["document_parse"]["config_digest"]
+        == replacement.document_extraction.content_digest()
+    )
 
 
 def test_detect_language_answers_even_when_lingua_is_missing():
@@ -206,5 +229,8 @@ def test_browser_worker_requires_a_binding_and_mediates_resources(monkeypatch, c
         "max_bytes": 1024,
     }
     assert result == {
-        "schema": native_worker.SCHEMA, "id": "page", "ok": True, "html": "<p>Rendered</p>"
+        "schema": native_worker.SCHEMA,
+        "id": "page",
+        "ok": True,
+        "html": "<p>Rendered</p>",
     }

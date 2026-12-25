@@ -204,6 +204,15 @@ def test_drift_is_a_harvest_ledger_finding_and_rejects_foreign_health(tmp_path):
     assert finding.event == "policy"
     assert finding.extraction.locator_health.consecutive_misses == 3
     assert Harvest.model_validate_json(harvest.model_dump_json()) == harvest
+    # A repeated response needs a separate observation for each successful read.
+    assert sum(r.event == "extraction" for r in harvest.ledger) >= 2
+    missing = harvest.model_dump(mode="json", by_alias=True)
+    rows = missing["ledger"]
+    del rows[next(i for i, row in enumerate(rows) if row["event"] == "extraction_attempt")]
+    for index, row in enumerate(rows):
+        row["sequence"] = index
+    with pytest.raises(ValidationError, match="extraction results must preserve"):
+        Harvest.model_validate(missing)
     tampered = harvest.model_dump(mode="json", by_alias=True)
     tampered["documents"][0]["extracted"]["extraction"]["locator_health"]["host"] = "other.example"
     with pytest.raises(ValidationError):

@@ -68,7 +68,7 @@ def test_exhausted_lexical_admission_refuses_without_silent_truncation(updates):
 
 def test_query_token_admission_is_available_before_model_work():
     index = NativeLexicalIndex(policy(max_tokens_per_passage=1), ((1, "ports"),))
-    with pytest.raises(ValueError, match="query token budget"):
+    with pytest.raises(ValueError, match="query token bound"):
         index.admit_query("ports report")
 
 

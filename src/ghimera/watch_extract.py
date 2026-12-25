@@ -269,7 +269,11 @@ def pointer_urls(text: str, pattern: str) -> list[str]:
 
 
 def index_rows(
-    body: bytes, delimiter: str, column: int, *, max_bytes: int = 512 << 20,
+    body: bytes,
+    delimiter: str,
+    column: int,
+    *,
+    max_bytes: int = 512 << 20,
 ) -> Iterator[str]:
     """Column ``column`` of each delimited row; a zip is read member by member."""
     if body[:4] in {b"PK\x03\x04", b"PK\x05\x06"}:

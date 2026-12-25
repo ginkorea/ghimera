@@ -44,7 +44,15 @@ std::vector<double> unit(const std::vector<double>& vector) {
     return out;
 }
 
+// These scores are serialized into evidence bundles. Contracting the
+// multiply and add on some CPUs changes the digest of the same search.
+#if defined(__GNUC__) && !defined(__clang__)
+__attribute__((optimize("fp-contract=off")))
+#endif
 double cosine(const std::vector<double>& a, const std::vector<double>& b) {
+#ifdef __clang__
+#pragma clang fp contract(off)
+#endif
     double sum = 0;
     for (size_t i = 0; i < a.size(); ++i) sum += a[i] * b[i];
     return std::clamp(sum, -1.0, 1.0);

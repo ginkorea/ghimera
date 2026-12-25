@@ -35,10 +35,26 @@
 
 ## Shared readers and site overrides
 
+See [Adding a site or reader](READERS.md) for a working recipe and extension points.
+
 Standing watches and missions use the same C++ runner for policy checks, fetching,
 pacing, checkpoints, and delivery. A reader supplies the navigation and parsing
 behavior for a response format. Keep outlet hosts, seeds, URL rules, and selectors
 in the deployment's private recipes.
+
+For ordinary pages, `PageNavigation` compiles the site's link rules once per discovery pass.
+It applies exclusions and scope before deciding which links are sections, articles or next
+pages. `PageCollector` uses the configured parser for listings, feeds and individual articles
+and returns the extracted article. `Revisit` checks scheduled ages for the runner and store.
+A late article advances one visit at a time, while a complete comment scan covers all elapsed ages.
+The runner retains the fetch, credentials, policy
+decisions, budgets and atomic checkpoint writes. Mixed seeds still share those budgets.
+
+The same extraction settings can be used with a standing watch, a bounded mission and
+the research page source. Research supplies its own URL and scope. A private acquisition
+has its own watch identity and page namespace. No collector carries a cursor between them.
+The native test `one_page_collector_keeps_standing_mission_and_research_reads_independent`
+exercises those paths and checks that the scheduled revisit emits version two.
 
 Publishers can combine RSS or Atom, sitemaps, listing pages, and direct article
 URLs. Outlets with similar markup or comment formats can use

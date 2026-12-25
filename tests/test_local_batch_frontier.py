@@ -161,8 +161,21 @@ def test_quiescent_restore_reads_only_the_pending_file_and_keeps_native_spend(tm
     async def first():
         session = await loop.open(Goal(text="ports"), run_id="resume-batch")
         try:
-            with pytest.raises(GhimeraRefused):
-                await loop.import_local(session, seeds)
+            # Simulate a stop between files. A refusal by itself now drains the batch.
+            from unittest.mock import patch
+
+            begin = session.source_work.begin_local
+
+            def stop_before_second(request, sequence):
+                if request.seed == seeds[1]:
+                    raise InterruptedError
+                return begin(request, sequence)
+
+            with patch.object(
+                type(session.source_work), "begin_local", staticmethod(stop_before_second)
+            ):
+                with pytest.raises(InterruptedError):
+                    await loop.import_local(session, seeds)
             state, material = session.checkpoint_state(), loop.snapshot(session)
             assert tuple(item.seed for item in state.local_frontier) == seeds[1:]
             assert material.receipt.bytes_read == len(originals[0])

@@ -189,7 +189,7 @@ def test_first_plan_receives_imported_evidence_and_can_answer_without_a_web_fetc
     assert ResearchResult.model_validate_json(result.model_dump_json()) == result
 
 
-def test_invalid_local_seed_prevents_model_and_discovery_spend(tmp_path):
+def test_invalid_local_seed_is_recorded_and_discovery_continues(tmp_path):
     cfg = configured(tmp_path)
     collection = GoalLoop(
         config=cfg,
@@ -199,16 +199,12 @@ def test_invalid_local_seed_prevents_model_and_discovery_spend(tmp_path):
         judge=FakeJudge(satisfied=True),
     )
 
-    class NeverPlanner(PlannerFixture):
-        async def plan(self, request):
-            raise AssertionError("an invalid local seed must refuse before model work")
-
     search = SearchFixture()
     loop = ResearchLoop(
         config=cfg,
         collector=collection,
         search=search,
-        planner=NeverPlanner(),
+        planner=PlannerFixture(),
         analyst=AnalystFixture(),
         reviewer=ReviewerFixture(),
     )
@@ -220,9 +216,9 @@ def test_invalid_local_seed_prevents_model_and_discovery_spend(tmp_path):
             )
         )
     )
-    assert result.status == "failed" and not search.requests
-    assert result.harvest.receipt.judge_calls == 0
-    assert result.harvest.receipt.bytes_read == 0
+    assert result.status == "partial" and search.requests
+    assert any(row.reason == "local_document_processing_refused" for row in result.harvest.ledger)
+    assert all(doc.local_input is None for doc in result.harvest.source_documents)
 
 
 def test_cancelling_an_input_read_drains_its_own_task_and_accounts_bytes(tmp_path, monkeypatch):

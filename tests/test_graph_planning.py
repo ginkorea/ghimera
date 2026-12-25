@@ -294,7 +294,7 @@ def research(tmp_path, *, invent_reference=False, journal=False):
 
 def test_real_research_loop_uses_new_graph_findings_in_the_next_discovery_round(tmp_path):
     result, planner, search = research(tmp_path)
-    assert result.status == "partial" and result.stop_reason == "rounds_exhausted"
+    assert result.status == "partial" and result.stop_reason == "saturated"
     assert not planner.requests[0].graph_context.entities
     assert len(planner.requests[1].graph_context.entities) == 2
     assert len(planner.requests[1].graph_context.relations) == 1

@@ -140,7 +140,7 @@ def test_failure_policy_is_explicit_bounded_and_never_includes_storage(tmp_path,
     if defect == "forbidden_code":
         raw["semantics"]["failure"]["allowed_refusals"] = ["graph_sink_failed"]
     elif defect == "limit":
-        raw["semantics"]["failure"]["max_failed_windows_per_run"] = 9
+        raw["semantics"]["failure"]["max_failed_windows_per_run"] = 0
     elif defect == "unknown":
         raw["semantics"]["failure"]["retry_forever"] = True
     else:

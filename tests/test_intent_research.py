@@ -185,7 +185,7 @@ def test_intent_only_discovers_collects_and_requires_cited_review():
 def test_missing_evidence_does_not_become_complete_from_a_high_grade():
     result, route, search = run(analyst=AnalystFixture(missing=True))
     assert result.status == "partial" and result.answer is None
-    assert result.stop_reason == "rounds_exhausted"
+    assert result.stop_reason == "saturated"
     assert len(search.requests) == 3
     assert len(route.requests) == 1  # same source not fetched again on each round
     assert result.unresolved == ("q1",)

@@ -119,17 +119,20 @@ def run_context():
     ), Ledger()
 
 
-def test_actual_render_worker_preserves_original_page_identity_and_png(tmp_path):
+def test_actual_render_worker_preserves_original_page_identity_and_png(tmp_path, monkeypatch):
     cfg = render_config(tmp_path)
     source = native_pdf()
-    result = asyncio.run(PdfPageRenderer(cfg).render(source))
+    # Another worker test may have loaded PDFium. Block imports in this parent
+    # so the render can succeed only with the child process's own dependency.
+    with monkeypatch.context() as parent:
+        parent.setitem(sys.modules, "pypdfium2", None)
+        result = asyncio.run(PdfPageRenderer(cfg).render(source))
     assert result.source_sha256 == hashlib.sha256(source).hexdigest()
     assert result.policy_sha256 == cfg.content_digest()
     assert len(result.pages) == 1
     page = result.pages[0]
     assert page.png.startswith(b"\x89PNG") and page.width * page.height <= cfg.max_pixels_per_page
     assert not list(cfg.work_directory.iterdir())
-    assert "pypdfium2" not in sys.modules
     changed = page.model_dump()
     changed["png"] += b"changed"
     with pytest.raises(ValidationError, match="exact retained pixels"):

@@ -14,7 +14,7 @@ def test_release_identity_license_and_readme_are_declared():
     assert project["name"] == "ghimera"
     assert project["version"] == "0.6.0"
     assert project["readme"] == "README.md"
-    assert f'**Release {project["version"]}.**' in (root / project["readme"]).read_text()
+    assert f"**Release {project['version']}.**" in (root / project["readme"]).read_text()
     assert project["license"] == "MIT"
     assert project["license-files"] == ["LICENSE"]
     assert "Permission is hereby granted" in (root / "LICENSE").read_text()
@@ -82,4 +82,6 @@ def test_readme_offline_recipe_check_runs_against_the_public_api(monkeypatch, ca
 def test_readme_is_standalone_user_documentation():
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text().casefold()
     # Nothing of one installation: no home folders, private addresses or access tokens.
-    assert not re.search(r"/home/|/users/|\b10\.\d+\.\d+\.\d+|\b192\.168\.|\.internal\b|_token\b", readme)
+    assert not re.search(
+        r"/home/|/users/|\b10\.\d+\.\d+\.\d+|\b192\.168\.|\.internal\b|_token\b", readme
+    )

@@ -17,6 +17,7 @@
 #include "publisher_state.hpp"
 #include "records.hpp"
 #include "runner.hpp"
+#include "revisit.hpp"
 #include "spec.hpp"
 #include "state.hpp"
 #include "testing.hpp"
@@ -2471,4 +2472,19 @@ schedule = "0 0 * * *"
     auto later = std::find(h.net.calls.begin(), h.net.calls.end(), endpoint("later-regular"));
     CHECK(oldest != h.net.calls.end() && later != h.net.calls.end() && oldest < later);
     CHECK_EQ(h.net.count(endpoint("priority")), 0);
+}
+
+TEST(revisit_distinguishes_late_items_from_completed_comment_scans) {
+    const int ages[] = {10, 20, 60};
+    const Revisit schedule(ages);
+    CHECK(!schedule.due(100, -1, 200));
+    CHECK(!schedule.due(100, 0, 109.9));
+    CHECK(schedule.due(100, 0, 110));
+    CHECK(schedule.due(100, 1, 130));
+    CHECK(!schedule.due(100, 2, 130));
+    CHECK(!schedule.due(100, 3, 200));
+    CHECK_EQ(schedule.after_scan(100, 110).value(), 120);
+    CHECK_EQ(schedule.after_scan(100, 130).value(), 160);
+    CHECK(!schedule.after_scan(100, 160));
+    CHECK(!Revisit({}).after_scan(100, 100));
 }

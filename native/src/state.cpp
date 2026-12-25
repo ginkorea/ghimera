@@ -1,4 +1,5 @@
 #include "state.hpp"
+#include "revisit.hpp"
 
 #include <sqlite3.h>
 #include <sys/stat.h>
@@ -328,13 +329,14 @@ std::vector<std::string> State::due_revisits(const std::string& watch_id, const 
     std::lock_guard<std::recursive_mutex> g(mu_);
     std::vector<std::string> due;
     if (ages.empty()) return due;
+    const Revisit revisit(ages);
     Stmt s(db_, "SELECT url, first_seen, revisits, item_key FROM items WHERE watch_id=? AND item_key >= ? AND item_key < ?"
                 " AND revisits < ? ORDER BY first_seen");
     s.text(1, watch_id).text(2, site_id + ":").text(3, site_id + ";").integer(4, static_cast<long long>(ages.size()));
     while (s.step()) {
         double first = s.col_real(1);
         long long done = s.col_int(2);
-        if (done >= 0 && static_cast<size_t>(done) < ages.size() && now - first >= ages[static_cast<size_t>(done)]) {
+        if (revisit.due(first, done, now)) {
             auto url = s.col_text(0);
             if (!eligible || eligible(s.col_text(3), url)) due.push_back(std::move(url));
         }

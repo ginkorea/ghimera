@@ -242,8 +242,12 @@ class Collector:
             else None
         )
         scorer = EmbeddingScorer(config.scoring, encoder, references, query_encoder=query_encoder)
-        route = CurlRoute(config, resolver=source_resolver, source_credentials=source_credentials,
-                          original_acquirer=original_acquirer)
+        route = CurlRoute(
+            config,
+            resolver=source_resolver,
+            source_credentials=source_credentials,
+            original_acquirer=original_acquirer,
+        )
         routes: tuple[FetchRoute, ...] = (route,)
         if human_session is not None and config.human_browser is not None:
             routes = (HumanBrowserRoute(config.human_browser, human_session), route)

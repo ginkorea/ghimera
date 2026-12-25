@@ -112,7 +112,8 @@ async def _ground_search(grounding: GroundedSearch, args: dict[str, Any]) -> dic
 
 
 def answer(
-    line: str, *,
+    line: str,
+    *,
     ground_search: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     protocols: dict[str, ProtocolOperation] | None = None,
     permission: Callable[[str, str], bool] | None = None,
@@ -197,7 +198,10 @@ def main(
     )
     parser.add_argument("--browser-config", type=Path, help="private Ghimera browser configuration")
     parser.add_argument(
-        "--document-config", type=Path, action="append", default=[],
+        "--document-config",
+        type=Path,
+        action="append",
+        default=[],
         help="private offline Ghimera document configuration, repeatable",
     )
     parser.add_argument(
@@ -266,8 +270,10 @@ def main(
         from ghimera.native_document import read_document
 
         document_timeout_seconds = min(
-            max(reader.config.timeout_seconds + reader.config.cleanup_timeout_seconds
-                for reader in documents.values()),
+            max(
+                reader.config.timeout_seconds + reader.config.cleanup_timeout_seconds
+                for reader in documents.values()
+            ),
             86400.0,
         )
 
@@ -305,8 +311,12 @@ def main(
         sys.stdout.write(json.dumps(request) + "\n")
         sys.stdout.flush()
         response = json.loads(sys.stdin.readline())
-        if (not isinstance(response, dict) or response.get("schema") != SCHEMA
-                or response.get("id") != rid or type(response.get("ok")) is not bool):
+        if (
+            not isinstance(response, dict)
+            or response.get("schema") != SCHEMA
+            or response.get("id") != rid
+            or type(response.get("ok")) is not bool
+        ):
             raise ValueError("invalid browser resource answer")
         return response
 
@@ -314,21 +324,29 @@ def main(
         sys.stdout.write(json.dumps({"schema": SCHEMA, "id": rid, "authorize": method}) + "\n")
         sys.stdout.flush()
         response = json.loads(sys.stdin.readline())
-        if (not isinstance(response, dict) or response.get("schema") != SCHEMA
-                or response.get("id") != rid or type(response.get("granted")) is not bool):
+        if (
+            not isinstance(response, dict)
+            or response.get("schema") != SCHEMA
+            or response.get("id") != rid
+            or type(response.get("granted")) is not bool
+        ):
             raise ValueError("invalid protocol authorization")
-        return response["granted"]
+        return response["granted"] is True
 
     try:
         for line in sys.stdin:
             if not line.strip():
                 continue
-            result = answer(line, ground_search=search if grounding is not None else None,
-                            protocols=operations, permission=permit,
-                            render=render_page if renderer is not None else None,
-                            resource=browser_resource if renderer is not None else None,
-                            document_timeout_seconds=document_timeout_seconds,
-                            document_policy_digests=document_policy_digests)
+            result = answer(
+                line,
+                ground_search=search if grounding is not None else None,
+                protocols=operations,
+                permission=permit,
+                render=render_page if renderer is not None else None,
+                resource=browser_resource if renderer is not None else None,
+                document_timeout_seconds=document_timeout_seconds,
+                document_policy_digests=document_policy_digests,
+            )
             sys.stdout.write(json.dumps(result, ensure_ascii=False) + "\n")
             sys.stdout.flush()
     except KeyboardInterrupt:

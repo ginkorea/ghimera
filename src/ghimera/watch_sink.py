@@ -67,8 +67,11 @@ def _write_once(path: Path, data: bytes) -> None:
             existing = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             with os.fdopen(existing, "rb") as handle:
                 info = os.fstat(handle.fileno())
-                if (not stat.S_ISREG(info.st_mode) or info.st_size != len(data)
-                        or handle.read(len(data)) != data):
+                if (
+                    not stat.S_ISREG(info.st_mode)
+                    or info.st_size != len(data)
+                    or handle.read(len(data)) != data
+                ):
                     raise ValueError("archive spool key already holds different bytes") from None
     finally:
         os.unlink(temporary)
@@ -83,11 +86,16 @@ class DirectoryWatchSink:
         self.root = root
 
     def write(
-        self, receipt: WatchRunReceipt, items: list[WatchItem], *, durable: bool = False,
+        self,
+        receipt: WatchRunReceipt,
+        items: list[WatchItem],
+        *,
+        durable: bool = False,
     ) -> WatchRunReceipt:
         day = datetime.fromisoformat(receipt.started_at.replace("Z", "+00:00")).astimezone(UTC)
         folder = _private_dirs(
-            self.root, Path(receipt.record_source, f"{day:%Y}", f"{day:%m}", f"{day:%d}"),
+            self.root,
+            Path(receipt.record_source, f"{day:%Y}", f"{day:%m}", f"{day:%d}"),
             durable=durable,
         )
         stem = f"{receipt.watch_id}.{receipt.run_id}"
@@ -101,7 +109,10 @@ class DirectoryWatchSink:
         return final
 
     def deliver_archive(
-        self, state: WatchState, watch: str, items: list[WatchItem] | None = None,
+        self,
+        state: WatchState,
+        watch: str,
+        items: list[WatchItem] | None = None,
     ) -> WatchRunReceipt | None:
         pending = state.archive_delivery(watch)
         if pending is None:
@@ -116,20 +127,31 @@ class DirectoryWatchSink:
                 WatchItem.model_validate_json(payload)
                 for payload in state.archive_delivery_items(watch, pending.run_id)
             ]
-        if any((item.watch_id, item.record_source, item.spec_sha256)
-               != (watch, receipt.record_source, receipt.spec_sha256) for item in items):
+        if any(
+            (item.watch_id, item.record_source, item.spec_sha256)
+            != (watch, receipt.record_source, receipt.spec_sha256)
+            for item in items
+        ):
             raise ValueError("archive spool items do not match the pending run")
         if not pending.complete:
-            receipt = receipt.model_copy(update={
-                "finished_at": max((item.fetched_at for item in items), default=receipt.started_at),
-                "items_new": sum(item.change == "new" for item in items),
-                "items_changed": sum(item.change == "changed" for item in items),
-                "newest_published_at": max((item.published_at for item in items), default=""),
-                "refusals": (WatchRefusal(
-                    url="", host="", reason="interrupted_archive_run",
-                    detail="Recovered records staged before the run ended.",
-                ),),
-            })
+            receipt = receipt.model_copy(
+                update={
+                    "finished_at": max(
+                        (item.fetched_at for item in items), default=receipt.started_at
+                    ),
+                    "items_new": sum(item.change == "new" for item in items),
+                    "items_changed": sum(item.change == "changed" for item in items),
+                    "newest_published_at": max((item.published_at for item in items), default=""),
+                    "refusals": (
+                        WatchRefusal(
+                            url="",
+                            host="",
+                            reason="interrupted_archive_run",
+                            detail="Recovered records staged before the run ended.",
+                        ),
+                    ),
+                }
+            )
             state.complete_archive_delivery(watch, pending.run_id, receipt.line())
         final = self.write(receipt, items, durable=True)
         state.settle_archive_delivery(watch, pending.run_id)

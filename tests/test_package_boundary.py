@@ -22,10 +22,14 @@ IMPORTED_AS = {"PIL", "cssselect", "docling", "faiss", "lingua", "lxml", "pydant
 
 def test_production_import_graph_has_no_inference_or_platform_stack():
     banned = {"torch", "transformers", "vllm", "ollama", "openai", "redis", "celery"}
-    # Nothing outside the standard library and the declared dependencies: no deployment's own package either.
-    project = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text())["project"]
+    # Allow only the standard library and declared dependencies.
+    project = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text())[
+        "project"
+    ]
     declared = [*project["dependencies"], *chain(*project["optional-dependencies"].values())]
-    known = {re.split(r"[^A-Za-z0-9_.-]", name)[0].replace("-", "_").casefold() for name in declared}
+    known = {
+        re.split(r"[^A-Za-z0-9_.-]", name)[0].replace("-", "_").casefold() for name in declared
+    }
     allowed = sys.stdlib_module_names | known | IMPORTED_AS | {"ghimera"}
     for path in (Path(__file__).resolve().parents[1] / "src" / "ghimera").glob("*.py"):
         source = path.read_text()
@@ -37,7 +41,10 @@ def test_production_import_graph_has_no_inference_or_platform_stack():
             if isinstance(node, ast.ImportFrom) and node.module:
                 imports.add(node.module.split(".")[0])
         assert not imports & banned, path
-        assert {name.casefold() for name in imports} <= {name.casefold() for name in allowed}, (path, imports - allowed)
+        assert {name.casefold() for name in imports} <= {name.casefold() for name in allowed}, (
+            path,
+            imports - allowed,
+        )
         assert "type: ignore" not in source
         assert "typing.Any" not in source
 

@@ -68,7 +68,7 @@ constexpr const char* kAiSources[][2] = {
     {"model_citations.py", "42eafae5fae7b80f3647749b988744f2082dd579277cc05cde57fe0c80f56df1"},
     {"model_client.py", "22f644ff92b45311c63689e9f40d1db2b1af218fd907dbb40ea16e2ab2c21f78"},
     {"model_types.py", "234166ce7edc4cfd0854877eca5c3d5b9c5a7588ea44a6eab52fcc3384eb9741"},
-    {"models.py", "88f32dbded5dc1f8a8ce3721fbe8bb1cc526518eebadbaa49b2c084a9771df27"},
+    {"models.py", "008614ec836d397ffda26fb349c1be7b9397351b5d68f6d71758510db5f7c143"},
     {"research_types.py", "1e5abc6750eceef44054d0a03522c178608967656df4d58d03f8d6a83bdd3b01"},
     {"semantic_batching.py", "8536388e5ead054edd87453c6f20f00c754b8e0aaafbf4bd0d71823107b5d4a4"},
     {"semantic_quotes.py", "6b7d9f135115ec05547dddca2692d2332eb3568011fdfdc803bb743571ed60ae"},

@@ -65,13 +65,12 @@ def test_original_native_quote_requests_keep_the_frozen_full_wire():
         ).hexdigest()
         for request, _ in wire.requests
     )
-    # Measured independently on untouched 2451edcb under C0 Python 3.11.16.
-    # The fixture excludes timing variance, not any original wire field.
+    # Frozen after removal of run ceilings. Only latency is normalized.
     assert hashes == (
-        "093ab95d3a5390c6deb81c565c94884860b207cf81f13ed4b3ae86c240fc4e22",
-        "4681b55bfc1cc52fb4998e3b624ece1e4dd0772bd224436ca53d079099f4c882",
-        "fdff4192b15dff6561b69baa5d56ae9033de012b31db3fa0400c83104e460603",
-        "2f3ab545a9df9ca9d218ff26cd9d7f80b497e7cc5cce878822fc93011b351345",
+        "b76818bf3e1548aa460924489bdf800a4050459f177f256e7f46cdd5c060b76b",
+        "d0d96be800c9d4e75f44f32dc23fedff20675b1f6c1777d419279144b1d6c7f6",
+        "bb8122c1327d920304ca5c7e980c3a64d24d2859575a7995a4e79224cc795ebb",
+        "0f10fe0ef4e2f1ee4eee0bdc8473f95dbf187ef5c9ca3d23b02b364c990aad71",
     )
 
 

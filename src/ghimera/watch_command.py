@@ -155,13 +155,18 @@ def check(paths: Sequence[Path]) -> int:
 
 
 async def _run_standing(
-    dispatch: _Dispatch, sink: DirectoryWatchSink, spec: WatchSpec, run_id: str,
+    dispatch: _Dispatch,
+    sink: DirectoryWatchSink,
+    spec: WatchSpec,
+    run_id: str,
 ) -> list[WatchRunReceipt]:
     recovered = sink.deliver_archive(dispatch.state, spec.watch_id)
     if recovered is not None and recovered.run_id == run_id:
         return [recovered]
     receipt, items = await dispatch.runner(spec).run(
-        spec, run_id, spool_root=str(sink.root.resolve()),
+        spec,
+        run_id,
+        spool_root=str(sink.root.resolve()),
     )
     delivered = sink.deliver_archive(dispatch.state, spec.watch_id, items)
     result = delivered if delivered is not None else sink.write(receipt, items)

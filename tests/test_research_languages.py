@@ -67,7 +67,7 @@ def test_every_question_is_searched_in_every_preferred_language():
     result, search = research(("en", "zh"), planner)
     assert planner.requests[0].languages == ("en", "zh")
     searched = [(r.query.text, r.query.language) for r in search.requests]
-    assert searched == [("ports reports", "en"), ("ports reports", "zh")]
+    assert searched == [("ports reports", "en"), ("ports reports", "zh")] * 3
     round_ = result.rounds[0]
     assert [query.language for query in round_.language_queries] == ["zh"]
     assert round_.pages_by_language == {"en": 1}
@@ -79,12 +79,12 @@ def test_planner_language_queries_take_precedence_over_added_ones():
     assert [(r.query.text, r.query.language) for r in search.requests] == [
         ("ports reports", "en"),
         ("港口 报告", "zh"),
-    ]
+    ] * 3
 
 
 def test_no_languages_keeps_the_original_plan_and_identities():
     result, search = research((), RecordingPlanner())
-    assert len(search.requests) == 1
+    assert len(search.requests) == 3
     assert "language_queries" not in result.rounds[0].model_dump()
     assert "languages" not in ResearchRequest(intent="x").model_dump()
     assert "language" not in SearchQuery(text="x", question_ids=("q1",)).model_dump()

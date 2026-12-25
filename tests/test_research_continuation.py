@@ -131,11 +131,13 @@ def test_resume_preserves_pending_frontier_and_does_not_refetch_completed_source
     assert planner.requests[0].questions == checkpoint.progress.questions
     assert not new_search.requests
     assert all(request.url != route.requests[0].url for request in new_route.requests)
-    assert len(new_route.requests) >= 2
+    assert len(new_route.requests) == 3
     assert [round_.number for round_ in result.rounds] == list(range(1, len(result.rounds) + 1))
     assert len(result.rounds) >= 3 and result.stop_reason == "saturated"
     assert result.search_calls == checkpoint.progress.search_calls == 1
-    assert result.harvest.receipt.fetches == checkpoint.progress.harvest.receipt.fetches + 2
+    assert result.harvest.receipt.fetches == checkpoint.progress.harvest.receipt.fetches + len(
+        new_route.requests
+    )
 
 
 @pytest.mark.parametrize("change", ["recipe", "hash", "tail", "torn", "sealed"])

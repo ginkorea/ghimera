@@ -1913,7 +1913,7 @@ class GoalLoop:
                     LedgerRow(
                         sequence=ledger.next_sequence,
                         event="duplicate",
-                        url=url,
+                        url=candidate.url,
                         reason=matched.reason if matched is not None else "content_sha256",
                         dedup=matched,
                     )

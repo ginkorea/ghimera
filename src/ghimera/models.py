@@ -1405,7 +1405,9 @@ class Harvest(Record):
                 row.local_input == document.local_input for row in inputs
             ):
                 raise ValueError("local documents must retain their import observation")
+        # Identical retained bytes can be parsed more than once in the same run.
         parsing: dict[tuple[str, str, str | None], list[HtmlExtractionAttempt]] = {}
+        results: set[tuple[HtmlExtractionAttempt, ...]] = set()
         for row in self.ledger:
             if row.source_refresh is not None:
                 row.source_refresh.validate_policy(
@@ -1435,14 +1437,30 @@ class Harvest(Record):
                 if extraction_policy is None:
                     raise ValueError("parse attempts require their effective extraction policy")
                 attempt.validate_policy(extraction_policy)
-                parsing.setdefault(
-                    (attempt.source_url, attempt.source_sha256, attempt.rendered_sha256), []
-                ).append(attempt)
+                key = (attempt.source_url, attempt.source_sha256, attempt.rendered_sha256)
+                if attempt.sequence == 0 and key in parsing:
+                    if parsing[key][-1].outcome == "success":
+                        raise ValueError("successful parsing must retain its extraction result")
+                    del parsing[key]
+                chain = parsing.setdefault(key, [])
+                chain.append(attempt)
+                validate_chain(tuple(chain))
             if row.extraction is not None:
                 extraction_policy = self.receipt.effective_config.extraction
                 if extraction_policy is None:
                     raise ValueError("extraction ledger evidence requires its effective policy")
                 row.extraction.validate_policy(extraction_policy)
+                evidence = row.extraction
+                if evidence.attempts:
+                    key = (evidence.source_url, evidence.source_sha256, evidence.rendered_sha256)
+                    if row.event == "extraction":
+                        if tuple(parsing.pop(key, [])) != evidence.attempts:
+                            raise ValueError(
+                                "extraction results must preserve every prior attempt ledger row"
+                            )
+                        results.add(evidence.attempts)
+                    elif evidence.attempts not in results:
+                        raise ValueError("policy evidence requires a prior extraction result")
             if row.source_session is not None:
                 if row.event != "fetch" or row.url is None:
                     raise ValueError("source session metadata belongs to a source fetch")
@@ -1455,39 +1473,14 @@ class Harvest(Record):
                         resource.source_session.validate_policy(
                             self.receipt.effective_config.source_sessions, resource.url
                         )
-        for chain in parsing.values():
-            validate_chain(tuple(chain))
-            if chain[-1].outcome == "success" and not any(
-                row.extraction is not None and row.extraction.attempts == tuple(chain)
-                for row in self.ledger
-            ):
-                raise ValueError("successful parsing must retain its extraction result")
-        for row in self.ledger:
-            if row.extraction is not None and row.extraction.attempts:
-                evidence = row.extraction
-                observed = parsing.get(
-                    (evidence.source_url, evidence.source_sha256, evidence.rendered_sha256), []
-                )
-                if tuple(observed) != evidence.attempts:
-                    raise ValueError(
-                        "extraction results must preserve every prior attempt ledger row"
-                    )
+        if any(chain[-1].outcome == "success" for chain in parsing.values()):
+            raise ValueError("successful parsing must retain its extraction result")
         for doc in self.source_documents:
             doc_evidence = doc.extracted.extraction
             if (
                 doc_evidence is not None
                 and doc_evidence.attempts
-                and tuple(
-                    parsing.get(
-                        (
-                            doc_evidence.source_url,
-                            doc_evidence.source_sha256,
-                            doc_evidence.rendered_sha256,
-                        ),
-                        [],
-                    )
-                )
-                != doc_evidence.attempts
+                and doc_evidence.attempts not in results
             ):
                 raise ValueError("document parsing/recovery must reconcile with the run ledger")
         if tuple(row.sequence for row in self.ledger) != tuple(range(len(self.ledger))):

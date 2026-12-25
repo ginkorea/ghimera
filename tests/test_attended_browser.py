@@ -58,9 +58,13 @@ def page(answer):
 def test_a_page_comes_back_with_its_digest():
     dom = "<html>港</html>".encode()
     evidence = SimpleNamespace(
-        final_url="https://publisher.example/research/1", acquisition="browser_dom",
-        session_id="reading-tab", policy_digest="a" * 64, browser_version="Chrome/1",
-        driver_version="1.63.0", declared_route="direct",
+        final_url="https://publisher.example/research/1",
+        acquisition="browser_dom",
+        session_id="reading-tab",
+        policy_digest="a" * 64,
+        browser_version="Chrome/1",
+        driver_version="1.63.0",
+        declared_route="direct",
     )
     found = page(BrowserCapture.model_construct(dom=dom, evidence=evidence))
     assert found["ok"] and found["html"] == "<html>港</html>"
@@ -101,7 +105,8 @@ def test_a_real_tab_reports_the_check_then_the_page_once_the_person_passed_it(tm
             session = attended_browser.attended_from(file)
             args = {"url": origin + "/research/article", "timeout_seconds": 20}
             assert await attended_browser.attended_page(session, args) == {
-                "ok": True, "barrier": "challenge_not_solved",
+                "ok": True,
+                "barrier": "challenge_not_solved",
             }
             await tab.locator("#human").click()  # the person, in their own tab
             await tab.locator("#evidence").wait_for()

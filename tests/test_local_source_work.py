@@ -324,10 +324,10 @@ def test_pin_failure_retains_actual_read_bytes_but_not_a_false_original(tmp_path
     async def run():
         session = await loop.open(Goal(text="ports"), run_id="changed-local")
         try:
-            with pytest.raises(GhimeraRefused) as refusal:
-                await loop.import_local(session, (seed(path, raw, sha256="0" * 64),))
-            assert refusal.value.code == RefusalCode.LOCAL_INPUT_FAILED
-            return loop.finish(session, "failed")
+            await loop.import_local(session, (seed(path, raw, sha256="0" * 64),))
+            result = loop.finish(session, "frontier_empty")
+            assert any(row.refusal == RefusalCode.LOCAL_INPUT_FAILED for row in result.ledger)
+            return result
         finally:
             session.close()
 

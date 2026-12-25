@@ -91,7 +91,7 @@ def test_fresh_native_subprocess_reads_persisted_version(tmp_path, site):
     code = """
 import asyncio,json,sys,time
 from ghimera.config import GhimeraConfig
-from ghimera.budget import RunBudget
+from ghimera.spend import RunSpend
 from ghimera.models import Scope
 from ghimera.fetch import FetchLadder
 from ghimera.http import CurlRoute
@@ -103,7 +103,7 @@ scope=Scope.model_validate_json(sys.stdin.readline())
 url=sys.stdin.readline().strip()
 store=SourceRefreshStore(cfg.source_refresh,clock=lambda:110.0)
 ladder=FetchLadder((CurlRoute(cfg,resolver=ResolverFixture()),),source_refresh=store)
-page=asyncio.run(ladder.fetch(url,scope,RunBudget(cfg,time.monotonic),Ledger()))
+page=asyncio.run(ladder.fetch(url,scope,RunSpend(cfg,time.monotonic),Ledger()))
 print(page.model_dump_json())
 """
     result = subprocess.run(

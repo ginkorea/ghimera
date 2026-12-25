@@ -284,7 +284,11 @@ class WatchState:
         return row is not None
 
     def queue_watch_leads(
-        self, watch: str, site: str, leads: Iterable[tuple[str, str, str]], now: float,
+        self,
+        watch: str,
+        site: str,
+        leads: Iterable[tuple[str, str, str]],
+        now: float,
     ) -> None:
         self._db.execute("BEGIN")
         with self._db:
@@ -315,7 +319,11 @@ class WatchState:
 
     # These queues use the same schema and attempt order as the native reader.
     def queue_index_files(
-        self, watch: str, site: str, pointer: str, files: Iterable[tuple[str, bool]],
+        self,
+        watch: str,
+        site: str,
+        pointer: str,
+        files: Iterable[tuple[str, bool]],
     ) -> None:
         # A pointer validator can only advance after its whole file list is durable.
         self._db.execute("BEGIN")
@@ -330,12 +338,17 @@ class WatchState:
             )
 
     def pending_index_files(
-        self, watch: str, site: str, pointer: str, limit: int,
+        self,
+        watch: str,
+        site: str,
+        pointer: str,
+        limit: int,
     ) -> list[tuple[float, int, int, str]]:
         return self._db.execute(
             "SELECT attempted_at,1-named,id,url FROM native_index_files"
             " WHERE watch_id=? AND site_id=? AND pointer_url=? AND done=0"
-            " ORDER BY attempted_at,named DESC,id LIMIT ?", (watch, site, pointer, limit),
+            " ORDER BY attempted_at,named DESC,id LIMIT ?",
+            (watch, site, pointer, limit),
         ).fetchall()
 
     def attempt_index_file(self, watch: str, site: str, url: str, now: float) -> None:
@@ -345,8 +358,14 @@ class WatchState:
         )
 
     def finish_index_file(
-        self, watch: str, site: str, pointer: str, url: str, digest: str,
-        links: Iterable[str], now: float,
+        self,
+        watch: str,
+        site: str,
+        pointer: str,
+        url: str,
+        digest: str,
+        links: Iterable[str],
+        now: float,
     ) -> None:
         self._db.execute("BEGIN")
         with self._db:
@@ -374,12 +393,15 @@ class WatchState:
         return bool(row[0])
 
     def pending_index_links(self, watch: str, site: str, limit: int) -> list[IndexLead]:
-        return [IndexLead(*row) for row in self._db.execute(
-            "SELECT url,pointer_url,file_url,file_sha256,discovered_at FROM native_index_links"
-            " WHERE watch_id=? AND site_id=?"
-            " ORDER BY max(discovered_at,attempted_at),attempted_at != 0,id LIMIT ?",
-            (watch, site, limit),
-        )]
+        return [
+            IndexLead(*row)
+            for row in self._db.execute(
+                "SELECT url,pointer_url,file_url,file_sha256,discovered_at FROM native_index_links"
+                " WHERE watch_id=? AND site_id=?"
+                " ORDER BY max(discovered_at,attempted_at),attempted_at != 0,id LIMIT ?",
+                (watch, site, limit),
+            )
+        ]
 
     def attempt_index_link(self, watch: str, site: str, url: str, now: float) -> None:
         self._db.execute(
@@ -436,10 +458,12 @@ class WatchState:
         self._db.execute("BEGIN")
         with self._db:
             self._db.execute(
-                "DELETE FROM archive_delivery_items WHERE watch_id=? AND run_id=?", (watch, run),
+                "DELETE FROM archive_delivery_items WHERE watch_id=? AND run_id=?",
+                (watch, run),
             )
             self._db.execute(
-                "DELETE FROM archive_delivery_runs WHERE watch_id=? AND run_id=?", (watch, run),
+                "DELETE FROM archive_delivery_runs WHERE watch_id=? AND run_id=?",
+                (watch, run),
             )
 
     # hosts

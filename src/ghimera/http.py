@@ -263,7 +263,10 @@ class CurlRoute(FetchRoute):
             self._original_acquirer is not None
             and source_session is None
             and clearance is None
-            and (not request.headers or getattr(self._original_acquirer, "supports_conditional_requests", False) is True)
+            and (
+                not request.headers
+                or getattr(self._original_acquirer, "supports_conditional_requests", False) is True
+            )
             and scope is not None
             and scope.permits(request.url)
             and urlsplit(request.url).path != "/robots.txt"

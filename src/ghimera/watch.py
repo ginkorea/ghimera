@@ -152,8 +152,10 @@ def index_file_allowed(site: WatchSite, pointer: str, url: str) -> bool:
         address = urlsplit(url)
         host = address.hostname or ""
         return (
-            address.scheme in {"http", "https"} and address.username is None
-            and bool(host) and address.port != 0
+            address.scheme in {"http", "https"}
+            and address.username is None
+            and bool(host)
+            and address.port != 0
             and (host == urlsplit(pointer).hostname or site.allows(host))
         )
     except ValueError:
@@ -164,12 +166,18 @@ def index_article_key(site: WatchSite, url: str) -> str | None:
     """Return the stable key of an in-scope, well-formed archive lead."""
     try:
         address = urlsplit(url)
-        if (address.scheme not in {"http", "https"} or not site.allows(address.hostname or "")
-                or address.username is not None or address.port == 0):
+        if (
+            address.scheme not in {"http", "https"}
+            or not site.allows(address.hostname or "")
+            or address.username is not None
+            or address.port == 0
+        ):
             return None
-        if (not any(re.search(pattern, url) for pattern in site.follow)
-                or any(re.search(pattern, url) for pattern in site.stop)
-                or (site.terms and not any(term.lower() in url.lower() for term in site.terms))):
+        if (
+            not any(re.search(pattern, url) for pattern in site.follow)
+            or any(re.search(pattern, url) for pattern in site.stop)
+            or (site.terms and not any(term.lower() in url.lower() for term in site.terms))
+        ):
             return None
         return item_key(site, url)
     except ValueError:
@@ -190,8 +198,10 @@ def item_identity(spec: WatchSpec, key: str) -> str:
 
 
 def _resumable_discovery(spec: WatchSpec, site: WatchSite) -> bool:
-    return any(seed.kind == "feed" or (seed.kind == "list" and spec.record_source in ("forum_web", "ptt"))
-               for seed in site.seeds)
+    return any(
+        seed.kind == "feed" or (seed.kind == "list" and spec.record_source in ("forum_web", "ptt"))
+        for seed in site.seeds
+    )
 
 
 def content_digest(title: str, published_at: str, body: str) -> str:
@@ -330,19 +340,28 @@ class WatchRunner:
         self._robots_locks: dict[str, asyncio.Lock] = {}
 
     async def run(
-        self, spec: WatchSpec, run_id: str, *, spool_root: str | None = None,
+        self,
+        spec: WatchSpec,
+        run_id: str,
+        *,
+        spool_root: str | None = None,
     ) -> tuple[WatchRunReceipt, list[WatchItem]]:
         started = self._clock()
         archive_delivery = spool_root is not None and any(
             any(seed.kind == "index" for seed in site.seeds)
-            or (_resumable_discovery(spec, site)
-                and self._state.pending_watch_leads(spec.watch_id, site.site_id, 1))
+            or (
+                _resumable_discovery(spec, site)
+                and self._state.pending_watch_leads(spec.watch_id, site.site_id, 1)
+            )
             for site in spec.sites
         )
         run = _Run(spec, run_id, self._egress, archive_delivery=archive_delivery)
         if archive_delivery and spool_root is not None:
             self._state.start_archive_delivery(
-                spec.watch_id, run_id, spool_root, self._receipt(run, started).line(),
+                spec.watch_id,
+                run_id,
+                spool_root,
+                self._receipt(run, started).line(),
             )
         sites = [asyncio.create_task(self._site(run, site)) for site in spec.sites]
         try:
@@ -364,7 +383,10 @@ class WatchRunner:
         return receipt, run.items
 
     def _receipt(
-        self, run: _Run, started: float, grounded: tuple[GroundingReport, ...] = (),
+        self,
+        run: _Run,
+        started: float,
+        grounded: tuple[GroundingReport, ...] = (),
     ) -> WatchRunReceipt:
         spec = run.spec
         newest = max((item.published_at for item in run.items if item.published_at), default="")
@@ -522,8 +544,12 @@ class WatchRunner:
     # ── one site ──
 
     async def _candidates(
-        self, run: _Run, site: WatchSite,
-        checkpoints: list[Callable[[], None]] | None = None, *, index_first: bool = False,
+        self,
+        run: _Run,
+        site: WatchSite,
+        checkpoints: list[Callable[[], None]] | None = None,
+        *,
+        index_first: bool = False,
     ) -> list[tuple[str, str, str]]:
         """(url, link text, date text) in seed order, newest-first as the pages give them."""
         spec = run.spec
@@ -553,8 +579,11 @@ class WatchRunner:
                 continue
             if checkpoints is not None and seed.kind == "records":
                 continue  # Records use their own discovery path.
-            if (checkpoints is not None and seed.kind != "index"
-                    and self._state.watch_frontier_full(*scope)):
+            if (
+                checkpoints is not None
+                and seed.kind != "index"
+                and self._state.watch_frontier_full(*scope)
+            ):
                 run.count(site, "watch_frontier_full")
                 continue
             if backfill:
@@ -574,9 +603,7 @@ class WatchRunner:
                 continue
             if seed.kind == "records":
                 continue  # read by _records: the document is the items, not a list of links
-            page_key = (
-                index_pointer_key(*scope, url) if seed.kind == "index" else url
-            )
+            page_key = index_pointer_key(*scope, url) if seed.kind == "index" else url
             if checkpoints is not None and seed.kind != "index":
                 page_key = watch_discovery_prefix(*scope) + url
             held = self._state.page(page_key)
@@ -610,9 +637,14 @@ class WatchRunner:
                     continue
                 named_urls = set(named)
                 self._state.queue_index_files(
-                    spec.watch_id, site.site_id, url,
-                    ((file, file in named_urls) for file in files
-                     if index_file_allowed(site, seed.url, file)),
+                    spec.watch_id,
+                    site.site_id,
+                    url,
+                    (
+                        (file, file in named_urls)
+                        for file in files
+                        if index_file_allowed(site, seed.url, file)
+                    ),
                 )
             save_page = partial(
                 self._state.save_page,
@@ -645,8 +677,11 @@ class WatchRunner:
                 host = address.hostname or ""
                 if checkpoints is not None:
                     try:
-                        if (address.scheme not in {"http", "https"}
-                                or address.username is not None or address.port == 0):
+                        if (
+                            address.scheme not in {"http", "https"}
+                            or address.username is not None
+                            or address.port == 0
+                        ):
                             continue
                     except ValueError:
                         continue
@@ -699,9 +734,13 @@ class WatchRunner:
         state = self._state
         pending = [
             (attempted, unnamed, row_id, url, seed)
-            for seed in site.seeds if seed.kind == "index"
+            for seed in site.seeds
+            if seed.kind == "index"
             for attempted, unnamed, row_id, url in state.pending_index_files(
-                watch, site_id, seed.url, seed.index_files_per_run,
+                watch,
+                site_id,
+                seed.url,
+                seed.index_files_per_run,
             )
         ]
         for _, _, _, url, seed in sorted(pending, key=lambda row: row[:3]):
@@ -724,8 +763,12 @@ class WatchRunner:
                 continue
             try:
                 leads: dict[str, str] = {}
-                for link in index_rows(response.body, seed.index_delimiter, seed.index_url_column,
-                                       max_bytes=min(run.spec.max_body_bytes, 64 << 20) * 8):
+                for link in index_rows(
+                    response.body,
+                    seed.index_delimiter,
+                    seed.index_url_column,
+                    max_bytes=min(run.spec.max_body_bytes, 64 << 20) * 8,
+                ):
                     if (key := index_article_key(site, link)) is not None:
                         leads.setdefault(key, link)
             except ValueError as error:
@@ -733,8 +776,13 @@ class WatchRunner:
                 continue
             known = state.known_keys(watch, list(leads))
             state.finish_index_file(
-                watch, site_id, seed.url, url, hashlib.sha256(response.body).hexdigest(),
-                (link for key, link in leads.items() if key not in known), self._clock(),
+                watch,
+                site_id,
+                seed.url,
+                url,
+                hashlib.sha256(response.body).hexdigest(),
+                (link for key, link in leads.items() if key not in known),
+                self._clock(),
             )
             run.count(site, "index_files_read")
         return state.pending_index_links(watch, site_id, site.max_items_per_run)
@@ -756,7 +804,8 @@ class WatchRunner:
         # Native rollback can return pending feed or forum leads to the incumbent.
         handed_back = (
             self._state.pending_watch_leads(*scope, max(500, site.max_items_per_run))
-            if not mixed_index and _resumable_discovery(spec, site) else []
+            if not mixed_index and _resumable_discovery(spec, site)
+            else []
         )
         queued_urls = {row[0] for row in handed_back}
         if queued_urls:
@@ -805,8 +854,11 @@ class WatchRunner:
                 continue
             key = item_key(site, url)
             known = self._state.item(spec.watch_id, key)
-            refresh_date = (known is not None and url in queued_urls
-                            and parse_date(date_text, site.extraction.timezone) is not None)
+            refresh_date = (
+                known is not None
+                and url in queued_urls
+                and parse_date(date_text, site.extraction.timezone) is not None
+            )
             revisit = False
             if known is not None and url not in watched:
                 due = (
@@ -859,7 +911,16 @@ class WatchRunner:
                 run.refuse(url, "extraction_failed", str(error))
                 continue
             self._emit(
-                run, site, key, known, revisit, url, link_text, response, rules, extracted,
+                run,
+                site,
+                key,
+                known,
+                revisit,
+                url,
+                link_text,
+                response,
+                rules,
+                extracted,
                 index_lead=queued,
             )
             finish_lead(url)
@@ -962,11 +1023,14 @@ class WatchRunner:
                 file_url=index_lead.file_url,
                 file_sha256=index_lead.file_sha256,
                 discovered_at=utc_iso(index_lead.discovered_at),
-            ) if index_lead else None,
+            )
+            if index_lead
+            else None,
         )
         staged = (
             self._state.stage_archive_item(spec.watch_id, run.run_id, item.line())
-            if run.archive_delivery else nullcontext()
+            if run.archive_delivery
+            else nullcontext()
         )
         with staged:
             self._state.save_item(

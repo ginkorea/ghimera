@@ -402,7 +402,7 @@ def test_identity_question_drives_followup_and_replays_from_the_journal(tmp_path
     result = asyncio.run(
         loop.run(ResearchRequest(intent="map organization"), run_id="identity-plan")
     )
-    assert result.status == "partial" and result.stop_reason == "rounds_exhausted"
+    assert result.status == "partial" and result.stop_reason == "saturated"
     assert not planner.requests[0].graph_context.identity.groups
     assert planner.requests[1].graph_context.identity.groups
     assert search.requests[1].query.graph_refs[0].startswith("identity:")

@@ -15,7 +15,7 @@ feed links whose text or URL contains one of them. The batch lands under the req
 import json
 import re
 from pathlib import Path
-from typing import Literal
+from typing import Literal, NotRequired, TypedDict
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -25,6 +25,17 @@ from ghimera.watch_types import WatchSpec
 
 REQUEST_SCHEMA = "ghimera.watch-request/1"
 _ID = re.compile(RUN_ID_PATTERN)
+
+
+class _RequestSite(TypedDict):
+    site_id: str
+    hosts: list[str]
+    seeds: list[dict[str, str]]
+    follow: list[str]
+    max_pages_per_run: int
+    extraction: dict[str, str]
+    max_items_per_run: NotRequired[int]
+    terms: NotRequired[list[str]]
 
 
 class RequestList(BaseModel):
@@ -75,7 +86,7 @@ class WatchRequest(BaseModel):
         """One site per host: item seeds for ``urls``, list or feed seeds for ``lists``."""
         if not self.urls and not self.lists:
             raise ValueError("a request names urls or lists to read")
-        by_host: dict[str, dict[str, object]] = {}
+        by_host: dict[str, _RequestSite] = {}
         seeds = [(url, "item", ()) for url in self.urls] + [
             (one.url, one.kind, one.follow) for one in self.lists
         ]
@@ -92,10 +103,10 @@ class WatchRequest(BaseModel):
                     "extraction": {"timezone": self.timezone, "language": self.language},
                 },
             )
-            site["seeds"].append({"url": url, "kind": kind})  # type: ignore[attr-defined]
+            site["seeds"].append({"url": url, "kind": kind})
             if kind != "item":
                 patterns = list(follow) or [rf"^https?://{re.escape(host)}/."]
-                site["follow"].extend(patterns)  # type: ignore[attr-defined]
+                site["follow"].extend(patterns)
         share = max(1, self.max_items // max(1, len(by_host)))
         sites = []
         for site in by_host.values():

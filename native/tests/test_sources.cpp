@@ -10,6 +10,7 @@
 #include "made_documents.hpp"
 #include "ocr.hpp"
 #include "pace.hpp"
+#include "page_collector.hpp"
 #include "pdfium.hpp"
 #include "policy.hpp"
 #include "record_shapes.hpp"
@@ -631,4 +632,76 @@ TEST(a_human_check_is_recorded_and_left_alone_and_challenges_stays_refused) {
     bool told = false;
     for (const auto& row : result.find("harvest")->find("ledger")->as_array()) told |= row.str("event") == "refusal" && row.str("url") == "https://example.org/more" && row.str("refusal") == "challenge_not_solved";
     CHECK(told);
+}
+
+TEST(one_page_collector_keeps_standing_mission_and_research_reads_independent) {
+    Pages d;
+    const std::string url = "https://site.test/story/1";
+    d.web["https://site.test/news"] = {answer("<a href='/story/1'>Notice</a>")};
+    d.web[url] = {answer("<h1>Notice</h1><aside>Ignore</aside><article>Port open today.</article>")};
+    const auto site = fields({
+        {"site_id", "harbour"}, {"hosts", Array{"site.test"}}, {"follow", Array{"/story/"}},
+        {"seeds", Array{fields({{"url", "https://site.test/news"}, {"kind", "list"}})}},
+        {"revisit_after_seconds", Array{3600}},
+        {"extraction", fields({{"title", Array{"h1"}}, {"body", Array{"article"}}, {"min_body_chars", 1}})}
+    });
+    const auto spec = ghn::spec_from_value(fields({
+        {"schema", "ghimera.watch/2"}, {"watch_id", "news"}, {"title", "News"},
+        {"schedule", "0 * * * *"}, {"record_source", "web_news"}, {"sites", Array{site}}
+    }));
+    ghn::Runner watch(d, d.state, d.pacer, d.decisions, d.options);
+    const auto first = watch.run(spec, "first");
+    CHECK_EQ(first.items.size(), 1u);
+    const auto& original = first.items.at(0);
+    CHECK_EQ(original.str("text"), "Port open today.");
+
+    // The private collection has its own cursor, even on the same state file.
+    auto mission = spec;
+    mission.watch_id = "mission-private";
+    auto options = d.options;
+    options.page_namespace = "private";
+    const auto bounded = ghn::Runner(d, d.state, d.pacer, d.decisions, options).run(mission, "bounded");
+    CHECK_EQ(bounded.items.size(), 1u);
+    CHECK_EQ(bounded.items.at(0).str("text"), original.str("text"));
+
+    ghn::ai::RunnerPages::Settings settings;
+    settings.extraction = *site.find("extraction");
+    auto pages = d.over(settings);
+    const auto research = d.read(pages, url);
+    CHECK_EQ(research.text, original.str("text"));
+    CHECK_EQ(research.title, original.str("title"));
+    CHECK_EQ(research.raw, d.web[url].front().body);
+
+    d.web[url] = {answer("<h1>Notice</h1><article>Port closed today.</article>")};
+    CHECK(watch.run(spec, "early").items.empty());
+    d.clock = d.clock + 3601;
+    const auto update = watch.run(spec, "due");
+    CHECK_EQ(update.items.size(), 1u);
+    CHECK_EQ(update.items.at(0).str("item_id"), original.str("item_id"));
+    CHECK_EQ(update.items.at(0).integer("version"), 2);
+    CHECK_EQ(update.items.at(0).str("text"), "Port closed today.");
+}
+
+TEST(page_navigation_applies_scope_and_stop_before_sections_articles_and_pagination) {
+    Site site;
+    site.hosts = {"site.test"};
+    site.follow = {"/news/"};
+    site.paginate = {"/next$"};
+    site.explore = {"/section/"};
+    site.stop = {"/private/"};
+    site.terms = {"PORT"};
+    const PageNavigation navigation(site);
+    const Seed list;
+    const auto classify = [&](const std::string& link, const std::string& title = "Port notice") {
+        return navigation.classify(list, "https://site.test/news/", link, title, true, true);
+    };
+    CHECK(classify("private/next").url.empty());
+    CHECK(classify("https://other.test/news/next").url.empty());
+    CHECK(classify("https://user@site.test/news/next").url.empty());
+    const auto article = classify("section/next");
+    CHECK(article.section && article.article && !article.next);
+    const auto next = classify("section/next", "more");
+    CHECK(next.section && !next.article && next.next);
+    CHECK(classify("port/1", "").article);
+    CHECK(!classify("1", "").article);
 }

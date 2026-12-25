@@ -137,11 +137,13 @@ def test_discovered_links_keep_scope_depth_priority_and_completed_work_is_not_qu
     report = read_source_work(cfg, "links")
     # The extractor also discovers an out-of-scope link. It must retain that
     # intent and its refusal without manufacturing an acquisition operation.
-    assert len(report.frontier) == 4 and len(report.operations) == 3
+    assert len(report.frontier) == 6 and len(report.operations) == 4
     assert not report.queued and not report.unresolved
     discarded = tuple(item for item in report.frontier if item.discard_reason is not None)
-    assert len(discarded) == 1 and discarded[0].request.url == "https://evil.example/x"
-    assert discarded[0].discard_reason == "out_of_scope"
+    assert [(i.request.url, i.discard_reason) for i in discarded] == [
+        ("https://evil.example/x", "out_of_scope"),
+        ("https://example.org/start" + "/next" * 4, "out_of_scope"),
+    ]
     assert report.frontier[0].request.depth == 0
     for entry in report.frontier[1:]:
         assert entry.request.depth > 0 and entry.request.scope == scope()
@@ -475,9 +477,8 @@ def test_full_research_round_reopens_queued_work_without_recollecting_completed_
     assert result.harvest.receipt.fetches == before_fetches + len(new_route.requests)
     after = read_source_work(cfg, "research")
     assert not after.writer_active and not after.unresolved
-    assert result.status == "partial" and result.stop_reason == "rounds_exhausted"
+    assert result.status == "partial" and result.stop_reason == "saturated"
     fetched_urls = {item.url for item in (*original_route.requests, *new_route.requests)}
     assert {item.request.url for item in after.operations} == fetched_urls
-    assert len(after.queued) == 1
-    assert after.queued[0].request.url == "https://example.org/one/next/next/next"
-    assert after.queued[0].request.url not in fetched_urls
+    assert not after.queued
+    assert "https://example.org/one/next/next/next" in fetched_urls

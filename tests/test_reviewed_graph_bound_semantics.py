@@ -399,7 +399,7 @@ def test_v6_native_document_harvest_journal_and_graph_readback(tmp_path, researc
             )
         )
         assert not search.requests
-        assert result.status == ("partial" if research_chars == 10_000 else "answered")
+        assert result.status == "answered"
         archive_path = tmp_path / "archive"
         archive = ResearchResultArchive.create(archive_path, run_id="reviewed-graph-loop")
         try:
@@ -415,21 +415,14 @@ def test_v6_native_document_harvest_journal_and_graph_readback(tmp_path, researc
     assert read_journal(cfg.journal, "reviewed-graph-loop").rows == harvest.ledger
     assert asyncio.run(DirectoryGraphSink(cfg.graph, "reviewed-graph-loop").replay())
     if research_chars == 10_000:
-        # Preserve the original insufficient-context refusal: an actual
-        # extraction returned, but review preflight admitted no reviewer
-        # contact or semantic graph projection. The private archive retains
-        # the honest partial result, not an invented completed answer.
-        # An input bound refuses that document's window only; it is not a run
-        # failure and never a spend ceiling.
-        assert result.stop_reason != "failed" and harvest.receipt.stop_reason != "failed"
-        assert result.answer is None and result.review is None
+        # A refused semantic window does not discard the readable document.
+        assert result.answer is not None and result.review is not None
         assert len(extraction.bodies) == 1 and reviews.requests == []
         assert not any(row.semantic_window for row in harvest.ledger)
         assert any(
             row.reason == "semantic_window_refused" and row.refusal.value == "bound_exceeded"
             for row in harvest.ledger
         )
-        assert harvest.receipt.judge_calls == 2
         return
     window = next(row.semantic_window for row in harvest.ledger if row.semantic_window)
     assert window.proposal.model_call.prompt_revision == "ghimera-semantic-extraction/6"
