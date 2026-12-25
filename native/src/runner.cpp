@@ -38,6 +38,7 @@
 #include "pageviews.hpp"
 #include "page_collector.hpp"
 #include "revisit.hpp"
+#include "page_revisits.hpp"
 #include "picture_ability.hpp"
 #include "run_context.hpp"
 #include "publisher.hpp"
@@ -184,11 +185,6 @@ std::string content_digest(const std::string& title, const std::string& publishe
 }
 
 namespace {
-std::string page_item_key(const Spec& spec, const Site& site, const std::string& listed) {
-    const auto url = spec.duplicates ? without_tracking(listed, *spec.duplicates) : listed;
-    return spec.publisher_articles ? publisher_item_key(site, url) : item_key(site, url);
-}
-
 std::string publication_discovery_scope(const Spec& spec) {
     return (spec.publisher_articles ? "publisher_discovery:" : "watch_discovery_date:") + spec.watch_id;
 }
@@ -1984,35 +1980,8 @@ void Runner::site(Run& run, const Site& site) {
         }
         cands = std::move(merged);
     }
-    std::set<std::string> listed;
-    for (const auto& c : cands) listed.insert(std::get<0>(c));
-    const auto ptt_retry_scope = "ptt_revisit_retry:" + spec.watch_id;
-    const auto ptt_retry_seconds = forum && spec.record_source == "ptt" && !site.revisit_after_seconds.empty()
-        ? site.revisit_after_seconds.front() : 0;
-    const auto ptt_revisit_held = [&](const std::string& key) {
-        if (ptt_retry_seconds <= 0) return false;
-        const auto saved = state_.control_get(ptt_retry_scope, key);
-        return saved && json::parse(*saved).as_number() > pacer_.now();
-    };
-    int held_revisits = 0;
-    // Structured rows are revisited through their document. Only direct-fetch item keys
-    // can enter the URL revisit queue, including records previously written by Python.
-    std::optional<PublisherScope> publisher_scope;
-    if (spec.publisher_articles && !site.revisit_after_seconds.empty()) publisher_scope.emplace(site);
-    const auto from_url = [&](const std::string& held_key, const std::string& url) {
-        if (held_key != page_item_key(spec, site, url) || (publisher_scope && !publisher_scope->article(url)))
-            return false;
-        if (!ptt_revisit_held(held_key)) return true;
-        // A listed article is checked again below when reading the saved discoveries.
-        if (!listed.count(url)) ++held_revisits;
-        return false;
-    };
-    if (abilities.has(Ability::revisit) && std::any_of(site.seeds.begin(), site.seeds.end(),
-            [](const auto& seed) { return seed.kind != "records"; }))
-        for (const auto& u : state_.due_revisits(spec.watch_id, site.site_id, site.revisit_after_seconds,
-                                                 pacer_.now(), 500, from_url))
-            if (!listed.count(u)) cands.emplace_back(u, "", "");
-    if (held_revisits) run.count(site, "ptt_revisits_deferred", held_revisits);
+    PageRevisits revisits(visit, forum != nullptr);
+    revisits.discover(cands, abilities.has(Ability::revisit));
     std::map<std::string, ForumGrowth> grown;
     std::set<std::string> unfinished;  // long threads whose later pages are still to read
     const auto listed_count = static_cast<std::ptrdiff_t>(cands.size());
@@ -2122,11 +2091,11 @@ void Runner::site(Run& run, const Site& site) {
         const auto growth = known ? grown.find(key) : grown.end();
         bool revisit = false;
         if (known && !document_refresh && !discord_refresh && !watched.count(raw_url) &&
-            !(spec.publisher_articles && listed.count(raw_url))) {
-            revisit = Revisit(site.revisit_after_seconds).due(known->first_seen, known->revisits, now);
-            if (revisit && ptt_revisit_held(key)) {
+            !revisits.fresh_discovery(raw_url)) {
+            revisit = revisits.due(*known, now);
+            if (revisit && revisits.held(key)) {
                 finish_lead();  // The existing article checkpoint keeps the revisit pending.
-                run.count(site, "ptt_revisits_deferred");
+                revisits.note_deferred();
                 continue;
             }
             if (!revisit && !discovery_refresh && growth == grown.end() && !unfinished.count(key)) {
@@ -2221,8 +2190,7 @@ void Runner::site(Run& run, const Site& site) {
                     complete = false;
                 } else {
                     if (growth != grown.end()) finish_forum_growth(spec, growth->second);
-                    if (ptt_retry_seconds > 0 && revisit && direct_response(got.response, fetch_url))
-                        state_.control_set(ptt_retry_scope, key, json::dump(json::Value(pacer_.now() + ptt_retry_seconds)));
+                    if (revisit && direct_response(got.response, fetch_url)) revisits.defer(key);
                     finish_lead();
                 }
             } else complete = false;
@@ -2254,7 +2222,7 @@ void Runner::site(Run& run, const Site& site) {
                                   counted ? std::stoi(*counted) : 0);
                 if (growth != grown.end()) finish_forum_growth(spec, growth->second);
                 if (forum_full_retry) state_.control_erase("forum_full_retry", known->item_id);
-                if (ptt_retry_seconds > 0 && known) state_.control_erase(ptt_retry_scope, key);
+                if (known) revisits.succeeded(key);
             } else emit_page(run, site, key, known, revisit, url, link_text, got.response, got, index, nullptr,
                              date_text, publisher_link_refresh, &publisher_comments_room);
             // The item's state and outbox have committed before the frontier is acknowledged.

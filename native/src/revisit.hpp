@@ -18,6 +18,11 @@ public:
                now - first_seen >= ages_[static_cast<size_t>(completed)];
     }
 
+    std::optional<double> next(double first_seen, size_t completed) const {
+        if (completed >= ages_.size()) return std::nullopt;
+        return first_seen + ages_[completed];
+    }
+
     // A complete scan of a paginated comment list covers all elapsed ages.
     std::optional<double> after_scan(double first_seen, double now) const {
         auto it = std::upper_bound(ages_.begin(), ages_.end(), now - first_seen);

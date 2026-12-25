@@ -2477,6 +2477,8 @@ schedule = "0 0 * * *"
 TEST(revisit_distinguishes_late_items_from_completed_comment_scans) {
     const int ages[] = {10, 20, 60};
     const Revisit schedule(ages);
+    CHECK_EQ(schedule.next(100, 1).value(), 120);
+    CHECK(!schedule.next(100, 3));
     CHECK(!schedule.due(100, -1, 200));
     CHECK(!schedule.due(100, 0, 109.9));
     CHECK(schedule.due(100, 0, 110));
