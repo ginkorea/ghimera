@@ -94,10 +94,46 @@ def test_check_and_try_explain_ability_failures_before_acquisition():
         ]:
             path = b.watch("invalid", schema=2, extra=f"abilities = [{names}]")
             for command in ("check", "try"):
-                done = subprocess.run([BINARY, command, path], capture_output=True, text=True, timeout=10)
+                done = subprocess.run(
+                    [BINARY, command, path], capture_output=True, text=True, timeout=10
+                )
                 message = done.stdout + done.stderr
-                assert done.returncode and "invalid.site.abilities" in message and reason in message, message
+                assert done.returncode, message
+                assert "invalid.site.abilities" in message and reason in message, message
         assert not (b.root / "state").exists()
+
+
+def test_combined_abilities_keep_replies_while_picture_admission_is_pending():
+    with bench() as b:
+        path = b.watch("combined", source="web_news", schema=2, extra="""
+abilities = ["comments", "pictures", "revisit"]
+revisit_after_seconds = [3600]
+[sites.media]
+capture = true
+kinds = ["image"]
+[sites.extraction]
+body = ["article"]
+min_body_chars = 1
+[sites.comments]
+row = ".comment"
+body = "p"
+id_attribute = "data-id"
+parent_attribute = "data-parent"
+""")
+        b.page(
+            "https://one.test/a",
+            '<h1>Update</h1><article>Open on Friday.<img src="/photo.jpg"></article>'
+            '<div class="comment" data-id="first"><p>At nine?</p></div>'
+            '<div class="comment" data-id="second" data-parent="first"><p>Yes.</p></div>',
+        )
+        receipt, = b.call("run", *b.options(), "--run-id", "trial", path)
+        assert not receipt["refusals"]
+        rows = {item["text"]: item for item in b.delivered()}
+        assert len(rows) == 3
+        article = rows["Open on Friday."]["item_id"]
+        assert receipt["media_pending"][0]["item_id"] == article
+        assert rows["At nine?"]["thread"]["root_id"] == article
+        assert rows["Yes."]["thread"]["parent_id"] == rows["At nine?"]["item_id"]
 
 
 def test_check_says_the_next_run_and_what_cannot_be_delivered():

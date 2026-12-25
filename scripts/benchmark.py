@@ -7,7 +7,18 @@ import subprocess
 import sys
 import time
 
-for group in ("one_page_collector", "records_resume_capped", "mixed_index_and_listing"):
+for group in (
+    "one_page_collector",
+    "records_resume_capped",
+    "mixed_index_and_listing",
+    "pictures_are_decoded",
+    "youtube_comment_visits",
+    "retained_publisher_comment_scans",
+    "naver_html_comments",
+    "a_revisit_reads_only_new_posts",
+    "inline_comments_resume",
+    "research_keeps_mapped_comments",
+):
     samples = []
     for _ in range(7):
         start = time.perf_counter()

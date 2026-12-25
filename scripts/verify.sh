@@ -21,7 +21,7 @@ cmake --build "$build" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
 
 case "$mode" in
     fast)
-        for group in one_page_collector page_navigation revisit mixed_index kept_pages; do
+        for group in one_page_collector page_navigation ability_plans comments mapped_row revisit mixed_index kept_pages; do
             "$build/ghn_tests" "$group" 2>&1 | tee "$build/$group.log"
             grep -Eq '^[1-9][0-9]* tests, 0 failures' "$build/$group.log"
         done ;;
