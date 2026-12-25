@@ -922,7 +922,8 @@ def profile_demo(f, server, base):
         assert request(f.sock, "events")["items"] == decisions
 
 
-def test_research_questions_run_as_processes_of_their_own(binary):
+@contextlib.contextmanager
+def research_fixture(binary, *, research_jobs=10):
     golden = json.loads((Path(__file__).parent / "fixtures/research_golden.json").read_text())["runs"]
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Models)
     server.hold, server.waiting = None, threading.Event()
@@ -955,7 +956,7 @@ max_attempts = 2
 [research]
 schema = "ghimera.collection-service/2"
 directory = "{f.root / "research"}"
-max_jobs = 10
+max_jobs = {research_jobs}
 max_active_jobs = 1
 max_manifest_bytes = 65536
 rounds_per_checkpoint = 1
@@ -979,40 +980,49 @@ bindings_path = "{f.root / "names.json"}"
 schema = "ghimera.command-execution/1"
 operation = "run"
 ''')
+        previous = os.environ.get("GHN_FIXTURE_MODEL")
         os.environ["GHN_FIXTURE_MODEL"] = "fixture-model-key"
         try:
-            def job(run_id, phase):
-                found = wait_until(lambda: f.http("GET", "/runs/" + run_id), lambda one: one["phase"] in (phase, "failed"))
-                assert found["phase"] == phase, (found, (f.root / "research" / (run_id + ".log")).read_text())
-                return found
-
-            with f.running() as proc:
-                first = f.http("POST", "/runs", {"intent": "What happened?", "languages": ["en"]}, status=202)["run_id"]
-                done = job(first, "completed")
-                assert done["archive"]["status"] == "partial" and done["checkpoint"]["completed_rounds"] >= 1, done
-                result = (f.root / "research" / (first + ".output") / "result.json").read_bytes()
-                assert hashlib.sha256(result).hexdigest() == done["archive"]["result_sha256"] and b"fixture-model-key" not in result
-                health = f.http("GET", "/health")
-                assert health["research"]["states"]["completed"] == 1 and "states" in health
-                assert f.http("GET", "/manifest")["research"]["service"]["max_jobs"] == 10
-                f.http("GET", "/runs/" + first, token="another", status=401)
-
-                server.hold = threading.Event()
-                second = f.http("POST", "/runs", {"intent": "And then?"}, status=202)["run_id"]
-                assert server.waiting.wait(10)
-                proc.kill()  # the run's own process goes with it, in the middle of a call
-                proc.wait(timeout=5)
-            wait_until(lambda: subprocess.run(["pgrep", "-f", f"{second}.job"], capture_output=True).returncode, lambda code: code == 1)
-            server.hold.set()
-            server.hold = None
-            with f.running():
-                held = job(second, "held")
-                assert held["recovery_hold"] == "not_admissible", held  # nobody knows what became of that call
-                assert f.http("POST", f"/runs/{second}/cancel")["phase"] == "cancelled"
-            profile_demo(f, server, base)
+            yield f, server, base
         finally:
-            del os.environ["GHN_FIXTURE_MODEL"]
+            if previous is None:
+                del os.environ["GHN_FIXTURE_MODEL"]
+            else:
+                os.environ["GHN_FIXTURE_MODEL"] = previous
             server.shutdown()
+
+
+def test_research_questions_run_as_processes_of_their_own(binary):
+    with research_fixture(binary) as (f, server, base):
+        def job(run_id, phase):
+            found = wait_until(lambda: f.http("GET", "/runs/" + run_id), lambda one: one["phase"] in (phase, "failed"))
+            assert found["phase"] == phase, (found, (f.root / "research" / (run_id + ".log")).read_text())
+            return found
+
+        with f.running() as proc:
+            first = f.http("POST", "/runs", {"intent": "What happened?", "languages": ["en"]}, status=202)["run_id"]
+            done = job(first, "completed")
+            assert done["archive"]["status"] == "partial" and done["checkpoint"]["completed_rounds"] >= 1, done
+            result = (f.root / "research" / (first + ".output") / "result.json").read_bytes()
+            assert hashlib.sha256(result).hexdigest() == done["archive"]["result_sha256"] and b"fixture-model-key" not in result
+            health = f.http("GET", "/health")
+            assert health["research"]["states"]["completed"] == 1 and "states" in health
+            assert f.http("GET", "/manifest")["research"]["service"]["max_jobs"] == 10
+            f.http("GET", "/runs/" + first, token="another", status=401)
+
+            server.hold = threading.Event()
+            second = f.http("POST", "/runs", {"intent": "And then?"}, status=202)["run_id"]
+            assert server.waiting.wait(10)
+            proc.kill()  # the run's own process goes with it, in the middle of a call
+            proc.wait(timeout=5)
+        wait_until(lambda: subprocess.run(["pgrep", "-f", f"{second}.job"], capture_output=True).returncode, lambda code: code == 1)
+        server.hold.set()
+        server.hold = None
+        with f.running():
+            held = job(second, "held")
+            assert held["recovery_hold"] == "not_admissible", held  # nobody knows what became of that call
+            assert f.http("POST", f"/runs/{second}/cancel")["phase"] == "cancelled"
+        profile_demo(f, server, base)
 
 
 if __name__ == "__main__":

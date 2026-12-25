@@ -1,22 +1,52 @@
 """Exercise a local synthetic service under bounded load, including restart and live limits."""
 
 import argparse
+import contextlib
+import hashlib
 import json
+import math
 import subprocess
 import time
 from pathlib import Path
 
 from benchmark_service import fixture, usage
+from test_service_command import research_fixture, wait_until
 
 
-def exercise(binary, seconds, restart, max_rss):
+@contextlib.contextmanager
+def workload(binary, seconds, mixed):
+    if not mixed:
+        with fixture(binary) as f:
+            yield f, ""
+        return
+    with research_fixture(binary, research_jobs=math.ceil(seconds / 5) + 10) as (f, _, _):
+        policy = (f.root / "service.settings").read_text()
+        yield f, policy[policy.index("[recovery]") :]
+
+
+def check_research(f, run_id):
+    done = wait_until(
+        lambda: f.http("GET", "/runs/" + run_id),
+        lambda job: job["phase"] in ("completed", "failed", "held"),
+    )
+    assert done["phase"] == "completed" and done["checkpoint"]["completed_rounds"] >= 1
+    result = (f.root / "research" / (run_id + ".output") / "result.json").read_bytes()
+    assert hashlib.sha256(result).hexdigest() == done["archive"]["result_sha256"]
+    assert b"fixture-model-key" not in result
+
+
+def exercise(binary, seconds, restart, max_rss, mixed=False):
     started = time.monotonic()
     batches = crashes = restarts = peak = descriptors = 0
     cpu = 0.0
-    with fixture(binary) as f:
+    research = 0
+    next_question = started
+    with workload(binary, seconds, mixed) as (f, extra):
         f.settings(
             "[jobs]\nmax_active_jobs=3\nmax_jobs=32\nmax_queued=12\n"
             "[resources]\nmax_active=3\nmax_per_host=1\nmin_free_bytes=16777216\n"
+            + ("reserved_research=1\nreserved_collection=1\n" if mixed else "")
+            + extra
         )
         for name in f.names:
             # The replay runs through hours of synthetic requests in seconds.
@@ -61,6 +91,15 @@ def exercise(binary, seconds, restart, max_rss):
                         )
                     if "active_run" not in f.http("GET", "/v1/collections/" + watch["id"]):
                         f.act(watch, "run_now", key=f"run-{batches}")
+                    run_id = None
+                    if mixed and time.monotonic() >= next_question:
+                        run_id = f.http(
+                            "POST",
+                            "/runs",
+                            {"intent": "What happened?", "languages": ["en"]},
+                            status=202,
+                        )["run_id"]
+                        next_question = time.monotonic() + 5
                     jobs = [
                         f.mission(name, f"job-{batches}-{i}") for i, name in enumerate(f.names * 2)
                     ]
@@ -72,6 +111,9 @@ def exercise(binary, seconds, restart, max_rss):
                         f.reach(job, "completed")
                         f.items(job)
                         f.act(job, "forget")
+                    if run_id is not None:
+                        check_research(f, run_id)
+                        research += 1
                     batches += 1
                     used, rss, _ = usage(proc.pid)
                     peak = max(peak, rss)
@@ -92,6 +134,7 @@ def exercise(binary, seconds, restart, max_rss):
                     dict(
                         seconds=elapsed,
                         missions=batches * 6,
+                        research=research,
                         restarts=restarts,
                         kills=crashes,
                         cpu_seconds=cpu,
@@ -115,5 +158,6 @@ if __name__ == "__main__":
     parser.add_argument("--seconds", type=float, default=300)
     parser.add_argument("--restart", type=float, default=60)
     parser.add_argument("--max-rss-kib", type=int, default=262144)
+    parser.add_argument("--mixed", action="store_true", help="add concurrent research on loopback")
     args = parser.parse_args()
-    exercise(args.binary, args.seconds, args.restart, args.max_rss_kib)
+    exercise(args.binary, args.seconds, args.restart, args.max_rss_kib, args.mixed)

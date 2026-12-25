@@ -33,7 +33,7 @@ systemd-analyze verify "$work/ghimera.service"
 "$python" scripts/benchmark_service.py "$baseline/ghimera-native" "$work/one/bin/ghimera-native" \
     --count 72 --pairs 7 --monitor --limits --idle 1 --min-relative 0.8 > "$work/throughput.jsonl"
 "$python" scripts/endurance.py "$work/one/bin/ghimera-native" \
-    --seconds "${GHIMERA_ENDURANCE_SECONDS:-3600}" --restart 300 | tee "$work/endurance.jsonl"
+    --mixed --seconds "${GHIMERA_ENDURANCE_SECONDS:-3600}" --restart 300 | tee "$work/endurance.jsonl"
 cmake -S native -B "$work/san" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DGHN_SANITIZE=ON \
     -DCMAKE_CXX_FLAGS_DEBUG="-O0 -g1" -DGHN_SEALED_TEST_BINARY="$build/ghn_tests"
 cmake --build "$work/san" --parallel "${GHIMERA_SANITIZER_JOBS:-1}"
