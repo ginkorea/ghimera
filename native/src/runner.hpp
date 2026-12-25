@@ -144,6 +144,7 @@ public:
 private:
     friend class Visit;
     friend class PictureAbility;
+    friend class Comments;
     struct Run;
     struct GroundedPage;
     struct RenderedPage;
@@ -236,15 +237,10 @@ private:
     void emit_maritime(Run& run, const Site& site);
     bool publish_movement(Run& run, const Site& site, const Got& got, const RawBody& digest,
                           double observed, const std::vector<MovementAlert>& alerts);
-    void emit_naver_comments(Run& run, const Site& site);
-    void schedule_naver_comments(const Run& run, const Site& site, const std::string& article,
-                                 const NaverLead& lead, const json::Value& community);
     void emit_jetstream(Run& run, const Site& site, const Seed& seed);
     void emit_telegram(Run& run, const Site& site, const Seed& seed);
     void emit_youtube_atom(Run& run, const Site& site, const Seed& seed, int& emitted, int& video_batches);
     void emit_youtube_backlog(Run& run, const Site& site, const YoutubeAtomRecipe& recipe, int& emitted, int& video_batches);
-    void schedule_youtube_comments(Run& run, const Site& site, const YoutubeAtomRecipe& recipe,
-                                   const EventRecord& item, bool known);
     bool fetch_youtube_api(Run& run, const Site& site, const YoutubeAtomRecipe::VideoRecipe& plan,
                            const std::string& endpoint, const std::string& query, Got& got, json::Array& rows);
     std::optional<json::Value> youtube_channel_info(Run& run, const Site& site, const YoutubeAtomRecipe& recipe);
@@ -252,21 +248,12 @@ private:
                               const std::vector<std::string>& ids, int& batches, YoutubeVideoBatch& batch);
     bool emit_youtube_video(Run& run, const Site& site, const YoutubeAtomRecipe& recipe,
                             const YoutubeVideoBatch& batch, EventRecord& item, const std::optional<SeenItem>& known);
-    void emit_youtube_comments(Run& run);
-    bool visit_youtube_comments(Run& run, const Site& site, const YoutubeAtomRecipe& recipe,
-                                const std::string& scope, const std::string& video, int& emitted, int limit);
     void discover_index(Run& run, const Site& site, const Seed& seed);
     void read_indexes(Run& run, const Site& site, const ForumAdapter* forum);
     void emit_page(Run& run, const Site& site, const std::string& key, const std::optional<SeenItem>& known, bool revisit,
                    const std::string& url, const std::string& link_text, const Response& response, const Got& got,
                    const IndexLink* index = nullptr, const GroundedPage* grounding = nullptr,
                    const std::string& date_hint = {}, bool publisher_link_refresh = false, int* publisher_comments_room = nullptr);
-    bool emit_publisher_comments(Run& run, const Site& site, const Got& got, const RawBody& raw,
-                                 const std::string& charset, const EventRecord& article, const std::string& root,
-                                 const std::string& cursor_key, PublisherCommentPage& page, int& room,
-                                 long long retained_id = 0);
-    void read_publisher_comment_pages(Run& run, const Site& site, int& item_room, int& page_room,
-                                      int& requested, int attempts);
     void emit_conversation(Run& run, const Site& site, const ForumAdapter& forum, const std::string& key,
                            const std::optional<SeenItem>& known, bool revisit, const std::string& url,
                            const Response& response, const Got& got, const IndexLink* index, int withheld_through = 0);

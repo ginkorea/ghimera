@@ -13,6 +13,21 @@
 
 namespace ghn {
 
+// A wall seen on a rendered page. The host is already held and the refusal recorded.
+class BlockedPage : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+// Python Ghimera's rule, plus how Japanese, Korean and Chinese pages say it.
+inline bool asks_for_javascript(const std::string& body) {
+    const auto text = ascii_lower(body);
+    for (const char* sign : {"enable javascript", "javascript is required", "javascript is disabled", "requires javascript",
+                             "turn on javascript", "javascriptを有効", "javascriptが無効", "자바스크립트를 활성화", "啟用javascript", "启用javascript"})
+        if (text.find(sign) != std::string::npos) return true;
+    return false;
+}
+
 // One run owns its budgets, evidence buffers and synchronization. Readers and
 // abilities share the same context, including during checkpoint recovery.
 struct Runner::GroundedPage {

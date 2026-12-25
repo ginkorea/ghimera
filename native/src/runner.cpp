@@ -34,7 +34,7 @@
 #include "index.hpp"
 #include "listing.hpp"
 #include "naver.hpp"
-#include "naver_comments.hpp"
+#include "comments.hpp"
 #include "pageviews.hpp"
 #include "page_collector.hpp"
 #include "revisit.hpp"
@@ -71,21 +71,6 @@ namespace {
 constexpr double kRobotsRetry = 300.0;  // an unreachable or throttled robots.txt is asked again soon
 
 class ApiQuotaUnavailable : public std::exception {};
-
-// A wall seen on a rendered page. The host is already held and the refusal recorded.
-class BlockedPage : public std::runtime_error {
-public:
-    using std::runtime_error::runtime_error;
-};
-
-// Python Ghimera's rule, plus how Japanese, Korean and Chinese pages say it.
-bool asks_for_javascript(const std::string& body) {
-    const auto text = ascii_lower(body);
-    for (const char* sign : {"enable javascript", "javascript is required", "javascript is disabled", "requires javascript",
-                             "turn on javascript", "javascriptを有効", "javascriptが無効", "자바스크립트를 활성화", "啟用javascript", "启用javascript"})
-        if (text.find(sign) != std::string::npos) return true;
-    return false;
-}
 
 bool renders(const Site& site, const Response& response) {
     return site.render_html && response.content_type() == "text/html" &&
@@ -323,14 +308,6 @@ bool Runner::reserve_publisher_request(Run& run, const Site& site, bool discover
     --allowance;
     --phase.promised;
     return true;
-}
-
-static void checkpoint_publisher_comment_budget(State& state, const std::string& scope, const std::string& site,
-                                                const std::string& run_id, int used) {
-    auto budget = json::Value::object();
-    budget.set("run_id", run_id);
-    budget.set("used", used);
-    state.control_set(scope, site, json::dump(budget));
 }
 
 Runner::Runner(Transport& transport, State& state, Pacer& pacer, const Decisions& decisions, RunnerOptions options)
@@ -2034,23 +2011,10 @@ void Runner::site(Run& run, const Site& site) {
     int fetched = 0;
     int discord_messages_emitted = 0;
     const bool paginated_comments = site.publisher_comments && !site.publisher_comments->next.empty();
-    const auto comment_room = [&](const char* kind, int limit) {
-        if (limit == 0 || !options_.resumable_run) return limit;
-        const auto stored = state_.control_get(kind + spec.watch_id, site.site_id);
-        if (stored) {
-            const auto budget = json::parse(*stored);
-            if (budget.str("run_id") == run.run_id)
-                return limit - static_cast<int>(std::clamp<int64_t>(budget.integer("used"), 0, limit));
-        }
-        return limit;
-    };
-    int publisher_comments_room = comment_room("publisher_comment_items:", site.publisher_comments ?
-        site.publisher_comments->items_per_run : 0);
-    int publisher_comment_pages_room = comment_room("publisher_comment_pages:", paginated_comments ?
-        site.publisher_comments->pages_per_run : 0);
+    auto [publisher_comments_room, publisher_comment_pages_room] = Comments(*this).budget(run, site);
     const auto publisher_comment_turn = "publisher_comment_turn:" + spec.watch_id;
     if (paginated_comments && state_.control_get(publisher_comment_turn, site.site_id) == "comments")
-        read_publisher_comment_pages(run, site, publisher_comments_room, publisher_comment_pages_room, fetched, 1);
+        Comments(*this).read_publisher_comment_pages(run, site, publisher_comments_room, publisher_comment_pages_room, fetched, 1);
     double now = pacer_.now();
     std::set<std::string> done_keys;
     for (const auto& [raw_url, link_text, date_text] : cands) {
@@ -2243,7 +2207,7 @@ void Runner::site(Run& run, const Site& site) {
         if (large && options_.on_items) flush(run);  // bounded memory inside a busy site too
     }
     if (paginated_comments)
-        read_publisher_comment_pages(run, site, publisher_comments_room, publisher_comment_pages_room,
+        Comments(*this).read_publisher_comment_pages(run, site, publisher_comments_room, publisher_comment_pages_room,
                                      fetched, publisher_comment_pages_room);
     if (has_index)
         run.count(site, "index_links_pending", state_.pending_index_count(spec.watch_id, site.site_id, INT_MAX));
@@ -2334,11 +2298,6 @@ void append_worker_links(Extracted& article, const json::Value& result) {
         if (candidates.size() == 200) break;
     }
     append_http_links(article.links, candidates, 200);
-}
-
-bool resumed_html_comments_missing(const PublisherCommentPage& page, State& state,
-                                    const std::string& cursor_scope, const std::string& cursor_key) {
-    return !page.structured && page.rows.empty() && state.control_get(cursor_scope, cursor_key).has_value();
 }
 
 }  // namespace
@@ -2542,7 +2501,7 @@ void Runner::emit_page(Run& run, const Site& site, const std::string& key, const
     const auto cursor_scope = "publisher_comment_cursor:" + run.spec.watch_id;
     const bool missing_inline_comments = site.publisher_comments && publisher_comments_room &&
         (article.method == "publisher_html" || article.method == "publisher_rendered_html") &&
-        resumed_html_comments_missing(page.comments, state_, cursor_scope, key);
+        Comments::resumed_html_comments_missing(page.comments, state_, cursor_scope, key);
     const bool has_comments = publisher_comments_room &&
         (missing_inline_comments || !page.comments.rows.empty() || !page.comments.next.empty());
     event.defer_validators = has_comments || !direct;
@@ -2565,7 +2524,7 @@ void Runner::emit_page(Run& run, const Site& site, const std::string& key, const
         if (page.comments.unreadable) run.count(site, "publisher_comments_unreadable", page.comments.unreadable);
         return;
     }
-    if (!emit_publisher_comments(run, site, got, raw, charset, event, final_url,
+    if (!Comments(*this).emit_publisher_comments(run, site, got, raw, charset, event, final_url,
                                  key, page.comments, *publisher_comments_room)) return;
     bool queued = true;
     state_.transaction([&] {
@@ -2600,319 +2559,6 @@ void Runner::emit_page(Run& run, const Site& site, const std::string& key, const
         state_.finish_publisher_lead(run.spec.watch_id, site.site_id, event.item_id);
     });
     if (!queued) run.count(site, "publisher_comment_frontier_full");
-}
-
-static std::string publisher_comment_cursor_scope(const std::string& watch, long long retained_id) {
-    if (retained_id) return "publisher_comment_retained_cursor:" + watch + ":" + std::to_string(retained_id);
-    return "publisher_comment_cursor:" + watch;
-}
-
-bool Runner::emit_publisher_comments(Run& run, const Site& site, const Got& got, const RawBody& raw,
-                                     const std::string& charset, const EventRecord& article, const std::string& root,
-                                     const std::string& cursor_key, PublisherCommentPage& page, int& room, long long retained_id) {
-    const auto& spec = run.spec;
-    const auto watch = publisher_comment_state_watch(spec.watch_id);
-    const auto host = public_http_host(root);
-    const auto fetched_url = publisher_url(got.response.final_url);
-    const auto cursor_scope = publisher_comment_cursor_scope(spec.watch_id, retained_id);
-    const auto structured_observation = "publisher_comment_structured:" + spec.watch_id;
-    if (page.unreadable) run.count(site, "publisher_comments_unreadable", page.unreadable);
-    std::map<std::string, int> counts;
-    for (const auto& comment : page.rows) ++counts[comment.id];
-    if (auto cursor = state_.control_get(cursor_scope, cursor_key); cursor && !cursor->empty() && counts[*cursor] == 1) {
-        const auto processed = std::find_if(page.rows.begin(), page.rows.end(),
-                                            [&](const auto& comment) { return comment.id == *cursor; });
-        std::rotate(page.rows.begin(), std::next(processed), page.rows.end());
-    }
-    const int initial_room = room;
-    bool complete = true;
-    for (auto& comment : page.rows) {
-        if (counts[comment.id] != 1) {
-            run.count(site, "publisher_comment_id_ambiguous");
-            continue;
-        }
-        EventRecord event;
-        event.item_id = publisher_comment_id(spec.record_source, article.item_id, comment.id);
-        if (options_.cancelled && options_.cancelled()) {
-            run.count(site, "publisher_comments_deferred");
-            complete = false;
-            break;
-        }
-        // The article can repeat a preview of a comment already observed in the configured JSON feed.
-        if (site.publisher_comments->json && !page.structured && state_.control_get(structured_observation, event.item_id)) {
-            state_.control_set(cursor_scope, cursor_key, comment.id);
-            continue;
-        }
-        const auto known = state_.item(watch, event.item_id);
-        if (retained_id && known) {
-            // A superseded entry can still carry missing replies. Prefer observations from the current entry.
-            state_.control_set(cursor_scope, cursor_key, comment.id);
-            continue;
-        }
-        event.item_kind = "comment";
-        event.collected_via = "comments";
-        event.community = article.community;
-        event.thread = json::Value::object();
-        event.thread.set("post_id", event.item_id);
-        event.thread.set("root_id", article.item_id);
-        event.provider = json::Value::object();
-        event.provider.set("publisher_comment_id", comment.id);
-        if (!comment.reply_id.empty()) {
-            event.thread.set("parent_id", publisher_comment_id(spec.record_source, article.item_id, comment.reply_id));
-            event.thread.set("post_kind", "reply");
-            event.provider.set("publisher_parent_id", comment.reply_id);
-        }
-        if (!comment.author_id.empty() || !comment.author_name.empty()) {
-            event.author = json::Value::object();
-            event.author.set("scope", host.find(':') == std::string::npos ? host : "publisher-" + sha256_hex(host));
-            if (!comment.author_id.empty()) event.author.set("id", comment.author_id);
-            if (!comment.author_name.empty()) event.author.set("name", comment.author_name);
-        }
-        if (const auto* render = article.provider.find("render")) {
-            event.provider.set("render", *render);
-            event.revision = article.revision;
-        }
-        comment.content.method = page.structured ? "publisher_comment_json" : "publisher_comment_html";
-        const auto target = publisher_url(comment.permalink);
-        const bool explicit_link = is_authored_http_url(comment.permalink) && (target == root || target == fetched_url);
-        auto permalink = explicit_link ? comment.permalink : root;
-        if (known && known->url != root && is_authored_http_url(known->url)) {
-            const auto previous = publisher_url(known->url);
-            // A duplicate on another continuation should not replace a saved permalink.
-            const bool keep_previous = !explicit_link || (target != root && target != previous);
-            if (keep_previous && (previous == root || publisher_comment_page_allowed(site, root, previous)))
-                permalink = known->url;
-        }
-        std::optional<bool> admitted;
-        const auto reserve_delivery = [&] {
-            admitted = room > 0 && (!options_.article_delivery_room || options_.article_delivery_room() > 0) &&
-                reserve_request_item(run.run_id, event.item_id);
-            return *admitted;
-        };
-        if (emit_extracted(run, site, event.item_id, known, false, permalink, "", got, std::move(comment.content),
-                           raw, charset, &event, nullptr, nullptr, [&] {
-                               state_.control_set(cursor_scope, cursor_key, comment.id);
-                               if (page.structured)
-                                   state_.control_set(structured_observation, event.item_id, "1");
-                               if (options_.resumable_run && admitted.value_or(false))
-                                   checkpoint_publisher_comment_budget(state_, "publisher_comment_items:" + spec.watch_id,
-                                       site.site_id, run.run_id, site.publisher_comments->items_per_run - room + 1);
-                           }, false, reserve_delivery)) --room;
-        if (admitted == false) {
-            run.count(site, "publisher_comments_deferred");
-            complete = false;
-            break;
-        }
-    }
-    if (room != initial_room && !options_.stage_items) {
-        std::lock_guard<std::mutex> guard(run.mu);
-        run.raw.push_back(raw);
-    }
-    return complete;
-}
-
-void Runner::read_publisher_comment_pages(Run& run, const Site& site, int& item_room, int& page_room,
-                                          int& requested, int attempts) {
-    const auto& spec = run.spec;
-    const auto& plan = *site.publisher_comments;
-    std::optional<Site> anonymous;
-    if (plan.json) {
-        anonymous = site;
-        anonymous->cookies.clear();
-        if (!plan.json->host.empty()) anonymous->hosts = {plan.json->host};
-        if (!plan.json->terms_decision.empty()) anonymous->terms_decision = plan.json->terms_decision;
-    }
-    const auto scope = spec.watch_id + ":" + site.site_id;
-    const auto items_available = [&] {
-        return item_room > 0 && (!options_.article_delivery_room || options_.article_delivery_room() > 0);
-    };
-    const PublisherScope article_scope(site);
-    int examined = 0;
-    while (items_available() && page_room > 0 && attempts > 0 && requested < site.max_items_per_run &&
-           !(options_.cancelled && options_.cancelled()) && examined++ < plan.pages_per_run + 64) {
-        const auto jobs = state_.due_publisher_comment_pages(scope, now_seconds(), 1);
-        if (jobs.empty()) return;
-        const auto& [article_id, saved, retained_id] = jobs.front();
-        const auto cursor_scope = publisher_comment_cursor_scope(spec.watch_id, retained_id);
-        auto progress = json::parse(saved);
-        const auto root = progress.str("root"), url = progress.str("next");
-        const auto cursor = publisher_item_key(site, article_id) + "\n" + sha256_hex(url);
-        const auto allows_page = [&](const std::string& candidate) {
-            return publisher_comment_page_allowed(site, root, candidate);
-        };
-        const auto postpone = [&] {
-            state_.save_publisher_comment_page(scope, article_id, saved, now_seconds() + 30, retained_id);
-        };
-        const auto defer_after_page_failure = [&] {
-            const auto replacement = progress.str("replacement_entry");
-            if (retained_id || replacement.empty() || !allows_page(replacement) ||
-                (options_.cancelled && options_.cancelled())) {
-                postpone();
-                return;
-            }
-            long long parked = 0;
-            const auto now = now_seconds();
-            state_.transaction([&] {
-                auto previous = json::parse(saved);
-                previous.erase("replacement_entry");
-                parked = state_.retain_publisher_comment_page(scope, article_id, json::dump(previous), now + 30);
-                if (!parked) return;
-                if (const auto offset = state_.control_get(cursor_scope, cursor)) {
-                    state_.control_set(publisher_comment_cursor_scope(spec.watch_id, parked), cursor, *offset);
-                    state_.control_erase(cursor_scope, cursor);
-                }
-                progress.set("entry", replacement);
-                progress.set("next", replacement);
-                progress.set("visited", json::Value::array());
-                progress.erase("replacement_entry");
-                state_.save_publisher_comment_page(scope, article_id, json::dump(progress), now);
-            });
-            if (parked) run.count(site, "publisher_comment_scan_retained");
-            else postpone();
-        };
-        const auto finish = [&](bool reschedule) {
-            if (retained_id) {
-                state_.transaction([&] {
-                    state_.control_erase(cursor_scope, cursor);
-                    state_.finish_publisher_comment_pages(scope, article_id, retained_id);
-                });
-                return;
-            }
-            auto entry = progress.str("entry");
-            const auto replacement = progress.str("replacement_entry");
-            const bool adopt = progress.str("revision") == plan.revision && !replacement.empty() &&
-                allows_page(replacement);
-            const auto* started_at = progress.find("started_at");
-            std::optional<double> due;
-            if (adopt) {
-                entry = replacement;
-                due = now_seconds();
-            } else if (reschedule && !entry.empty() && started_at && started_at->is_number() && allows_page(entry)) {
-                due = Revisit(plan.revisit_after_seconds).after_scan(started_at->as_number(), now_seconds());
-            }
-            if (due) {
-                progress.set("entry", entry);
-                progress.set("next", entry);
-                progress.set("visited", json::Value::array());
-                progress.erase("replacement_entry");
-            }
-            state_.transaction([&] {
-                state_.control_erase(cursor_scope, cursor);
-                if (due) state_.save_publisher_comment_page(scope, article_id, json::dump(progress), *due);
-                else state_.finish_publisher_comment_pages(scope, article_id);
-            });
-            if (adopt) run.count(site, "publisher_comment_entry_adopted");
-            else if (due) run.count(site, "publisher_comment_revisit_scheduled");
-        };
-        if (progress.str("revision") != plan.revision || !allows_page(url)) {
-            finish(false);
-            run.count(site, "publisher_comment_scope_changed");
-            continue;
-        }
-        if (!article_scope.article(article_id) || !article_scope.discovery(root)) {
-            postpone();
-            continue;
-        }
-        const auto article_gate = decisions_.gate(spec.record_source, public_http_host(root), site.terms_decision);
-        if (!article_gate.ok) {
-            run.refuse(root, "publisher_comment_article_unadmitted", article_gate.code);
-            postpone();
-            continue;
-        }
-        if (!reserve_publisher_request(run, site, false)) return;
-        state_.control_set("publisher_comment_turn:" + spec.watch_id, site.site_id, "article");
-        ++requested;
-        --page_room;
-        --attempts;
-        if (options_.resumable_run)
-            checkpoint_publisher_comment_budget(state_, "publisher_comment_pages:" + spec.watch_id,
-                site.site_id, run.run_id, plan.pages_per_run - page_room);
-        const auto got = get(run, anonymous ? *anonymous : site, url, {}, false, nullptr, 0, nullptr, allows_page);
-        const auto& response = got.response;
-        if (!got.ok) { defer_after_page_failure(); continue; }
-        if (response.status == 404 || response.status == 410) {
-            finish(true);
-            run.refuse(url, "publisher_comment_page_unavailable", "HTTP " + std::to_string(response.status));
-            continue;
-        }
-        const auto type = response.content_type();
-        const bool json_type = type == "application/json" || type == "text/json" ||
-                               (starts_with(type, "application/") && ends_with(type, "+json"));
-        const bool jsonp_type = type == "application/javascript" || type == "text/javascript" || type == "application/x-javascript";
-        const bool eligible_type = plan.json ? json_type || (plan.json->format == "jsonp" && jsonp_type) :
-            type == "text/html" || type == "application/xhtml+xml";
-        if (response.status != 200 || response.truncated || !eligible_type) {
-            run.refuse(url, "publisher_comment_page_unavailable", plan.json ? "expected a complete structured response" :
-                       "expected a complete HTML response");
-            defer_after_page_failure();
-            continue;
-        }
-        const auto final_url = publisher_url(response.final_url);
-        auto& visited = progress.find("visited")->as_array();
-        const auto contains = [&](const std::string& target) {
-            return std::find(visited.begin(), visited.end(), json::Value(sha256_hex(target))) != visited.end();
-        };
-        if (contains(final_url)) {
-            run.refuse(url, "publisher_comment_pagination_cycle");
-            finish(true);
-            continue;
-        }
-        EventRecord article;
-        article.item_id = article_id;
-        article.community = json::Value::object();
-        article.community.set("id", site.site_id);
-        article.community.set("name", site.site_id);
-        article.community.set("kind", "outlet");
-        article.provider = json::Value::object();
-        try {
-            std::string charset;
-            PublisherCommentPage page;
-            if (plan.json) {
-                charset = "utf-8";
-                page = pages_->comments(spec, site, response.body, "", root, final_url);
-            } else if (site.render_html && (!site.render_when_needed || asks_for_javascript(response.body))) {
-                decode_body(response.body.substr(0, 4096), response.header("content-type"), &charset, site.extraction.default_encoding);
-                auto rendered = render_page(run, site, response);
-                article.revision = json::dump(json::Array{rendered.evidence.str("config_digest"),
-                    rendered.evidence.str("browser_sha256"), rendered.evidence.str("driver_revision")});
-                article.provider.set("render", std::move(rendered.evidence));
-                page = pages_->comments(spec, site, rendered.html, "text/html; charset=utf-8", root, final_url);
-            } else {
-                decode_body(response.body.substr(0, 4096), response.header("content-type"), &charset, site.extraction.default_encoding);
-                page = pages_->comments(spec, site, response.body, response.header("content-type"), root, final_url);
-            }
-            if (resumed_html_comments_missing(page, state_, cursor_scope, cursor)) {
-                run.refuse(url, "publisher_comment_page_unavailable", "resumed HTML page did not contain mapped comments");
-                defer_after_page_failure();
-                continue;
-            }
-            const RawBody raw{sha256_hex(response.body), type, response.body, spec.record_source};
-            if (!emit_publisher_comments(run, site, got, raw, charset, article, root, cursor, page, item_room, retained_id)) return;
-            visited.emplace_back(sha256_hex(final_url));
-            if (page.ambiguous_next) run.refuse(url, "publisher_comment_pagination_ambiguous");
-            if (page.next_out_of_scope) run.refuse(url, "publisher_comment_next_out_of_scope");
-            if (!page.next.empty() && contains(page.next)) {
-                run.refuse(url, "publisher_comment_pagination_cycle");
-                page.next.clear();
-            }
-            if (!page.next.empty() && visited.size() >= static_cast<size_t>(plan.max_pages_per_thread)) {
-                run.refuse(url, "publisher_comment_pagination_limit");
-                page.next.clear();
-            }
-            progress.set("next", page.next);
-            if (page.next.empty()) finish(true);
-            else state_.transaction([&] {
-                state_.control_erase(cursor_scope, cursor);
-                state_.save_publisher_comment_page(scope, article_id, json::dump(progress), now_seconds(), retained_id);
-            });
-            run.count(site, "publisher_comment_pages_read");
-        } catch (const BlockedPage&) {
-            defer_after_page_failure();
-        } catch (const std::exception& e) {
-            run.refuse(url, "publisher_comment_extraction_failed", e.what());
-            defer_after_page_failure();
-        }
-    }
 }
 
 // A main copy still in hand names its copies at once; one already staged does from its next version.
@@ -3926,7 +3572,7 @@ void Runner::emit_naver(Run& run, const Site& site) {
                                    state_.finish_naver_lead(scope, read.key);
                                    state_.watch_naver_blogs(scope, linked, recipe.max_watch_blogs);
                                    if (recipe.comments && read.got.response.status == 200)
-                                       schedule_naver_comments(run, site, event.item_id, read.lead, event.community);
+                                       Comments(*this).schedule_naver_comments(run, site, event.item_id, read.lead, event.community);
                                })) {
                 if (!options_.stage_items) {
                     std::lock_guard<std::mutex> guard(run.mu);
@@ -3981,217 +3627,7 @@ void Runner::emit_naver(Run& run, const Site& site) {
         }
     }
     deliver();
-    if (recipe.comments) emit_naver_comments(run, site);
-}
-
-void Runner::schedule_naver_comments(const Run& run, const Site& site, const std::string& article,
-                                     const NaverLead& origin, const json::Value& community) {
-    auto lead = origin;
-    const auto& kind = site.naver->kind;
-    if (kind == "cafe") lead.club = community.str("id");
-    const auto now = pacer_.now();
-    auto thread = json::Value::object();
-    thread.set("lead", lead.saved());
-    thread.set("community", community);
-    thread.set("started_at", now);
-    state_.queue_naver_thread(run.spec.watch_id + ":" + kind, article, now, json::dump(thread));
-}
-
-void Runner::emit_naver_comments(Run& run, const Site& site) {
-    const auto& recipe = *site.naver;
-    const auto& plan = *recipe.comments;
-    const auto& watch = run.spec.watch_id;
-    const auto scope = watch + ":" + recipe.kind;
-    int pages_left = plan.pages_per_run;
-    int items_left = std::min(plan.items_per_run, options_.article_delivery_room ? options_.article_delivery_room() : plan.items_per_run);
-    const auto stopped = [&] { return options_.cancelled && options_.cancelled(); };
-    if (plan.backfill_seconds && items_left > 0 && !stopped()) {
-        const Regex lead_pattern(recipe.lead_pattern);
-        for (const auto& [article, url] : state_.naver_comment_candidates(watch, recipe.kind,
-             pacer_.now() - plan.backfill_seconds, plan.visits_per_run)) {
-            const auto key = state_.control_get("naver_occurrence:" + watch, article);
-            const auto parts = split(article, '/');
-            const auto legacy = key ? split(*key, ':') : std::vector<std::string>{};
-            if (parts.size() != 3 || parts[0] != recipe.kind) continue;
-            NaverLead lead;
-            lead.post = parts[2];
-            lead.owner = parts[1];
-            if (recipe.kind == "cafe") {
-                lead.club = parts[1];
-                if (legacy.size() != 2) continue;
-                lead.owner = legacy[1].substr(0, legacy[1].find('/'));
-            }
-            if (const auto match = lead_pattern.search(url); match && match->named("post") == lead.post)
-                lead.owner = match->named("owner").value_or(lead.owner);
-            lead.route = recipe.kind == "news" ? "section" : recipe.kind == "cafe" ? "search" : "rss";
-            if (!naver_lead(lead.saved())) continue;
-            auto community = json::Value::object();
-            community.set("id", parts[1]);
-            community.set("kind", recipe.kind == "blog" ? "page" : recipe.kind == "cafe" ? "group" : "outlet");
-            if (key) if (const auto ack = state_.control_get("naver_delivery:" + watch, "naver:" + *key)) {
-                const auto record = json::parse(*ack);
-                if (const auto* held = record.find("community")) community = *held;
-            }
-            schedule_naver_comments(run, site, article, lead, community);
-        }
-    }
-    const auto due_threads = state_.due_naver_threads(scope, pacer_.now(), plan.visits_per_run);
-    for (const auto& [due, article] : due_threads) {
-        if (items_left <= 0 || stopped()) break;
-        auto thread = json::parse(state_.naver_thread(scope, article));
-        const auto lead = naver_lead(*thread.find("lead"));
-        if (!lead) { run.count(site, "naver_comment_invalid_visit"); state_.finish_naver_thread(scope, article); continue; }
-        if (thread.str("recipe") != run.spec.digest) {
-            thread.erase("progress");
-            thread.set("recipe", run.spec.digest);
-        }
-        if (!thread.has("progress")) {
-            auto progress = json::Value::object();
-            progress.set("top_cursor", plan.first);
-            progress.set("parents", json::Value::array());
-            progress.set("history", json::Value::array());
-            progress.set("reply_history", json::Value::array());
-            thread.set("progress", std::move(progress));
-        }
-        auto& progress = *thread.find("progress");
-        auto save = [&](double next_due) { state_.save_naver_thread(scope, article, next_due, json::dump(thread)); };
-        auto finish_visit = [&] {
-            const auto revisit = static_cast<size_t>(thread.integer("revisit"));
-            if (revisit >= plan.revisit_after_seconds.size()) state_.finish_naver_thread(scope, article);
-            else {
-                const auto next_due = std::max(pacer_.now() + 1, thread.find("started_at")->as_number() + plan.revisit_after_seconds[revisit]);
-                thread.set("revisit", revisit + 1);
-                thread.erase("progress");
-                save(next_due);
-            }
-            run.count(site, "naver_comment_visits");
-        };
-        while (items_left > 0 && !stopped()) {
-            const bool replying = progress.find("parents")->size() != 0;
-            if (!replying && progress.has("top_done")) { finish_visit(); break; }
-            const auto parent = replying ? progress.find("parents")->as_array().front().as_string() : "";
-            const auto cursor = progress.str(replying ? "reply_cursor" : "top_cursor", plan.first);
-            const auto url = naver_comment_url(plan, *lead, parent, cursor);
-            auto* checkpoint = progress.find("page");
-            Got got;
-            double fetched_at = pacer_.now();
-            if (checkpoint) {
-                auto& response = got.response;
-                response.url = url;
-                response.final_url = checkpoint->str("final_url");
-                const auto host = public_http_host(response.final_url);
-                if (site.allows(host)) got.gate = decisions_.gate(run.spec.record_source, host, site.terms_decision);
-                const bool was_overridden = checkpoint->find("overridden")->as_bool();
-                if (!got.gate.ok || !got.gate.decision || got.gate.decision->id != checkpoint->str("decision") ||
-                    (was_overridden && (!got.gate.robots_override || !options_.allow_robots_override))) {
-                    progress.erase("page");
-                    checkpoint = nullptr;
-                    save(due);
-                } else {
-                    response.status = 200;
-                    response.body = checkpoint->str("body");
-                    response.headers["content-type"] = checkpoint->str("mime");
-                    got.overridden = was_overridden;
-                    fetched_at = checkpoint->find("fetched_at")->as_number();
-                }
-            }
-            if (!checkpoint) {
-                if (pages_left <= 0) break;
-                --pages_left;
-                got = get(run, site, url, {}, false, nullptr, plan.max_page_bytes);
-                if (!got.ok) {
-                    run.count(site, "naver_comment_deferred");
-                    save(pacer_.now() + 60);
-                    break;
-                }
-                const auto& response = got.response;
-                if (response.status == 404 || response.status == 410) {
-                    if (!replying) { finish_visit(); break; }
-                    auto& parents = progress.find("parents")->as_array();
-                    parents.erase(parents.begin());
-                    progress.erase("reply_cursor");
-                    progress.find("reply_history")->as_array().clear();
-                    save(due);
-                    continue;
-                }
-                if (response.status != 200 || response.truncated || utf8_sanitize(response.body) != response.body) {
-                    run.refuse(url, "naver_comment_page_unavailable", "unexpected HTTP status, truncation, or encoding");
-                    save(pacer_.now() + 60);
-                    break;
-                }
-                fetched_at = pacer_.now();
-                auto page = json::Value::object();
-                page.set("body", response.body);
-                page.set("final_url", response.final_url);
-                page.set("mime", response.content_type());
-                page.set("decision", got.gate.decision->id);
-                page.set("overridden", got.overridden);
-                page.set("fetched_at", fetched_at);
-                page.set("row", 0);
-                progress.set("page", std::move(page));
-                checkpoint = progress.find("page");
-                save(due);
-            }
-            NaverCommentPage page;
-            try {
-                page = naver_comment_page(got.response.body, recipe, *lead, article, parent, cursor, *thread.find("community"));
-            } catch (const std::exception&) {
-                progress.erase("page");
-                run.refuse(url, "naver_comment_page_unreadable", "response does not match the configured comment fields");
-                save(pacer_.now() + 60);
-                break;
-            }
-            const auto& response = got.response;
-            RawBody raw{sha256_hex(response.body), response.content_type(), response.body, run.spec.record_source};
-            auto offset = static_cast<size_t>(checkpoint->integer("row"));
-            const auto initial_room = items_left;
-            for (; offset < page.items.size() && items_left > 0 && !stopped(); ++offset) {
-                auto& item = page.items[offset];
-                item.event.fetched_at = fetched_at;
-                const auto key = "naver-comment:" + item.event.item_id;
-                const auto known = state_.item(watch, key);
-                if (emit_extracted(run, site, key, known, true, item.event.url, "", got, std::move(item.content), raw,
-                                   "utf-8", &item.event)) --items_left;
-            }
-            if (initial_room != items_left) {
-                if (options_.on_items && options_.stage_items) flush(run);
-                if (!options_.stage_items) {
-                    std::lock_guard<std::mutex> lock(run.mu);
-                    run.raw.push_back(std::move(raw));
-                }
-            }
-            if (offset < page.items.size()) {
-                checkpoint->set("row", offset);
-                save(due);
-                run.count(site, "naver_comment_pending");
-                break;
-            }
-            auto& history = progress.find(replying ? "reply_history" : "history")->as_array();
-            history.emplace_back(sha256_hex(cursor));
-            const auto next_digest = sha256_hex(page.next);
-            if (history.size() >= 10000 || (!page.next.empty() && std::any_of(history.begin(), history.end(), [&](const auto& token) {
-                    return token.as_string() == next_digest;
-                }))) {
-                run.refuse(url, "naver_comment_cursor_stalled", "repeated or overlong pagination");
-                page.next.clear();
-            }
-            if (replying) {
-                if (page.next.empty()) {
-                    auto& parents = progress.find("parents")->as_array();
-                    parents.erase(parents.begin());
-                    progress.erase("reply_cursor");
-                    progress.find("reply_history")->as_array().clear();
-                } else progress.set("reply_cursor", page.next);
-            } else {
-                if (page.next.empty()) progress.set("top_done", true);
-                else progress.set("top_cursor", page.next);
-                for (const auto& id : page.parents) progress.find("parents")->as_array().emplace_back(id);
-            }
-            progress.erase("page");
-            save(due);
-            run.count(site, "naver_comment_pages");
-        }
-    }
+    if (recipe.comments) Comments(*this).emit_naver_comments(run, site);
 }
 
 void Runner::read_discord_pages(Run& run, const Site& site) {
@@ -5027,18 +4463,9 @@ bool Runner::fetch_youtube_videos(Run& run, const Site& site, const YoutubeAtomR
     return true;
 }
 
-void Runner::schedule_youtube_comments(Run& run, const Site& site, const YoutubeAtomRecipe& recipe,
-                                       const EventRecord& item, bool known) {
-    if (!recipe.comments) return;
-    auto visit = youtube_comment_schedule(*recipe.comments, item, pacer_.now(), known, !options_.page_namespace.empty());
-    if (visit.is_null()) return;
-    const auto scope = youtube_channel_scope(run.spec, site, recipe);
-    state_.queue_youtube_visit(scope, item.item_id, visit.find("times")->as_array().front().as_number(), json::dump(visit));
-}
-
 bool Runner::emit_youtube_video(Run& run, const Site& site, const YoutubeAtomRecipe& recipe,
                                 const YoutubeVideoBatch& batch, EventRecord& item, const std::optional<SeenItem>& known) {
-    schedule_youtube_comments(run, site, recipe, item, known.has_value());
+    Comments(*this).schedule_youtube_comments(run, site, recipe, item, known.has_value());
     Extracted extracted{item.title, item.published, "", item.body, item.language.empty() ? "und" : item.language,
                         item.language.empty() ? "undetermined" : "declared", std::move(item.links), {}, "youtube_videos"};
     const auto scope = youtube_video_scope(run.spec, recipe);
@@ -5192,7 +4619,7 @@ void Runner::emit_youtube_atom(Run& run, const Site& site, const Seed& seed, int
             }
             if (enriched && std::find(ids.begin(), ids.end(), event.item_id) != ids.end())
                 state_.finish_youtube_video(video_scope, event.item_id, false);
-            schedule_youtube_comments(run, site, recipe, event, known.has_value());
+            Comments(*this).schedule_youtube_comments(run, site, recipe, event, known.has_value());
             if (was_enriched[offset - start]) continue;
             if (known && starts_with(known->content_sha256, "youtube-video:")) continue;
             if (!recipe.enrichment && known) {
@@ -5233,217 +4660,6 @@ void Runner::emit_youtube_atom(Run& run, const Site& site, const Seed& seed, int
         std::lock_guard<std::mutex> guard(run.mu);
         run.raw.push_back(raw);
     }
-}
-
-void Runner::emit_youtube_comments(Run& run) {
-    if (run.spec.record_source != "youtube" || (options_.cancelled && options_.cancelled())) return;
-    struct Route {
-        const Site& site;
-        const YoutubeAtomRecipe& recipe;
-        std::string scope;
-        int emitted = 0;
-        bool deferred = false;
-    };
-    struct Due {
-        size_t route;
-        double due;
-        std::string video;
-    };
-    std::vector<Route> routes;
-    std::vector<Due> visits;
-    const double now = pacer_.now();
-    for (const auto& site : run.spec.sites) {
-        for (const auto& seed : site.seeds) {
-            if (!seed.youtube_atom || !seed.youtube_atom->comments) continue;
-            const auto& recipe = *seed.youtube_atom;
-            auto scope = youtube_channel_scope(run.spec, site, recipe);
-            auto ready = state_.due_youtube_visits(scope, now, recipe.comments->videos_per_run);
-            if (ready.empty()) continue;
-            for (auto& [due, video] : ready) visits.push_back({routes.size(), due, std::move(video)});
-            routes.push_back({site, recipe, std::move(scope)});
-        }
-    }
-    std::sort(visits.begin(), visits.end(), [&](const Due& a, const Due& b) {
-        const auto priority_a = routes[a.route].recipe.comments->priority;
-        const auto priority_b = routes[b.route].recipe.comments->priority;
-        if (priority_a != priority_b) return priority_a;
-        return std::tie(a.due, a.video) < std::tie(b.due, b.video);
-    });
-    if (visits.empty()) return;
-    int delivery_room = options_.youtube_comment_room ? options_.youtube_comment_room() : INT_MAX;
-    for (const auto& visit : visits) {
-        if (options_.cancelled && options_.cancelled()) break;
-        auto& route = routes[visit.route];
-        const auto& plan = *route.recipe.comments;
-        if (route.deferred || route.emitted >= plan.items_per_run) continue;
-        const int remaining = std::min(plan.items_per_run - route.emitted, delivery_room);
-        if (!remaining) { run.count(route.site, "youtube_comment_delivery_deferred"); break; }
-        const auto before = route.emitted;
-        try {
-            route.deferred = !visit_youtube_comments(run, route.site, route.recipe, route.scope, visit.video,
-                                                     route.emitted, route.emitted + remaining);
-        } catch (const std::exception& e) {
-            run.refuse(plan.threads_url, "youtube_comments_failed", e.what());
-            route.deferred = true;
-        }
-        delivery_room -= route.emitted - before;
-    }
-}
-
-bool Runner::visit_youtube_comments(Run& run, const Site& site, const YoutubeAtomRecipe& recipe,
-                                    const std::string& scope, const std::string& video, int& emitted, int limit) {
-    const auto& plan = *recipe.comments;
-    const auto& spec = run.spec;
-    auto visit = json::parse(state_.youtube_visit(scope, video));
-    auto& schedule = visit.find("times")->as_array();
-    auto& progress = *visit.find("progress");
-    if (progress.str("recipe") != spec.digest) {
-        progress = json::Value::object();
-        progress.set("recipe", spec.digest);
-        progress.set("parents", json::Value::array());
-    }
-    auto save = [&](double due) { state_.save_youtube_visit(scope, video, due, json::dump(visit)); };
-    bool finished = false, closed = false;
-    while (emitted < limit && !(options_.cancelled && options_.cancelled())) {
-        // Extra pages of replies belong to the current thread page and precede the next one.
-        const bool replies = progress.find("parents")->size() && progress.integer("reply_pages") < plan.reply_pages_per_visit;
-        if (!replies && progress.integer("thread_pages") > 0 &&
-            (progress.str("thread_cursor").empty() || progress.integer("thread_pages") >= plan.pages_per_visit)) {
-            finished = true;
-            break;
-        }
-        const std::string parent = replies ? progress.find("parents")->as_array().front().as_string() : "";
-        const char* cursor_field = replies ? "reply_cursor" : "thread_cursor";
-        const char* pages_field = replies ? "reply_pages" : "thread_pages";
-        const auto cursor = progress.str(cursor_field);
-        Seed endpoint;
-        endpoint.url = replies ? plan.replies_url : plan.threads_url;
-        endpoint.api = plan.api;
-        const auto host = url_host(endpoint.url);
-        Got got;
-        got.gate = decisions_.gate(spec.record_source, host, plan.terms_decision);
-        if (!got.gate.ok || !got.gate.api_terms) {
-            run.refuse(endpoint.url, got.gate.ok ? "api_terms_required" : got.gate.code, got.gate.detail);
-            return false;
-        }
-        auto& response = got.response;
-        const bool saved = progress.has("body");
-        if (saved) {
-            response.status = 200;
-            response.body = progress.str("body");
-        } else {
-            const auto credential = api_credential(plan.api);
-            if (!credential) { run.refuse(endpoint.url, "api_credential_unavailable"); return false; }
-            auto query = endpoint;
-            query.url += replies ? "?part=snippet&parentId=" + parent : "?part=snippet%2Creplies&videoId=" + video + "&order=time";
-            query.url += "&maxResults=100&textFormat=plainText";
-            if (!paced(run, site, api_url(query, cursor), credential->headers, response,
-                       false, got.gate, true, nullptr, nullptr, 0, &endpoint)) return false;
-            if (!cursor.empty() && api_cursor_expired(plan.api, response.status, response.body)) {
-                progress.erase(cursor_field);
-                if (!replies) progress.set(pages_field, 0);
-                save(pacer_.now() + 60);
-                run.refuse(endpoint.url, "api_cursor_reset", "the provider expired a YouTube comment cursor");
-                return true;
-            }
-            if (response.status != 200 || response.truncated) {
-                bool missing = response.status == 404;
-                if (response.status == 403 && !response.truncated) {
-                    try {
-                        const auto document = json::parse(response.body);
-                        for (const auto* reason : record_fields(document, "error.errors[].reason", false))
-                            if (reason->is_string() && reason->as_string() == "commentsDisabled") missing = true;
-                    } catch (const std::exception&) {}
-                }
-                run.refuse(endpoint.url, missing ? "youtube_comments_unavailable" : "api_page_unavailable",
-                           response.truncated ? "response exceeded the byte limit" : "HTTP " + std::to_string(response.status));
-                if (missing && replies) {
-                    auto& parents = progress.find("parents")->as_array();
-                    parents.erase(parents.begin());
-                    progress.erase(cursor_field);
-                    progress.set(pages_field, progress.integer(pages_field) + 1);
-                    save(schedule.front().as_number());
-                    continue;
-                }
-                if (missing) { finished = closed = true; break; }
-                save(pacer_.now() + 900);
-                return true;
-            }
-            if (response.body.find(credential->secret) != std::string::npos || utf8_sanitize(response.body) != response.body) {
-                run.refuse(endpoint.url, "api_response_refused", "YouTube comment response cannot be retained");
-                save(pacer_.now() + 900);
-                return true;
-            }
-        }
-        response.url = response.final_url = endpoint.url;
-        response.headers.clear();
-        response.headers["content-type"] = "application/json";
-        YoutubeCommentPage page;
-        try { page = youtube_comment_page(json::parse(response.body), recipe, video, visit.str("channel_name"), parent); }
-        catch (const std::exception&) {
-            run.refuse(endpoint.url, "api_page_unreadable", "YouTube comment response has an invalid shape");
-            save(pacer_.now() + 900);
-            return true;
-        }
-        if (!saved) {
-            progress.set("body", response.body);
-            progress.set("fetched_at", pacer_.now());
-            save(schedule.front().as_number());
-        }
-        const RawBody raw{sha256_hex(response.body), response.content_type(), response.body, spec.record_source};
-        size_t offset = static_cast<size_t>(progress.integer("row"));
-        const int initial = emitted;
-        for (; offset < page.items.size() && emitted < limit; ++offset) {
-            if (options_.cancelled && options_.cancelled()) break;
-            auto& item = page.items[offset];
-            item.fetched_at = progress.find("fetched_at")->as_number();
-            const auto key = "youtube_comment:" + item.item_id;
-            const auto known = state_.item(spec.watch_id, key);
-            Extracted extracted{"", item.published, "", std::move(item.body), "und", "undetermined",
-                                std::move(item.links), {}, "youtube_comments"};
-            if (emit_extracted(run, site, key, known, true, item.url, "", got, std::move(extracted), raw, "utf-8", &item)) {
-                ++emitted;
-                if (options_.on_items && options_.stage_items && emitted % 2000 == 0) flush(run);
-            }
-        }
-        if (emitted > initial && !options_.stage_items) {
-            std::lock_guard<std::mutex> lock(run.mu);
-            run.raw.push_back(raw);
-        }
-        if (offset < page.items.size()) {
-            progress.set("row", offset);
-            save(schedule.front().as_number());
-            run.count(site, "youtube_comments_pending", static_cast<int>(page.items.size() - offset));
-            return false;
-        }
-        if (page.next == cursor) page.next.clear();
-        progress.set(cursor_field, page.next);
-        progress.set(pages_field, progress.integer(pages_field) + 1);
-        auto& parents = progress.find("parents")->as_array();
-        if (replies) {
-            if (page.next.empty()) parents.erase(parents.begin());
-        } else {
-            parents.clear();
-            for (const auto& id : page.incomplete_parents) parents.emplace_back(id);
-        }
-        progress.erase("body");
-        progress.erase("fetched_at");
-        progress.erase("row");
-        save(schedule.front().as_number());
-        run.count(site, "youtube_comment_pages");
-    }
-    if (finished) {
-        if (closed) schedule.clear();
-        else schedule.erase(schedule.begin());
-        progress = json::Value::object();
-        if (schedule.empty()) {
-            state_.save_youtube_visit(scope, video, -1, "{}");
-        } else {
-            save(schedule.front().as_number());
-        }
-        run.count(site, "youtube_comment_visits");
-    }
-    return true;
 }
 
 namespace {
@@ -6498,10 +5714,7 @@ RunResult Runner::run(const Spec& spec, const std::string& run_id) {
             }
         });
     }
-    if (spec.record_source == "youtube") {
-        emit_youtube_comments(run);
-        if (options_.on_items) flush(run);
-    }
+    Comments(*this).finish(run);
     auto grounded = json::Value::array();
     const auto primary_refusals = run.refusals.size();
     for (const auto& s : spec.sites) {
