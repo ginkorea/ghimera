@@ -1,5 +1,49 @@
 # Native collection benchmarks
 
+## Milestone 3
+
+Measurements used the same ARM64 Linux Release build, including program startup,
+temporary state and fixtures. The first four columns give seven-run medians
+in milliseconds before the changes (`4066960`), after profile compilation and
+research admission (`4ac26e2`), after trigger processing and preflight
+(`bb0c38e`), and with the final access checks (`372f6c9`). Other tests ran
+concurrently during parts of the measurements.
+
+For the comparison on the right we warmed up both binaries and alternated
+which ran first over 21 pairs per fixture. Each invocation ran one passing
+test. Delta is the final median minus the baseline median, in milliseconds,
+calculated before rounding.
+
+| Fixture filter | Before | Profiles | Triggers | Final | Paired before | Paired final | Delta |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `one_page_collector` | 12.58 | 12.85 | 12.57 | 12.18 | 11.48 | 11.74 | +0.25 |
+| `records_resume_capped` | 11.91 | 11.42 | 11.43 | 11.83 | 11.03 | 12.03 | +1.00 |
+| `mixed_index_and_listing` | 15.33 | 16.06 | 16.16 | 15.96 | 15.85 | 15.84 | -0.01 |
+| `pictures_are_decoded` | 142.70 | 149.53 | 147.53 | 153.86 | 151.73 | 157.61 | +5.88 |
+| `youtube_comment_visits` | 10.96 | 10.57 | 11.12 | 12.68 | 10.38 | 10.87 | +0.49 |
+| `retained_publisher_comment_scans` | 7.03 | 6.29 | 7.17 | 7.28 | 6.45 | 6.61 | +0.16 |
+| `naver_html_comments` | 4.57 | 3.91 | 4.48 | 4.36 | 4.19 | 4.30 | +0.10 |
+| `a_revisit_reads_only_new_posts` | 12.36 | 12.38 | 11.72 | 11.87 | 12.00 | 12.20 | +0.20 |
+| `inline_comments_resume` | 13.61 | 12.44 | 13.67 | 13.14 | 13.34 | 13.54 | +0.21 |
+| `research_keeps_mapped_comments` | 10.86 | 10.48 | 10.95 | 10.90 | 11.25 | 10.86 | -0.38 |
+
+The final paired run measured a 5.88 ms increase for isolated picture decoding
+(3.9%) and a 1.00 ms increase for capped records recovery (9.1%). The one-page
+case rose by 0.25 ms. An earlier paired run at `bb0c38e` measured increases of
+0.94, 0.53 and 0.62 ms respectively. The fixtures include process launch and
+do not exercise the trigger queue. The differences warrant a controlled
+throughput test on deployment hardware before making capacity decisions.
+
+Three new cases have no earlier implementation to compare. The seven-run medians
+from `scripts/verify.sh bench` were as follows. The final research case also
+checks an invalid port and a change in the decision file.
+
+| Scenario | Triggers (ms) | Final (ms) |
+|---|---:|---:|
+| Compile shared sites for all three modes, then recompile after a change | 7.28 | 7.42 |
+| Roll back an observation, adopt a research job and refuse a duplicate | 9.41 | 9.54 |
+| Run a synthetic restricted investigation, restart and replay its admission | 84.19 | 91.61 |
+
 ## Milestone 2
 
 These ARM64 Linux measurements use the same machine, GCC 16.2 and CMake Release

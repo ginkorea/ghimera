@@ -47,12 +47,22 @@ enter persisted identity or affect a decision. Python remains a library and comp
 The first shared page implementation uses existing site settings and execution contexts.
 See [shared readers](docs/NATIVE.md#shared-readers-and-site-overrides).
 
-After the reader migrations, introduce reusable site definitions, watches and mission profiles
-with pinned revisions. Keep promotion to a standing watch subject to approval and give it fresh
-state. Add optional triggers from standing observations for both bounded collection and research.
-Require separate approvals and launch limits for each template revision. Record the observation,
-template revision and resulting run together, deduplicate retries across crashes, and prevent
-recursive launches. Leave triggers off by default.
+## Milestone 3 implementation
+
+The [profile guide](docs/PROFILES.md) and [synthetic catalog](examples/profiles.toml)
+show how to reuse sites in the three modes. A site revision names its collection settings.
+A profile revision pins the selected sites, their order, the applicable limits and the objective.
+The service validates research against its own recipe and restricts source hosts.
+
+Standing observations can launch separately approved bounded and research templates.
+Triggers default to disabled. Each decision records the observation, authorization and
+outcome. Bounded admission shares a transaction with the audit record. Research can
+adopt an already admitted job after interruption. A proposed watch needs delivered
+or sealed evidence and a separate standing revision with fresh state.
+
+The next step is to extend the research reader beyond exact-host HTML item seeds.
+Keep access requirements explicit and demonstrate each new adapter with a denial
+case, an interrupted run and an evidence check before enabling automation for it.
 
 ## Milestone 2 implementation
 
@@ -74,7 +84,7 @@ is required. Existing recipes infer the three abilities. Native watch/2 can list
 See [measurements](docs/NATIVE-BENCHMARKS.md) and the [configuration guide](docs/READERS.md).
 The target below describes the longer roadmap. The watch/3 example is a design sketch.
 Use watch/1 or watch/2 for current files. Legacy source names, protocol state and import
-and export formats remain supported. New profile triggers are still future work.
+and export formats remain supported. The optional catalog uses `ghimera.profiles/1`.
 
 ## The target
 
@@ -378,7 +388,7 @@ State: **C++** means the C++ does it by itself. **Partly**: the C++ does most of
 | C16 | Turn text into vectors through an embedding server, in batches, with checks on size, count, order and dimensions | C++ | ai_client.cpp | test_ai.cpp: `texts_become_vectors_in_their_own_order_or_the_batch_is_refused` | embedding.py, embedding_types.py, model_config.py | test_embedding_scoring.py, test_encoding_reconciliation.py |
 | C17 | Score each page by comparing its passage vectors with the question, or with a fixed set of reference vectors | C++ | scoring.cpp | test_collect.cpp: `a_run_by_pinned_vectors_stops_when_nothing_new_turns_up_like_python` | semantic_scoring.py, scoring.py, scoring_types.py, scoring_config.py | test_embedding_scoring.py, test_run_encoding.py |
 | C18 | Pick up scoring after a stop without paying for the same vectors again | C++ | run_vectors.cpp | test_collect.cpp: `a_run_with_kept_vectors_is_the_python_cores_and_reads_them_after_a_stop` | semantic_scoring.py, run_encoding.py, run_encoding_types.py | test_run_encoding.py, test_embedding_scoring.py |
-| C19 | Read one recipe and wire up every part of a research run, refusing combinations that don't work | C++ | research_recipe.cpp, research_command.cpp | test_research_command.cpp: `a_job_whose_parts_do_not_fit_is_refused_before_anything_is_asked` | collector.py, config.py, research_config.py | test_collector.py, test_collector_command.py |
+| C19 | Read one recipe and wire up every part of a research run, refusing combinations that don't work | C++ | research_recipe.cpp, research_command.cpp, profiles.cpp | test_research_command.cpp: `a_job_whose_parts_do_not_fit_is_refused_before_anything_is_asked`; test_profiles.cpp: `profile_catalog_composes_and_versions_sites_across_three_modes` | collector.py, config.py, research_config.py | test_collector.py, test_collector_command.py |
 | C20 | Break a question into sub-questions and searches, in each language you ask for, and re-plan each round | C++ | research.cpp | test_research.cpp: `a_research_run_whose_answer_is_refused_once_is_the_python_cores_row_by_row` | research.py, research_types.py, model_client.py | test_research_languages.py, test_research_reuse.py |
 | C21 | Admit new sites found by search within allowed, denied and maximum-host rules | C++ | research.cpp, collect_scope.cpp | test_research_command.cpp: `a_run_reads_only_the_configured_sites_when_told_to_and_ends_when_its_planner_fails` | research.py, research_config.py | test_intent_research.py, test_research_continuation.py |
 | C22 | Run rounds of plan, search, collect and check until answered or nothing new turns up, and return one full result | C++ | research.cpp | test_research_command.cpp: `a_research_job_runs_from_its_files_to_a_sealed_answer` | research.py, research_types.py | test_intent_research.py, test_research_continuation.py |
@@ -410,7 +420,7 @@ State: **C++** means the C++ does it by itself. **Partly**: the C++ does most of
 
 | | Capability | State | C++ file | C++ test | Python file | Python test |
 |---|---|---|---|---|---|---|
-| D1 | Check watch files offline before using them | C++ | main.cpp, spec.cpp, registry.hpp, reader.cpp | test_core.cpp: `spec_refuses_what_the_python_core_refuses`; test_core.cpp: `ability_plans_check_requirements_and_use_engine_order` | watch_command.py, watch_types.py | test_watch.py |
+| D1 | Check watch files offline before using them | C++ | main.cpp, spec.cpp, registry.hpp, reader.cpp, profiles.cpp | test_core.cpp: `spec_refuses_what_the_python_core_refuses`; test_core.cpp: `ability_plans_check_requirements_and_use_engine_order`; test_profiles.cpp: `profile_catalog_migration_preserves_existing_watch_digest` | watch_command.py, watch_types.py | test_watch.py |
 | D2 | Run named watches once, now | C++ | main.cpp, runner.cpp | test_watch.cpp: `a_run_s_files_survive_a_stop_and_a_reused_run_id` | watch_command.py, watch.py | test_watch.py |
 | D3 | Keep running every watch in a folder on its schedule, picking up added, changed and removed files | C++ | standing.cpp, main.cpp | test_watch.cpp: `serve_takes_up_a_changed_file_at_its_next_look` | watch_command.py, watch.py | test_watch.py |
 | D4 | Five-field schedule times in any time zone | C++ | schedule.cpp | test_core.cpp: `cron_fires_like_the_python_schedule` | watch_schedule.py | test_watch.py |
@@ -436,12 +446,12 @@ State: **C++** means the C++ does it by itself. **Partly**: the C++ does most of
 | D24 | Add a finished run to the evidence library, retry only that step, and search the library through the service (POST /corpus/query) | C++ | result_archive.cpp, research_service.cpp | test_research_command.cpp: `a_finished_run_is_added_to_a_store_and_only_that_step_is_tried_again` | command_corpus.py, persistent_collector.py, delivery_collector.py, collection_service.py | test_command_corpus.py, test_collection_service.py |
 | D25 | Run several research jobs at once, with limits on jobs and on each stage's parallel work | C++ | research_service.cpp | test_service.cpp: `each_kind_of_step_has_its_own_places` | collection_service.py, execution.py | test_collection_service.py, test_execution.py |
 | D26 | Give each model, encoder and signed-in source its secret by environment variable name | C++ | credentials.cpp | test_service.cpp: `secrets_are_bound_by_the_name_of_their_variable` | command.py | test_collector_command.py, test_command_continuation.py |
-| D27 | A private local API to start and watch collection | C++ | private_api.cpp, control.cpp | test_service.cpp: `the_private_listener_answers_only_its_own_token` | service_command.py, collection_service.py | test_collection_service.py, test_interface_recovery_composition.py |
-| D28 | Submit a research question to the service (POST /runs) | C++ | research_service.cpp | test_research_service.cpp: `a_question_sent_to_the_service_is_run_round_by_round_and_its_result_sealed` | collection_service.py, service_command.py | test_collection_service.py, test_interface_recovery_composition.py |
+| D27 | A private local API to start and watch collection | C++ | private_api.cpp, control.cpp, triggers.cpp | test_service.cpp: `the_private_listener_answers_only_its_own_token`; test_profiles.cpp: `profile_trigger_refusals_and_slot_accounting` | service_command.py, collection_service.py | test_collection_service.py, test_interface_recovery_composition.py |
+| D28 | Submit a research question to the service (POST /runs) | C++ | research_service.cpp, profiles.cpp | test_research_service.cpp: `a_question_sent_to_the_service_is_run_round_by_round_and_its_result_sealed`; test_research_service.cpp: `profile_research_admission_is_bounded_and_replayable_after_restart` | collection_service.py, service_command.py | test_collection_service.py, test_interface_recovery_composition.py |
 | D29 | See one run's status and cancel it (GET /runs/{id}, POST /runs/{id}/cancel) | C++ | research_service.cpp | test_research_service.cpp: `a_run_in_the_service_pauses_resumes_and_is_cancelled` | collection_service.py, service_command.py | test_collection_service.py, test_interface_recovery_composition.py |
 | D30 | Pause and resume a run (POST /runs/{id}/pause, /resume) | C++ | research_service.cpp | test_research_service.cpp: `a_run_in_the_service_pauses_resumes_and_is_cancelled` | collection_service.py | test_collection_service.py, test_acquisition_interfaces.py |
 | D31 | Health and full settings report (GET /health, GET /manifest) | C++ | service_settings.cpp, main.cpp | test_research_service.cpp: `settings_of_the_research_service_that_do_not_fit_are_refused` | collection_service.py, service_command.py | test_collection_service.py, test_interface_recovery_composition.py |
-| D32 | After a crash, hold interrupted jobs or continue them from saved evidence | C++ | research_service.cpp | test_research_service.cpp: `a_run_cut_off_with_the_service_goes_on_by_itself_while_attempts_and_settings_allow` | collection_service.py | test_collection_service.py, test_acquisition_interfaces.py |
+| D32 | After a crash, hold interrupted jobs or continue them from saved evidence | C++ | research_service.cpp, triggers.cpp | test_research_service.cpp: `a_run_cut_off_with_the_service_goes_on_by_itself_while_attempts_and_settings_allow`; test_profiles.cpp: `profile_trigger_transactions_deduplicate_and_adopt_a_research_manifest` | collection_service.py | test_collection_service.py, test_acquisition_interfaces.py |
 | D33 | Durable delivery queue that survives restarts | C++ | delivery.cpp | test_delivery.cpp: `a_queued_result_survives_a_restart_and_is_dropped_only_after_a_fresh_look_at_its_copy` | delivery_outbox.py, delivery_storage.py, delivery_config.py, delivery_types.py | test_delivery_outbox.py, test_delivery_retention.py |
 | D34 | Retry rules for failed deliveries | C++ | delivery.cpp | test_delivery.cpp: `a_failed_delivery_waits_and_stops_at_its_limit_of_tries` | delivery_outbox.py, delivery_config.py, delivery_storage.py | test_delivery_retention.py, test_collection_service.py |
 | D35 | A separate delivery program that works on its own and reports health lines (ghimera-delivery) | C++ | delivery_command.cpp, delivery_worker.cpp | test_delivery.cpp: `the_delivery_program_makes_its_stores_delivers_and_reports` | delivery_command.py, delivery_worker.py | test_delivery_worker.py, test_delivery_retention.py |

@@ -45,8 +45,8 @@ For structured data, see [JSON APIs](COLLECTION-API.md#json-api-seeds).
   account, schedule or checkpoints.
 
 Promotion of a discovered origin requires an approved standing configuration.
-See [site promotion](COLLECTION-API.md#promote-a-mission-site). Watch-triggered missions
-and standalone site profiles are planned extensions.
+See [site promotion](COLLECTION-API.md#promote-a-mission-site). The [profile guide](PROFILES.md) covers site reuse,
+optional watch triggers and separate approvals for each template.
 
 ## Choose abilities
 

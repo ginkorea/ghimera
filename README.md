@@ -16,9 +16,10 @@ watches, bounded missions and research questions. The C++ collector now does 180
 [what is left](docs/FINISHING.md). Both are in this repository. See the
 [changelog](CHANGELOG.md).
 
-The C++ collector is about to be reorganised, so that a site is a collector type plus the
-abilities its config lists. [NEXT-STEPS.md](NEXT-STEPS.md) has the plan, what is wrong today and the list
-of all 192 capabilities.
+The native collector combines [readers and abilities](docs/READERS.md) in reusable
+[site definitions and execution profiles](docs/PROFILES.md). Standing observations
+can launch independently approved collection and research missions when enabled.
+[NEXT-STEPS.md](NEXT-STEPS.md) tracks all 192 capabilities.
 
 ## Installation
 

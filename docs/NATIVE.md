@@ -1,7 +1,8 @@
 # Native collector architecture
 
 `ghimera-native` runs scheduled standing watches and bounded missions. The
-[collection API](COLLECTION-API.md) controls both modes. See the
+[collection API](COLLECTION-API.md) controls both modes. [Execution profiles](PROFILES.md)
+can share site definitions with the research service and automate approved launches. See the
 [item format](EXTERNAL-ITEM-2.md), [forum extraction](FORUM-CONVERSATIONS.md),
 [worker protocol](WORKER-PROTOCOL.md), and [build guide](../native/BUILD.md).
 

@@ -1,5 +1,8 @@
 # Native collection API
 
+See [profiles and triggers](PROFILES.md) for the optional catalog, revision checks,
+watch events, research jobs and evidence-backed promotion proposals.
+
 The local API runs the same native collector used by the command-line watch. Deploy it with a private state directory, a directory of operator-installed recipes, an explicit source allowlist, and the existing source decisions. Keep service identities and credentials in deployment configuration.
 
 ```sh
