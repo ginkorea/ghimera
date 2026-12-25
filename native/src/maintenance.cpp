@@ -208,9 +208,12 @@ Value maintenance(const std::vector<std::string>& args) {
     const bool transfer = backup || restoring;
     const bool compare = action == "audit" && args.size() == 3;
     const size_t count = 2 + compare + transfer + (verify || restoring);
-    const bool apply = transfer && args.size() == count + 1 && args.back() == "--apply";
-    require((action == "audit" || transfer || verify) && (apply || args.size() == count),
-            "use maintenance audit STATE [PREVIOUS_REPORT] | backup STATE DEST [--apply] | verify SNAPSHOT DIGEST | restore SNAPSHOT DEST DIGEST [--apply]");
+    const bool current = restoring && args.size() >= count + 2 && args[count] == "--current";
+    const size_t options = count + (current ? 2 : 0);
+    const bool apply = (backup && args.size() == count + 1 && args.back() == "--apply") ||
+        (restoring && args.size() == options + 3 && args[options] == "--reconciled" && args.back() == "--apply");
+    require((action == "audit" || transfer || verify) && (apply || args.size() == options),
+            "use maintenance audit STATE [PREVIOUS_REPORT] | backup STATE DEST [--apply] | verify SNAPSHOT DIGEST | restore SNAPSHOT DEST DIGEST [--current STATE] [--reconciled REVIEW --apply]");
     State::prepare_directory(args[1], false);
     const auto root = fs::canonical(args[1]);
     CollectorLease lease;
@@ -219,7 +222,14 @@ Value maintenance(const std::vector<std::string>& args) {
         lease.acquire(root.string(), false);
         check_db(root, report);
     }
-    fs::path target;
+    fs::path target, latest;
+    if (current) {
+        State::prepare_directory(args[count + 1], false);
+        latest = fs::canonical(args[count + 1]);
+        require(latest != root && !latest.string().starts_with(root.string() + "/") &&
+                !root.string().starts_with(latest.string() + "/"), "use a separate quiescent state root");
+        lease.acquire(latest.string(), false);
+    }
     Stage stage;
     if (transfer) {
         const auto path = fs::absolute(args[2]);
@@ -227,6 +237,18 @@ Value maintenance(const std::vector<std::string>& args) {
         target = fs::canonical(path.parent_path()) / path.filename();
         require(!fs::exists(fs::symlink_status(target)) && !target.string().starts_with(root.string() + "/"),
                 "target must be new and outside the source");
+        if (restoring) {
+            require(!current || !target.string().starts_with(latest.string() + "/"), "restore outside the current state");
+            // Bind reconciliation to this exact destination, snapshot and optional
+            // current-state witness. No approval is inherited from the snapshot.
+            auto review = fields({{"schema", "ghimera.restore-review/1"}, {"snapshot", args[count - 1]},
+                {"destination", sha256_hex(target.string())}, {"current", current ? sha256_hex(latest.string()) : ""},
+                {"checks", json::Array{"authority_and_revocations", "later_admissions", "deliveries_and_unknown_outcomes", "old_writer_fenced"}}});
+            const auto token = ai::content_digest_of(review);
+            report.set("review", review);
+            report.set("review_digest", token);
+            if (apply) require(args[options + 1] == token, "restore review changed, preview and reconcile again");
+        }
         if (apply) {
             auto name = (target.parent_path() / ".ghimera-snapshot-XXXXXX").string();
             require(::mkdtemp(name.data()) != nullptr, "cannot create private staging directory");
@@ -234,11 +256,24 @@ Value maintenance(const std::vector<std::string>& args) {
         }
     }
     Inventory inventory;
-    inventory.originals = action == "audit" || backup;
+    inventory.originals = !verify;
     inventory.visit(root, stage.dir);
     report.set("checked_originals", inventory.checked);
     const auto digest = inventory.hash.finish();
     if (restoring || verify) require(digest == args[count - 1], "snapshot digest mismatch");
+    if (current) {
+        // Be conservative, even a newly written checkpoint can represent a
+        // delivery, revocation or observation absent from the snapshot.
+        Inventory witness;
+        witness.visit(latest);
+        const auto matches = witness.hash.finish() == digest;
+        report.set("current_matches", matches);
+        if (!matches) {
+            report.erase("review_digest");
+            report.set("refusal", "current_state_diverged");
+            require(!apply, "current state differs, preserve it and reconcile later work before restoring");
+        }
+    }
     report.set("sha256", digest);
     report.set("files", inventory.files);
     report.set("bytes", inventory.bytes);

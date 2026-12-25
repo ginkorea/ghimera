@@ -149,7 +149,15 @@ def verify(stage, previous):
         # The post-snapshot synthetic job has no external effects. Preserve the
         # upgraded tree separately before switching back to the old checkpoint.
         state.rename(f.root / "upgraded")
-        run("maintenance", "restore", backup, state, digest, "--apply")
+        preview = run(
+            "maintenance", "restore", backup, state, digest, "--current", f.root / "upgraded"
+        )
+        assert not preview["current_matches"] and "review_digest" not in preview
+        # Only the synthetic local "after" job differs. Rehearse disaster
+        # recovery without a current-state witness after accounting for it.
+        restore = ("maintenance", "restore", backup, state, digest)
+        review = run(*restore)["review_digest"]
+        run(*restore, "--reconciled", review, "--apply")
         with running(previous or binary, not previous):
             assert collect("before") == original
         print(json.dumps({"native_only": True, "restored": True, "previous_build": bool(previous)}))

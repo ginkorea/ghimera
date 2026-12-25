@@ -266,10 +266,25 @@ def test_offline_maintenance_preserves_admission_and_delivery(binary):
         backup = maintain("backup", state, snapshot, "--apply")
         digest = backup["sha256"]
         assert maintain("verify", snapshot, digest)["files"] == backup["files"]
-        maintain("restore", snapshot, restored, "0" * 64, "--apply", ok=False)
-        assert not restored.exists()
-        maintain("restore", snapshot, restored, digest, "--apply")
+        restore = ("restore", snapshot, restored, digest, "--current", state)
+        review = maintain(*restore)
+        assert review["current_matches"] and not review["applied"]
+        token = review["review_digest"]
+        confirm = ("--reconciled", token, "--apply")
+        maintain("restore", snapshot, restored, "0" * 64, ok=False)
         maintain("restore", snapshot, restored, digest, "--apply", ok=False)
+        maintain("restore", snapshot, restored, digest, *confirm, ok=False)
+        maintain("restore", snapshot, f.root / "elsewhere", digest, "--current", state, *confirm, ok=False)
+        # Changes after review must invalidate the decision, even when the
+        # operator still has the correct backup and uses its original digest.
+        (state / "newer").write_bytes(b"later event")
+        refused = maintain(*restore)
+        assert refused["refusal"] == "current_state_diverged" and "review_digest" not in refused
+        maintain(*restore, *confirm, ok=False)
+        assert not restored.exists()
+        (state / "newer").unlink()
+        maintain(*restore, *confirm)
+        maintain(*restore, *confirm, ok=False)
         state.rename(f.root / "original")
         restored.rename(state)
         with f.running():
