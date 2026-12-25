@@ -60,5 +60,14 @@ int main(int argc, char** argv) {
     // The locked-down page reader starts this same program again.
     if (argc > 1 && std::string(argv[1]) == "page-reader") return ghn::page_reader_child({argv + 2, argv + argc});
     if (argc > 2 && std::string(argv[1]) == "sandbox-probe") return probe(argv[0], argv[2]);
+    if (argc == 4 && std::string(argv[1]) == "--shard") {
+        const auto index = std::stoul(argv[2]), count = std::stoul(argv[3]);
+        auto& cases = ghn_test::cases();
+        if (index >= count || count > cases.size()) return 2;
+        std::vector<ghn_test::Case> selected;
+        for (size_t i = index; i < cases.size(); i += count) selected.push_back(std::move(cases[i]));
+        cases = std::move(selected);
+        return ghn_test::run_all("");
+    }
     return ghn_test::run_all(argc > 1 ? argv[1] : "");
 }

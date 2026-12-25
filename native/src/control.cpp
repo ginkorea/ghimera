@@ -606,6 +606,7 @@ private:
     std::vector<std::optional<Work>> extra_missions;
     std::optional<Work> work, standing_work, extra_standing_work, private_work;
     std::map<std::string, bool> worker_requirements;
+    std::map<std::pair<std::string, std::string>, Demand> revision_demands;
     const double started_at = now_seconds();
 };
 
@@ -1741,9 +1742,23 @@ Value Control::acknowledge_capture(const std::string& collection, const std::str
 
 Demand Control::demand(const Value& collection) {
     const auto id = collection.str("configuration_id");
-    auto value = collection.integer("max_items") > 0 ? fetch("watch_request_specs", collection.str("id")) :
-        *fetch("revision:" + id, collection.str("revision")).find("spec");
-    Demand result{collection.str("mode"), value.str("record_source"), collection.str("profile", id), {}};
+    const bool request = collection.integer("max_items") > 0;
+    const auto key = std::pair{id, collection.str("revision")};
+    const auto profile = collection.str("profile", id);
+    // Cache the footprint of immutable revisions only. The live policy is
+    // checked on every admission, including recovery and approval changes.
+    if (!request) {
+        if (auto found = revision_demands.find(key); found != revision_demands.end()) {
+            auto result = found->second;
+            result.profile = profile;
+            result.workload = collection.str("mode");
+            return result;
+        }
+    }
+    const auto config = request ? fetch("watch_request_specs", collection.str("id")) :
+                                  fetch("revision:" + id, key.second);
+    const auto& value = request ? config : *config.find("spec");
+    Demand result{collection.str("mode"), value.str("record_source"), profile, {}};
     for (const auto& site : value.find("sites")->as_array()) {
         const auto* seeds = site.find("seeds");
         const bool open = seeds && std::any_of(seeds->as_array().begin(), seeds->as_array().end(),
@@ -1753,6 +1768,10 @@ Demand Control::demand(const Value& collection) {
             break;
         }
         for (const auto& host : site.find("hosts")->as_array()) result.hosts.insert(host.as_string());
+    }
+    if (!request) {
+        if (revision_demands.size() >= 64) revision_demands.clear();
+        revision_demands.emplace(key, result);
     }
     return result;
 }
@@ -2203,6 +2222,7 @@ bool Control::awaiting_worker(const Value& collection) {
                (site.first_alert && site.first_alert->maritime) ||
                std::any_of(site.seeds.begin(), site.seeds.end(), [&](const Seed& seed) { return seed.telegram.has_value() || (seed.kind == "search" && asks_worker); });
     });
+    if (worker_requirements.size() >= 256) worker_requirements.clear();
     worker_requirements.emplace(revision, needs_worker);
     return needs_worker;
 }

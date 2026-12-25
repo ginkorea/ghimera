@@ -244,7 +244,8 @@ TEST(pictures_are_known_by_their_own_header) {
     auto moving = real;
     moving.insert(33, std::string("\0\0\0\x08" "acTL\0\0\0\x02\0\0\0\0", 16) + "crc!");
     CHECK(picture_header(moving)->animated);
-    const auto jpeg = picture_header(std::string("\xFF\xD8\xFF\xE0\0\x04zz\xFF\xC2\0\x0B\x08\x01\0\x02\0\x03zzzz", 24));
+    using namespace std::string_literals;
+    const auto jpeg = picture_header("\xFF\xD8\xFF\xE0\0\x04zz\xFF\xC2\0\x0B\x08\x01\0\x02\0\x03zzzz"s);
     CHECK(jpeg && jpeg->type == "image/jpeg" && jpeg->width == 512 && jpeg->height == 256);
     const auto webp = picture_header(std::string("RIFF\0\0\0\0WEBPVP8X\x0A\0\0\0\x02\0\0\0\x0F\0\0\x07\0\0", 30));
     CHECK(webp && webp->type == "image/webp" && webp->width == 16 && webp->height == 8 && webp->animated);
