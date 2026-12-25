@@ -244,7 +244,13 @@ def test_offline_maintenance_preserves_admission_and_delivery(binary):
             receipt = f.items(mission)
             maintain("backup", state, snapshot, "--apply", ok=False)
             assert not snapshot.exists()
-        assert maintain("audit", state)["database"] == "ok"
+        initial = maintain("audit", state)
+        assert initial["database"] == "ok"
+        report = f.root / "audit.json"
+        report.write_text(json.dumps(initial))
+        (state / "sample").write_bytes(b"x" * 8192)
+        forecast = maintain("audit", state, report)
+        assert forecast["bytes_per_second"] > 0 and forecast["estimated_seconds_to_full"] > 0
         assert not maintain("backup", state, snapshot)["applied"] and not snapshot.exists()
         backup = maintain("backup", state, snapshot, "--apply")
         digest = backup["sha256"]
@@ -296,6 +302,7 @@ def test_shared_resources(binary):
             f.reach(other, "completed")
             low = change(tight, min_free_bytes=2**55)
             assert low["storage_pressure"]
+            assert f.http("GET", "/v1/operations")["alerts"][0]["reason"] == "storage_pressure"
             assert f.mission("three", status=409)["error"] == "storage_pressure"
         with f.running():
             assert f.http("GET", "/v1/operations")["scheduler"]["revision"] == low["revision"]

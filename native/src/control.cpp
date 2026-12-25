@@ -1816,6 +1816,7 @@ Value Control::operations(const Request& req, const std::vector<std::string>& pa
                 {"max_active_per_profile", settings.max_active_per_profile}, {"max_active_per_source", settings.max_active_per_source}})}});
         if (settings.resources) report.set("scheduler", settings.resources->status());
         if (settings.runs) report.set("research", settings.runs->health());
+        report.set("alerts", ops::alerts(report));
         return report;
     }
     if (get && path.size() == 4) {

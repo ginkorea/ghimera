@@ -17,6 +17,9 @@ def exercise(binary, seconds, restart, max_rss):
         f.settings("[jobs]\nmax_active_jobs=3\nmax_jobs=32\nmax_queued=12\n"
                    "[resources]\nmax_active=3\nmax_per_host=1\nmin_free_bytes=16777216\n")
         for name in f.names:
+            # The replay runs through hours of synthetic requests in seconds.
+            recipe = f.root / f"{name}.toml"
+            recipe.write_text(recipe.read_text() + "\n[pace]\nhourly_cap=100000\n")
             f.free(name)
         watch = None
         while True:
@@ -53,7 +56,7 @@ def exercise(binary, seconds, restart, max_rss):
                         cpu += used
                         crashes += int(crash)
                         break
-                    time.sleep(0.15)
+                    time.sleep(0.35)
             elapsed = time.monotonic() - started
             print(json.dumps(dict(seconds=elapsed, missions=batches * 6, restarts=restarts, kills=crashes,
                                   cpu_seconds=cpu, peak_rss_kib=peak, max_fds=descriptors)), flush=True)

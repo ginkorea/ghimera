@@ -130,10 +130,11 @@ Value maintenance(const std::vector<std::string>& args) {
     const auto action = args.empty() ? "" : args[0];
     const bool backup = action == "backup", restoring = action == "restore", verify = action == "verify";
     const bool transfer = backup || restoring;
-    const size_t count = 2 + transfer + (verify || restoring);
+    const bool compare = action == "audit" && args.size() == 3;
+    const size_t count = 2 + compare + transfer + (verify || restoring);
     const bool apply = transfer && args.size() == count + 1 && args.back() == "--apply";
     require((action == "audit" || transfer || verify) && (apply || args.size() == count),
-            "use maintenance audit STATE | backup STATE DEST [--apply] | verify SNAPSHOT DIGEST | restore SNAPSHOT DEST DIGEST [--apply]");
+            "use maintenance audit STATE [PREVIOUS_REPORT] | backup STATE DEST [--apply] | verify SNAPSHOT DIGEST | restore SNAPSHOT DEST DIGEST [--apply]");
     State::prepare_directory(args[1], false);
     const auto root = fs::canonical(args[1]);
     CollectorLease lease;
@@ -163,6 +164,24 @@ Value maintenance(const std::vector<std::string>& args) {
     report.set("sha256", digest);
     report.set("files", inventory.files);
     report.set("bytes", inventory.bytes);
+    if (action == "audit" || backup) {
+        const auto now = now_seconds();
+        const auto free = static_cast<long long>(fs::space(root).available);
+        report.set("sampled_at", now);
+        report.set("available_bytes", free);
+        report.set("root_id", sha256_hex(root.string()));
+        if (compare) {
+            const auto old = json::parse(read_file(args[2]));
+            require(old.str("schema") == report.str("schema") && old.str("root_id") == report.str("root_id") &&
+                    old.has("bytes") && old.has("sampled_at") && old.find("sampled_at")->is_number() &&
+                    old.integer("bytes") >= 0, "expected an earlier report for this root");
+            const double interval = now - old.find("sampled_at")->as_number();
+            require(interval > 0, "report must precede this audit");
+            const double rate = (inventory.bytes - old.integer("bytes")) / interval;
+            report.set("bytes_per_second", rate);
+            report.set("estimated_seconds_to_full", rate > 0 ? Value(free / rate) : Value());
+        }
+    }
     if (apply) {
         Inventory copy;
         copy.visit(stage.dir);

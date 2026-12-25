@@ -18,8 +18,11 @@ ServiceSettings read_service_settings(const json::Value& raw) {
         s.resources = std::make_shared<Resources>(*table);
         m.put("resources", s.resources->ceiling());
     }
-    s.listener = read_listener(m);
+    // Socket-only sites can use the scheduler without opening a TCP port.
+    const bool local = m.get("unix_only") && m.boolean("unix_only", false);
+    if (!local) s.listener = read_listener(m);
     if (const auto* store = m.get("delivery_destination")) {
+        if (local) strict::refuse("service.delivery_destination", "requires the HTTP listener");
         s.delivery_destination = read_directory_delivery(*store, "service.delivery_destination");
         m.put("delivery_destination", s.delivery_destination->canonical);
     }

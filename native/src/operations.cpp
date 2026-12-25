@@ -20,6 +20,30 @@ Value resources() {
         {"blocks_written", static_cast<long long>(r.ru_oublock)}});
 }
 
+Value alerts(const Value& report) {
+    auto out = Value::array();
+    auto warn = [&](const char* reason, const char* remedy) {
+        out.push(fields({{"reason", reason}, {"remedy", remedy}}));
+    };
+    const auto* gate = report.find("scheduler");
+    if (gate && gate->find("storage_pressure")->as_bool())
+        warn("storage_pressure", "Check available space and the approved disk floor before admitting work");
+    const auto& metrics = *report.find("metrics");
+    if (metrics.find("outbox")->integer("entries"))
+        warn("delivery_backlog", "Inspect pending receipts and destination health before retrying");
+    const auto& states = *report.find("missions")->find("states");
+    if (states.integer("held")) warn("recovery_hold", "Inspect recovery holds and reconcile interrupted work");
+    if (states.integer("failed")) warn("failed_missions", "Inspect the most recent failed run and its refusal reasons");
+    if (report.str("worker") == "recovering")
+        warn("worker_recovering", "Check configured worker availability and capacity");
+    if (report.find("catalog")->find("drift")->as_bool())
+        warn("configuration_drift", "Preview the installed catalog and compare its revision with the active snapshot");
+    const auto queued = metrics.find("runs")->integer("queued");
+    const auto cap = report.find("limits")->integer("max_queued");
+    if (cap && queued >= cap) warn("queue_full", "Wait for capacity and inspect queued work by collection ID");
+    return out;
+}
+
 void restore(Value& run) {
     if (!run.has("receipt_gzip")) return;
     const auto bytes = gunzip(record::unpack(run.str("receipt_gzip")));
