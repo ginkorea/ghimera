@@ -21,9 +21,8 @@ cp "$build/capabilities.json" "$work/"
 cp "$build/Testing/Temporary/LastTest.log" "$work/integration.log"
 cmake -S native -B "$work/core" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
 cmake --build "$work/core" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
-for copy in one two; do
-    scripts/package-native.sh "$work/core" "$work/$copy" | tee "$work/package-$copy.log"
-done
+scripts/package-native.sh "$work/core" "$work/one" | tee "$work/package-one.log"
+(umask 022; scripts/package-native.sh "$work/core" "$work/two") | tee "$work/package-two.log"
 cmp "$work/one.tar.gz" "$work/two.tar.gz"
 sed "s|/opt/ghimera/current|$work/one|" native/deploy/ghimera.service > "$work/ghimera.service"
 systemd-analyze verify "$work/ghimera.service"

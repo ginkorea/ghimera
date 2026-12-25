@@ -8,7 +8,10 @@ case "$(uname -m)" in aarch64|x86_64) ;; *) echo 'Use a supported Linux build ho
 if [[ -e "$target" || -e "$target.tar.gz" ]]; then echo "Staging path already in use" >&2; exit 1; fi
 mkdir -m 755 "$target"
 cmake --install "$build" --prefix "$target"
-install -d "$target/lib" "$target/deploy"
+# CMake creates bin under the caller's umask. An unprivileged service must
+# still be able to traverse the administrator-owned installation.
+install -d -m 0755 "$target/lib" "$target/deploy"
+chmod 0755 "$target/bin"
 install -m 644 native/deploy/{ghimera.service,service.toml,server.toml,decisions.toml} "$target/deploy/"
 # Use host platform libraries except the two libraries that may be private to the build.
 ldd "$build/ghimera-native" | awk '$1 ~ /^lib(minizip|curl-impersonate)\.so\./ {print $1,$3}' |
@@ -20,6 +23,7 @@ done
     env -u LD_LIBRARY_PATH -u LD_PRELOAD PATH=/nonexistent ./bin/ghimera-native version
     export LC_ALL=C
     find bin lib deploy -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+    chmod 0644 SHA256SUMS
     sha256sum --check SHA256SUMS
     tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@${SOURCE_DATE_EPOCH:-0}" -cf - bin lib deploy SHA256SUMS | gzip -n > "$target.tar.gz"
 )
