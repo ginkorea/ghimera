@@ -554,8 +554,13 @@ private:
     profiles::Catalog catalog;
     Value rules = Value::object(), research_policies = Value::object();
     bool pending_events = false, draining = false;
-    bool pressure() const { return settings.resources && settings.resources->pressure(); }
-    bool full() { return pressure() || (settings.max_queued && state.workload_counts().queued >= settings.max_queued); }
+    std::string queue_refusal() {
+        if (settings.resources) {
+            auto reason = settings.resources->pressure_reason();
+            if (!reason.empty()) return reason;
+        }
+        return settings.max_queued && state.workload_counts().queued >= settings.max_queued ? "queue_full" : "";
+    }
     Demand demand(const Value& collection);
     std::string blocked(const Value& collection, bool waiting = false);
     Value operations(const Request& req, const std::vector<std::string>& path);
@@ -1140,11 +1145,12 @@ Value Control::queue(Value& collection, double now, const Value& leads, const st
     auto existing = collection.str("active_run");
     if (!existing.empty()) return fetch("runs:" + id, existing);
     if (draining && !delivery_only) throw BadRequest(409, "service_draining");
-    if (settings.resources) {
-        const auto reason = settings.resources->pressure_reason();
-        if (!reason.empty()) throw BadRequest(409, reason.c_str());
+    // Timed runs already checked on this controller thread before advancing
+    // their schedule. A second sample could turn a deferral into an exception
+    // in tick(). Starting the job still requires a live permit.
+    if (!scheduled) {
+        if (auto reason = queue_refusal(); !reason.empty()) throw BadRequest(409, reason.c_str());
     }
-    if (full()) throw BadRequest(409, "queue_full");
     const auto number = collection.integer("run_count") + 1;
     const std::string ordinal = std::to_string(number);
     const auto run_id = std::string(16 - ordinal.size(), '0') + ordinal;
@@ -1388,7 +1394,9 @@ Value Control::action(Value collection, const Value& body) {
         } else if ((verb == "resume" && status == "paused") || (verb == "recover" && status == "held")) {
             const auto active = collection.str("active_run");
             auto record = active.empty() ? Value{} : fetch("runs:" + id, active);
-            if (record.str("state") != "queued" && !active.empty() && full()) throw BadRequest(409, "queue_full");
+            if (record.str("state") != "queued" && !active.empty()) {
+                if (auto reason = queue_refusal(); !reason.empty()) throw BadRequest(409, reason.c_str());
+            }
             if (verb == "recover") {
                 if (!settings.recovery) throw BadRequest(409, "recovery_disabled");
                 if (const auto* hold = recovery_hold(collection, record)) throw BadRequest(409, hold);
@@ -2239,7 +2247,7 @@ void Control::tick(bool stopping) {
     if (stopping && checkpoint_standing_on_stop) stop_standing.store(true);
     for (auto* slot : slots()) finish(*slot);
     if (stopping) return;
-    if (pending_events && !draining && !full()) process_events();
+    if (pending_events && !draining && queue_refusal().empty()) process_events();
     const auto now = now_seconds();
     const bool overlap_sources = flag(capabilities, "parallel_standing_sources");
     const bool parallel_sources = work && work->standing && overlap_sources;
@@ -2304,7 +2312,7 @@ void Control::tick(bool stopping) {
             }
             const auto scheduled = time_field(collection, "next_run_at");
             // Retrying delivery never acquires the sources due on this timer.
-            if (!draining && status == "active" && scheduled <= now && !flag(record, "delivery_only") && !full() &&
+            if (!draining && status == "active" && scheduled <= now && !flag(record, "delivery_only") && queue_refusal().empty() &&
                 !awaiting_worker(collection)) {
                 auto config = fetch("revision:" + collection.str("configuration_id"), collection.str("revision"));
                 auto spec = spec_from_value(*config.find("spec"));

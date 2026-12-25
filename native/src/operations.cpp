@@ -98,6 +98,42 @@ Value compact(State& db, const Value& collection, const std::string& after, long
     return out;
 }
 
+namespace {
+bool extraction_issue(const std::string& reason) {
+    return reason == "extraction_failed" || reason == "locator_drift" ||
+           reason == "selectors_set_aside" || reason == "selector_stopped_matching";
+}
+
+std::optional<std::string> run_record(State& db, const std::string& id, long long number) {
+    auto key = std::to_string(number);
+    if (number <= 0 || key.size() > 16) return {};
+    return db.control_get("runs:" + id, std::string(16 - key.size(), '0') + key);
+}
+
+// Read at most one additional receipt, and only on the failure path.
+void repeated_failure(State& db, const Value& collection, const Value& run, Value& notices) {
+    if (collection.integer("run_count") < 2 || run.has("delivery_only")) return;
+    const auto raw = run_record(db, collection.str("id"), collection.integer("run_count") - 1);
+    if (!raw) return;
+    auto previous = json::parse(*raw);
+    if (previous.has("delivery_only") || previous.str("revision") != run.str("revision")) return;
+    if (run.str("state") == "failed") {
+        if (previous.str("state") == "failed") notices.push(fields({{"reason", "repeated_run_failure"},
+            {"remedy", "Inspect the two most recent run receipts and worker health before retrying"}}));
+        return;
+    }
+    restore(previous);
+    const auto* receipt = previous.find("receipt");
+    const auto* refusals = receipt ? receipt->find("refusals") : nullptr;
+    if (!refusals || !refusals->is_array()) return;
+    for (const auto& refusal : refusals->as_array()) if (extraction_issue(refusal.str("reason"))) {
+        notices.push(fields({{"reason", "repeated_extraction_failure"},
+            {"remedy", "Compare the last two runs and preview the selectors against saved responses"}}));
+        break;
+    }
+}
+}  // namespace
+
 Value inspect(State& db, const Value& collection) {
     auto out = Value::object();
     const auto id = collection.str("id");
@@ -119,9 +155,16 @@ Value inspect(State& db, const Value& collection) {
     }
     out.set("checkpoint", db.control_get(collection.str("mode") == "standing" ?
         "standing-acquisition-checkpoint" : "mission-acquisition-checkpoint", id).has_value());
+    auto notices = Value::array();
+    const auto due = seconds(collection, "next_run_at");
+    if (collection.str("state") == "active" && due > 0 && now > due + 60) {
+        out.set("overdue_seconds", now - due);
+        notices.push(fields({{"reason", "watch_overdue"},
+            {"remedy", "Check drain status, the previous run, queue capacity and worker availability"}}));
+    }
+    out.set("alerts", notices);
     if (!collection.integer("run_count")) return out;
-    const auto n = std::to_string(collection.integer("run_count"));
-    const auto raw = db.control_get("runs:" + id, std::string(16 - n.size(), '0') + n);
+    const auto raw = run_record(db, id, collection.integer("run_count"));
     if (!raw) { out.set("issue", "missing_run"); return out; }
     auto run = json::parse(*raw);
     restore(run);
@@ -132,6 +175,10 @@ Value inspect(State& db, const Value& collection) {
     if (start && elapsed > 0) out.set("elapsed_seconds", elapsed);
     if (!start) out.set("queued_seconds", std::max(0.0, now - seconds(run, "queued_at")));
     const auto* receipt = run.find("receipt");
+    if (run.str("state") == "failed") {
+        repeated_failure(db, collection, run, notices);
+        out.set("alerts", notices);
+    }
     if (!receipt || !receipt->is_object()) return out;
     const auto items = receipt->integer("items_new") + receipt->integer("items_changed");
     out.set("items", items);
@@ -163,8 +210,12 @@ Value inspect(State& db, const Value& collection) {
             const auto key = safe.contains(reason) ? reason : "other";
             issues.set(key, issues.integer(key) + 1);
         }
-    if (issues.has("extraction_failed") || issues.has("locator_drift") || issues.has("selectors_set_aside") || issues.has("selector_stopped_matching"))
+    for (const auto& [reason, count] : issues.members()) if (extraction_issue(reason)) {
         out.set("remedy", "Check the response type and test the site selectors against saved pages.");
+        if (run.str("state") != "failed") repeated_failure(db, collection, run, notices);
+        out.set("alerts", notices);
+        break;
+    }
     out.set("refusals", issues);
     return out;
 }

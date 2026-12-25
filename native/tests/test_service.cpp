@@ -11,6 +11,7 @@
 
 #include "credentials.hpp"
 #include "private_api.hpp"
+#include "operations.hpp"
 #include "refusals.hpp"
 #include "service_settings.hpp"
 #include "stages.hpp"
@@ -358,4 +359,33 @@ TEST(waiting_schedulers_alternate_when_a_single_slot_is_contended) {
         CHECK(!gate.acquire(question));
         current = gate.acquire(mission);
     }
+}
+
+TEST(watch_alerts_track_missed_schedules_and_failures_within_one_revision) {
+    State db(temp_dir() + "/state", true);
+    auto watch = json::parse(R"({"id":"daily","mode":"standing","state":"active","next_run_at":1})");
+    const auto late = ops::inspect(db, watch);
+    CHECK_EQ(late.find("alerts")->as_array().at(0).str("reason"), std::string("watch_overdue"));
+    watch.set("state", "paused");
+    CHECK_EQ(ops::inspect(db, watch).find("alerts")->size(), 0U);
+    watch.set("run_count", 2);
+    auto run = json::parse(R"({"revision":"first","state":"failed","receipt":{"error":"private text"}})");
+    const auto save = [&](int n) {
+        db.control_set("runs:daily", "000000000000000" + std::to_string(n), json::dump(run));
+    };
+    save(1);
+    save(2);
+    const auto failed = ops::inspect(db, watch);
+    CHECK_EQ(failed.find("alerts")->as_array().at(0).str("reason"), std::string("repeated_run_failure"));
+    CHECK(json::dump(failed).find("private text") == std::string::npos);
+    run.set("state", "completed");
+    run.set("receipt", json::parse(R"({"refusals":[{"reason":"extraction_failed"}]})"));
+    save(1);
+    CHECK_EQ(ops::inspect(db, watch).find("alerts")->size(), 0U);
+    save(2);
+    const auto broken = ops::inspect(db, watch);
+    CHECK_EQ(broken.find("alerts")->as_array().at(0).str("reason"), std::string("repeated_extraction_failure"));
+    run.set("revision", "second");
+    save(2);
+    CHECK_EQ(ops::inspect(db, watch).find("alerts")->size(), 0U);
 }

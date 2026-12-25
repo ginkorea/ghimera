@@ -382,6 +382,33 @@ def test_shared_resources(binary):
             f.reach(f.mission("three"), "completed")
 
 
+def test_overdue_watch_waits_for_space_and_runs_once(binary):
+    with fixture(binary) as f:
+        f.settings("[resources]\nmax_active=1\n")
+        f.free("one")
+        with f.running():
+            config = request(f.sock, "configurations", dict(id="daily", mode="standing", recipe="one"), 201)
+            watch = request(f.sock, "collections", dict(configuration_id="daily", revision=config["revision"],
+                            idempotency_key="daily"), 202)
+            scheduler = request(f.sock, "operations")["scheduler"]
+            low = request(f.sock, "operations/limits", dict(
+                revision=scheduler["revision"], limits=dict(scheduler["limits"], min_free_bytes=2**55)))
+        # Set the inactive synthetic database clock without waiting for a cron interval.
+        with contextlib.closing(sqlite3.connect(f.root / "state/watch-state.sqlite3")) as db, db:
+            db.execute("UPDATE native_control SET value=json_set(value,'$.next_run_at',?) WHERE kind='collections' AND id=?",
+                       (time.time() - 120, watch["id"]))
+        with f.running():
+            route = "operations/" + watch["id"]
+            overdue = request(f.sock, route)
+            assert overdue["run_count"] == 0 and overdue["alerts"][0]["reason"] == "watch_overdue"
+            assert overdue["overdue_seconds"] >= 120
+            request(f.sock, "operations/limits", dict(revision=low["revision"], limits=scheduler["limits"]))
+            done = wait_until(lambda: request(f.sock, route), lambda report: report.get("phase") == "completed")
+            assert not done["alerts"] and done["run_count"] == 1 and done["next_run_at"] > time.time()
+        with f.running():
+            assert request(f.sock, route)["run_count"] == 1
+
+
 def test_operations_enforce_limits_drain_and_recover(binary):
     with fixture(binary) as f:
         f.settings("[jobs]\nmax_active_jobs = 3\nmax_active_per_source = 1\nmax_queued = 1\n")
