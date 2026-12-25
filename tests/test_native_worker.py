@@ -234,3 +234,25 @@ def test_browser_worker_requires_a_binding_and_mediates_resources(monkeypatch, c
         "ok": True,
         "html": "<p>Rendered</p>",
     }
+
+
+def test_explicit_worker_operations_restrict_both_discovery_and_dispatch(monkeypatch, capsys):
+    calls = []
+
+    def custom(request, permit):
+        calls.append(request)
+        return {"ok": True}
+
+    requests = [
+        json.dumps({"schema": native_worker.SCHEMA, "id": "1", "op": name}) + "\n"
+        for name in ("hello", "detect_language", "pdf_text", "custom")
+    ]
+    monkeypatch.setattr(sys, "stdin", io.StringIO("".join(requests)))
+    assert native_worker.main(["--only", "detect_language"], protocols={"custom": custom}) == 0
+    hello, detected, pdf, extension = map(json.loads, capsys.readouterr().out.splitlines())
+    assert hello["ops"] == ["hello", "detect_language"] and detected["ok"]
+    assert pdf["code"] == extension["code"] == "operation_disabled" and not calls
+    with pytest.raises(SystemExit):
+        native_worker.main(["--only", "render"])
+    with pytest.raises(SystemExit):
+        native_worker.main(["--only", "detect_language", "--browser-config", "unused.toml"])

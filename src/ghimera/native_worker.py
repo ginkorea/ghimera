@@ -60,8 +60,12 @@ def _detect_language(args: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, "language": language, "source": source}
 
 
-def _hello(_args: dict[str, Any]) -> dict[str, Any]:
-    ops = ["hello", "detect_language"]
+def _hello(_args: dict[str, Any], enabled: frozenset[str] | None = None) -> dict[str, Any]:
+    ops = ["hello"]
+    if enabled is None or "detect_language" in enabled:
+        ops.append("detect_language")
+    if enabled is not None and "pdf_text" not in enabled:
+        return {"ok": True, "ops": ops, "schema": SCHEMA}
     try:
         import pypdfium2  # noqa: F401
 
@@ -71,7 +75,11 @@ def _hello(_args: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, "ops": ops, "schema": SCHEMA}
 
 
-OPS = {"hello": _hello, "pdf_text": _pdf_text, "detect_language": _detect_language}
+OPS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
+    "hello": _hello,
+    "pdf_text": _pdf_text,
+    "detect_language": _detect_language,
+}
 
 
 async def _ground_search(grounding: GroundedSearch, args: dict[str, Any]) -> dict[str, Any]:
@@ -121,6 +129,7 @@ def answer(
     resource: Callable[[str, str, int], dict[str, Any]] | None = None,
     document_timeout_seconds: float | None = None,
     document_policy_digests: tuple[str, ...] = (),
+    enabled: frozenset[str] | None = None,
 ) -> dict[str, Any]:
     try:
         request = json.loads(line)
@@ -153,6 +162,8 @@ def answer(
     extension = (protocols or {}).get(name)
     op = ground_search if name == "ground_search" else OPS.get(name)
     handles_render = name == "render" and render is not None and resource is not None
+    if enabled is not None and name != "hello" and name not in enabled:
+        return {"schema": SCHEMA, "id": rid, "ok": False, "code": "operation_disabled"}
     if op is None and extension is None and not handles_render:
         return {
             "schema": SCHEMA,
@@ -170,13 +181,17 @@ def answer(
             result = render(request, lambda url, maximum: resource(rid, url, maximum))
         else:
             assert op is not None
-            result = op(request)
+            result = _hello(request, enabled) if name == "hello" else op(request)
         if name == "hello":
             if ground_search is not None:
                 result["ops"].append("ground_search")
             if render is not None and resource is not None:
                 result["ops"].append("render")
             result["ops"].extend(sorted(protocols or {}))
+            if enabled is not None:
+                result["ops"] = [op for op in result["ops"] if op == "hello" or op in enabled]
+            if enabled is not None and "read_document" not in enabled:
+                return {"schema": SCHEMA, "id": rid, **result}
             if document_timeout_seconds is not None:
                 result["document_timeout_seconds"] = document_timeout_seconds
             if document_policy_digests:
@@ -209,7 +224,21 @@ def main(
         type=Path,
         help="private [human_browser] binding to a person's open tab",
     )
+    parser.add_argument("--only", action="append", help="enable only this operation, repeatable")
     args = parser.parse_args(argv)
+    enabled = frozenset(args.only) if args.only else None
+    if enabled is not None:
+        bindings = {
+            "ground_search": args.grounding,
+            "render": args.browser_config,
+            "read_document": args.document_config,
+            "attended_page": args.attended_browser,
+        }
+        configured = {name for name, value in bindings.items() if value}
+        if configured - enabled:
+            parser.error("remove bindings for operations excluded by --only")
+        if enabled - (set(_hello({}, enabled)["ops"]) | configured | set(protocols or ())):
+            parser.error("--only names an unavailable operation or one without its binding")
     bound = {"ground_search", "render", "read_document", "attended_page"}
     if set(protocols or ()) & (OPS.keys() | bound):
         parser.error("protocol capabilities must have distinct names")
@@ -339,6 +368,7 @@ def main(
                 continue
             result = answer(
                 line,
+                enabled=enabled,
                 ground_search=search if grounding is not None else None,
                 protocols=operations,
                 permission=permit,
