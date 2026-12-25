@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <map>
 #include <filesystem>
+#include <fstream>
+#include <unistd.h>
 
 #include "strict.hpp"
 #include "util.hpp"
@@ -10,6 +12,7 @@
 namespace ghn {
 namespace {
 using json::Value;
+constexpr const char* optional_limits[] = {"max_delivery_backlog", "max_process_rss_bytes", "min_temp_free_bytes"};
 Value read_limits(const Value& value) {
     strict::Model m(value, "service.resources");
     const auto total = m.integer("max_active", 16, 1, 128);
@@ -19,7 +22,7 @@ Value read_limits(const Value& value) {
     m.integer("reserved_collection", 0, 0, total - research);
     if (m.out().integer("reserved_collection") >= total)
         strict::refuse("service.resources.reserved_collection", "must leave room for research");
-    if (m.get("max_delivery_backlog")) m.integer("max_delivery_backlog", 1, 1);
+    for (const auto* name : optional_limits) if (m.get(name)) m.integer(name, 1, 1);
     m.integer("min_free_bytes", 0, 0);
     m.integer("standing_priority_seconds", 0, -3600, 3600);
     m.finish();
@@ -32,11 +35,46 @@ long long available(const std::string& directory) {
     return ec ? -1 : static_cast<long long>(info.available);
 }
 
+long long resident_bytes() {
+    long long pages = 0, resident = 0;
+    const auto size = ::sysconf(_SC_PAGESIZE);
+    if (size <= 0 || !(std::ifstream("/proc/self/statm") >> pages >> resident)) return -1;
+    return resident * size;
+}
+
+std::string pressure_at(const Value& limits, const std::string& directory, Value* status = nullptr) {
+    const auto minimum = limits.integer("min_free_bytes");
+    const auto free = (minimum || status) ? available(directory) : 0;
+    const bool disk = minimum && free < minimum;
+    if (status) {
+        status->set("available_bytes", free);
+        status->set("storage_pressure", disk);
+    }
+    bool temp = false, memory = false;
+    if (limits.has("min_temp_free_bytes") || status) {
+        std::error_code error;
+        const auto path = std::filesystem::temp_directory_path(error);
+        const auto space = error ? -1 : available(path.string());
+        temp = limits.has("min_temp_free_bytes") && space < limits.integer("min_temp_free_bytes");
+        if (status) status->set("temp_available_bytes", space);
+    }
+    if (limits.has("max_process_rss_bytes") || status) {
+        const auto rss = resident_bytes();
+        memory = limits.has("max_process_rss_bytes") && (rss < 0 || rss >= limits.integer("max_process_rss_bytes"));
+        if (status) status->set("process_rss_bytes", rss);
+    }
+    if (disk) return "storage_pressure";
+    if (temp) return "temporary_storage_pressure";
+    if (memory) return "memory_pressure";
+    return {};
+}
+
 void validate(const Value& limits, const Value& cap) {
-    if (limits.has("max_delivery_backlog") != cap.has("max_delivery_backlog"))
-        strict::refuse("service.resources.max_delivery_backlog", "must remain present when installed");
+    for (const auto* key : optional_limits)
+        if (limits.has(key) != cap.has(key))
+            strict::refuse(std::string("service.resources.") + key, "must remain present when installed");
     for (const auto& [name, value] : cap.members()) {
-        const bool minimum = name == "min_free_bytes" || name.starts_with("reserved_");
+        const bool minimum = name.starts_with("min_") || name.starts_with("reserved_");
         if (name != "standing_priority_seconds" &&
             (minimum ? limits.integer(name) < cap.integer(name) : limits.integer(name) > cap.integer(name)))
             strict::refuse("service.resources." + name, "is outside the installed limits");
@@ -50,8 +88,8 @@ void Resources::start(std::string directory, const Value& saved) {
     std::lock_guard lock(mutex_);
     if (!saved.is_null()) {
         auto limits = read_limits(saved);
-        if (ceiling_.has("max_delivery_backlog") && !limits.has("max_delivery_backlog"))
-            limits.set("max_delivery_backlog", *ceiling_.find("max_delivery_backlog"));
+        for (const auto* key : optional_limits)
+            if (ceiling_.has(key) && !limits.has(key)) limits.set(key, *ceiling_.find(key));
         validate(limits, ceiling_);
         limits_ = std::move(limits);
     }
@@ -71,10 +109,9 @@ long long Resources::delivery_limit() const {
     return limits_.integer("max_delivery_backlog");
 }
 
-bool Resources::pressure() const {
+std::string Resources::pressure_reason() const {
     std::lock_guard lock(mutex_);
-    const auto minimum = limits_.integer("min_free_bytes");
-    return minimum && available(directory_) < minimum;
+    return pressure_at(limits_, directory_);
 }
 
 double Resources::priority(bool standing) const {
@@ -84,8 +121,7 @@ double Resources::priority(bool standing) const {
 
 std::string Resources::capacity(const Demand& d) {
     if (directory_.empty()) return "starting";
-    const auto minimum = limits_.integer("min_free_bytes");
-    if (minimum && available(directory_) < minimum) return "storage_pressure";
+    if (auto reason = pressure_at(limits_, directory_); !reason.empty()) return reason;
     int total = 0, research = 0, same = 0, source = 0, profile = 0, any = 0;
     std::map<std::string, int> hosts;
     std::erase_if(active_, [](const auto& w) { return w.expired(); });
@@ -151,9 +187,7 @@ Value Resources::status() {
     report.set("limits", limits_);
     report.set("ceiling", ceiling_);
     report.set("revision", sha256_hex(canonical_bytes(limits_)));
-    const auto free = available(directory_);
-    report.set("available_bytes", free);
-    report.set("storage_pressure", free < limits_.integer("min_free_bytes"));
+    report.set("pressure_reason", pressure_at(limits_, directory_, &report));
     report.set("research_wait", waiting_[1] && waiting_[1]->until > Clock::now() ? research_wait_ : "");
     report.set("active", static_cast<int>(std::count_if(active_.begin(), active_.end(), [](const auto& w) { return !w.expired(); })));
     return report;

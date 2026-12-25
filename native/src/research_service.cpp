@@ -595,7 +595,10 @@ Value RunService::enqueue(const Value& request, const Recipe& recipe, const std:
         need(held.str("policy_sha256") == policy && request_of(run_id) == request, "profile admission key conflict");
         return held;
     }
-    need(!resources_ || !resources_->pressure(), "storage_pressure");
+    if (resources_) {
+        const auto pressure = resources_->pressure_reason();
+        need(pressure.empty(), pressure);
+    }
     need(!draining_, "the service is draining");
     need(static_cast<long long>(jobs_.size()) < config_.integer("max_jobs"), "research.max_jobs jobs are kept already");
     static const std::map<std::string, const char*> forms{{"", "1"}, {"1", "2"}, {"3", "2"}, {"2", "3"}, {"4", "5"}, {"5", "6"}, {"6", "7"}, {"7", "8"}};

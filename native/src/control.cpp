@@ -1140,7 +1140,10 @@ Value Control::queue(Value& collection, double now, const Value& leads, const st
     auto existing = collection.str("active_run");
     if (!existing.empty()) return fetch("runs:" + id, existing);
     if (draining && !delivery_only) throw BadRequest(409, "service_draining");
-    if (pressure()) throw BadRequest(409, "storage_pressure");
+    if (settings.resources) {
+        const auto reason = settings.resources->pressure_reason();
+        if (!reason.empty()) throw BadRequest(409, reason.c_str());
+    }
     if (full()) throw BadRequest(409, "queue_full");
     const auto number = collection.integer("run_count") + 1;
     const std::string ordinal = std::to_string(number);

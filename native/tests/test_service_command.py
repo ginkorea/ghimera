@@ -341,7 +341,7 @@ def test_storage_contention_and_worker_exit_are_isolated(binary):
 
 def test_shared_resources(binary):
     with fixture(binary) as f:
-        f.settings("[jobs]\nmax_active_jobs=3\n[resources]\nmax_active=2\nmax_per_host=1\n")
+        f.settings("[jobs]\nmax_active_jobs=3\n[resources]\nmax_active=2\nmax_per_host=1\nmax_process_rss_bytes=1073741824\nmin_temp_free_bytes=1\n")
         with f.running():
             def change(scheduler, status=200, **overrides):
                 return f.http("POST", "/v1/operations/limits", dict(
@@ -364,7 +364,14 @@ def test_shared_resources(binary):
             f.free("two")
             f.reach(second, "completed")
             f.reach(other, "completed")
-            low = change(tight, min_free_bytes=2**55)
+            assert tight["process_rss_bytes"] > 0 and tight["temp_available_bytes"] > 0
+            ram = change(tight, max_process_rss_bytes=1)
+            assert ram["pressure_reason"] == "memory_pressure"
+            assert f.mission("three", status=409)["error"] == "memory_pressure"
+            tmp = change(ram, max_process_rss_bytes=2**30, min_temp_free_bytes=2**55)
+            assert tmp["pressure_reason"] == "temporary_storage_pressure"
+            assert f.mission("three", status=409)["error"] == "temporary_storage_pressure"
+            low = change(tmp, min_temp_free_bytes=1, min_free_bytes=2**55)
             assert low["storage_pressure"]
             assert f.http("GET", "/v1/operations")["alerts"][0]["reason"] == "storage_pressure"
             assert f.mission("three", status=409)["error"] == "storage_pressure"

@@ -28,6 +28,10 @@ Value alerts(const Value& report) {
     const auto* gate = report.find("scheduler");
     if (gate && gate->find("storage_pressure")->as_bool())
         warn("storage_pressure", "Check available space and the approved disk floor before admitting work");
+    if (gate && gate->str("pressure_reason") == "temporary_storage_pressure")
+        warn("temporary_storage_pressure", "Check available space and permissions for the service temporary directory");
+    if (gate && gate->str("pressure_reason") == "memory_pressure")
+        warn("memory_pressure", "Check process RSS, procfs visibility and current worker limits");
     if (const auto* queue = report.find("delivery_queue")) {
         if (queue->has("reason"))
             warn(queue->str("reason").c_str(), "Check the queue, delivery worker and destination before resuming standing runs");
