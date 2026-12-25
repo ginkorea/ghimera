@@ -18,8 +18,8 @@ void name(const std::string& id, const std::string& path) {
     if (!valid.search(id)) refuse(path, "expected a short API identifier");
 }
 
-const Value& table(const Value* value, const std::string& path) {
-    if (!value || !value->is_object()) refuse(path, "expected a table");
+const Value& table(const Value* value, std::string_view path) {
+    if (!value || !value->is_object()) refuse(std::string(path), "expected a table");
     return *value;
 }
 
@@ -38,7 +38,7 @@ Value research_plan(Model& model, const Spec& spec, const Value& definitions) {
         const auto& raw = *definitions.find(site.site_id);
         static const std::set<std::string> supported{
             "hosts", "seeds", "extraction", "comments", "abilities", "max_pages_per_run", "max_items_per_run",
-            "follow", "stop", "paginate", "revisit_after_seconds", "site_id"};
+            "revisit_after_seconds"};
         for (const auto& [key, _] : raw.members())
             if (!supported.contains(key)) refuse(where + "." + key, "cannot be applied by the research page reader");
         if (site.hosts.size() != 1 || site.hosts.front().starts_with('.') || !seen.insert(site.hosts.front()).second)
@@ -95,6 +95,10 @@ Plan plan(const std::string& id, const Value& raw, const Value& definitions) {
         out.sites.set(key, ai::content_digest_of(site));
         site.set("site_id", key);
         if (const auto* patch = overrides.find(key)) {
+            // Check the unmodified ceilings too. A smaller patch must not mask an invalid definition.
+            Model original(site, path);
+            original.integer("max_pages_per_run", 3, 1, 200);
+            original.integer("max_items_per_run", 60, 1, 5000);
             Model limits(*patch, model.where() + ".overrides." + key);
             for (auto [field, fallback] : {std::pair{"max_pages_per_run", 3}, {"max_items_per_run", 60}})
                 if (limits.get(field)) site.set(field, limits.integer(field, 0, 1, site.has(field) ? site.integer(field) : fallback));
@@ -202,7 +206,8 @@ Value migrate(const Value& watch) {
 
 Value read(const std::string& path) {
     const auto input = read_file(path);
-    return input.find_first_not_of(" \t\r\n") == input.find('{') && input.find('{') != std::string::npos
+    const auto first = input.find_first_not_of(" \t\r\n");
+    return first != std::string::npos && input[first] == '{'
         ? json::parse(input) : toml_to_json(input);
 }
 

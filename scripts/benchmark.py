@@ -18,6 +18,9 @@ for group in (
     "a_revisit_reads_only_new_posts",
     "inline_comments_resume",
     "research_keeps_mapped_comments",
+    "profile_catalog_composes",
+    "profile_trigger_transactions",
+    "profile_research_admission",
 ):
     samples = []
     for _ in range(7):

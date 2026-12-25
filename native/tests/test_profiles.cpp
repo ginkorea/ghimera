@@ -1,4 +1,5 @@
 #include "profiles.hpp"
+#include "triggers.hpp"
 #include "record_json.hpp"
 #include "testing.hpp"
 
@@ -45,4 +46,114 @@ TEST(profile_catalog_migration_preserves_existing_watch_digest) {
     auto migrated = profiles::compile(profiles::migrate(raw));
     CHECK_EQ(migrated.plans.at("watch").spec.digest, spec_from_value(raw).digest);
     CHECK_EQ(migrated.rules.size(), 0U);
+}
+std::string temp_dir();
+
+namespace {
+struct TriggerFixture {
+    profiles::Catalog catalog = profiles::compile(example());
+    std::string dir = temp_dir();
+    State db{dir, true};
+    json::Value source, rules, watch;
+    int launches = 0;
+    std::map<std::string, std::string> jobs;
+    TriggerFixture(std::string target = "collect", bool approved = true) {
+        catalog.rules.erase(target == "collect" ? "investigate" : "collect");
+        auto raw = catalog.rules.find(target);
+        raw->set("enabled", true);
+        raw->set("expires_at", 10000);
+        raw->set("max_launches", 2);
+        rules = profiles::bind(catalog, "policy", fields({{"investigate", "recipe"}}));
+        if (approved) rules.find(target)->set("approval", rules.find(target)->str("required_approval"));
+        const auto& plan = catalog.plans.at("monitor");
+        watch = fields({{"id", "owner"}, {"profile", "monitor"}, {"mode", "standing"}, {"revision", "pinned"},
+                        {"profile_revision", plan.revision}, {"spec_sha256", plan.spec.digest}});
+        db.control_set("collections", "owner", json::dump(watch));
+        source = profiles::arm(rules, watch, "one");
+    }
+
+    void stage(int version, double now, const std::string& site = "port", bool commit = true) {
+        auto item = fields({{"item_id", "evidence"}, {"version", version}, {"watch", fields({
+            {"change", "changed"}, {"run_id", "owner-one"}, {"site_id", site}, {"spec_sha256", watch.str("spec_sha256")}})}});
+        db.transaction([&] { profiles::observe(db, source, item, now); }, commit);
+    }
+
+    void run(double now, bool crash = false) {
+        profiles::dispatch(db, rules, now, [&](const auto&, const auto& id) {
+            return jobs.contains(id) ? jobs.at(id) : "";
+        }, [&](const auto& event) {
+            ++launches;
+            jobs[event.str("job_id")] = "running";
+            if (crash) throw std::runtime_error("interrupted after manifest publication");
+        });
+    }
+
+    json::Value event(int version) {
+        for (const auto& [id, bytes] : db.control_list("trigger-events", "", 20)) {
+            auto value = json::parse(bytes);
+            if (value.integer("version") == version) return value;
+        }
+        throw std::runtime_error("event missing");
+    }
+};
+}
+
+TEST(profile_trigger_transactions_deduplicate_and_adopt_a_research_manifest) {
+    TriggerFixture f("investigate");
+    f.stage(2, 1, "port", false);
+    CHECK(f.db.control_list("trigger-events", "", 1).empty());
+    f.stage(2, 1);
+    CHECK_THROWS(f.run(2, true));
+    CHECK_EQ(f.event(2).str("state"), "pending");
+    f.run(12000);
+    f.stage(2, 12000);
+    f.run(12001);
+    CHECK_EQ(f.event(2).str("state"), "launched");
+    CHECK_EQ(f.event(2).integer("duplicates_refused"), 1);
+    CHECK_EQ(f.launches, 1);
+}
+
+TEST(profile_trigger_refusals_and_slot_accounting) {
+    TriggerFixture f;
+    f.stage(2, 1);
+    f.run(1);
+    f.stage(3, 2);
+    f.run(2);
+    CHECK_EQ(f.event(3).str("refusal"), "concurrency_limit");
+    f.jobs.begin()->second = "completed";
+    f.stage(4, 3);
+    f.run(3);
+    CHECK_EQ(f.event(4).str("refusal"), "cooldown");
+    f.stage(5, 902);
+    f.run(902);
+    f.stage(6, 2000);
+    f.run(2000);
+    CHECK_EQ(f.event(6).str("refusal"), "launch_limit");
+    f.stage(7, 2001, "other");
+    f.run(2001);
+    CHECK_EQ(f.event(7).str("refusal"), "out_of_scope");
+    f.stage(8, 9000);
+    f.run(10000);
+    CHECK_EQ(f.event(8).str("refusal"), "expired");
+    CHECK_EQ(f.launches, 2);
+}
+
+TEST(profile_trigger_approvals_cannot_be_inherited_or_applied_retroactively) {
+    TriggerFixture f("collect", false);
+    f.stage(2, 1);
+    auto* rule = f.rules.find("collect");
+    rule->set("approval", rule->str("required_approval"));
+    f.run(2);
+    CHECK_EQ(f.event(2).str("refusal"), "unapproved");
+    f.source = profiles::arm(f.rules, f.watch, "one");
+    f.stage(3, 3);
+    f.rules = profiles::bind(f.catalog, "new policy", json::Value::object());
+    f.run(4);
+    CHECK_EQ(f.event(3).str("refusal"), "approval_changed");
+    f.watch.set("mode", "mission");
+    CHECK(profiles::arm(f.rules, f.watch, "one").is_null());
+    f.watch.set("mode", "standing");
+    f.watch.set("spec_sha256", "changed");
+    CHECK(profiles::arm(f.rules, f.watch, "one").is_null());
+    CHECK_EQ(f.launches, 0);
 }
