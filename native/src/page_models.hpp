@@ -1,8 +1,5 @@
-// Everything around the neural models that find a page's parts, rebuild its tables and read scanned
-// lines, except the engine that runs them: the pictures they are given, what their numbers mean, and
-// the text put into place. The engine is behind ModelRunner; this program has none, and
-// [page_models] of the --documents file is refused by its name once its files are found pinned
-// (after docling's layout clean-up, TableFormer's decoding and RapidOCR's).
+// CPU model integration lives in page_inference.cpp. The image and decoding algorithms here
+// remain testable in a lightweight build with no inference dependencies.
 #pragma once
 #include <functional>
 #include <map>
@@ -23,6 +20,7 @@ struct Tensor {
 
 class ModelRunner {
 public:
+    virtual std::string metadata(const std::string& file);
     virtual ~ModelRunner() = default;
     virtual std::vector<Tensor> run(const std::string& file, const std::vector<Tensor>& inputs) = 0;
 };
@@ -35,6 +33,7 @@ struct PageModels {
     std::string table_encoder, table_decoder, table_boxes, table_config;
     std::string detection, turning, recognition, keys;  // RapidOCR
     bool every_page = false;
+    std::string mode = "default";
     double scale = 3, text_score = 0.5;
 
     std::vector<std::string> files() const;
@@ -81,6 +80,8 @@ std::pair<std::string, double> decode_line(const Tensor& scores, const std::vect
 std::vector<Piece> read_lines(ModelRunner& runner, const PageModels& models, const std::vector<std::string>& keys, const Picture& picture, const Box& area);
 
 // Puts what the models find into a page, for lay_out. `draw` gives the page as a picture at a scale.
-void apply_models(PageContent& page, const PageModels& models, ModelRunner& runner, const std::function<Picture(double scale)>& draw);
+void apply_models(PageContent& page, const PageModels& models, ModelRunner& runner, const std::function<Picture(double scale)>& draw,
+                  const std::function<void()>& after_layout = {});
+std::vector<Box> text_regions(const PageContent& page, bool pdf_aware);
 
 }  // namespace ghn::docs

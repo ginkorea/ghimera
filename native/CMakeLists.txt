@@ -45,11 +45,24 @@ add_library(ghn_core STATIC
   src/devtools.cpp src/browser_records.cpp src/browser_log.cpp src/source_feeds.cpp src/sealed_browser.cpp src/attended.cpp src/assistance.cpp
   src/run_steps.cpp src/run_vectors.cpp src/scoring.cpp src/judgment.cpp src/collect.cpp src/collect_scope.cpp src/references.cpp src/page_record.cpp
   src/research_records.cpp src/research_recipe.cpp src/research.cpp src/research_check.cpp src/research_command.cpp src/research_service.cpp src/result_archive.cpp src/source_rules.cpp src/profile_reader.cpp src/runner_pages.cpp src/question.cpp
-  src/doc_tree.cpp src/docx.cpp src/pdf_layout.cpp src/page_models.cpp src/raster.cpp src/pdfium.cpp src/ocr.cpp src/document_helper.cpp src/documents.cpp src/document_command.cpp src/local_inputs.cpp src/vision.cpp src/page_transcriber.cpp src/picture_words.cpp src/picture_stage.cpp src/question_documents.cpp src/run_tools.cpp src/source_check.cpp)
+  src/doc_tree.cpp src/docx.cpp src/pdf_layout.cpp src/page_models.cpp src/page_inference.cpp src/raster.cpp src/pdfium.cpp src/ocr.cpp src/document_helper.cpp src/documents.cpp src/document_command.cpp src/local_inputs.cpp src/vision.cpp src/page_transcriber.cpp src/picture_words.cpp src/picture_stage.cpp src/question_documents.cpp src/run_tools.cpp src/source_check.cpp)
 target_include_directories(ghn_core PUBLIC src)
 target_link_libraries(ghn_core PUBLIC PkgConfig::LIBXML2 PkgConfig::SQLITE3 PkgConfig::PCRE2 PkgConfig::ZLIB
   PkgConfig::OPENSSL PkgConfig::MINIZIP Threads::Threads ${CMAKE_DL_LIBS})
 
+option(GHN_ONNX "Enable pinned CPU ONNX models in the sealed PDF reader" OFF)
+if(GHN_ONNX)
+  find_path(GHN_ONNX_HEADERS onnxruntime_cxx_api.h PATH_SUFFIXES onnxruntime REQUIRED)
+  find_library(GHN_ONNX_LIBRARY NAMES onnxruntime REQUIRED)
+  find_path(GHN_ONNX_PROTO_HEADERS onnx/onnx-ml.pb.h REQUIRED)
+  find_library(GHN_ONNX_PROTO_LIBRARY NAMES onnx_proto REQUIRED)
+  pkg_check_modules(PROTOBUF REQUIRED IMPORTED_TARGET protobuf)
+  target_sources(ghn_core PRIVATE src/onnx_guard.cpp)
+  set_property(SOURCE src/onnx_guard.cpp APPEND PROPERTY COMPILE_OPTIONS "-isystem${GHN_ONNX_PROTO_HEADERS}")
+  set_property(SOURCE src/page_inference.cpp APPEND PROPERTY COMPILE_DEFINITIONS GHN_ONNX)
+  set_property(SOURCE src/page_inference.cpp APPEND PROPERTY COMPILE_OPTIONS "-isystem${GHN_ONNX_HEADERS}")
+  target_link_libraries(ghn_core PRIVATE "${GHN_ONNX_LIBRARY}" "${GHN_ONNX_PROTO_LIBRARY}" PkgConfig::PROTOBUF)
+endif()
 if(GHN_IMPERSONATE)
   if(NOT GHN_IMPERSONATE_DIR)
     message(FATAL_ERROR "GHN_IMPERSONATE needs GHN_IMPERSONATE_DIR (libcurl-impersonate release directory)")
@@ -78,6 +91,9 @@ add_executable(ghn_tests tests/test_main.cpp tests/test_core.cpp tests/test_prof
   tests/test_delivery.cpp tests/test_service.cpp tests/test_graph.cpp
   tests/test_ai.cpp tests/test_collect.cpp tests/test_research.cpp tests/test_research_command.cpp tests/test_research_service.cpp tests/test_question.cpp tests/test_browser.cpp tests/test_browser_real.cpp tests/test_documents.cpp tests/test_vision.cpp tests/test_page_models.cpp tests/test_sources.cpp)
 target_link_libraries(ghn_tests PRIVATE ghn_core)
+if(GHN_ONNX)
+  target_sources(ghn_tests PRIVATE tests/test_page_inference.cpp)
+endif()
 if(GHN_SANITIZE)
   set(GHN_SEALED_TEST_BINARY "" CACHE FILEPATH "Unsanitized test helper for address-limited subprocesses")
   if(GHN_SEALED_TEST_BINARY)

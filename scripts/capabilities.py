@@ -46,6 +46,14 @@ def check_boundaries():
                 raise ValueError(f"{source.name} depends directly on {imports & forbidden}")
 
 
+ONNX_CASES = {
+    "B28": "onnx_layout_and_table_inference_survive_the_document_sandbox",
+    "B29": "onnx_layout_and_table_inference_survive_the_document_sandbox",
+    "B30": "onnx_rapidocr_detects_synthetic_ink_and_respects_pdf_text",
+    "B31": "onnx_region_modes_select_tesseract_boxes",
+}
+
+
 def inventory():
     check_boundaries()
     rows = {}
@@ -67,10 +75,12 @@ def inventory():
             "python": files("src/ghimera", py),
             "python_tests": files("tests", pytest),
         }
+    for key, case in ONNX_CASES.items():
+        rows[key]["onnx_tests"] = native_tests(f"test_page_inference.cpp: `{case}`")
     # A status downgrade must be reviewed separately from a documentation edit.
     expected = {
-        "Python only": {"A15", "B28", "B29", "B30"},
-        "Partly": {"B31", "D20"},
+        "Python only": {"A15"},
+        "Partly": {"D20"},
         "Needs a library": {"C41", "C42", "C43"},
     }
     for status, keys in expected.items():
@@ -86,11 +96,19 @@ def inventory():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--test-log", type=Path, help="require a passing result per native case")
+    parser.add_argument("--onnx", action="store_true", help="also require the optional CPU graphs")
     args = parser.parse_args()
+    if args.onnx and not args.test_log:
+        parser.error("--onnx requires --test-log")
     data = inventory()
     if args.test_log:
         seen = set(re.findall(r"^ok +([A-Za-z0-9_]+)$", args.test_log.read_text(), re.M))
         required = {test["case"] for row in data.values() for test in row["native_tests"]}
+        if args.onnx:
+            required.update(ONNX_CASES.values())
+            required.add("onnx_checks_pins_and_shapes_and_uses_image_values")
+            if "skipped:" in args.test_log.read_text():
+                raise SystemExit("Install missing ONNX qualification dependencies")
         if required - seen:
             raise SystemExit(f"Missing passing native tests: {sorted(required - seen)}")
     print(json.dumps(data, ensure_ascii=False, indent=2))

@@ -22,7 +22,7 @@ More rules:
 | Part | Where | State |
 |---|---|---|
 | Python library and commands | `src/ghimera/`, 246 files | complete: all 192 capabilities |
-| C++ collector | `native/`, about 70,000 lines | 183 of the 192, 2 partly, 4 Python only, 3 need additional libraries |
+| C++ collector | `native/`, about 70,000 lines | 187 of the 192, 1 partly, 1 Python only, 3 need additional libraries |
 | Tests | `tests/` (Python), `native/tests/` (C++, and Python scripts that drive it) | see [verification](#verification) |
 | Docs | `docs/`; for the C++ start with [NATIVE.md](docs/NATIVE.md) | |
 
@@ -278,7 +278,7 @@ IDs, paths and named native cases. Inspect the assertions before relying on a ma
 
 "C++ file" is under `native/src/`, "Python file" under `src/ghimera/`. A C++ test is named by its file in `native/tests/` and its `TEST` name; a Python test by its file in `tests/`. The files are the main ones, not every one. The tests were matched to the capabilities by name and by what they import, so read a test before you rely on it.
 
-State: **C++** means the C++ does it by itself. **Partly**: the C++ does most of it. **Python only**: only the Python does it. **Needs a library**: the C++ is written, but refuses by name until it is built with ONNX Runtime; the Python does it.
+**C++** includes optional native builds. B28–B31 use the [pinned PDF integration](docs/NATIVE.md#optional-native-inference) for model-based modes. **Partly** covers a mixed implementation. **Python only** means the native collector has no equivalent. **Needs a library** covers a native interface with a missing execution backend.
 
 ### A. Reaching and finding pages
 
@@ -367,10 +367,10 @@ State: **C++** means the C++ does it by itself. **Partly**: the C++ does most of
 | B25 | Keep the converted document's full structure and where each link stood in it | C++ | doc_tree.cpp, documents.cpp | test_documents.cpp: `word_files_become_headings_lists_tables_and_links` | document_types.py, document_worker.py, documents.py, native_document.py | test_pdf_figures.py, test_browser_downloads.py |
 | B26 | Convert several documents at once and set threads and time limits | C++ | documents.cpp, document_helper.cpp | test_documents.cpp: `documents_are_opened_in_a_locked_down_child` | documents.py, document_config.py, passive_worker.py | test_document_extraction.py, test_document_media.py |
 | B27 | Check a PDF setup against a known document: words that must appear, their order, pages and tables | C++ | document_command.cpp | test_documents.cpp: `a_known_pdf_is_checked_against_what_it_must_hold` | document_acceptance.py | test_document_acceptance.py |
-| B28 | Find the parts of a PDF page (text, title, table, picture, caption) with a layout model | Python only | page_models.cpp | test_page_models.cpp: `the_parts_a_layout_model_names_decide_what_a_page_says` | document_pipeline.py, document_models.py | test_document_models.py, test_document_pdf_ocr.py |
-| B29 | Rebuild tables from a PDF page into rows and columns | Python only | page_models.cpp | test_page_models.cpp: `a_table_s_tags_become_rows_and_columns` | document_pipeline.py, document_models.py | test_document_models.py, test_document_pdf_ocr.py |
-| B30 | Read scanned PDF pages with RapidOCR | Python only | page_models.cpp | test_page_models.cpp: `a_map_of_the_text_becomes_lines` | document_pipeline.py, document_models.py | test_document_models.py, test_document_pdf_ocr.py |
-| B31 | Read scanned PDF pages with Tesseract, with page turning and boxes kept | Partly | ocr.cpp | test_documents.cpp: `scanned_pages_are_read_with_their_boxes_whichever_way_up_they_are` | document_ocr.py, document_pipeline.py, document_models.py | test_document_models.py, test_document_pdf_ocr.py |
+| B28 | Find the parts of a PDF page (text, title, table, picture, caption) with a layout model | C++ | page_models.cpp, page_inference.cpp, document_helper.cpp | test_page_models.cpp: `the_parts_a_layout_model_names_decide_what_a_page_says` | document_pipeline.py, document_models.py | test_document_models.py, test_document_pdf_ocr.py |
+| B29 | Rebuild tables from a PDF page into rows and columns | C++ | page_models.cpp, page_inference.cpp, document_helper.cpp | test_page_models.cpp: `a_table_s_tags_become_rows_and_columns` | document_pipeline.py, document_models.py | test_document_models.py, test_document_pdf_ocr.py |
+| B30 | Read scanned PDF pages with RapidOCR | C++ | page_models.cpp, page_inference.cpp, document_helper.cpp | test_page_models.cpp: `a_map_of_the_text_becomes_lines` | document_pipeline.py, document_models.py | test_document_models.py, test_document_pdf_ocr.py |
+| B31 | Read scanned PDF pages with Tesseract, with page turning and boxes kept | C++ | ocr.cpp, page_models.cpp, document_helper.cpp | test_documents.cpp: `scanned_pages_are_read_with_their_boxes_whichever_way_up_they_are` | document_ocr.py, document_pipeline.py, document_models.py | test_document_models.py, test_document_pdf_ocr.py |
 | B32 | Put PDF columns and blocks in reading order (right to left too), join PDF text with OCR and write out Markdown | C++ | pdf_layout.cpp | test_documents.cpp: `columns_are_read_whole_with_bands_across_the_page_in_place`; test_documents.cpp: `text_read_by_ocr_joins_the_pages_own` | document_order.py, document_pipeline.py | test_document_order.py, test_document_pdf_ocr.py |
 | B33 | Pin the exact model files and package versions and run offline | C++ | documents.cpp | test_documents.cpp: `engine_files_are_the_ones_pinned` | documents.py, document_config.py, document_models.py | test_document_models.py, test_document_extraction.py |
 | B34 | Turn PDF pages into pictures within size limits | C++ | raster.cpp, page_transcriber.cpp | test_vision.cpp: `a_scanned_pdf_is_written_out_by_one_model_and_checked_by_another` | page_renderer.py, page_render_worker.py, page_transcription_config.py | test_page_transcription.py, test_pdf_transcription_stage.py |

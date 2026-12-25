@@ -9,7 +9,7 @@
 #include <set>
 
 #include "docx.hpp"
-#include "page_models.hpp"
+#include "page_inference.hpp"
 #include "pdf_layout.hpp"
 #include "record_json.hpp"
 #include "rx.hpp"
@@ -42,7 +42,7 @@ json::Value read_ocr(const json::Value& raw, const std::vector<std::string>& lan
     if (m.literal("orientation", "preserve", {"preserve", "detect"}) == "detect" && std::find(languages.begin(), languages.end(), "osd") == languages.end())
         refuse("documents.ocr.orientation", "needs osd in tesseract_languages");
     m.flt("minimum_orientation_confidence", 15, 0, true);
-    m.literal("mode", "default", {"default", "full_page"});
+    m.literal("mode", "default", {"default", "full_page", "layout_regions", "pdf_aware_layout_regions"});
     m.flt("scale", 3, 0, false, 20);
     m.finish();
     return m.out();
@@ -117,8 +117,14 @@ DocumentSettings read_document_settings(const json::Value& raw) {
     if (const auto* models = m.get("page_models")) {
         std::vector<std::string> pinned;
         for (const auto& one : s.files) pinned.push_back(one.path);
-        refuse("documents.page_models", read_page_models(*models, pinned, "documents.page_models").engine + " is not part of this program: the layout model, the table model and RapidOCR run in the Python worker, "
-               "with pdf_pipeline = \"standard\" in its policy and that policy's digest in document_config_sha256");
+        const auto selected = read_page_models(*models, pinned, "documents.page_models");
+        if (inference_version().empty())
+            refuse("documents.page_models", "onnxruntime is not part of this program. Build with GHN_ONNX or use the Python document worker");
+        if (s.pdfium.empty()) refuse("documents.page_models", "needs pdfium_library");
+        if (!s.ocr.is_null() && !selected.recognition.empty()) refuse("documents.ocr", "select either Tesseract or page_models.rapidocr");
+        m.put("page_models", *models);
+    } else if (!s.ocr.is_null() && s.ocr.str("mode").ends_with("layout_regions")) {
+        refuse("documents.ocr.mode", "requires page_models for region detection");
     }
     m.finish();
     s.limits = json::Value::object();
@@ -184,6 +190,7 @@ Documents::Documents(const json::Value& raw) : settings_(read_document_settings(
     revision_ = "ghimera-native-documents/1";
     for (const auto& [name, path] : {std::pair{"pdfium", settings_.pdfium}, {"tesseract", settings_.tesseract}})
         if (!path.empty()) revision_ += std::string("+") + name + "@sha256:" + files_.digest(path).substr(0, 16);
+    if (settings_.record.find("page_models")) revision_ += "+onnxruntime@" + inference_version();
     if (::access(settings_.bubblewrap.c_str(), X_OK) != 0) throw std::runtime_error("documents: bubblewrap is not at " + settings_.bubblewrap + ", and no file is opened without it");
 }
 
@@ -197,6 +204,11 @@ std::vector<std::string> Documents::command() const {
         arguments.insert(arguments.end(), {option, path});
         // Tesseract's own libraries lie beside it when it does not come with the system.
         view.files.insert(option == std::string("--tesseract") ? path.substr(0, path.rfind('/')) : path);
+    }
+    if (const auto* models = settings_.record.find("page_models")) {
+        std::vector<std::string> pins;
+        for (const auto& pin : settings_.files) pins.push_back(pin.path);
+        for (const auto& path : read_page_models(*models, pins, "documents.page_models").files()) view.files.insert(path);
     }
     return sealed_command(settings_.bubblewrap, arguments, view);
 }
@@ -233,16 +245,24 @@ json::Value Documents::read(const Source& source, const std::function<bool()>& c
         std::lock_guard lock(remembering_);
         for (const auto& [which, held] : read_) if (which == name) return held;
     }
-    const auto answer = ask("read_document", fields({{"body_b64", base64_encode(source.body)}, {"kind", docx ? "docx" : "pdf"}, {"source_sha256", sha}, {"final_url", source.url}, {"limits", settings_.limits},
-                                                     {"reading_order", settings_.reading_order}, {"ocr", settings_.ocr}}), cancelled);
+    auto request = fields({{"body_b64", base64_encode(source.body)}, {"kind", docx ? "docx" : "pdf"}, {"source_sha256", sha}, {"final_url", source.url}, {"limits", settings_.limits},
+                                                     {"reading_order", settings_.reading_order}, {"ocr", settings_.ocr}});
+    const auto* models = settings_.record.find("page_models");
+    if (!docx && models) {
+        request.set("page_models", *models);
+        request.set("files", *settings_.record.find("files"));
+        request.set("cpu_threads", settings_.cpu_threads);
+    }
+    const bool standard = !docx && (models || !settings_.ocr.is_null());
+    const auto answer = ask("read_document", std::move(request), cancelled);
     const auto text = answer.str("text"), layout = answer.str("layout");
     if (static_cast<long long>(text.size() + layout.size()) > settings_.max_output_bytes) throw DocumentError("what the document gives is over max_output_bytes");
     auto evidence = fields({{"schema", media.evidence.is_null() ? "chimera.document-parse/1" : "chimera.document-parse/2"}});
     if (!media.evidence.is_null()) evidence.set("media", media.evidence);
     const auto rest = fields({{"source_sha256", sha}, {"source_url", source.url}, {"text_sha256", sha256_hex(text)}, {"layout_sha256", sha256_hex(layout)}, {"config_digest", digest_},
-                                             {"parser_revision", revision_}, {"pipeline", docx ? "docx" : settings_.ocr.is_null() ? "native" : "standard"},
+                                             {"parser_revision", revision_}, {"pipeline", docx ? "docx" : standard ? "standard" : "native"},
                                              {"title_source", answer.find("titled")->as_bool() ? "heading" : "first_text"}, {"page_count", *answer.find("pages")}, {"table_count", *answer.find("tables")},
-                                             {"artifact_manifest_digest", !docx && !settings_.ocr.is_null() && !settings_.files.empty() ? json::Value(ai::record_digest(*settings_.record.find("files"))) : json::Value()},
+                                             {"artifact_manifest_digest", standard && !settings_.files.empty() ? json::Value(ai::record_digest(*settings_.record.find("files"))) : json::Value()},
                                              {"language_confidence", 0.0}, {"language_margin", 0.0}, {"language_sample_chars", 0}, {"omitted_links", *answer.find("omitted_links")}});
     for (const auto& [name, value] : rest.members()) evidence.set(name, value);
     json::Array links;

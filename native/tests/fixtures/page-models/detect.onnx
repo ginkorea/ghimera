@@ -1,0 +1,21 @@
+:®
+&
+imagegray"
+ReduceMean*
+axes@ 
+
+graydark"Neg
+
+darkmask"ReludetectZ*
+image!
+
+
+
+height
+widthb)
+mask!
+
+
+
+height
+widthB

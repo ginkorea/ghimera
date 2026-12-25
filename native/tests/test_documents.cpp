@@ -14,6 +14,7 @@
 #include "documents.hpp"
 #include "docx.hpp"
 #include "ocr.hpp"
+#include "page_inference.hpp"
 #include "pdf_layout.hpp"
 #include "pdfium.hpp"
 #include "local_inputs.hpp"
@@ -274,12 +275,17 @@ TEST(document_settings_are_strict_and_have_a_digest) {
     const auto tess = std::string("tesseract_library = \"/l/libtesseract.so\"\ntessdata_directory = \"/t\"\ntesseract_languages = [\"eng\"]\n");
     CHECK_EQ(said(tess + "[ocr]\nlanguages = [\"eng\"]"), std::string());
     CHECK(said(tess + "[ocr]\nlanguages = [\"eng\"]\norientation = \"detect\"").find("needs osd") != std::string::npos);
-    // The engines that need ONNX Runtime are refused by name, with where they do run.
+    CHECK(said(tess + "[ocr]\nlanguages = [\"eng\"]\nmode = \"layout_regions\"").find("requires page_models") != std::string::npos);
     const auto models = std::string("[page_models]\nlayout = \"/m/layout.onnx\"\nlayout_config = \"/m/config.json\"\n");
     CHECK(said(models).find("does not pin: /m/layout.onnx") != std::string::npos);
     std::string pins;
     for (const char* file : {"/m/layout.onnx", "/m/config.json"}) pins += std::string("[[files]]\npath = \"") + file + "\"\nsha256 = \"" + std::string(64, 'a') + "\"\nsize_bytes = 5\n";
-    CHECK(said(pins + models).find("onnxruntime is not part of this program") != std::string::npos);
+    if (inference_version().empty()) {
+        CHECK(said(pins + models).find("onnxruntime is not part of this program") != std::string::npos);
+    } else {
+        CHECK(said(pins + models).find("needs pdfium_library") != std::string::npos);
+        CHECK_EQ(said("pdfium_library = \"/lib/pdfium.so\"\n" + pins + models), std::string());
+    }
     CHECK(said(pins + models + "engine = \"torch\"\n").find("documents.page_models.engine") != std::string::npos);
     CHECK(said(pins + models + "revision = \"main\"\n").find("documents.page_models.revision") != std::string::npos);
     const auto digest = [&](const std::string& more) { return sha256_hex(json::dump(read_document_settings(toml_to_json(base + more)).record)); };

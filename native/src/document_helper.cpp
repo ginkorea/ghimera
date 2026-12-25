@@ -11,6 +11,7 @@
 #include "docx.hpp"
 #include "ocr.hpp"
 #include "pdfium.hpp"
+#include "page_inference.hpp"
 #include "record_json.hpp"
 #include "record_shapes.hpp"
 #include "sealed.hpp"
@@ -113,14 +114,27 @@ json::Value read_document(Engines& engines, const json::Value& request) {
             rules.replace = scans->str("mode") == "full_page";
             rules.scale = real(*scans, "scale");
         }
+        PageModels models;
+        std::unique_ptr<ModelRunner> runner;
+        if (const auto* config = request.find("page_models")) {
+            const auto& files = part(request, "files");
+            std::vector<std::string> pins;
+            for (const auto& pin : files.as_array()) pins.push_back(pin.str("path"));
+            models = read_page_models(*config, pins, "documents.page_models");
+            runner = page_runner(files, static_cast<int>(whole(request, "cpu_threads")));
+        }
+        const bool regional = !rules.languages.empty() && scans->str("mode").ends_with("layout_regions");
         std::vector<PageContent> pages;
         for (int i = 0; i < pdf->pages(); ++i) {
             auto page = pdf->content(i);
-            if (!rules.languages.empty()) {
-                const auto parts = rules.replace ? std::vector<Box>{{0, 0, page.width, page.height}} : scanned_parts(page);
+            const auto draw = [&](double scale) { return pdf->draw(i, scale, whole(limits, "max_pixels_per_page")); };
+            const auto scan = [&] {
+                if (rules.languages.empty()) return;
+                const auto parts = regional ? text_regions(page, scans->str("mode") == "pdf_aware_layout_regions") :
+                                   rules.replace ? std::vector<Box>{{0, 0, page.width, page.height}} : scanned_parts(page);
                 std::vector<Piece> read;
                 if (!parts.empty()) {
-                    const auto drawn = pdf->draw(i, rules.scale, whole(limits, "max_pixels_per_page"));
+                    const auto drawn = draw(rules.scale);
                     for (const auto& area : parts) {
                         const auto pixel = [&](double at, int most) { return std::clamp(static_cast<int>(std::lround(at * rules.scale)), 0, most); };
                         const int left = pixel(area.left, drawn.width), top = pixel(area.top, drawn.height), right = pixel(area.right, drawn.width), bottom = pixel(area.bottom, drawn.height);
@@ -129,7 +143,9 @@ json::Value read_document(Engines& engines, const json::Value& request) {
                     }
                 }
                 join_ocr(page, std::move(read), rules.replace);
-            }
+            };
+            if (!regional) scan();
+            if (runner) apply_models(page, models, *runner, draw, [&] { if (regional) scan(); });
             pages.push_back(std::move(page));
         }
         tree = lay_out(std::move(pages), read_order(part(request, "reading_order"), "reading_order"));

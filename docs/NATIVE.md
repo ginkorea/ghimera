@@ -433,9 +433,66 @@ the same program in bubblewrap: no network, no files but the libraries, limits o
 - `ghimera-native question … --documents FILE` serves the recipe's `[visuals]`, `[pdf_transcription]` and `[local_inputs]`.
   There `visuals.tesseract` names the library of the documents file, and both package versions of a page renderer are
   `ghimera-native/1`.
-- `[page_models]` (layout model, TableFormer, RapidOCR) is checked, its files must be pinned, and it is then refused: the
-  program has no ONNX Runtime. `page_models.cpp` holds everything around the engine, behind `ModelRunner`. These engines run in
-  the Python worker with `pdf_pipeline = "standard"`.
+- The optional CPU build reads pinned layout, TableFormer and RapidOCR graphs in the same sealed PDF process.
+
+### Optional native inference
+
+Install development files for ONNX Runtime, ONNX's C++ protobuf definitions
+and their matching Protobuf library. Configure a separate build with
+`cmake -S native -B build-models -G Ninja -DCMAKE_BUILD_TYPE=Release -DGHN_ONNX=ON`.
+Build with `cmake --build build-models --parallel 2`. Use
+`GHIMERA_NATIVE_BUILD=$PWD/build-models scripts/verify.sh native`, followed by
+`python scripts/capabilities.py --onnx --test-log build-models/Testing/Temporary/LastTest.log`.
+The default build needs none of these libraries. An unconfigured lightweight
+deployment refuses model selection. Python document policies continue to use
+their own worker and digest.
+
+For `--documents`, add a `[[files]]` record for **every** library, trained
+language file and model asset, including the labels, keys and table config.
+Each record needs the absolute `path`, `size_bytes` and lowercase `sha256`.
+Set `pdfium_library` and retain the normal worker limits. A layout-only
+configuration needs just the first table below.
+
+```toml
+[page_models]
+layout = "/opt/models/layout.onnx"
+layout_config = "/opt/models/config.json"
+images_scale = 2
+layout_threshold = 0.3
+
+[page_models.tables]
+encoder = "/opt/models/encoder.onnx"
+decoder = "/opt/models/decoder.onnx"
+boxes = "/opt/models/boxes.onnx"
+config = "/opt/models/table.json"
+
+[page_models.rapidocr]
+detection = "/opt/models/det.onnx"
+turning = "/opt/models/cls.onnx"
+recognition = "/opt/models/rec.onnx"
+keys = "/opt/models/keys.txt"
+mode = "pdf_aware_layout_regions"
+```
+
+Use either `[ocr]` for Tesseract or `[page_models.rapidocr]`. Both offer
+`layout_regions` for detected text areas and `pdf_aware_layout_regions` to
+skip regions containing native PDF text. Existing default and full-page
+modes remain supported. Digital words take precedence in regional modes.
+
+Use trusted, standalone ONNX exports. Inputs and outputs follow declaration
+order. Layout receives a normalized 640×640 RGB image in NCHW order and
+the rendered width and height. It returns label indices, pixel boxes and
+scores. TableFormer takes a normalized table crop, decodes tokens from
+memory and earlier tokens, then maps retained decoder marks to cell boxes.
+RapidOCR expects a text probability map, two orientation scores and CTC
+character scores. See `native/tools/make_page_fixtures.py` for exact synthetic
+contracts. These test graphs implement tiny deterministic operations and
+have no pretrained weights. The program never fetches assets. Model loading
+occurs inside the worker memory and time limits. Every graph is checked for
+external tensors and the evidence includes the runtime version and manifest
+digest. Qualify the chosen exports on representative synthetic documents
+before use. Research policies that require the Python standard pipeline
+retain their existing restrictions.
 
 ## What matches the Python core, and how it is held there
 

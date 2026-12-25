@@ -15,9 +15,12 @@ namespace {
 
 const Tensor& output(const std::vector<Tensor>& all, size_t at, size_t dimensions, const char* what) {
     if (at >= all.size() || all[at].shape.size() != dimensions) wrong(what);
-    long long size = 1;
-    for (const auto one : all[at].shape) size *= one;
-    if (size < 0 || static_cast<size_t>(size) != all[at].values.size()) wrong(what);
+    size_t size = 1;
+    for (const auto one : all[at].shape) {
+        if (one < 1 || static_cast<size_t>(one) > all[at].values.size() / size) wrong(what);
+        size *= static_cast<size_t>(one);
+    }
+    if (size != all[at].values.size() || (all[at].shape.front() != 1 && dimensions > 2)) wrong(what);
     for (const auto one : all[at].values) if (!std::isfinite(one)) wrong(what);
     return all[at];
 }
@@ -41,6 +44,8 @@ double union_share(const Box& a, const Box& b) {
 }
 
 }  // namespace
+
+std::string ModelRunner::metadata(const std::string& file) { return read_file(file); }
 
 std::vector<std::string> PageModels::files() const {
     std::vector<std::string> out;
@@ -70,7 +75,8 @@ PageModels read_page_models(const json::Value& raw, const std::vector<std::strin
         out.turning = o.str("turning", "", true);
         out.recognition = o.str("recognition", "", true);
         out.keys = o.str("keys", "", true);
-        out.every_page = o.literal("mode", "default", {"default", "full_page"}) == "full_page";
+        out.mode = o.literal("mode", "default", {"default", "full_page", "layout_regions", "pdf_aware_layout_regions"});
+        out.every_page = out.mode == "full_page";
         out.scale = o.flt("scale", 3, 0, false, 8);
         out.text_score = o.flt("text_score", 0.5, 0, true, 1);
         o.finish();
@@ -149,6 +155,7 @@ std::vector<Found> find_parts(ModelRunner& runner, const PageModels& models, con
     const double x = width / page.width, y = height / page.height;
     for (size_t i = 0; i < count; ++i) {
         if (scores.values[i] < models.layout_threshold) continue;
+        if (std::abs(kinds.values[i]) > 16777216 || kinds.values[i] != std::trunc(kinds.values[i])) wrong("an invalid label index");
         const auto label = labels.find(static_cast<int>(kinds.values[i]));
         if (label == labels.end()) wrong("a label its config does not name");
         const auto* b = &boxes.values[i * 4];
@@ -222,8 +229,11 @@ TableWords read_table_words(const std::string& config) {
     for (const auto& v : at({"dataset", "image_normalization", "mean"}).as_array()) out.mean.push_back(v.as_number());
     for (const auto& v : at({"dataset", "image_normalization", "std"}).as_array()) out.deviation.push_back(v.as_number());
     if (out.mean.size() != 3 || out.deviation.size() != 3) throw DocumentError("the table model's config needs three means and deviations");
-    out.side = static_cast<int>(at({"dataset", "resized_image"}).as_int());
-    out.most = static_cast<int>(at({"predict", "max_steps"}).as_int());
+    for (double value : out.deviation) if (!(value > 0)) throw DocumentError("nonpositive table normalization");
+    const auto side = at({"dataset", "resized_image"}).as_int(), steps = at({"predict", "max_steps"}).as_int();
+    if (side < 1 || side > 4096 || steps < 1 || steps > 8192) throw DocumentError("table model size or step limit out of range");
+    out.side = static_cast<int>(side);
+    out.most = static_cast<int>(steps);
     return out;
 }
 
@@ -553,16 +563,45 @@ std::vector<Piece> read_lines(ModelRunner& runner, const PageModels& models, con
     return out;
 }
 
-void apply_models(PageContent& page, const PageModels& models, ModelRunner& runner, const std::function<Picture(double)>& draw) {
-    if (!models.recognition.empty() && (models.every_page || page.pieces.empty()))
-        join_ocr(page, read_lines(runner, models, recognition_keys(read_file(models.keys)), draw(models.scale), {0, 0, page.width, page.height}), models.every_page);
+std::vector<Box> text_regions(const PageContent& page, bool pdf_aware) {
+    std::vector<Box> result;
+    for (const auto& region : page.regions) {
+        if (region.part == Part::picture) continue;
+        if (pdf_aware && std::any_of(page.pieces.begin(), page.pieces.end(), [&](const Piece& piece) {
+                return !piece.ocr && !piece.text.empty() && shared(piece.box, region.box) >= 0.5;
+            })) continue;
+        result.push_back(region.box);
+    }
+    return result;
+}
+
+void apply_models(PageContent& page, const PageModels& models, ModelRunner& runner, const std::function<Picture(double)>& draw, const std::function<void()>& after_layout) {
+    const bool regional = models.mode.ends_with("layout_regions");
+    if (!regional && !models.recognition.empty() && (models.every_page || page.pieces.empty()))
+        join_ocr(page, read_lines(runner, models, recognition_keys(runner.metadata(models.keys)), draw(models.scale), {0, 0, page.width, page.height}), models.every_page);
     const auto picture = draw(models.images_scale);
-    page.regions = clean_parts(find_parts(runner, models, layout_labels(read_file(models.layout_config)), picture, page.width, page.height), page.width, page.height);
+    page.regions = clean_parts(find_parts(runner, models, layout_labels(runner.metadata(models.layout_config)), picture, page.width, page.height), page.width, page.height);
+    if (after_layout) after_layout();
+    if (regional && !models.recognition.empty()) {
+        const auto scan = draw(models.scale);
+        const auto keys = recognition_keys(runner.metadata(models.keys));
+        const double sx = scan.width / page.width, sy = scan.height / page.height;
+        std::vector<Piece> lines;
+        for (const auto& area : text_regions(page, models.mode == "pdf_aware_layout_regions")) {
+            const int l = nearest_even(area.left * sx), t = nearest_even(area.top * sy);
+            const int r = nearest_even(area.right * sx), b = nearest_even(area.bottom * sy);
+            if (r - l < 8 || b - t < 8) continue;
+            for (auto& line : read_lines(runner, models, keys, cut(scan, l, t, r, b), area))
+                lines.push_back(std::move(line));
+        }
+        join_ocr(page, std::move(lines), false);
+    }
     if (models.table_decoder.empty()) return;
-    const auto words = read_table_words(read_file(models.table_config));
+    const auto words = read_table_words(runner.metadata(models.table_config));
     const double x = picture.width / page.width, y = picture.height / page.height;
     for (auto& region : page.regions) {
         if (region.part != Part::table) continue;
+        if (region.box.width() * x < 1 || region.box.height() * y < 1) continue;
         const auto table = cut(picture, nearest_even(region.box.left * x), nearest_even(region.box.top * y), nearest_even(region.box.right * x), nearest_even(region.box.bottom * y));
         auto cells = table_cells(read_table(runner, models, words, table), region.box);
         if (!cells.empty()) region.table = match_table(std::move(cells), region.box, page.pieces);
