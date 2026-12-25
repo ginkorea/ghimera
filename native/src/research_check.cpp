@@ -151,7 +151,13 @@ private:
             if (attempts && attempts->size()) holds(*attempts == Value(tries[key(evidence)]), "a page's readings are not those of the log");
         };
         for (const auto& row : rows_) if (const auto* one = part(row, "extraction")) read(*one);
-        for (const auto& page : sources_) if (page->parsed_as == "extraction" && page->parse.is_object()) read(page->parse);
+        for (const auto& page : sources_) if (page->parsed_as == "extraction" && page->parse.is_object()) {
+            read(page->parse);
+            const auto* extracted = page->about.find("extracted");
+            if (const auto* comments = extracted ? extracted->find("comments") : nullptr)
+                for (const auto& row : comments->as_array())
+                    holds(row.str("source_sha256") == page->sha256, "a comment names different source bytes");
+        }
         for (const auto& page : sources_) {
             holds(!page->parse.is_object() || told(page->parsed_as.c_str(), page->parse), "a page was read in a way that the log does not tell of");
             holds(!page->reading.call.is_object() || told("model_call", page->reading.call), "a page's judgment is not in the log");

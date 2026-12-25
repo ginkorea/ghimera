@@ -21,6 +21,15 @@ const json::Value& shape_named(const std::string& name) {
         };
         std::map<std::string, json::Value> out;
         for (const auto& [name, text] : written) out.emplace(name, json::parse(text));
+        // Optional native additions. The fourth field omits the default so that
+        // old recipe digests and stored documents remain byte-compatible.
+        out.at("LocatorProfile").find("fields")->push(json::parse(
+            R"(["comments",{"t":"dict","of":"any"},{},1])"));
+        out.emplace("InlineComment", json::parse(R"({"extra":"forbid","fields":[
+            ["item_id","str"],["text","str"],["source_sha256","str"],["parent_id","str","",1]
+        ]})"));
+        out.at("Extracted").find("fields")->push(json::parse(
+            R"(["comments",{"t":"list","of":"@InlineComment"},[],1])"));
         return out;
     }();
     const auto found = shapes.find(name);

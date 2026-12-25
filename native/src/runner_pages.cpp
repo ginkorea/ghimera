@@ -121,6 +121,7 @@ RunnerPages::Settings page_settings(const json::Value& recipe) {
                 if (!profile.str(theirs).empty()) own.set(ours, profile.str(theirs));
             if (const auto percent = raw->integer("locator_min_percent"); percent > 0) own.set("relocate_min_percent", percent);
             if (const auto* drift = raw->find("locator_drift"); drift && drift->is_object()) own.set("selector_miss_limit", drift->integer("consecutive_miss_limit"));
+            if (const auto* mapping = profile.find("comments")) own.set("comments", *mapping);
             out.profiles.emplace(profile.str("host"), std::move(own));
         }
     strict::Model m(recipe, "");
@@ -152,7 +153,16 @@ RunnerPages::Settings page_settings(const json::Value& recipe) {
     if (out.robots.size()) site.set("robots", out.robots);
     auto watch = out.watch;
     for (const auto& [key, value] : std::initializer_list<json::Member>{{"schema", "ghimera.watch/2"}, {"watch_id", "question"}, {"title", "question"}, {"record_source", "web_news"}, {"schedule", "0 0 1 1 *"}, {"sites", json::Array{site}}}) watch.set(key, value);
-    try { spec_from_value(watch); }
+    try {
+        spec_from_value(watch);
+        for (const auto& [host, profile] : out.profiles) {
+            if (const auto* mapping = profile.find("comments")) {
+                auto& sample = watch.find("sites")->as_array().front();
+                sample.set("comments", *mapping);
+                spec_from_value(watch);
+            }
+        }
+    }
     catch (const SpecError& e) { throw SpecError(std::string("the recipe's page settings, as this program's reader takes them: ") + e.what()); }
     return out;
 }
@@ -359,13 +369,14 @@ Spec RunnerPages::spec(const std::string& url, const Scope& scope, long long max
         std::erase_if(hosts, [&](const auto& host) { return !overridden(host); });  // a redirect takes the decision nowhere else
         if (log) log->append(step("policy", settings_.robots_note, {{"url", url}}));
     }
+    auto site = json::Value::object();
     auto extraction = settings_.extraction;
     std::string site_id = "page";  // the health of a host's own selectors is counted under it
     if (const auto profile = settings_.profiles.find(host); profile != settings_.profiles.end())
         for (const auto& [key, value] : profile->second.members())
             if (key == "site_id") site_id = value.as_string();
+            else if (key == "comments") site.set(key, value);
             else extraction.set(key, value.is_string() ? json::Value(json::Array{value}) : value);
-    auto site = json::Value::object();
     for (const auto& [key, value] : std::initializer_list<json::Member>{{"site_id", site_id}, {"hosts", strings(hosts)}, {"seeds", json::Array{fields({{"url", url}, {"kind", "item"}})}},
                                                                         {"extraction", extraction}, {"content_types", strings(scope.content_types)}}) site.set(key, value);
     json::Array ports;
@@ -419,6 +430,23 @@ Response RunnerPages::picture(const std::string& url, const Scope& scope, long l
     throw AiError("fetch_failed", "the picture's address leads on more than five times");
 }
 
+// Keep the article as the sole source text. A mapped discussion is related
+// evidence, bound to the same bytes on a live read and on offline replay.
+static json::Value page_with_comments(const RunResult& result) {
+    auto page = result.items.front();
+    json::Array rows;
+    for (size_t i = 1; i < result.items.size(); ++i) {
+        const auto& item = result.items[i];
+        const auto* thread = item.find("thread");
+        if (!thread || thread->str("root_id") != page.str("item_id") || item.str("collected_via") != "comments") continue;
+        auto row = fields({{"item_id", item.str("item_id")}, {"text", item.str("text")}});
+        if (thread->has("parent_id")) row.set("parent_id", thread->str("parent_id"));
+        rows.push_back(std::move(row));
+    }
+    if (!rows.empty()) page.set("comments", std::move(rows));
+    return page;
+}
+
 KeptPage RunnerPages::fetch(const std::string& url, const Scope& scope, StepLog& log, RunSpend& spend) {
     auto at = url;
     for (long long turns = 0;; ++turns) {
@@ -438,7 +466,7 @@ KeptPage RunnerPages::fetch(const std::string& url, const Scope& scope, StepLog&
         Item found;
         const auto& refusals = result.receipt.find("refusals")->as_array();
         const auto own = std::find_if(refusals.begin(), refusals.end(), [&](const auto& one) { return one.str("url") == at; });
-        if (!result.items.empty()) found.item = result.items.front();
+        if (!result.items.empty()) found.item = page_with_comments(result);
         else if (!refusals.empty()) found.refusal = own == refusals.end() ? refusals.front() : *own;
         else found.refusal = fields({{"reason", "extraction_failed"}, {"detail", "the page gave no text"}});
         auto code = found.refusal.is_null() ? "" : refusal_code(found.refusal.str("reason"));
@@ -496,7 +524,7 @@ RunnerPages::Item RunnerPages::read_again(const KeptPage& page) {
     auto watch = spec(page.url, here, 0, run_id);
     watch.sites.front().render_html = false;  // it is in the bytes already
     const auto result = Runner(net_, state_, pacer_, decisions_, options).read(watch, run_id, body);
-    if (!result.items.empty()) found.item = result.items.front();
+    if (!result.items.empty()) found.item = page_with_comments(result);
     else if (const auto& refusals = result.receipt.find("refusals")->as_array(); !refusals.empty()) found.refusal = refusals.front();
     else found.refusal = fields({{"reason", "extraction_failed"}, {"detail", "the page gave no text"}});
     return found;
@@ -568,6 +596,11 @@ void RunnerPages::read_html(KeptPage& page, const Item& found) {
     auto more = json::Value::object();
     if (const auto* author = found.item.find("author"); author && author->is_object() && !author->str("name").empty()) more.set("byline", author->str("name"));
     if (const auto date = found.item.str("published_at"); !date.empty()) more.set("date", date);
+    if (const auto* comments = found.item.find("comments")) {
+        auto rows = *comments;
+        for (auto& row : rows.as_array()) row.set("source_sha256", page.sha256);
+        more.set("comments", std::move(rows));
+    }
     if (more.size()) page.about.set("extracted", more);
     page.parse = fields({{"schema", "chimera.extraction-evidence/1"}, {"source_sha256", page.sha256}, {"source_url", page.url}, {"text_sha256", sha256_hex(page.text)},
                          {"config_digest", settings_.extraction_sha256.empty() ? reading.str("rules_sha256") : settings_.extraction_sha256}, {"parser_revision", "ghimera-native/" + reading.str("schema")}, {"encoding", reading.str("encoding")},

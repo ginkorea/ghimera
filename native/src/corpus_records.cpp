@@ -209,11 +209,23 @@ Original read_original(const Value& document) {
                                     "challenge_use?", "local_input?", "human_browser?", "images?", "duplicate_urls", "occurrences"});
     const auto& extracted = member(document, "extracted");
     in_order(extracted, "extracted", {"title", "text", "language", "links", "byline", "date", "canonical_url", "extraction", "document_parse",
-                                      "document_layout", "pdf_transcription?", "source_feed?", "references"});
+                                      "document_layout", "pdf_transcription?", "source_feed?", "references", "comments?"});
     Original o;
     o.record = document;
     o.url = words(document, "url");
     o.sha256 = words(document, "sha256");
+    if (const auto* comments = held(extracted, "comments")) {
+        if (!comments->is_array() || comments->size() > 500 || !held(extracted, "extraction"))
+            not_a_page("invalid inline comments");
+        std::set<std::string> ids;
+        for (const auto& row : comments->as_array()) {
+            in_order(row, "inline comment", {"item_id", "text", "source_sha256", "parent_id?"});
+            if (!ids.insert(words(row, "item_id")).second || words(row, "source_sha256") != o.sha256)
+                not_a_page("duplicate comment or mismatched comment source");
+            words(row, "text");
+            if (row.has("parent_id")) words(row, "parent_id");
+        }
+    }
     o.title = words(extracted, "title");
     o.text = words(extracted, "text");
     words(extracted, "language");

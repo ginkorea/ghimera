@@ -10,6 +10,7 @@
 #include "record_shapes.hpp"
 #include "refusals.hpp"
 #include "search_history.hpp"
+#include "runner_pages.hpp"
 #include "source_rules.hpp"
 #include "url.hpp"
 
@@ -186,6 +187,12 @@ Recipe Recipe::read(const Value& raw) {
     ai::check_together(recipe.collect, recipe.models.judge, recipe.scoring);
     check_sections(recipe);
     check_sources(recipe);
+    if (const auto* profiles = whole.find("extraction")->find("profiles"))
+        for (const auto& profile : profiles->as_array())
+            if (profile.has("comments")) {
+                ai::page_settings(raw);  // check all selector mappings before the first request
+                break;
+            }
     return recipe;
 }
 

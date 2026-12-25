@@ -774,3 +774,53 @@ TEST(inline_comments_resume_and_revisit_independently_of_article_versions) {
     target.find("comments")->set("row", "[");
     CHECK_THROWS(ghn::spec_from_value(bounded));
 }
+
+TEST(research_keeps_mapped_comments_separate_and_replays_without_network) {
+    Pages d;
+    const std::string url = "https://site.test/notices";
+    const auto content = "<html><body><article>The port is open for deliveries all morning.</article>"
+        "<div class='comment' data-id='one'><p>Reader response.</p></div></body></html>";
+    d.web[url] = {answer(content)};
+    const auto profile = fields({{"profile_id", "harbour"}, {"host", "site.test"}, {"body", "article"},
+        {"comments", fields({{"row", ".comment"}, {"body", "p"}, {"id_attribute", "data-id"}})}});
+    auto recipe = fields({{"extraction", fields({{"profiles", Array{profile}}})}});
+    const auto settings = ghn::ai::page_settings(recipe);
+    auto pages = d.over(settings);
+    auto pending = pages.fetch(url, d.scope, d.log, d.spend);
+    auto live = pending;
+    pages.read(live);
+    const auto asked = d.requests.size();
+    auto replay = d.over(settings);
+    replay.read(pending);
+    CHECK_EQ(asked, d.requests.size());
+    CHECK_EQ(live.text, pending.text);
+    CHECK(!holds(live.text, "Reader response."));
+    for (auto* page : {&live, &pending}) {
+        const auto* extracted = page->about.find("extracted");
+        CHECK(extracted && extracted->has("comments"));
+        if (!extracted || !extracted->has("comments")) return;
+    }
+    const auto& rows = *live.about.find("extracted")->find("comments");
+    CHECK_EQ(rows.size(), 1u);
+    CHECK_EQ(rows.as_array()[0].str("text"), "Reader response.");
+    CHECK_EQ(rows.as_array()[0].str("source_sha256"), live.sha256);
+    CHECK(rows == *pending.about.find("extracted")->find("comments"));
+    recipe.find("extraction")->find("profiles")->as_array().front().find("comments")->set("row", "[");
+    CHECK_THROWS(ghn::ai::page_settings(recipe));
+}
+
+TEST(research_job_persists_inline_comments_in_the_verified_document) {
+    SourceJobs d;
+    d.answers["https://example.org/more"] = answer("<html><body><article>Ports are described by the bureau in this longer report about ports.</article>"
+        "<div class='comment' data-id='one'><p>Reader response.</p></div></body></html>");
+    const auto profile = fields({{"profile_id", "harbour"}, {"host", "example.org"}, {"body", "article"},
+        {"comments", fields({{"row", ".comment"}, {"body", "p"}, {"id_attribute", "data-id"}})}});
+    d.recipe.find("extraction")->set("profiles", Array{profile});
+    CHECK_EQ(d.run(d.job()), 0);
+    CHECK_EQ(d.complaint, "");
+    const auto page = document(d.sealed().result, "https://example.org/more");
+    const auto* rows = page.find("extracted")->find("comments");
+    CHECK(rows && rows->size() == 1);
+    if (rows) CHECK_EQ(rows->as_array()[0].str("source_sha256"), page.str("sha256"));
+    CHECK(d.sound());
+}
