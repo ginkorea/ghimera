@@ -19,6 +19,9 @@ watches, bounded missions and research questions. The C++ collector now does 180
 The native collector combines [readers and abilities](docs/READERS.md) in reusable
 [site definitions and execution profiles](docs/PROFILES.md). Standing observations
 can launch independently approved collection and research missions when enabled.
+See the [operations guide](docs/OPERATIONS.md) for guided site setup, replay
+previews, live configuration, workload limits and recovery. A [synthetic
+catalog](examples/readers.toml) covers every registered seed type.
 [NEXT-STEPS.md](NEXT-STEPS.md) tracks all 192 capabilities.
 
 ## Installation

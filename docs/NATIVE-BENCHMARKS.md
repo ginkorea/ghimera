@@ -1,5 +1,96 @@
 # Native collection benchmarks
 
+## Milestone 4
+
+ARM64 Linux, Release builds. The baseline is Milestone 3 at `18f1086`.
+The final native build is `b3494be`. The trials use synthetic data and local
+temporary storage, with other tests running during some samples.
+
+### Long-lived service
+
+Run from the repository root after [setup](FINISHING.md). Use paths to
+separately built executables. The optional middle build here is `bb70f96`,
+immediately before the scheduler change.
+
+```sh
+python scripts/benchmark_service.py "$baseline" "$before_wake" "$current" --count 36 --pairs 5 --monitor
+python scripts/benchmark.py "$current_tests" --baseline "$baseline_tests" --runs 21
+```
+
+Each service sample starts a fresh collector with three fixture workers.
+Following a warm-up mission it submits 36 two-item replay missions and
+waits for all 72 items to settle. The script checks every delivery count.
+It alternates binary order and reports startup separately. The numbers
+below are medians of five samples. Submit latency includes HTTP and, in
+monitored rows, an extra request for the entire operations report.
+
+| Collection slots | Build | Ready ms | Submit ms | Items/s | CPU s | Peak KiB | State bytes |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 1 | M3 | 50.73 | 0.573 | 184.9 | 0.12 | 28,268 | 4,773,195 |
+| 1 | Before wake | 51.13 | 0.585 | 184.5 | 0.13 | 28,832 | 4,777,317 |
+| 1 | M4 | 51.59 | 0.600 | 764.7 | 0.08 | 29,052 | 4,744,348 |
+| 1 | M4 monitored | 50.65 | 1.116 | 763.4 | 0.09 | 27,628 | 4,773,200 |
+| 3 | M3 | 51.13 | 0.848 | 501.4 | 0.10 | 35,652 | 4,769,031 |
+| 3 | Before wake | 50.67 | 0.842 | 541.5 | 0.10 | 35,828 | 4,769,062 |
+| 3 | M4 | 50.74 | 0.794 | 980.5 | 0.09 | 36,676 | 4,752,558 |
+| 3 | M4 monitored | 52.34 | 1.592 | 910.1 | 0.09 | 37,060 | 4,769,077 |
+
+The controller used to learn of completion at the next incoming request
+or after a 100 ms poll timeout. The benchmark polls health at 10 ms
+intervals, which already shortens that delay. A completed task now makes
+its future ready and signals an event descriptor. The controller settles
+the receipt and can immediately run another job. The existing concurrency,
+pacing and recovery rules still apply. Throughput rose 4.14 times at one
+slot and 1.96 times at three slots. Aggressive monitoring cost about 7%
+at three slots. Poll at operational intervals instead of once per admission.
+
+Ready time includes the fixture's 50 ms polling interval. CPU and peak
+memory cover the collector process only. CPU uses Linux clock ticks. State
+bytes include the warm-up and files in the state directory at settlement.
+The temporary filesystem did not record physical writes in process counters.
+These numbers do not establish flash endurance, network throughput or
+Raspberry Pi performance. Repeat on the intended machine and storage.
+
+### Cold fixture medians in milliseconds
+
+The first four measurements are seven-run snapshots at the start, after
+live activation, after reader integration and after operations controls.
+The fifth includes onboarding. The last columns use alternating binaries
+after warm-up with 21 measured runs each. Each invocation checks that a
+single test passed. Timing includes startup, fixtures and temporary databases.
+
+| Fixture | Start | Live | Readers | Controls | CLI | Paired M3 | Paired M4 | Delta |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `one_page_collector` | 16.53 | 11.22 | 14.95 | 12.58 | 15.27 | 12.42 | 12.26 | -0.16 |
+| `records_resume_capped` | 12.60 | 12.96 | 12.32 | 12.33 | 15.29 | 12.02 | 11.81 | -0.20 |
+| `mixed_index_and_listing` | 18.19 | 20.28 | 15.13 | 16.27 | 19.29 | 15.54 | 15.82 | +0.28 |
+| `pictures_are_decoded` | 162.68 | 179.23 | 149.30 | 139.61 | 150.52 | 145.80 | 141.63 | -4.17 |
+| `youtube_comment_visits` | 10.94 | 11.02 | 11.92 | 11.00 | 11.54 | 11.82 | 11.18 | -0.63 |
+| `retained_publisher_comment_scans` | 7.26 | 6.87 | 6.75 | 7.16 | 6.65 | 7.33 | 7.04 | -0.29 |
+| `naver_html_comments` | 4.68 | 4.47 | 4.38 | 4.81 | 4.33 | 4.18 | 4.94 | +0.76 |
+| `a_revisit_reads_only_new_posts` | 15.95 | 12.15 | 11.96 | 11.73 | 12.59 | 11.93 | 11.84 | -0.10 |
+| `inline_comments_resume` | 14.14 | 13.58 | 12.68 | 13.47 | 13.54 | 13.20 | 13.65 | +0.45 |
+| `research_keeps_mapped_comments` | 14.44 | 11.45 | 11.23 | 12.63 | 11.20 | 10.38 | 10.28 | -0.10 |
+| `profile_catalog_composes` | 9.16 | 7.30 | 7.61 | 7.22 | 7.66 | 7.11 | 7.20 | +0.09 |
+| `profile_trigger_transactions` | 13.22 | 9.38 | 13.98 | 9.39 | 9.42 | 9.25 | 9.53 | +0.28 |
+| `profile_research_admission` | 98.71 | 88.05 | 88.23 | 95.82 | 85.07 | 90.23 | 92.30 | +2.07 |
+
+The two Milestone 3 regressions, picture decode and capped record recovery,
+did not recur consistently. The first Milestone 4 comparison showed deltas
+of −1.80 ms and +0.46 ms. The final comparison above shows both lower.
+There is no evidence here to justify changing media arithmetic or recovery
+semantics. A 61-pair follow-up on the short Naver and trigger cases produced
+4.28 versus 4.23 ms and 9.46 versus 9.45 ms respectively.
+
+Research profile admission initially rose from 88.93 to 95.83 ms. Inspection
+found repeated plan derivation, snapshot parsing and base recipe hashing.
+The service now retains one prepared recipe and its exact serialized snapshot,
+and computes the immutable base digest once. It rereads access decisions,
+credential bindings and saved request bytes on each authorization check.
+A further 41 pairs measured 86.60 versus 84.68 ms. The changes across runs
+show why a few milliseconds on a process fixture are a poor basis for
+predicting service throughput.
+
 ## Milestone 3
 
 Measurements used the same ARM64 Linux Release build, including program startup,

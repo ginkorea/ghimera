@@ -11,6 +11,10 @@ notice and comment mapping for all three modes. Its triggers are disabled.
 | `mission` | One bounded acquisition over configured seeds | Private collection ID, deadline, request counter and private delivery |
 | `research` | A fixed question, seeds, planning, discovery and synthesis | Research job, journal, checkpoints, verified result and configured handoff |
 
+The [operations guide](OPERATIONS.md) covers guided setup, previews, live
+activation and rollback. The [reader examples](../examples/readers.toml)
+cover each registered seed type.
+
 ## Define and check
 
 ```sh
@@ -40,13 +44,14 @@ revisions. They do not fetch pages. The service checks deployment policy too.
   `max_queries_per_round` and `max_pages_per_round`. Set `languages` as
   needed. Each ceiling must fit the operator's research recipe. Its model,
   search, transport, recovery, source decisions and other limits remain in force.
-  Research uses its own round budgets. Site page and item counts apply to the
-  watch and bounded readers.
+  Research uses its own round budgets. A mapped research response also
+  observes the site item cap.
 
-A shared research site currently needs HTML `item` seeds, one exact host per
-site, one body selector and at most one title, author and published selector.
-Mapped inline comments are supported. The compiler rejects incompatible
-settings such as custom cookies, rendering, redaction or navigation rules.
+Use explicit, nonoverlapping hosts for research. One site may name multiple
+hosts. Shared readers accept selectors for body, title, author and published
+date, plus drop, language and timezone. Inline comments, media positions and
+navigation rules are optional. The [compatibility table](OPERATIONS.md#research-coverage)
+describes additional formats and their service requirements.
 The service builds a `configured_only` policy for the selected hosts, checks
 the existing host policy, installs the extraction mappings and seeds the question
 with the configured URLs. An event supplies no new URLs, instructions or credentials.
@@ -56,7 +61,7 @@ The ordinary research service continues to support its existing recipes.
 
 When you run `api --specs DIR`, the service looks for one operator-owned file
 at startup, either `DIR/profiles/catalog.toml` or `DIR/profiles/catalog.json`. Keep it private alongside the rest of the recipes.
-Use a reviewed file replacement and restart the service to change it. A catalog
+Use the [live activation sequence](OPERATIONS.md#activate-or-roll-back) to change it. A catalog
 does not start a watch by itself. Deployments without a catalog continue to work.
 
 For the complete example, supply [research service settings](COLLECTION-API.md#research-questions-through-the-port)
@@ -113,7 +118,7 @@ automatic trigger. Keep write access to the catalog separate from API access.
    Start disabled and inspect the service's `GET /v1/triggers` response.
 3. Review both plans, scope, source decision files, budgets, expiry and predicate.
    Copy **that target's** `required_approval` into its `approval` field,
-   set `enabled = true` and restart. Repeat independently for the other mission.
+   set `enabled = true`, preview and activate the change. Repeat independently for the other mission.
    Check that `refusal` is empty. Never have deployment tooling approve a new
    digest automatically.
 4. Pause takes effect on future admissions and survives restart. Resume cannot
@@ -123,8 +128,8 @@ automatic trigger. Keep write access to the catalog separate from API access.
 The approval fingerprint binds the reviewed settings. Anyone who can replace
 the catalog can grant approval. Restrict that write permission to trusted operators. Changing a site, source or target plan,
 predicate, budget, expiry, deployment policy or research binding can invalidate it.
-Recheck approvals after changes. An old standing collection retains its pinned
-configuration. A changed source revision must be activated deliberately.
+Recheck approvals after changes. Running work retains its pinned
+configuration. A standing collection adopts a compatible update after its active run finishes.
 
 A version and target pair can launch once. A duplicate increments the refusal
 counter on the existing event. An unapproved, expired, paused, out-of-scope or
@@ -180,7 +185,7 @@ handoff. Existing mission and research files need no conversion.
 
 The [service demo](../native/tests/test_service_command.py) uses replay
 responses and loopback-only search, model and source servers. It validates a
-catalog-only deployment, changes one article, checks that only two approved
+catalog deployment, changes one article, reads a related RSS feed, checks that only two approved
 missions start, and exercises expired, unapproved and out-of-scope rules.
 It verifies comment relationships and evidence, interrupts bounded collection,
 checks restart and promotion, then starts both modes manually through the CLI.

@@ -150,6 +150,18 @@ A dedicated reader has one instance per seed kind in a site run. A whole-site
 reader handles the site once. Listing and discovery routes share the page
 frontier. Register a new translation unit in `native/CMakeLists.txt`.
 
+The registry also declares `ResearchInput`. A new entry defaults to
+`dedicated_only`. Select `html`, `feed` or `structured` only when a saved response
+can be interpreted under the research service limits. For example, compare
+`records` in `reader.cpp`, `read_rows` in `profile_reader.cpp` and the shared
+`records_of` and `read_record` functions. The adapter may produce text and
+candidate links. It cannot initiate a transfer. Keep identity checks in
+`research_check.cpp` reproducible without a site or model. Test an incompatible
+policy, a first read and replay against the same bytes using the `Pages`
+fixture in `test_sources.cpp`. Add a synthetic example to
+[readers.toml](../examples/readers.toml). The profile catalog test compares
+those examples with the registry on every fast verification run.
+
 Use `Visit::get` or `Visit::ask` for policy and pacing. Use `Visit::keep`
 with its transaction callback when a cursor must advance with a row.
 Record a document validator only after its projection completes. Keep source
@@ -187,3 +199,21 @@ Run `scripts/verify.sh fast` during development and `scripts/verify.sh native` b
 merging. Compare `scripts/verify.sh bench` on the same hardware with no other builds
 running. See [Milestone 2 measurements](NATIVE-BENCHMARKS.md). Update the [capability inventory](../NEXT-STEPS.md#the-192-capabilities)
 when adding or moving behavior.
+
+
+### Add a profile or delivery destination
+
+Copy a small profile from [the catalog](../examples/profiles.toml), select
+existing sites of one record source, and supply the mode-specific limits.
+Validate and preview as described in [operations](OPERATIONS.md).
+Only configure a trigger if the destination has its own approval.
+
+For a new destination, first try the existing private directory or HTTP
+delivery protocol. See `test_collected_files_cross_to_another_collector`
+in `native/tests/test_service_command.py` for a runnable sender and receiver
+using two temporary stores. For a new receiver, keep the delivery ID stable,
+verify the content digest before acknowledging a write and return the original
+acknowledgment on an identical retry. Reject reuse of the ID for different
+bytes. Keep the receiver separate from the reader and use the existing
+outbox and settlement transaction. Test crashes on both sides of the
+acknowledgment and a conflicting retry. See [the collection API](COLLECTION-API.md).

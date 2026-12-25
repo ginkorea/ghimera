@@ -1,0 +1,216 @@
+# Operating the native collector
+
+Use the [profile guide](PROFILES.md) for deployment prerequisites and separate
+trigger approvals. All examples here use synthetic sources. Run commands from
+the repository root with the Release build on PATH.
+
+## Create a site and inspect the output
+
+Run `ghimera-native profiles init` for prompts. The equivalent noninteractive
+example writes a catalog to a scratch directory. It starts no jobs.
+
+```sh
+work=$(mktemp -d)
+ghimera-native profiles init harbour https://port.example.test/start item web_news > "$work/catalog.json"
+ghimera-native profiles check "$work/catalog.json"
+printf '%s\n' '<article><h1>Harbour</h1><p>Pier 4 reopened.</p><a href="/report">Report</a></article>' > "$work/page.html"
+ghimera-native try "$work/catalog.json" --profile monitor --json \
+  --page "https://port.example.test/start=$work/page.html"
+```
+
+For a listing, feed or sitemap change the reader argument, review the generated
+follow pattern and supply additional responses with repeated `--page` arguments
+or a saved `--replay` directory. The JSON view includes item text, identities,
+comment relationships, available picture counts, HTML links and refusal codes.
+It strips query strings and fragments from displayed addresses. Treat local
+content previews as private evidence. The human view includes troubleshooting
+hints. A trial uses temporary state and collection extraction only. It cannot
+test a language model, grant access or approve media capture.
+
+[readers.toml](../examples/readers.toml) demonstrates all 17 seed types and three
+abilities. Run `ghimera-native profiles check examples/readers.toml` to validate
+the whole file offline. Split it by the record sources and service features
+you operate before deployment. The synthetic decisions and provider bindings
+do not confer access.
+
+- Share extraction defaults with `[templates.NAME.extraction]` and select
+  `template = "NAME"` in each site. Site fields replace corresponding template
+  fields. Hosts, sessions, credentials, route and navigation remain explicit.
+- Use `[defaults]` for upper bounds on `max_items_per_run` and
+  `max_pages_per_run`. A site can lower either ceiling. An override in a
+  standing or bounded profile can only lower a site's effective values.
+- Set `enabled = false` on a site to disable every profile that selects it.
+  Set it on a profile to disable only that plan. Disable affected triggers in
+  the same change. Disabled definitions still undergo validation.
+- Remove unused definitions and their references to retire them. Emptying
+  the entire catalog requires `retire_all = true` and empty `[sites]` and
+  `[profiles]` tables. Removing the file does not retire a managed service.
+
+## Research coverage
+
+The research service enforces its own source decisions, configured hosts and
+ports, response types, per-round limits, worker restrictions and model budgets.
+Every host must be exact and belong to one site. The registry rejects dedicated
+protocols at profile compilation. Service preflight checks the actual recipe.
+
+| Input | Research contract |
+|---|---|
+| HTML item and list | Body, title, author and publication selectors. A list uses its body for candidate links. Follow and pagination select leads from listings. Stop patterns exclude links and direct requests. |
+| RSS, Atom, JSON Feed, sitemap | Enable the format and MIME type in `source_feeds` and authorize that type in `research.content_types`. The source record binds the parser policy and bytes. |
+| JSON link mapping | Use `kind = "json"` with `links` and authorize `application/json`. Row identities include the relation and JSON pointer. |
+| Records and public APIs | Authorize `text/csv` or `application/json`. Mapped rows keep stable keys, source hashes and available parent IDs. A mapped API must be public, single-response and unmetered. |
+| Conversations | Use a thread mapping or the built-in conversation dialect. Each response retains post keys and reply references. A separate comments endpoint or restricted origin metadata needs a dedicated collector. |
+| PDF and Word | Authorize the MIME types in the service and supply `document_extraction`. A site pin must match its validated policy digest. |
+| Comments and pictures | Inline replies retain their parent and source digest. HTML, forum and mapped row media positions are evidence. Image analysis requires independent research visuals permission. Collection blob capture still requires admission. |
+| Revisit | Scheduled due times belong to standing watches. Mission rounds and research revalidation use their own budgets, checkpoints and source refresh policy. |
+| Dedicated collectors | Index windows, search seeds, ranked charts, video channels, streams, messaging, provider-specific discussion and alert protocols run in collection. Research uses its own search policy. |
+
+Use the bounded collector when a source needs explicit API authentication,
+cursor accounting, quotas, custom site cookies or site rendering. Research
+uses service-level transport and access. A research row cap applies to the
+individual response. Research scheduling uses the research budget.
+
+## Activate or roll back
+
+Install a complete candidate as `profiles/catalog.toml` or
+`profiles/catalog.json` below the service's `--specs` directory. Keep the
+directory private, use a same-filesystem rename and install only one format.
+The running API accepts no arbitrary file paths or replacement credentials.
+Run the [deployment preflight](PROFILES.md#install-and-run) on the candidate.
+
+```sh
+socket=./state/collector.sock
+ghimera-native profiles api "$socket" /v1/catalog
+ghimera-native profiles api "$socket" /v1/catalog/preview '{}' > "$work/review.json"
+jq '{base,revision,changes,profiles,renew_approval,triggers}' "$work/review.json"
+```
+
+Review the effective routes, budgets and affected plans. A source or target
+revision change invalidates its old trigger approval. Check `renew_approval`,
+obtain a separate decision for each affected target and repeat preview after
+changing any approval. The review hash binds the base, candidate, deployment,
+research policy and trigger bindings. Submit the reviewed pair to activate.
+
+```sh
+ghimera-native profiles api "$socket" /v1/catalog/activate \
+  "$(jq -c '{base,review}' "$work/review.json")"
+ghimera-native profiles api "$socket" /v1/catalog/history
+```
+
+Activation revalidates the candidate and rejects stale reviews. It commits the
+active revision, private snapshots, history and watch changes together. A queued
+or running watch keeps its original revision until settlement. The next run
+adopts compatible changes and refreshes discovery after selector changes.
+An existing mission retains its original configuration. An observation cannot
+inherit a trigger enabled after queueing. Removed or disabled watches stop
+scheduling. New and re-enabled watches need an explicit start.
+
+For `backfill_required`, plan an independent watch identity and review its
+historical coverage. A `fresh_identity_required` change needs a new profile
+name. The service refuses incompatible in-place changes to active watches.
+Before first activation a service loads the installed catalog on restart.
+After activation it reads the committed snapshot. `GET /v1/catalog` reports
+drift if the installed candidate is missing, damaged or different.
+
+To restore a retained revision, preview the saved snapshot against the *current*
+deployment and approve the rollback separately. The example uses the previous
+base revision. Changed triggers are paused on restore. Verify the required
+authorization before resuming one. Rollback leaves collected evidence intact.
+
+```sh
+ghimera-native profiles api "$socket" /v1/catalog/preview \
+  "$(jq -c '{restore:.base}' "$work/review.json")" > "$work/restore.json"
+jq . "$work/restore.json"
+ghimera-native profiles api "$socket" /v1/catalog/rollback \
+  "$(jq -c '{base,review,restore:.revision}' "$work/restore.json")"
+```
+
+## Allocate work and drain
+
+Example service settings for a small installation with a separate research pool
+
+```toml
+[jobs]
+max_jobs = 50
+max_active_jobs = 2
+max_active_collections = 3
+max_active_per_source = 2
+max_active_per_profile = 1
+max_queued = 16
+shutdown_grace_seconds = 30
+```
+
+The new collection limits are opt-in. They limit simultaneous jobs, independent
+of the existing per-site pacing and safe parallelism controls. Source means
+record source. Profile falls back to configuration ID. `max_jobs` counts retained
+missions. `max_queued` bounds waiting collection runs. Capacity checks skip busy
+groups and keep the oldest eligible run first. Due watches remain due if the
+queue is full. A manual submission can receive `queue_full`. Investigate
+sustained saturation before increasing any limit. Research retains separate
+`max_jobs`, `max_active_jobs`, host concurrency and per-stage budgets. Size
+the sum of both pools for the machine, including helper processes. Changing
+service pool sizes still requires a restart.
+
+```sh
+ghimera-native profiles api "$socket" /v1/operations/drain '{}'
+ghimera-native profiles api "$socket" /v1/operations
+ghimera-native profiles api "$socket" /v1/operations/resume '{}'
+```
+
+Drain persists across restart. It stops new admissions, timed scheduling and
+trigger dispatch while already queued and running work can finish. Review
+active slots, research states, queued counts and delivery reservations before
+shutting down. A paused or uncertain operation can require separate attention.
+
+## Trace and reconcile
+
+Use `ghimera-native profiles api SOCKET PATH` for GET. Append a JSON argument
+for POST. Inspect research jobs through the authenticated HTTP listener.
+
+| Question | Inspection or remedy |
+|---|---|
+| Is the process healthy? | `GET /v1/operations` gives active slots, worker state, queue totals, resource counters, limits and catalog drift. CPU and peak RSS refer to the controller process. |
+| Why did work wait? | `GET /v1/operations/ID` reports capacity, worker recovery, queue time, checkpoint presence and remaining mission requests and time. |
+| Why was nothing collected? | Inspect the latest run's site counters and refusal categories. Check saved responses for changed selectors, type, access denial or empty content before changing a site. Preview and activate the correction. |
+| What launched it? | Follow `/v1/profile-runs/JOB` to `/v1/events/EVENT` for the policy, observation digest, item version and originating watch run. |
+| What was delivered? | Follow the collection ID to `/v1/collections/ID/runs` and the individual run. Compare batch digests and delivered counts with the original receipt. For research use `/runs/JOB`, the sealed result, source hashes, citations and handoff receipt. |
+| How should an interruption be resolved? | Inspect the hold and saved boundary. Use collection `recover` or the research recovery route after reviewing unknown outcomes. Use `retry_delivery` to retry only the outbox. Never resubmit an uncertain mission with a fresh admission key. |
+
+See [collection actions](COLLECTION-API.md) for the state transitions for pause,
+resume, cancellation, stop and recovery. Raw receipts and sealed results are
+private evidence. The operations summary omits free-form response bodies,
+header values, paths, selectors and failure details.
+
+## Maintain history
+
+Keep the SQLite database and its journal, private profile snapshots, research
+directory, delivery spool and evidence stores together. Back up a quiescent
+installation. Keep catalog history, trigger ledgers, usage counters, admission
+keys and unresolved checkpoints for the lifetime of their recovery and
+deduplication obligations. There is no automatic expiry of this state.
+
+```sh
+ghimera-native profiles api "$socket" "/v1/operations/$watch/compact" '{"keep":20}'
+ghimera-native profiles api "$socket" "/v1/operations/$watch/compact" '{"keep":20,"apply":true}'
+```
+
+The default is a dry run. Keep at least one current run. A pass considers up to
+25 history rows with a soft 4 MiB input limit. For more, repeat with the
+returned `next` in the JSON field `after`. Only completed standing receipts
+which shrink are packed. Each receipt is verified before commit and checked
+again when fetched. Byte savings describe logical row size. SQLite can reuse
+freed space without reducing the database file. A rollback to software predating
+packed receipts requires a compatible backup. Catalog rollback needs no file
+format change.
+
+## Reproduce the demonstration
+
+Run `scripts/verify.sh native` after [setup](FINISHING.md). The service suite
+uses temporary stores, replay responses and loopback fixtures. The guided
+trial, live catalog and operations tests cover onboarding, selector failure,
+pinned updates, rollback, compaction and restart. The research service test
+changes a watch, launches two independently approved templates, verifies the
+RSS, HTML and comment sources, changes an allowance during acquisition,
+checks that a stale approval is refused, interrupts a mission and promotes a discovered
+source. Registry and trigger tests cover the remaining reader examples,
+unapproved actions, duplicate observations and crash adoption.
