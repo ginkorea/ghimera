@@ -106,6 +106,7 @@
 #include "first_alert_state.hpp"
 #include "golive.hpp"
 #include "profiles.hpp"
+#include "triggers.hpp"
 #include "graph_command.hpp"
 #include "movement.hpp"
 #include "refusals.hpp"
@@ -815,7 +816,8 @@ struct Core {
     json::Value run_spec(const Spec& spec, std::string run_id = {}, std::function<bool()> cancelled = {},
                          const std::string& private_collection = {}, std::function<double()> request_time = {},
                          int watch_request_max_items = 0, const CaptureOptions& capture = {},
-                         std::function<bool()> interrupt_fetch = {}, bool resumable = true) {
+                         std::function<bool()> interrupt_fetch = {}, bool resumable = true,
+                         const json::Value& observation_source = {}) {
         if (const auto why = undeliverable_source(spec.record_source); !why.empty())
             return error_line("source_not_deliverable", why);
         if (!allows(spec))
@@ -994,6 +996,10 @@ struct Core {
         ro.stage_items = [&](const json::Value& first, const json::Array& rest, const RawBody& raw) {
             auto& writer = shard_sinks.empty() ? sink : *shard_sinks.at(first.find("watch")->str("site_id"));
             writer.stage(source, first, rest, raw);
+            if (!observation_source.is_null()) {
+                profiles::observe(*state, observation_source, first, now_seconds());
+                for (const auto& item : rest) profiles::observe(*state, observation_source, item, now_seconds());
+            }
             if (!file_run) return;
             file_run->stage(first);
             for (const auto& item : rest) file_run->stage(item);
@@ -1802,9 +1808,10 @@ int cmd_api(const Options& o) {
                   },
                   [&](const Spec& s, const std::string& id, const std::string& private_collection,
                       const std::function<bool()>& cancel, const std::function<bool()>& interrupt_fetch,
-                      const std::function<double()>& request_time, int watch_request_max_items, const CaptureOptions& capture) {
+                      const std::function<double()>& request_time, int watch_request_max_items, const CaptureOptions& capture,
+                      const json::Value& observation_source) {
                       return core.run_spec(s, id, cancel, private_collection, request_time, watch_request_max_items, capture,
-                                           interrupt_fetch);
+                                           interrupt_fetch, true, observation_source);
                   },
                   [] { return g_stop.load(); },
                   [&] {

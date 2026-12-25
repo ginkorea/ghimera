@@ -39,6 +39,7 @@ public:
     std::string preview(const profiles::Plan& plan) const;
     Value submit_profile(const profiles::Plan& plan, const std::string& key);
     Value inspect(const std::string& id) const;
+    bool contains_origin(const std::string& id, const std::string& origin) const;
     Value health() const;
     Value manifest() const;
     void closing();  // takes no more work; what runs may finish

@@ -324,6 +324,8 @@ TEST(profile_research_admission_is_bounded_and_replayable_after_restart) {
     CHECK_EQ(snapshot.find("research")->integer("max_pages_per_round"), 3);
     CHECK(snapshot.find("extraction")->find("profiles")->as_array().front().has("comments"));
     p.reach(id, "completed");
+    CHECK(p.service->contains_origin(id, "https://example.org"));
+    CHECK(!p.service->contains_origin(id, "https://other.test"));
     const auto legs = p.legs.load();
     p.open();
     CHECK_EQ(p.service->submit_profile(plan, "event").str("phase"), "completed");

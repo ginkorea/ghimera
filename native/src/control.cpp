@@ -1,6 +1,8 @@
 #include "control.hpp"
 
 #include "research_service.hpp"
+#include "triggers.hpp"
+#include "record_json.hpp"
 
 #include <poll.h>
 #include <sys/eventfd.h>
@@ -502,6 +504,7 @@ public:
           allowed(allowed),
           watch_request_allowed(watch_request_allowed), acquire(acquire), settings(settings), policy(settings.policy_sha256()),
           extra_missions(settings.max_active_jobs > 1 ? static_cast<size_t>(settings.max_active_jobs) : 0) {
+        load_catalog();
         settle_interrupted();
     }
 
@@ -524,6 +527,15 @@ private:
     }
     Value list(const std::string& kind, const std::string& after);
     Value configuration(const Value& body);
+    Value register_plan(const std::string& id, const profiles::Plan& plan);
+    Value save_configuration(Value value, const Spec& spec);
+    void load_catalog();
+    std::string trigger_policy() const;
+    void process_events();
+    std::pair<int, Value> profile_request(const Request& req, const std::vector<std::string>& p);
+    profiles::Catalog catalog;
+    Value rules = Value::object(), research_policies = Value::object();
+    bool pending_events = false;
     void require_recipe_admission(const Spec& spec, bool mission) const;
     Value resolve_mission_site(const Value& config, const Value& body);
     Value metrics();
@@ -544,7 +556,7 @@ private:
     }
     Value start(const Value& body);
     Value activate(const Value& body, const Value& config, const Spec& spec, const std::string& id, const Value& promotion = {});
-    Value promote_site(const Value& mission, const Value& body);
+    Value promote_site(const Value& mission, const Value& body, bool propose = false);
     Value start_watch_request(const Value& body);
     Value action(Value collection, const Value& body);
     Value publisher_refresh(Value collection, const Value& body, bool preview = false);
@@ -754,6 +766,161 @@ void Control::require_recipe_admission(const Spec& spec, bool mission) const {
     require_recipe_capabilities(spec, capabilities, mission);
 }
 
+std::string Control::trigger_policy() const {
+    auto pinned = policy;
+    if (const auto* decisions = settings.options.find("decisions"))
+        for (const auto& path : decisions->as_array()) pinned += sha256_hex(read_file(path.as_string()));
+    return sha256_hex(pinned);
+}
+
+void Control::load_catalog() {
+    const auto path = specs + "/profiles/catalog.";
+    const bool toml = std::filesystem::exists(path + "toml"), json = std::filesystem::exists(path + "json");
+    if (toml && json) throw SpecError("install only one profiles/catalog.toml or profiles/catalog.json");
+    pending_events = !state.control_list("trigger-pending", "", 1).empty();
+    if (!toml && !json) return;
+    catalog = profiles::compile(profiles::read(path + (toml ? "toml" : "json")));
+    for (const auto& [id, plan] : catalog.plans) {
+        if (plan.mode != "research") require_recipe_admission(plan.spec, plan.mode == "mission");
+        else {
+            if (!settings.runs || !allowed(plan.spec)) throw SpecError(id + " needs the research service and an allowed source");
+            research_policies.set(id, settings.runs->preview(plan));
+        }
+    }
+    rules = profiles::bind(catalog, trigger_policy(), research_policies);
+    for (const auto& [target, rule] : rules.members()) {
+        pending_events |= flag(rule, "enabled");
+        auto policy_record = rule;
+        policy_record.erase("approval");
+        policy_record.erase("enabled");
+        put("trigger-policies", rule.str("required_approval"), policy_record);
+    }
+}
+
+Value Control::register_plan(const std::string& id, const profiles::Plan& plan) {
+    const auto config_id = "p-" + sha256_hex(id).substr(0, 32);
+    auto value = plan.limits;
+    value.set("id", config_id);
+    value.set("mode", plan.mode);
+    value.set("profile", id);
+    value.set("profile_revision", plan.revision);
+    value.set("sites", plan.sites);
+    return save_configuration(value, plan.spec);
+}
+
+void Control::process_events() {
+    auto inspect = [&](const std::string& mode, const std::string& id) -> std::string {
+        if (mode == "research") return settings.runs ? settings.runs->inspect(id).str("phase") : "";
+        const auto value = state.control_get("collections", id);
+        return value ? json::parse(*value).str("state") : "";
+    };
+    profiles::dispatch(state, rules, now_seconds(), inspect, [&](const Value& event) {
+        const auto target = event.str("target");
+        const auto& plan = catalog.plans.at(target);
+        std::string current;
+        try { current = trigger_policy(); }
+        catch (const std::exception&) { throw profiles::Denied("policy_unavailable"); }
+        if (rules.find(target)->str("policy_sha256") != current) throw profiles::Denied("policy_changed");
+        try {
+            if (plan.mode == "research") {
+                settings.runs->submit_profile(plan, event.str("key"));
+            } else {
+                auto config = register_plan(target, plan);
+                config.set("trigger", ai::fields({{"event_id", event.str("id")}, {"authorization", event.str("authorization")}}));
+                auto body = ai::fields({{"configuration_id", config.str("id")}, {"revision", config.str("revision")}});
+                activate(body, config, plan.spec, event.str("job_id"));
+            }
+        } catch (const BadRequest& e) { throw profiles::Denied(e.what()); }
+        catch (const std::invalid_argument&) { throw profiles::Denied("research_admission_refused"); }
+    });
+    if (rules.size() == 0) pending_events = !state.control_list("trigger-pending", "", 1).empty();
+}
+
+std::pair<int, Value> Control::profile_request(const Request& req, const std::vector<std::string>& p) {
+    const auto get = req.method == "GET";
+    const auto& body = req.body;
+    if (p[2] == "events" && get) {
+        if (p.size() == 3) return {200, list("trigger-events", req.after)};
+        if (p.size() == 4) {
+            auto event = fetch("trigger-events", p[3]);
+            event.set("policy", fetch("trigger-policies", event.str("authorization")));
+            return {200, event};
+        }
+    }
+    if (p[2] == "profile-runs" && !get && p.size() == 5 && (p[4] == "proposals" || p[4] == "promotions")) {
+        const auto mission = ai::fields({{"id", p[3]}, {"mode", "research"}});
+        return {p[4] == "proposals" ? 200 : 202, promote_site(mission, body, p[4] == "proposals")};
+    }
+    if (p[2] == "profile-runs" && get && p.size() == 4) {
+        if (auto origin = state.control_get("trigger-job", p[3])) return {200, fetch("trigger-events", *origin)};
+        return {200, fetch("profile-admissions", p[3])};
+    }
+    if (p[2] == "triggers") {
+        if (get && p.size() == 3) return {200, profiles::status(state, rules, now_seconds())};
+        if (!get && p.size() == 5 && rules.has(p[3]) && (p[4] == "pause" || p[4] == "resume")) {
+            fields(body, {"authorization"});
+            if (field(body, "authorization") != rules.find(p[3])->str("required_approval"))
+                throw BadRequest(409, "stale_authorization");
+            if (p[4] == "pause") state.control_set("trigger-pause", p[3], "1");
+            else state.control_erase("trigger-pause", p[3]);
+            return {200, *profiles::status(state, rules, now_seconds()).find(p[3])};
+        }
+    }
+    if (p[2] == "sites" && get) {
+        auto definitions = Value::object();
+        for (const auto& [name, plan] : catalog.plans)
+            for (const auto& [id, digest] : plan.sites.members()) {
+                if (!definitions.has(id)) definitions.set(id, ai::fields({{"revision", digest}, {"profiles", Value::array()}}));
+                definitions.find(id)->find("profiles")->push(name);
+            }
+        if (p.size() == 3) return {200, definitions};
+        if (p.size() == 4 && definitions.has(p[3])) return {200, *definitions.find(p[3])};
+    }
+    if (p[2] != "profiles") throw BadRequest(404, "unknown_route");
+    if (get && p.size() == 3) {
+        auto preview = catalog.preview();
+        preview.set("triggers", profiles::status(state, rules, now_seconds()));
+        return {200, preview};
+    }
+    if (p.size() < 4 || !catalog.plans.contains(p[3])) throw BadRequest(404, "unknown_profile");
+    const auto& plan = catalog.plans.at(p[3]);
+    if (get && p.size() == 4) return {200, plan.summary()};
+    if (get || p.size() != 5) throw BadRequest(404, "unknown_route");
+    if (field(body, "revision") != plan.revision) throw BadRequest(409, "stale_profile");
+    if (p[4] == "register" && plan.mode != "research") {
+        fields(body, {"revision"});
+        Value result;
+        state.transaction([&] { result = register_plan(p[3], plan); });
+        return {201, result};
+    }
+    if (p[4] != "start") throw BadRequest(404, "unknown_route");
+    fields(body, {"revision", "idempotency_key", "run_now"});
+    if (plan.mode != "standing" && body.has("run_now")) throw BadRequest(400, "invalid_mode");
+    return {202, replay("profile:" + p[3], body, [&] {
+        const auto key = "manual:" + p[3] + ":" + field(body, "idempotency_key");
+        auto admission = plan.summary();
+        admission.set("profile", p[3]);
+        admission.set("authorization", "operator");
+        admission.set("key", key);
+        Value result;
+        if (plan.mode == "research") {
+            try { result = settings.runs->submit_profile(plan, key); }
+            catch (const std::invalid_argument&) { throw BadRequest(409, "research_admission_refused"); }
+            admission.set("research_sha256", research_policies.str(p[3]));
+        } else {
+            auto config = register_plan(p[3], plan);
+            auto start = body;
+            start.set("configuration_id", config.str("id"));
+            start.set("revision", config.str("revision"));
+            result = activate(start, config, plan.spec, sha256_hex("collection:" + key).substr(0, 32));
+        }
+        const auto job = plan.mode == "research" ? result.str("run_id") : result.str("id");
+        admission.set("job_id", job);
+        put("profile-admissions", job, admission);
+        return result;
+    })};
+}
+
 Value Control::configuration(const Value& body) {
     fields(body, {"id", "mode", "recipe", "max_requests", "max_seconds"});
     const auto id = field(body, "id"), mode = field(body, "mode"), recipe = field(body, "recipe");
@@ -766,30 +933,35 @@ Value Control::configuration(const Value& body) {
     try { spec = load_spec_file(specs + "/" + recipe + ".toml"); }
     catch (const std::exception&) { throw BadRequest(400, "invalid_recipe"); }
     require_recipe_admission(spec, mode == "mission");
-    Value value = body;
+    Value value;
+    state.transaction([&] { value = save_configuration(body, spec); });
+    return value;
+}
+
+// Called within the caller's transaction, also when admitting a triggered mission.
+Value Control::save_configuration(Value value, const Spec& spec) {
+    const auto id = value.str("id"), mode = value.str("mode");
     value.set("spec", spec.canonical_value);
     const auto revision = sha256_hex(canonical_bytes(value));
     value.set("revision", revision);
     value.set("spec_sha256", spec.digest);
     value.set("watch_id", spec.watch_id);
     value.set("record_source", spec.record_source);
-    state.transaction([&] {
-        auto previous = state.control_get("configs", id);
-        if (previous) {
-            auto old = json::parse(*previous);
-            if (old.str("mode") != mode || old.str("watch_id") != spec.watch_id ||
-                old.str("record_source") != spec.record_source)
-                throw BadRequest(409, "configuration_identity_changed");
-            if (mode == "standing" && old.str("spec_sha256") != spec.digest) {
-                auto old_spec = fetch("revision:" + id, old.str("revision"));
-                if (!standing_revision_allowed(spec_from_value(*old_spec.find("spec")), spec))
-                    throw BadRequest(409, "standing_revision_requires_backfill");
-            }
+    auto previous = state.control_get("configs", id);
+    if (previous) {
+        auto old = json::parse(*previous);
+        if (old.str("mode") != mode || old.str("watch_id") != spec.watch_id ||
+            old.str("record_source") != spec.record_source)
+            throw BadRequest(409, "configuration_identity_changed");
+        if (mode == "standing" && old.str("spec_sha256") != spec.digest) {
+            auto old_spec = fetch("revision:" + id, old.str("revision"));
+            if (!standing_revision_allowed(spec_from_value(*old_spec.find("spec")), spec))
+                throw BadRequest(409, "standing_revision_requires_backfill");
         }
-        put("revision:" + id, revision, value);
-        value.erase("spec");
-        put("configs", id, value);
-    });
+    }
+    put("revision:" + id, revision, value);
+    value.erase("spec");
+    put("configs", id, value);
     return value;
 }
 
@@ -904,6 +1076,10 @@ Value Control::activate(const Value& body, const Value& config, const Spec& spec
     collection.set("mode", config.str("mode"));
     collection.set("state", standing ? "active" : deferred ? "awaiting_round" : "queued");
     collection.set("created_at", now);
+    for (auto key : {"profile", "profile_revision", "sites"})
+        if (auto value = config.find(key)) collection.set(key, *value);
+    if (auto origin = config.find("trigger")) collection.set("trigger", *origin);
+    if (config.has("profile")) collection.set("authorization", config.has("trigger") ? config.find("trigger")->str("authorization") : "operator");
     collection.set("run_count", 0);
     if (standing) {
         collection.set("next_run_at", next_run_after(spec, now));
@@ -919,41 +1095,51 @@ Value Control::activate(const Value& body, const Value& config, const Spec& spec
     return collection;
 }
 
-Value Control::promote_site(const Value& mission, const Value& body) {
-    fields(body, {"run_id", "url", "configuration_id", "revision", "idempotency_key", "run_now"});
+Value Control::promote_site(const Value& mission, const Value& body, bool propose) {
     const auto mission_id = mission.str("id");
-    return replay("promote-site:" + mission_id, body, [&] {
-        if (mission.str("mode") != "mission" || mission.has("request_id"))
+    const bool research = mission.str("mode") == "research";
+    if (propose) fields(body, {"run_id", "url"});
+    else fields(body, {"run_id", "url", "configuration_id", "revision", "idempotency_key", "run_now"});
+    auto operation = [&] {
+        if ((!research && mission.str("mode") != "mission") || mission.has("request_id"))
             throw BadRequest(409, "promotion_requires_mission");
         const auto run_id = field(body, "run_id");
         const auto origin = public_http_origin(body.str("url"));
         if (origin.empty()) throw BadRequest(400, "invalid_promotion_url");
-        const auto run = fetch("runs:" + mission_id, run_id);
-        const auto* receipt = run.find("receipt");
-        if (run.str("state") != "completed" || !receipt || receipt->str("run_id") != mission_id + "-" + run_id)
-            throw BadRequest(409, "promotion_requires_completed_run");
-        const auto* feed = receipt->find("feed");
-        const auto* batches = feed ? feed->find("batches") : nullptr;
-        const auto contains_origin = [&](const Value& batch) {
-            const auto* origins = batch.find("evidence_origins");
-            return batch.integer("written") > 0 && origins && origins->is_array() &&
-                   std::find(origins->as_array().begin(), origins->as_array().end(), Value(origin)) != origins->as_array().end();
-        };
-        if (!batches || !batches->is_array() || !std::any_of(batches->as_array().begin(), batches->as_array().end(), contains_origin))
-            throw BadRequest(403, "promotion_origin_not_delivered");
+        if (research) {
+            if (run_id != mission_id || !settings.runs || !settings.runs->contains_origin(run_id, origin))
+                throw BadRequest(403, "promotion_origin_not_delivered");
+        } else {
+            const auto run = fetch("runs:" + mission_id, run_id);
+            const auto* receipt = run.find("receipt");
+            if (run.str("state") != "completed" || !receipt || receipt->str("run_id") != mission_id + "-" + run_id)
+                throw BadRequest(409, "promotion_requires_completed_run");
+            const auto* feed = receipt->find("feed");
+            const auto* batches = feed ? feed->find("batches") : nullptr;
+            const auto contains_origin = [&](const Value& batch) {
+                const auto* origins = batch.find("evidence_origins");
+                return batch.integer("written") > 0 && origins && origins->is_array() &&
+                       std::find(origins->as_array().begin(), origins->as_array().end(), Value(origin)) != origins->as_array().end();
+            };
+            if (!batches || !batches->is_array() || !std::any_of(batches->as_array().begin(), batches->as_array().end(), contains_origin))
+                throw BadRequest(403, "promotion_origin_not_delivered");
+        }
+        auto promotion = ai::fields({{"run_id", run_id}, {"origin", origin}});
+        promotion.set(research ? "research_id" : "collection_id", mission_id);
+        if (propose) return promotion;
         const auto config = fetch("revision:" + field(body, "configuration_id"), field(body, "revision"));
         const auto spec = spec_from_value(*config.find("spec"));
         if (config.str("mode") != "standing" || spec.sites.size() != 1 || spec.sites.front().seeds.empty() ||
             !std::all_of(spec.sites.front().seeds.begin(), spec.sites.front().seeds.end(), [&](const auto& seed) {
                 return public_http_origin(seed.url) == origin;
             })) throw BadRequest(403, "promotion_recipe_origin_mismatch");
-        auto promotion = Value::object();
-        promotion.set("collection_id", mission_id);
-        promotion.set("run_id", run_id);
-        promotion.set("origin", origin);
+        if (state.control_get("standing_owner", spec.watch_id) || state.has_items(spec.watch_id))
+            throw BadRequest(409, "promotion_requires_fresh_watch");
         const auto id = sha256_hex("mission-promotion:" + mission_id + ":" + field(body, "idempotency_key")).substr(0, 32);
         return activate(body, config, spec, id, promotion);
-    });
+    };
+    if (propose) return operation();
+    return replay("promote-site:" + mission_id, body, operation);
 }
 
 std::string watch_request_collection(const std::string& request_id) {
@@ -1287,6 +1473,7 @@ CaptureOptions capture_options(const Value& capture) {
 }
 
 Value Control::submit_round(Value collection, const Value& body) {
+    if (collection.has("trigger")) throw BadRequest(409, "automatic_mission_has_fixed_scope");
     fields(body, {"round_id", "leads", "capture", "resume_recipe", "recover_unobserved"});
     const auto round = field(body, "round_id");
     const auto id = collection.str("id");
@@ -1392,6 +1579,8 @@ std::pair<int, Value> Control::dispatch(const Request& req) {
     if (p.size() < 3 || !p[0].empty() || p[1] != "v1") throw BadRequest(404, "unknown_route");
     for (size_t i = 2; i < p.size(); ++i)
         if (!segment(p[i])) throw BadRequest(404, "unknown_route");
+    if (p[2] == "profiles" || p[2] == "sites" || p[2] == "triggers" || p[2] == "events" || p[2] == "profile-runs")
+        return profile_request(req, p);
     if (p[2] == "capabilities" && p.size() == 3 && get) return {200, capabilities};
     if (p[2] == "metrics" && p.size() == 3 && get) return {200, metrics()};
     if (p[2] == "watch-requests") {
@@ -1434,6 +1623,7 @@ std::pair<int, Value> Control::dispatch(const Request& req) {
         if (p.size() == 5 && p[4] == "publisher-refresh" && !get) return {202, publisher_refresh(std::move(collection), req.body)};
         if (p.size() == 5 && p[4] == "publisher-refresh-preview" && !get)
             return {200, publisher_refresh(std::move(collection), req.body, true)};
+        if (p.size() == 5 && p[4] == "proposals" && !get) return {200, promote_site(collection, req.body, true)};
         if (p.size() == 5 && p[4] == "promotions" && !get) return {202, promote_site(collection, req.body)};
     }
     throw BadRequest(404, "unknown_route");
@@ -1572,7 +1762,8 @@ void Control::run(Value collection, Value record, std::optional<Work>& slot) {
             };
         }
         auto receipt = acquire(spec, id + "-" + run_id, mission && !watch_request_max_items ? id : "",
-                               stopped, interrupt_fetch, request_time, watch_request_max_items, capture_request);
+                               stopped, interrupt_fetch, request_time, watch_request_max_items, capture_request,
+                               delivery_only ? Value{} : profiles::arm(rules, collection, run_id));
         if (watch_request_max_items > 0 && !delivery_only && !cancel->load() && now_seconds() >= deadline)
             receipt.set("acquisition_deadline_reached", true);
         return receipt;
@@ -1715,6 +1906,7 @@ void Control::tick(bool stopping) {
     if (stopping && checkpoint_standing_on_stop) stop_standing.store(true);
     for (auto* slot : slots()) finish(*slot);
     if (stopping) return;
+    if (pending_events) process_events();
     const auto now = now_seconds();
     const bool overlap_sources = flag(capabilities, "parallel_standing_sources");
     const bool parallel_sources = work && work->standing && overlap_sources;

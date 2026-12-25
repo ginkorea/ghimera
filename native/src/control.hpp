@@ -22,7 +22,7 @@ MissionLeadScope mission_lead_scope(const Spec& spec, const std::string& site_id
 using Acquire = std::function<json::Value(const Spec&, const std::string& run_id, const std::string& private_collection,
                                           const std::function<bool()>& cancelled, const std::function<bool()>& interrupt_fetch,
                                           const std::function<double()>& request_time,
-                                          int watch_request_max_items, const CaptureOptions& capture)>;
+                                          int watch_request_max_items, const CaptureOptions& capture, const json::Value& observation_source)>;
 
 // Whether a watch that was read under `before` may go on under `after`: its place in each site is kept by them.
 bool standing_revision_allowed(const Spec& before, const Spec& after);

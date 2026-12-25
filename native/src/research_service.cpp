@@ -26,6 +26,7 @@
 #include "result_archive.hpp"
 #include "store_command.hpp"
 #include "util.hpp"
+#include "url.hpp"
 
 namespace ghn::research {
 
@@ -495,6 +496,16 @@ std::string RunService::preview(const profiles::Plan& plan) const {
 Value RunService::inspect(const std::string& id) const {
     const Lock lock(mu_);
     return jobs_.contains(id) ? jobs_.at(id).record : Value{};
+}
+
+bool RunService::contains_origin(const std::string& id, const std::string& origin) const {
+    const auto job = inspect(id);
+    if (origin.empty() || job.str("phase") != "completed") return false;
+    const auto held = read_archive(output(id), most_result_);
+    if (held.receipt != *job.find("archive")) return false;
+    for (const auto& doc : held.result.find("harvest")->find("documents")->as_array())
+        if (public_http_origin(doc.str("url")) == origin) return true;
+    return false;
 }
 
 Value RunService::submit_profile(const profiles::Plan& plan, const std::string& key) {

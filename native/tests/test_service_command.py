@@ -106,8 +106,10 @@ robots = "obey"
         with (self.root / "log").open("w") as log, (self.root / "errors").open("w") as errors:
             proc = subprocess.Popen(command, stdout=log, stderr=errors, env=dict(os.environ, GHN_FIXTURE_TOKEN=TOKEN))
         try:
-            ready = json.loads(wait_until(lambda: (self.root / "log").read_text(), lambda text: "\n" in text or proc.poll() is not None).splitlines()[0])
-            assert ready["schema"] == "ghimera.collection-health/1", ready
+            output = wait_until(lambda: (self.root / "log").read_text(), lambda text: "\n" in text or proc.poll() is not None)
+            assert output, (self.root / "errors").read_text()
+            ready = json.loads(output.splitlines()[0])
+            assert ready.get("schema") == "ghimera.collection-health/1", ready
             self.port = ready["address"][1]
             yield proc
             if not kill and proc.poll() is None:
@@ -412,13 +414,21 @@ class Models(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path in ("/robots.txt", "/start"):
+            body = ("User-agent: *\nAllow: /\n" if self.path == "/robots.txt" else self.server.page).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain" if self.path == "/robots.txt" else "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         self.reply({"results": []})
 
     def do_POST(self):
         asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if "input" in asked:
             return self.reply({"object": "list", "model": asked["model"], "usage": {"prompt_tokens": 1, "total_tokens": 1},
-                               "data": [{"object": "embedding", "index": i, "embedding": [1.0] + [0.0] * 7} for i in range(len(asked["input"]))]})
+                               "data": [{"object": "embedding", "index": i, "embedding": [1.0] + [0.0] * 3} for i in range(len(asked["input"]))]})
         assert self.headers["Authorization"] == "Bearer fixture-model-key"
         if self.server.hold is not None:
             self.server.waiting.set()
@@ -438,6 +448,100 @@ class Models(http.server.BaseHTTPRequestHandler):
             self.wfile.write(body)
 
 
+def profile_demo(f, server, base):
+    """One genuine change, two independent approvals, a crash and a fresh watch."""
+    address = base.split("//")[1]
+    base = base.replace("127.0.0.1", "localhost.localdomain")
+    original = "<article><h1>Harbour</h1><p>The eastern port is open this morning.</p></article>"
+    changed = original.replace("open", "closed for maintenance")
+    page = f.root / "bodies/start"
+    page.write_text(original)
+    server.page = changed
+    with (f.root / "index.jsonl").open("a") as responses:
+        for path, name, mime in (("/start", "start", "text/html"), ("/robots.txt", "robots", "text/plain")):
+            print(json.dumps({"url": base + path, "status": 200, "body": name,
+                              "headers": {"content-type": mime}}), file=responses)
+    with (f.root / "decisions.toml").open("a") as decisions:
+        decisions.write('[[decision]]\nid="test"\nsources=["web_news"]\nhosts=["localhost.localdomain", "one.test"]\ndecision="collect"\nrobots="obey"\n')
+    folder = f.root / "profiles"
+    folder.mkdir()
+    source = Path(__file__).parents[2] / "examples/profiles.toml"
+    catalog = (source.read_text().replace("https://example.org/start", base + "/start")
+               .replace('"example.org"', '"localhost.localdomain"').replace("*/15 * * * *", "0 0 29 2 *")
+               .replace("bulletins.example.org/news", "one.test/held-one")
+               .replace('hosts = ["bulletins.example.org"]', 'hosts = ["one.test"]\nrender_html = true')
+               .replace('body = ["main"]', 'body = ["article"]'))
+    catalog += '\n[profiles.promoted]\nmode="standing"\nsites=["bulletins"]\nrecord_source="web_news"\nschedule="0 0 29 2 *"\n'
+    file = folder / "catalog.toml"
+    file.write_text(catalog)
+    options = ("--allow-sources", "outlet_fetch,web_news", "--test-server", address, "--test-server", f"[::1]:{server.server_port}")
+
+    def preview():
+        return json.loads(subprocess.check_output([f.binary, "profiles", "api", str(f.sock), "/v1/profiles"]))
+
+    def finished(watch):
+        return wait_until(lambda: request(f.sock, "collections/" + watch["id"]), lambda item: "active_run" not in item)
+
+    with f.running(*options):
+        initial = preview()
+        for target, rule in initial["triggers"].items():
+            assert rule["refusal"] == "disabled"
+            catalog = catalog.replace(f"[triggers.{target}]", f'[triggers.{target}]\nenabled=true\napproval="{rule["required_approval"]}"')
+    file.write_text(catalog)
+    with f.running(*options, kill=True):
+        active = preview()
+        assert all(not rule["refusal"] for rule in active["triggers"].values()), active
+        assert len(request(f.sock, "sites/port")["profiles"]) == 3
+        start = {"revision": active["profiles"]["monitor"]["revision"], "idempotency_key": "go", "run_now": True}
+        request(f.sock, "profiles/monitor/start", dict(start, revision="stale"), 409)
+        watch = request(f.sock, "profiles/monitor/start", start, 202)
+        assert request(f.sock, "profiles/monitor/start", start, 202) == watch
+        finished(watch)
+        assert not request(f.sock, "events")["items"]
+        page.write_text(changed)
+        f.act(watch, "run_now")
+        finished(watch)
+        events = wait_until(lambda: request(f.sock, "events")["items"], lambda rows: len(rows) == 2)
+        assert len({row["observation"] for row in events}) == 1
+        for row in events:
+            assert row["version"] == 2 and row["state"] == "launched", row
+            policy = request(f.sock, "events/" + row["id"])["policy"]
+            assert policy["required_approval"] == row["authorization"] and row["content_sha256"]
+            assert request(f.sock, "profile-runs/" + row["job_id"])["id"] == row["id"]
+        jobs = {row["target"]: row["job_id"] for row in events}
+        bounded, research = jobs["collect"], jobs["investigate"]
+        f.began("one")
+        study = wait_until(lambda: f.http("GET", "/runs/" + research),
+                           lambda job: job["phase"] in ("completed", "failed", "held"))
+        assert study["phase"] == "completed", (study, (f.root / "research" / (research + ".log")).read_text())
+        result = json.loads((f.root / "research" / (research + ".output/result.json")).read_text())
+        assert any(doc["url"] == base + "/start" for doc in result["harvest"]["documents"]), result["harvest"]["ledger"]
+    f.free("one")
+    with f.running(*options):
+        mission = f.reach({"id": bounded}, "completed")
+        assert mission["recovery_attempts"] == 1 and mission["run_count"] == 1
+        assert request(f.sock, "events")["items"] == events
+        assert f.http("GET", "/runs/" + research) == study
+        rows = [json.loads(line) for path in (f.root / "state/missions" / bounded).rglob("*.items.jsonl.gz")
+                for line in gzip.decompress(path.read_bytes()).splitlines()]
+        assert sorted(row["url"] for row in rows) == sorted([base + "/start", "https://one.test/held-one"])
+        route = "collections/" + bounded
+        run, = request(f.sock, route + "/runs")["items"]
+        proof = {"run_id": run["id"], "url": "https://one.test/held-one"}
+        request(f.sock, route + "/proposals", dict(proof, url="https://other.test/"), 403)
+        assert request(f.sock, route + "/proposals", proof)["origin"] == "https://one.test"
+        config = request(f.sock, "profiles/promoted/register", {"revision": active["profiles"]["promoted"]["revision"]}, 201)
+        approval = dict(proof, configuration_id=config["id"], revision=config["revision"], idempotency_key="approve")
+        promoted = request(f.sock, route + "/promotions", approval, 202)
+        assert promoted["run_count"] == 0 and promoted["promoted_from"]["collection_id"] == bounded
+        assert request(f.sock, route + "/promotions", approval, 202) == promoted
+        token = {"authorization": events[0]["authorization"]}
+        route = "triggers/" + events[0]["target"]
+        assert request(f.sock, route + "/pause", token)["refusal"] == "paused"
+        assert not request(f.sock, route + "/resume", token)["refusal"]
+
+
+
 def test_research_questions_run_as_processes_of_their_own(binary):
     golden = json.loads((Path(__file__).parent / "fixtures/research_golden.json").read_text())["runs"]
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Models)
@@ -447,6 +551,7 @@ def test_research_questions_run_as_processes_of_their_own(binary):
         base = f"http://127.0.0.1:{server.server_port}"
         plan = dict(golden[0]["recipe"], **{key: golden[1]["recipe"][key] for key in ("continuation", "research_recovery", "source_work")})
         (f.root / "runs").mkdir(mode=0o700)
+        plan["research"]["allowed_ports"].append(server.server_port)
         plan["journal"] = dict(plan["journal"], directory=str(f.root / "runs"))
         plan["search"] = dict(plan["search"], endpoint=base + "/search")
         plan["models"] = {role: dict(one, endpoint=base + "/v1/chat/completions", authorization="bearer", allow_plaintext_credentials=True) if isinstance(one, dict) else one
@@ -458,6 +563,9 @@ def test_research_questions_run_as_processes_of_their_own(binary):
         (f.root / "names.json").write_text(json.dumps({"schema": "chimera.command-credentials/1", "completions": [
             {"endpoint": base + "/v1/chat/completions", "environment_variable": "GHN_FIXTURE_MODEL"}]}))
         f.settings(f'''
+[recovery]
+on_restart = "continue"
+max_attempts = 2
 [research]
 schema = "ghimera.collection-service/2"
 directory = "{f.root / "research"}"
@@ -515,6 +623,7 @@ operation = "run"
                 held = job(second, "held")
                 assert held["recovery_hold"] == "not_admissible", held  # nobody knows what became of that call
                 assert f.http("POST", f"/runs/{second}/cancel")["phase"] == "cancelled"
+            profile_demo(f, server, base)
         finally:
             del os.environ["GHN_FIXTURE_MODEL"]
             server.shutdown()
