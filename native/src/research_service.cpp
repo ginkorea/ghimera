@@ -138,6 +138,7 @@ Executor own_process(const std::string& program, const std::string& directory, J
 // ── the service ──
 
 RunService::RunService(const Value& table, JobOptions options, Executor run, ServiceWire* services) : run_(std::move(run)), services_(services) {
+    source_ = options.source;
     config_ = [&] {
         try { return record::read("CollectionServiceConfig", table); }
         catch (const record::RecordError& e) { refuse("research", e.what()); }
@@ -212,7 +213,13 @@ void RunService::open_jobs() {
         const auto job = at(id).record;
         const auto phase = job.str("phase");
         const bool ended = phase == "completed" || phase == "cancelled" || phase == "failed", old = job.str("schema") == "ghimera.collection-job/1";
-        const char* other = job.str("policy_sha256") != policy_ ? "policy_changed" : job.str("recipe_sha256") != recipe_sha256_ ? "recipe_changed" : nullptr;
+        const char* other = nullptr;
+        if (job.str("policy_sha256") == policy_) {
+            if (job.str("recipe_sha256") != recipe_sha256_) other = "recipe_changed";
+        } else {
+            try { (void)effective(job); }
+            catch (const std::exception&) { other = "policy_changed"; }
+        }
         if (other) {
             // The Python service refuses to start here. This one also runs the standing watches, so it holds the job.
             if (!old) change(id, ended ? phase : "held", {{"failure", *job.find("failure")}, {"recovery_hold", other}});
@@ -316,6 +323,7 @@ void RunService::run(const std::string& run_id) {
 Value RunService::next_job(const Value& job) const {
     auto out = *config_.find("command");
     const auto run_id = job.str("run_id");
+    if (job.str("policy_sha256") != policy_) out.set("config_path", snapshot_path(run_id));
     out.set("run_id", run_id);
     out.set("output_directory", output(run_id));
     out.erase("request_path");
@@ -404,7 +412,11 @@ void RunService::hand_over_once(const std::string& run_id, Lock& lock) {
 }
 
 bool RunService::unchanged(const Value& job) const {
-    return job.str("recipe_sha256") == record::digest(Recipe::read(toml_to_json(bounded_file(config_.find("command")->str("config_path"), most_input_))).record);
+    const auto current = toml_to_json(bounded_file(config_.find("command")->str("config_path"), most_input_));
+    if (job.str("policy_sha256") == policy_) return job.str("recipe_sha256") == record::digest(Recipe::read(current).record);
+    if (current != recipe_->raw) return false;
+    (void)effective(job);
+    return true;
 }
 
 Value RunService::request_of(const std::string& run_id) const {
@@ -420,8 +432,9 @@ bool RunService::has_ended(const std::string& run_id) {
     try {
         const auto request = request_of(run_id);
         need(unchanged(at(run_id).record), "the recipe changed");
-        const auto held = finished_output(output(run_id), reservation_of(run_id, *recipe_, request), most_result_, most_input_);
-        check_against_records(*recipe_, run_id, request, held.result);
+        const auto recipe = effective(at(run_id).record);
+        const auto held = finished_output(output(run_id), reservation_of(run_id, recipe, request), most_result_, most_input_);
+        check_against_records(recipe, run_id, request, held.result);
         change(run_id, "handoff_pending", {{"archive", held.receipt}});
     } catch (const std::exception&) {
         return false;  // it stays held, with all its files
@@ -431,20 +444,95 @@ bool RunService::has_ended(const std::string& run_id) {
 }
 
 Value RunService::submit(const std::string& body) {
-    const auto request = read_request(*recipe_, json::parse(body));
+    return enqueue(read_request(*recipe_, json::parse(body)), *recipe_, "");
+}
+
+std::string RunService::binding(const std::string& snapshot, const std::string& request) const {
+    return sha256_hex("profile/1:" + policy_ + ai::content_digest_of(recipe_->raw) + sha256_hex(snapshot) + sha256_hex(request));
+}
+
+Recipe RunService::effective(const Value& job) const {
+    if (job.str("policy_sha256") == policy_) return *recipe_;
+    const auto id = job.str("run_id");
+    const auto snapshot = read_private_file(snapshot_path(id), most_input_);
+    const auto request = read_private_file(directory_ + "/" + id + ".request", most_input_);
+    need(binding(snapshot, request) == job.str("policy_sha256"), "profile policy, snapshot or request changed");
+    auto recipe = Recipe::read(json::parse(snapshot));
+    need(record::digest(recipe.record) == job.str("recipe_sha256"), "profile recipe changed");
+    return recipe;
+}
+
+Recipe RunService::derive(const profiles::Plan& plan) const {
+    need(plan.mode == "research" && plan.spec.record_source == source_, "research source differs from service");
+    auto raw = recipe_->raw;
+    const auto& base = recipe_->research();
+    auto& policy = *raw.find("research");
+    const auto& hosts = *plan.research.find("hosts");
+    for (const auto& host : hosts.as_array()) {
+        const auto& allowed = base.find("allowed_hosts")->as_array();
+        need(base.str("source_policy") != "configured_only" || std::find(allowed.begin(), allowed.end(), host) != allowed.end(),
+             "profile host outside research.allowed_hosts");
+    }
+    policy.set("allowed_hosts", hosts);
+    policy.set("source_policy", "configured_only");
+    for (const auto& [key, limit] : plan.limits.members()) {
+        need(limit.as_int() <= base.integer(key), "profile exceeds research." + key);
+        policy.set(key, limit);
+    }
+    policy.set("search_concurrency", std::min(base.integer("search_concurrency"), policy.integer("max_queries_per_round")));
+    raw.find("extraction")->set("profiles", *plan.research.find("profiles"));
+    need(static_cast<long long>(json::dump(raw).size()) <= most_input_, "derived recipe exceeds max_input_bytes");
+    return Recipe::read(raw);
+}
+
+std::string RunService::preview(const profiles::Plan& plan) const {
+    auto recipe = derive(plan);
+    const auto request = record::text(read_request(recipe, *plan.research.find("request")));
+    need(static_cast<long long>(request.size()) <= most_input_, "question exceeds max_input_bytes");
+    return binding(json::dump(recipe.raw), request);
+}
+
+Value RunService::inspect(const std::string& id) const {
+    const Lock lock(mu_);
+    return jobs_.contains(id) ? jobs_.at(id).record : Value{};
+}
+
+Value RunService::submit_profile(const profiles::Plan& plan, const std::string& key) {
+    need(!key.empty(), "missing profile admission key");
+    auto recipe = derive(plan);
+    return enqueue(read_request(recipe, *plan.research.find("request")), recipe, key);
+}
+
+Value RunService::enqueue(const Value& request, const Recipe& recipe, const std::string& key) {
     need(!request.has("local_documents"), "a caller of the service names no files of this machine");
     const auto text = record::text(request);
     need(static_cast<long long>(text.size()) <= most_input_, "the question is over command.max_input_bytes");
     const Lock lock(mu_);
     need(!closing_, "the service is stopping");
+    const auto run_id = key.empty() ? new_id() : sha256_hex("research:" + key).substr(0, 32);
+    const auto snapshot = key.empty() ? "" : json::dump(recipe.raw);
+    const auto policy = key.empty() ? policy_ : binding(snapshot, text);
+    if (!key.empty() && jobs_.contains(run_id)) {
+        const auto& held = jobs_.at(run_id).record;
+        need(held.str("policy_sha256") == policy && request_of(run_id) == request, "profile admission key conflict");
+        return held;
+    }
     need(static_cast<long long>(jobs_.size()) < config_.integer("max_jobs"), "research.max_jobs jobs are kept already");
     static const std::map<std::string, const char*> forms{{"", "1"}, {"1", "2"}, {"3", "2"}, {"2", "3"}, {"4", "5"}, {"5", "6"}, {"6", "7"}, {"7", "8"}};
-    const auto form = recovery_form(config_), run_id = new_id();
-    auto job = fields({{"schema", std::string("ghimera.collection-job/") + forms.at(form)}, {"run_id", run_id}, {"policy_sha256", policy_}, {"recipe_sha256", recipe_sha256_}, {"phase", "queued"}, {"updated_at", now_seconds()}});
+    const auto form = recovery_form(config_);
+    auto job = fields({{"schema", std::string("ghimera.collection-job/") + forms.at(form)}, {"run_id", run_id}, {"policy_sha256", policy}, {"recipe_sha256", record::digest(recipe.record)}, {"phase", "queued"}, {"updated_at", now_seconds()}});
     if (!form.empty()) {
         job.set("request_sha256", ai::content_digest_of(request));
         if (given(*config_.find("recovery"), "boundary")) job.set("recovery_boundary", config_.find("recovery")->str("boundary"));
     }
+    // Publish the manifest last. An interrupted admission can reuse only byte-identical inputs.
+    auto stage = [&](const std::string& path, const std::string& bytes) {
+        if (!key.empty() && std::filesystem::exists(path))
+            need(read_private_file(path, most_input_) == bytes, "conflicting pending research admission");
+        else write_private_file_once(path, bytes);
+    };
+    if (!key.empty()) stage(snapshot_path(run_id), snapshot);
+    stage(directory_ + "/" + run_id + ".request", text);
     auto& held = jobs_[run_id];
     try {
         save(held, job);
@@ -452,7 +540,6 @@ Value RunService::submit(const std::string& body) {
         jobs_.erase(run_id);
         throw;
     }
-    write_private_file_once(directory_ + "/" + run_id + ".request", text);
     launch(run_id);
     return held.record;
 }
@@ -475,7 +562,8 @@ Value RunService::recover(const std::string& run_id, const Value& selector) {
     need(given(config_, "recovery"), "[research.recovery] is not set");
     need(!closing_ && job.str("phase") == "held" && job.str("failure") == "interrupted" && !given(job, "archive") && !at(run_id).active, "only a run that was cut off and is held can go on");
     const auto held = [&](const char* why) { return change(run_id, "held", {{"failure", "interrupted"}, {"recovery_hold", why}}); };
-    if (job.str("policy_sha256") != policy_ || job.str("recipe_sha256") != recipe_sha256_) return held("policy_changed");
+    if (!unchanged(job)) return held("policy_changed");
+    const auto recipe = effective(job);
     const auto& policy = *config_.find("recovery");
     const auto form = recovery_form(config_), wanted = selector.is_null() ? "" : selector.str("schema");
     const bool attempt = wanted == "ghimera.model-attempt/1";
@@ -496,13 +584,13 @@ Value RunService::recover(const std::string& run_id, const Value& selector) {
     try {
         need(unchanged(job), "the recipe changed");
         const auto request = request_of(run_id);
-        const auto saved = last_saved(*recipe_, run_id);
+        const auto saved = last_saved(recipe, run_id);
         need(saved && *saved->record.find("request") == request, "nothing of the run was saved");
         need(!selector.is_object() || !given(selector, "snapshot_sha256") || attempt || selector.str("snapshot_sha256") == saved->sha256, "the run was saved elsewhere since");
         const auto rows = read_journal(*recipe_->journal, run_id).entries;
         ai::MemoryLog log({}, Array(rows.begin(), rows.end()));
-        need(ModelLog(log, recipe_->record).held().empty(), "a model call of the run has no known outcome");
-        ResultArchive::resume(output(run_id), reservation_of(run_id, *recipe_, request), most_input_);
+        need(ModelLog(log, recipe.record).held().empty(), "a model call of the run has no known outcome");
+        ResultArchive::resume(output(run_id), reservation_of(run_id, recipe, request), most_input_);
         place = saved->sha256;
     } catch (const std::exception&) {
         return held("not_admissible");
@@ -520,15 +608,15 @@ Value RunService::unknown_call(const std::string& run_id, const std::string& bod
     const auto asked = record::parse(decide ? "ModelReconciliationDecision" : "ModelObservationRequest", body);
     const Lock lock(mu_);
     const auto job = at(run_id).record;
-    need(recovery_form(config_) == "3" && !closing_ && job.str("phase") == "held" && job.str("failure") == "interrupted" && !given(job, "archive") && !at(run_id).active && job.str("policy_sha256") == policy_ &&
-             job.str("recipe_sha256") == recipe_sha256_ && job.integer("adoption_attempts") < config_.find("recovery")->integer("max_adoption_attempts"),
+    need(recovery_form(config_) == "3" && !closing_ && job.str("phase") == "held" && job.str("failure") == "interrupted" && !given(job, "archive") && !at(run_id).active && unchanged(job) && job.integer("adoption_attempts") < config_.find("recovery")->integer("max_adoption_attempts"),
          "a model call is decided on for a run that was cut off and is held");
     const auto request = request_of(run_id);
+    const auto recipe = effective(job);
     const auto& observed = decide ? *asked.find("observed") : asked;
-    const auto saved = last_saved(*recipe_, run_id);
+    const auto saved = last_saved(recipe, run_id);
     need(saved && saved->sha256 == observed.str("snapshot_sha256") && *saved->record.find("request") == request, saved ? "the run was last saved as " + saved->sha256 : "nothing of the run was saved");
-    if (!decide) return settle_unknown_call(*recipe_, run_id, saved->sha256);
-    const auto allowed = settle_unknown_call(*recipe_, run_id, saved->sha256, &asked);
+    if (!decide) return settle_unknown_call(recipe, run_id, saved->sha256);
+    const auto allowed = settle_unknown_call(recipe, run_id, saved->sha256, &asked);
     change(run_id, "held", {{"failure", "interrupted"}, {"recovery_hold", "manual_required"}, {"snapshot_sha256", saved->sha256}, {"model_attempt", allowed}});
     return allowed;
 }
@@ -583,7 +671,7 @@ ApiReply RunService::route(const std::string& method, const std::vector<std::str
     Lock lock(mu_);
     if (get && what.empty()) return reply(200, at(run_id).record);
     if (get && what == "model-attempts") {
-        need(at(run_id).record.str("recipe_sha256") == recipe_sha256_, "the run was taken in with another recipe");
+        need(unchanged(at(run_id).record), "the run was taken in with another recipe");
         auto out = Value::array();
         for (const auto& one : granted_attempts(read_journal(*recipe_->journal, run_id).rows())) out.push(one);
         return {200, json::dump(out)};

@@ -18,6 +18,7 @@
 
 #include "delivery.hpp"
 #include "private_api.hpp"
+#include "profiles.hpp"
 #include "research_command.hpp"
 
 namespace ghn::research {
@@ -34,6 +35,10 @@ public:
     ~RunService();  // stops
     // Nothing when the address is not one of these routes.
     std::optional<ApiReply> answer(const ApiRequest& request);
+    // Installed profiles use a deterministic admission key across the control and research stores.
+    std::string preview(const profiles::Plan& plan) const;
+    Value submit_profile(const profiles::Plan& plan, const std::string& key);
+    Value inspect(const std::string& id) const;
     Value health() const;
     Value manifest() const;
     void closing();  // takes no more work; what runs may finish
@@ -60,6 +65,12 @@ private:
     bool unchanged(const Value& record) const;
     Value request_of(const std::string& run_id) const;
     Value submit(const std::string& body);
+    Value enqueue(const Value& request, const Recipe& recipe, const std::string& key);
+    Recipe derive(const profiles::Plan& plan) const;
+    Recipe effective(const Value& job) const;
+    std::string binding(const std::string& snapshot, const std::string& request) const;
+    std::string snapshot_path(const std::string& id) const { return directory_ + "/" + id + ".profile"; }
+    std::string source_;
     Value cancel(const std::string& run_id, std::unique_lock<std::recursive_mutex>& lock);
     Value recover(const std::string& run_id, const Value& selector);
     Value unknown_call(const std::string& run_id, const std::string& body, bool decide);

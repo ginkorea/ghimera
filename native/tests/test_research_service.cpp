@@ -307,3 +307,31 @@ TEST(settings_of_the_research_service_that_do_not_fit_are_refused) {
         p.table.set("schema", "ghimera.collection-service/2"), p.table.set("recovery", policy);
     }, "has no source_processing");
 }
+
+TEST(profile_research_admission_is_bounded_and_replayable_after_restart) {
+    Port p;
+    p.open();
+    auto catalog = profiles::compile(profiles::read(std::string(GHN_FIXTURES) + "/../../../examples/profiles.toml"));
+    auto plan = catalog.plans.at("investigate");
+    auto wider = plan;
+    wider.limits.set("max_questions", 10);
+    CHECK_THROWS(p.service->preview(wider));
+    CHECK_EQ(p.service->preview(plan).size(), 64U);
+    const auto job = p.service->submit_profile(plan, "event");
+    const auto id = job.str("run_id");
+    const auto snapshot = json::parse(read_file(p.dir + "/service/" + id + ".profile"));
+    CHECK_EQ(snapshot.find("research")->str("source_policy"), "configured_only");
+    CHECK_EQ(snapshot.find("research")->integer("max_pages_per_round"), 3);
+    CHECK(snapshot.find("extraction")->find("profiles")->as_array().front().has("comments"));
+    p.reach(id, "completed");
+    const auto legs = p.legs.load();
+    p.open();
+    CHECK_EQ(p.service->submit_profile(plan, "event").str("phase"), "completed");
+    CHECK_EQ(p.legs.load(), legs);
+    plan.research.find("request")->set("intent", "Another question");
+    CHECK_THROWS(p.service->submit_profile(plan, "event"));
+    p.ResearchDesk::table("research").set("source_policy", "configured_only");
+    p.ResearchDesk::table("research").set("allowed_hosts", json::Array{"other.test"});
+    p.open();
+    CHECK_THROWS(p.service->preview(plan));
+}
