@@ -303,7 +303,16 @@ TEST(helper_processes_run_side_by_side_from_a_pinned_copy_and_without_the_collec
     }
     CHECK(std::filesystem::is_empty(dir + "/private"));
     make_dirs(dir + "/private/package-left/x");
+    const auto unrelated = dir + "/other";
+    make_dirs(unrelated);
+    write_file_atomic(unrelated + "/keep", "retained");
+    std::filesystem::permissions(unrelated, std::filesystem::perms(0750));
+    std::filesystem::create_directory_symlink(unrelated, dir + "/private/package-link");
+    std::filesystem::create_directory_symlink(unrelated, dir + "/private/package-left/x/link");
     { Worker worker(argv, 20, 0, {}, pool); CHECK(!path_exists(dir + "/private/package-left")); }
+    CHECK(std::filesystem::is_empty(dir + "/private"));
+    CHECK(std::filesystem::status(unrelated).permissions() == std::filesystem::perms(0750));
+    CHECK_EQ(read_file(unrelated + "/keep"), std::string("retained"));
 
     std::filesystem::create_symlink("/etc/hostname", dir + "/code/helper/linked.py");
     CHECK(says(refusal([&] { WorkerCode code(pool.packages); }), "is a link"));

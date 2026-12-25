@@ -222,6 +222,7 @@ json::Value Documents::ask(const std::string& op, json::Value request, const std
             pool.processes = settings_.workers;
             pool.directory = settings_.work_directory;
             pool.fresh = true;
+            pool.sealed = true;
             helpers_ = std::make_unique<Worker>(command(), settings_.timeout_seconds, 20.0, cancelled, pool);
         }
     }

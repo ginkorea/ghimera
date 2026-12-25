@@ -177,11 +177,19 @@ std::string WorkerCode::copy_into(const std::string& directory) const {
 
 void WorkerCode::remove(const std::string& copy) {
     if (copy.empty()) return;
+    namespace fs = std::filesystem;
     std::error_code error;
-    std::filesystem::permissions(copy, std::filesystem::perms(0700), error);
-    for (std::filesystem::recursive_directory_iterator entry(copy, error), end; !error && entry != end; entry.increment(error))
-        if (entry->is_directory(error)) std::filesystem::permissions(entry->path(), std::filesystem::perms(0700), error);
-    std::filesystem::remove_all(copy, error);
+    // A crashed worker may have left links. Only reopen real directories
+    // in the private package tree. Never change the target of a link.
+    const auto unlock = [&](const fs::path& directory) {
+        fs::permissions(directory, fs::perms(0700), fs::perm_options::replace | fs::perm_options::nofollow, error);
+    };
+    if (fs::is_directory(fs::symlink_status(copy, error))) {
+        unlock(copy);
+        for (fs::recursive_directory_iterator entry(copy, error), end; !error && entry != end; entry.increment(error))
+            if (fs::is_directory(entry->symlink_status(error))) unlock(entry->path());
+    }
+    fs::remove_all(copy, error);
 }
 
 Worker::Worker(std::vector<std::string> argv, double timeout_seconds, double startup_timeout_seconds,
@@ -196,10 +204,12 @@ Worker::Worker(std::vector<std::string> argv, double timeout_seconds, double sta
             if (directory_lock_ >= 0) ::close(directory_lock_);
             throw std::runtime_error("worker: another collector uses the directory " + pool_.directory);
         }
-        for (const auto& left : std::filesystem::directory_iterator(pool_.directory))  // from a collector that was killed
-            if (starts_with(left.path().filename().string(), "package-")) WorkerCode::remove(left.path());
     }
     try {
+        if (directory_lock_ >= 0) {
+            for (const auto& left : std::filesystem::directory_iterator(pool_.directory))
+                if (starts_with(left.path().filename().string(), "package-")) WorkerCode::remove(left.path());
+        }
         json::Value hello = call("hello", json::Value::object(), startup_timeout_seconds, cancelled);
         if (const json::Value* ops = hello.find("ops"))
             for (const auto& o : ops->as_array()) ops_.push_back(o.as_string());
@@ -253,6 +263,9 @@ void Worker::start(Child& child) {
     rc = posix_spawn_file_actions_adddup2(&actions, pair[1], STDIN_FILENO);
     if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, pair[1], STDOUT_FILENO);
     const bool apart = pool_.sealed || !pool_.directory.empty();
+    // A native library can write diagnostics while the loader is still
+    // starting. Only the helper protocol may return errors about private inputs.
+    if (!rc && pool_.sealed) rc = posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
     if (!rc && apart) rc = posix_spawn_file_actions_addclosefrom_np(&actions, STDERR_FILENO + 1);
     if (!rc && !pool_.directory.empty()) rc = posix_spawn_file_actions_addchdir_np(&actions, pool_.directory.c_str());
     if (!rc) rc = posix_spawnp(&pid, args[0], &actions, nullptr, args.data(), apart ? variables.data() : environ);
