@@ -2,6 +2,7 @@
 
 import argparse
 import contextlib
+import errno
 import json
 import os
 import resource
@@ -14,7 +15,28 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "native/tests"))
 from test_service_command import fixture, request, wait_until  # noqa: E402
 
 
-def verify(stage, previous):
+@contextlib.contextmanager
+def fill(path, size):
+    # Refuse to allocate on anything other than the tiny disposable mounts.
+    info = os.statvfs(path)
+    if info.f_blocks * info.f_frsize != size or not os.path.ismount(path):
+        raise RuntimeError("use scripts/check-storage-pressure.sh")
+    with (path / "load").open("xb", buffering=0) as file:
+        try:
+            for _ in range(1 + size // 65536):
+                file.write(bytes(65536))
+        except OSError as exc:
+            if exc.errno != errno.ENOSPC:
+                raise
+        else:
+            raise RuntimeError("expected a full test filesystem")
+        try:
+            yield
+        finally:
+            (path / "load").unlink()
+
+
+def verify(stage, previous, pressure=False):
     binary = stage / "bin/ghimera-native"
     subprocess.run(["sha256sum", "--check", "SHA256SUMS"], check=True, cwd=stage)
     clean = {"PATH": "/no-programs", "LANG": "C.UTF-8"}
@@ -35,6 +57,20 @@ def verify(stage, previous):
             specs,
         ]
         service = ["--service", stage / "deploy/service.toml"]
+
+        if pressure:
+            assert not previous
+            clean["TMPDIR"] = "/scratch"
+            local = f.root / "floors"
+            local.write_text(
+                service[1]
+                .read_text()
+                .replace(
+                    "min_free_bytes = 536870912",
+                    "min_free_bytes = 1048576\nmin_temp_free_bytes = 1048576",
+                )
+            )
+            service[1] = local
 
         def run(*args):
             return json.loads(subprocess.check_output([binary, *args], env=clean))
@@ -123,6 +159,42 @@ def verify(stage, previous):
             assert not request(f.sock, "operations")["active"]
         with running(previous or binary, not previous):
             original = collect("before")
+            if pressure:
+                for mount, size, reason in (
+                    ("/scratch", 4 << 20, "temporary_storage_pressure"),
+                    ("/tmp", 32 << 20, "storage_pressure"),
+                ):
+                    with fill(Path(mount), size):
+                        assert (
+                            request(f.sock, "operations")["scheduler"]["pressure_reason"] == reason
+                        )
+                        refused = request(
+                            f.sock,
+                            "collections",
+                            dict(
+                                configuration_id="first",
+                                revision=original[0]["revision"],
+                                idempotency_key=reason,
+                            ),
+                            409,
+                        )
+                        assert refused["error"] == reason, refused
+                    assert not request(f.sock, "operations")["scheduler"]["pressure_reason"]
+                    assert collect(reason) == collect(reason)
+                    print(f"{reason} recovered")
+        if pressure:
+            # Leave space to create the staging tree, then force a short copy.
+            with (state / "payload").open("xb") as payload:
+                payload.write(bytes(2 << 20))
+            snapshots = Path("/snapshots")
+            failed_copy = subprocess.run(
+                [binary, "maintenance", "backup", state, snapshots / "copy", "--apply"],
+                env=clean,
+                capture_output=True,
+                timeout=30,
+            )
+            assert failed_copy.returncode > 0 and not list(snapshots.iterdir()), failed_copy
+            print("full snapshot volume left no partial copy")
 
         # Force an actual failed write after staging starts. The original must
         # still pass audit and the destination must remain unpublished.
@@ -167,5 +239,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stage", type=Path)
     parser.add_argument("--previous", type=Path)
+    parser.add_argument("--pressure", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
-    verify(args.stage.resolve(), args.previous)
+    verify(args.stage.resolve(), args.previous, args.pressure)
