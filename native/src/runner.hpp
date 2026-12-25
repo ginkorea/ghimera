@@ -143,6 +143,7 @@ public:
 
 private:
     friend class Visit;
+    friend class PictureAbility;
     struct Run;
     struct GroundedPage;
     struct RenderedPage;
@@ -212,12 +213,6 @@ private:
                const RobotsRules* redirect_rules = nullptr, std::FILE* output = nullptr, long long media_cap = 0,
                const Seed* api_seed = nullptr, ResponseBodySink* body_sink = nullptr,
                const std::function<double()>& resource_time = {});
-    // `language` is the page's, for reading its pictures; what was read goes into `readings`.
-    json::Value capture_refs(Run& run, const Site& site, const std::string& item, const std::string& digest,
-                             const std::string& published_at, const std::vector<MediaPosition>& positions,
-                             const std::string& language = {}, json::Value* readings = nullptr);
-    // Decodes a picture and reads its words; an outcome when it is not to be stored.
-    std::string read_picture(Run& run, const Site& site, const std::string& url, const std::string& body, const std::string& language, json::Value& found);
     RobotsEntry robots_for(Run& run, const Site& site, const std::string& url, const Gate& gate, bool cited,
                            const std::function<double()>& resource_time = {});
     RenderedPage render_page(Run& run, const Site& site, const Response& response);
