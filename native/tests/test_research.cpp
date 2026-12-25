@@ -2,6 +2,7 @@
 // (tools/make_research_golden.py), stopped at every place and gone on with, and on their own.
 #include <algorithm>
 #include <filesystem>
+#include <mutex>
 
 #include "collect_fakes.hpp"
 #include "record_shapes.hpp"
@@ -43,6 +44,9 @@ struct Bench {
     std::string folder;
     MadeUpSite site;
     FakeWire wire;
+    // Page fetches and model calls can overlap. Allocate a crash snapshot
+    // and copy its files under the same lock as the recorded reply index.
+    std::mutex contact;
     size_t answered = 0;  // of the models' recorded replies
     std::function<void(const std::string& what)> before = [](const std::string&) {};
     Recipe recipe;
@@ -52,6 +56,7 @@ struct Bench {
     explicit Bench(const std::string& name, const std::function<void(json::Value&)>& change = {}, const std::string& at = temp_dir()) : run(run_named(name)), folder(at), recipe(read(change)) {
         for (const auto& page : all_pages().as_array()) site.pages[page.str("url")] = page;
         wire.answer = [this](const FakeWire::Call& call) {
+            std::lock_guard lock(contact);
             const auto& to = call.policy.endpoint;
             before(to);
             if (ends_with(to, "/embeddings")) return vectors_for(call.request.body, to.find(":10/") != std::string::npos);
@@ -63,7 +68,10 @@ struct Bench {
             const auto& reply = run.find("replies")->as_array().at(answered++);
             return ServiceResponse{static_cast<int>(reply.integer("status")), reply.str("body"), {{"content-type", "application/json"}}};
         };
-        site.asked = [this](const std::string& url) { before(url); };
+        site.asked = [this](const std::string& url) {
+            std::lock_guard lock(contact);
+            before(url);
+        };
         if (const auto* files = run.find("store"); files && !files->is_null()) {
             auto config = *files->find("config");
             config.set("directory", folder + "/store");
@@ -251,6 +259,7 @@ TEST(a_question_to_the_store_is_written_down_first_and_its_encoder_is_never_paid
         std::string open;
         auto world = b.world();
         world.now = [&] {
+            std::lock_guard lock(b.contact);
             if (!open.empty()) {  // the run saves its place next: by now the store has answered
                 fs::remove_all(open + "/store");
                 fs::copy(b.folder + "/store", open + "/store", fs::copy_options::recursive);
