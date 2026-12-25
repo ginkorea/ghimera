@@ -1,6 +1,7 @@
 // Core pieces: JSON (Python-compatible), text, hashing, URLs, regex, cron, specs, dates, policy,
 // pace, items, HTML. Expected values marked "Python" were computed with Ghimera 0.4.20.
 #include <unistd.h>
+#include <sys/stat.h>
 
 #include <cstdlib>
 #include <filesystem>
@@ -864,4 +865,30 @@ capture = true
     CHECK_THROWS(plan_abilities(site, &comments));
     for (const auto& name : seed_kinds()) CHECK(reader_for(name) != nullptr);
     CHECK(!reader_for("unknown"));
+}
+
+TEST(atomic_replacement_keeps_modes_under_a_private_umask_and_cleans_failed_staging) {
+    namespace fs = std::filesystem;
+    const auto dir = temp_dir(), path = dir + "/snapshot", other = dir + "/earlier";
+    write_file_atomic(other, "unrelated");
+    fs::create_hard_link(other, path + ".tmp." + std::to_string(::getpid()));
+    struct Mask {
+        mode_t previous = ::umask(0077);
+        ~Mask() { ::umask(previous); }
+    } mask;
+    write_file_atomic(path, "first", 0640);
+    CHECK_EQ(static_cast<unsigned>(fs::status(path).permissions()), 0640U);
+    write_file_atomic(path, "second");
+    CHECK_EQ(static_cast<unsigned>(fs::status(path).permissions()), 0600U);
+    CHECK_EQ(read_file(path), std::string("second"));
+    CHECK_EQ(read_file(other), std::string("unrelated"));
+    CHECK(!create_exclusive(path, "third"));
+    CHECK_EQ(read_file(path), std::string("second"));
+    fs::create_directory(dir + "/occupied");
+    bool refused = false;
+    try { write_file_atomic(dir + "/occupied", "cannot replace a directory"); }
+    catch (const std::runtime_error&) { refused = true; }
+    CHECK(refused && fs::is_directory(dir + "/occupied"));
+    for (const auto& item : fs::directory_iterator(dir))
+        CHECK(!item.path().filename().string().starts_with(".ghimera-object-"));
 }

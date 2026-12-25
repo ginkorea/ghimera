@@ -408,21 +408,6 @@ std::string read_file(const std::string& path) {
     return ss.str();
 }
 
-void write_file_atomic(const std::string& path, const std::string& data, unsigned mode) {
-    std::string tmp = path + ".tmp." + std::to_string(getpid());
-    int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, mode);
-    if (fd < 0) throw std::runtime_error("cannot write " + tmp + ": " + std::strerror(errno));
-    size_t off = 0;
-    while (off < data.size()) {
-        ssize_t n = ::write(fd, data.data() + off, data.size() - off);
-        if (n <= 0) { ::close(fd); throw std::runtime_error("short write to " + tmp); }
-        off += static_cast<size_t>(n);
-    }
-    ::fsync(fd);
-    ::close(fd);
-    if (::rename(tmp.c_str(), path.c_str()) != 0) throw std::runtime_error("cannot rename to " + path);
-}
-
 namespace {
 
 void write_all(int fd, std::string_view data) {
@@ -446,7 +431,10 @@ void read_exact(std::FILE* file, uint64_t bytes, const std::function<void(std::s
     if (std::fgetc(file) != EOF || std::ferror(file)) throw std::runtime_error("object length mismatch");
 }
 
-bool create_object(const std::string& path, unsigned mode, const std::function<void(int)>& write_object) {
+enum class Publication { exclusive, replace };
+
+bool publish_object(const std::string& path, unsigned mode, Publication policy,
+                    const std::function<void(int)>& write_object) {
     const auto slash = path.rfind('/');
     const std::string parent = slash == std::string::npos ? "." : path.substr(0, slash + 1);
     std::string temporary = parent + "/.ghimera-object-XXXXXX";
@@ -454,15 +442,23 @@ bool create_object(const std::string& path, unsigned mode, const std::function<v
     if (fd < 0) throw std::runtime_error("cannot stage a new object");
     bool closed = false;
     try {
-        if (::fchmod(fd, mode) != 0) throw std::runtime_error("cannot set staged object permissions");
         write_object(fd);
+        // Keep the staging file private until complete. Apply the requested
+        // mode even under a restrictive service umask. Private state uses 0600.
+        if (::fchmod(fd, mode) != 0) throw std::runtime_error("cannot set staged object permissions");
         if (::fsync(fd) != 0) throw std::runtime_error("cannot sync staged object");
         int status = ::close(fd);
         closed = true;
         if (status != 0) throw std::runtime_error("cannot close staged object");
-        bool created = ::link(temporary.c_str(), path.c_str()) == 0;
-        if (!created && errno != EEXIST) throw std::runtime_error("cannot publish staged object");
-        ::unlink(temporary.c_str());
+        bool created = true;
+        if (policy == Publication::replace) {
+            if (::rename(temporary.c_str(), path.c_str()) != 0) throw std::runtime_error("cannot replace staged object");
+        } else {
+            created = ::link(temporary.c_str(), path.c_str()) == 0;
+            if (!created && errno != EEXIST) throw std::runtime_error("cannot publish staged object");
+            if (::unlink(temporary.c_str()) != 0) throw std::runtime_error("cannot remove staged object");
+        }
+        temporary.clear();
         int directory = ::open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
         if (directory < 0) throw std::runtime_error("cannot open object directory");
         status = ::fsync(directory);
@@ -471,19 +467,23 @@ bool create_object(const std::string& path, unsigned mode, const std::function<v
         return created;
     } catch (...) {
         if (!closed) ::close(fd);
-        ::unlink(temporary.c_str());
+        if (!temporary.empty()) ::unlink(temporary.c_str());
         throw;
     }
 }
 
 }  // namespace
 
+void write_file_atomic(const std::string& path, const std::string& data, unsigned mode) {
+    publish_object(path, mode, Publication::replace, [&](int fd) { write_all(fd, data); });
+}
+
 bool create_exclusive(const std::string& path, const std::string& data, unsigned mode) {
-    return create_object(path, mode, [&](int fd) { write_all(fd, data); });
+    return publish_object(path, mode, Publication::exclusive, [&](int fd) { write_all(fd, data); });
 }
 
 bool create_exclusive(const std::string& path, std::FILE* data, uint64_t bytes, unsigned mode) {
-    return create_object(path, mode, [&](int fd) {
+    return publish_object(path, mode, Publication::exclusive, [&](int fd) {
         read_exact(data, bytes, [&](std::string_view part) { write_all(fd, part); });
     });
 }
