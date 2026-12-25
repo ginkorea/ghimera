@@ -1,6 +1,7 @@
 #include "profiles.hpp"
 
 #include <filesystem>
+#include <iostream>
 #include <set>
 #include "registry.hpp"
 #include "control.hpp"
@@ -47,10 +48,12 @@ Value research_plan(Model& model, const Spec& spec, const Value& definitions) {
             if (!supported.contains(key)) refuse(where + "." + key, "cannot be applied by the research page reader");
         bool shared = site.thread.has_value() || !site.follow.empty() || !site.stop.empty() ||
                       !site.paginate.empty() || site.max_links_per_page || !site.document_config_sha256.empty() || raw.has("media");
+        if (site.thread && !site.thread->comments_url.empty())
+            refuse(where, "use a bounded mission for a separate forum comments endpoint");
         std::set<std::string> urls;
         for (const auto& seed : site.seeds) {
             if (seed.kind != "item" && seed.kind != "list" && seed.kind != "feed" &&
-                seed.kind != "sitemap" && !seed.records)
+                seed.kind != "sitemap" && seed.kind != "json" && !seed.records)
                 refuse(where, seed.kind + " requires a dedicated collector and cannot be read as a research page");
             if (seed.api && (!seed.api->credential_env.empty() || !seed.api->cursor_path.empty() ||
                              !seed.api->quota_scope.empty() || !seed.api->quota_error_path.empty()))
@@ -214,6 +217,31 @@ Catalog compile(const Value& document) {
     catalog.document = document;
     catalog.revision = ai::content_digest_of(document);
     auto resolved = definitions;
+    const auto templates = settings(top, "templates");
+    for (const auto& [id, pattern] : templates.members()) {
+        name(id, "templates");
+        const auto& fields = table(&pattern, "templates." + id);
+        for (const auto& [field, value] : fields.members())
+            if (field != "extraction" || !value.is_object())
+                refuse("templates." + id, "only extraction settings may be inherited");
+    }
+    std::set<std::string> applied;
+    for (auto& [id, site] : resolved.members()) {
+        if (!site.is_object()) refuse("sites." + id, "expected a table");
+        if (!site.has("template")) continue;
+        const auto key = site.str("template");
+        const auto* pattern = templates.find(key);
+        if (!pattern || !pattern->has("extraction")) refuse("sites." + id + ".template", "select a named extraction template");
+        auto extraction = *pattern->find("extraction");
+        if (site.has("extraction"))
+            for (const auto& [field, value] : table(site.find("extraction"), "sites." + id + ".extraction").members())
+                extraction.set(field, value);
+        site.set("extraction", std::move(extraction));
+        site.erase("template");
+        applied.insert(key);
+    }
+    for (const auto& [id, _] : templates.members())
+        if (!applied.contains(id)) refuse("templates." + id, "select this template in a site");
     const auto defaults = settings(top, "defaults");
     for (const auto& [key, value] : defaults.members()) {
         if (key != "max_pages_per_run" && key != "max_items_per_run")
@@ -311,6 +339,30 @@ Value read(const std::string& path) {
 }
 
 Value command(const std::vector<std::string>& args) {
+    if (!args.empty() && args[0] == "init") {
+        if (args.size() > 5) refuse("profiles init", "use [NAME URL [KIND [RECORD_SOURCE]]]");
+        auto ask = [&](size_t index, const char* prompt, std::string fallback = {}) {
+            if (args.size() > index) return args[index];
+            if (args.size() > 1 && !fallback.empty()) return fallback;
+            std::cerr << prompt << " > ";
+            std::string value;
+            if (!std::getline(std::cin, value) && fallback.empty()) refuse("profiles init", "missing input");
+            return value.empty() ? fallback : py_strip(value);
+        };
+        const auto id = ask(1, "Site name"), url = ask(2, "Seed URL");
+        const auto kind = ask(3, "Reader [item], list, feed or sitemap", "item");
+        const auto source = ask(4, "Record source [web_news]", "web_news");
+        if (!is_authored_http_url(url)) refuse("profiles init", "enter a credential-free HTTP or HTTPS seed");
+        if (kind != "item" && kind != "list" && kind != "feed" && kind != "sitemap")
+            refuse("profiles init", "for custom mappings start from a reader example or migrate an existing watch");
+        const auto host = url_host(url);
+        auto site = fields({{"hosts", json::Array{host}}, {"seeds", json::Array{fields({{"url", url}, {"kind", kind}})}}});
+        if (kind != "item") site.set("follow", json::Array{R"(^https?://)"});
+        auto watch = fields({{"mode", "standing"}, {"sites", json::Array{id}}, {"record_source", source}, {"schedule", "0 * * * *"}});
+        auto draft = fields({{"schema", "ghimera.profiles/1"}, {"sites", fields({{id, site}})}, {"profiles", fields({{"monitor", watch}})}});
+        compile(draft);
+        return draft;
+    }
     if (args.size() == 2) {
         if (args[0] == "migrate") return migrate(read(args[1]));
         if (args[0] == "preview" || args[0] == "check") return compile(read(args[1])).preview();
@@ -326,6 +378,6 @@ Value command(const std::vector<std::string>& args) {
         if (reply.status < 200 || reply.status >= 300) refuse("profiles api", json::dump(reply.body));
         return reply.body;
     }
-    refuse("profiles", "use check|preview|migrate FILE or api SOCKET|URL PATH [JSON]");
+    refuse("profiles", "use init [NAME URL [KIND [RECORD_SOURCE]]] or check|preview|migrate FILE or api SOCKET|URL PATH [JSON]");
 }
 }  // namespace ghn::profiles

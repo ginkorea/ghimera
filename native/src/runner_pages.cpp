@@ -554,8 +554,7 @@ void RunnerPages::read(KeptPage& page) {
             read_.erase(at);
         }
     }
-    const auto found = held ? std::move(*held) : read_again(page);
-    const auto type = browser::essence(found.response.header("content-type"));
+    const auto type = browser::essence(held ? held->response.header("content-type") : page.response.str("content_type", "text/html"));
     const auto reader = settings_.readers.find(url_host(page.url));
     const Site* site = reader == settings_.readers.end() ? nullptr : &reader->second;
     const auto* seed = site ? seed_at(*site, page.url) : nullptr;
@@ -583,6 +582,7 @@ void RunnerPages::read(KeptPage& page) {
         }
     if (type == "application/json" || type == "text/csv" || (seed && (seed->kind == "feed" || seed->kind == "sitemap")))
         throw PageRefused("content_type_unwanted", "no approved reader for this response");
+    const auto found = held ? std::move(*held) : read_again(page);
     if (!found.refusal.is_null()) throw PageRefused("extraction_failed", found.refusal.str("detail", found.refusal.str("reason")));
     if (py_strip(found.item.str("text")).empty()) throw PageRefused("extraction_failed", "the page has no text");
     if (found.item.find("provider_record")->has("document_parse")) {

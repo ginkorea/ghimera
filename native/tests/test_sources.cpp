@@ -858,7 +858,7 @@ TEST(mapped_row_pictures_wait_for_admission_and_recheck_an_unchanged_document) {
 
 TEST(shared_research_readers_parse_and_replay_original_bytes) {
     using namespace ghn;
-    for (const std::string kind : {"list", "item", "records", "api", "csv", "sitemap"}) {
+    for (const std::string kind : {"list", "item", "records", "api", "csv", "sitemap", "json"}) {
         Pages d;
         const std::string url = "https://site.test/start";
         std::string mime = "text/html", body = "<html><body><h1>Port</h1><a href='/yes'>Read</a><a href='/no'>Skip</a></body></html>";
@@ -878,6 +878,10 @@ TEST(shared_research_readers_parse_and_replay_original_bytes) {
         } else if (kind == "item") {
             site.set("thread", fields({{"post", "div"}, {"id", "i"}, {"body", "p"}}));
             body = "<html><head><title>Topic</title></head><body><div><i>123</i><p>Harbour</p></div></body></html>";
+        } else if (kind == "json") {
+            mime = "application/json";
+            seed.set("links", Array{fields({{"rows", "rows"}, {"relation", "result"}, {"url", "url"}, {"title", "title"}})});
+            body = R"({"rows":[{"url":"https://site.test/yes","title":"Harbour"}]})";
         } else if (kind == "sitemap") {
             mime = "application/xml";
             body = R"(<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://site.test/yes</loc></url></urlset>)";

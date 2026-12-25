@@ -34,7 +34,7 @@ const json::Value& shape_named(const std::string& name) {
         out.at("Extracted").find("fields")->push(json::parse(
             R"(["native_rows",{"t":"list","of":"@NativeRow"},[],1])"));
         out.emplace("MediaPosition", json::parse(R"({"extra":"forbid","fields":[
-            ["url","str"],["kind","str"],["source_sha256","str"],["ordinal","int"]
+            ["url","str"],["kind","str"],["source_sha256","str"],["ordinal","int"],["parent","str","",1]
         ]})"));
         out.at("Extracted").find("fields")->push(json::parse(
             R"(["media_positions",{"t":"list","of":"@MediaPosition"},[],1])"));

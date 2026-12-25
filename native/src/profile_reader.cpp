@@ -3,6 +3,8 @@
 #include <algorithm>
 
 #include "forum.hpp"
+#include "listing.hpp"
+#include "picture_ability.hpp"
 #include "record_json.hpp"
 #include "record_shapes.hpp"
 #include "records.hpp"
@@ -43,8 +45,8 @@ void install_reader(RunnerPages::Settings& settings, const json::Value& profile,
     if (reader.media.pictures && reader.media.pictures->reading)
         strict::refuse(id, "configure research image analysis under visuals, or run picture reading in a bounded mission");
     for (const auto& seed : reader.seeds) {
-        if (seed.records) {
-            const std::string mime = seed.records->format == "csv" ? "text/csv" : "application/json";
+        if (seed.records || seed.kind == "json" || (reader.thread && reader.thread->json && seed.kind == "item")) {
+            const std::string mime = seed.records && seed.records->format == "csv" ? "text/csv" : "application/json";
             if (!contains(*policy, "content_types", mime)) strict::refuse(id, "requires research.content_types to include " + mime);
         }
         if (seed.kind == "feed" || seed.kind == "sitemap") {
@@ -85,10 +87,18 @@ void select_leads(const Site& site, KeptPage& page) {
 bool read_rows(const Site& site, const RunnerPages::Settings& settings, const std::string& type, KeptPage& page) {
     const auto* seed = seed_at(site, page.url);
     const bool records = seed && seed->records;
-    if (!records && (!site.thread || (seed && seed->kind != "item"))) return false;
+    const bool listing = seed && seed->kind == "json";
+    if (!records && !listing && (!site.thread || (seed && seed->kind != "item"))) return false;
     if (page.raw.size() > static_cast<size_t>(settings.extraction.integer("max_input_bytes", 16 << 20)))
         throw PageRefused("bound_exceeded", "source exceeds extraction.max_input_bytes");
-    json::Array rows;
+    json::Array rows, media;
+    auto positions = [&](const std::string& id, const std::vector<MediaPosition>& found) {
+        for (const auto& position : found) {
+            if (media.size() >= static_cast<size_t>(site.media.max_positions)) break;
+            media.push_back(fields({{"url", position.url}, {"kind", position.kind}, {"source_sha256", page.sha256},
+                {"ordinal", position.ordinal}, {"parent", id}}));
+        }
+    };
     std::set<std::string> ids, seen;
     const auto limit = static_cast<size_t>(site.max_items_per_run);
     const auto max_links = static_cast<size_t>(settings.extraction.integer("max_links", 200));
@@ -108,7 +118,16 @@ bool read_rows(const Site& site, const RunnerPages::Settings& settings, const st
         rows.push_back(fields({{"id", id}, {"text", text}, {"source_sha256", page.sha256}, {"parents", parents}, {"url", url}}));
     };
     std::string encoding = "utf-8";
-    if (records) {
+    if (listing) {
+        if (type != "application/json") throw PageRefused("content_type_unwanted", "the mapped API requires JSON");
+        auto list = read_api_listing(page.raw, page.url, seed->links);
+        page.title = seed->title;
+        for (const auto& row : list.entries) {
+            if (rows.size() == limit) break;
+            add(row.relation + ":" + row.locator, row.title + " " + row.content + " " + row.observed, row.url, {});
+            link(row.url, row.title);
+        }
+    } else if (records) {
         const auto& mapping = *seed->records;
         if (type != (mapping.format == "csv" ? "text/csv" : "application/json"))
             throw PageRefused("content_type_unwanted", "response type differs from the records mapping");
@@ -119,17 +138,20 @@ bool read_rows(const Site& site, const RunnerPages::Settings& settings, const st
             json::Array parents;
             if (item.thread.is_object() && !item.thread.str("parent_id").empty()) parents.push_back(item.thread.str("parent_id"));
             add(item.key, item.body.empty() ? item.title : item.body, item.url, std::move(parents));
-            link(item.url, item.title);
+            if (site.media.capture) positions(item.key, row_media(item.url, site.media, item.links));
+            if (url_defrag(item.url) != url_defrag(page.url)) link(item.url, item.title);
             for (const auto& url : item.links) link(url, item.title);
         }
     } else {
-        if (type != "text/html" && type != "application/xhtml+xml") return false;
-        const auto thread = recipe_forum(site)->read(decode_body(page.raw, page.response.str("content_type")), page.url, "UTC");
+        if (site.thread->json ? type != "application/json" : (type != "text/html" && type != "application/xhtml+xml"))
+            throw PageRefused("content_type_unwanted", "response type differs from forum mapping");
+        const auto thread = recipe_forum(site)->read(decode_body(page.raw, page.response.str("content_type")), page.url, "UTC", false, &site.media);
         page.title = thread.title;
         for (const auto& post : thread.posts) {
             if (rows.size() == limit) break;
             json::Array parents;
             for (const auto& id : post.reply_ids) parents.push_back(id);
+            positions(post.key, post.media);
             add(post.key, post.text, post.permalink, std::move(parents));
             for (const auto& url : post.links) link(url, post.key);
         }
@@ -138,9 +160,10 @@ bool read_rows(const Site& site, const RunnerPages::Settings& settings, const st
     if (page.title.empty()) page.title = page.url;
     page.language = "und";
     page.about.set("extracted", fields({{"native_rows", std::move(rows)}}));
+    if (!media.empty()) page.about.find("extracted")->set("media_positions", media);
     page.parse = fields({{"schema", "chimera.extraction-evidence/1"}, {"source_sha256", page.sha256}, {"source_url", page.url},
         {"text_sha256", sha256_hex(page.text)}, {"config_digest", settings.extraction_sha256.empty() ? sha256_hex(site.site_id) : settings.extraction_sha256},
-        {"parser_revision", records ? "ghimera-native/records" : "ghimera-native/thread"}, {"encoding", encoding},
+        {"parser_revision", listing ? "ghimera-native/json" : records ? "ghimera-native/records" : "ghimera-native/thread"}, {"encoding", encoding},
         {"decode_replacements", 0}, {"selection", "profile"}, {"profile_id", site.site_id}, {"locators", json::Array{}},
         {"missing_fields", json::Array{}}, {"declared_language", {}}, {"language_confidence", 0.0}, {"language_margin", 0.0},
         {"language_sample_chars", 0}, {"language_hint_disagrees", false}, {"raw_markdown_sha256", sha256_hex(page.text)}, {"omitted_links", omitted}});

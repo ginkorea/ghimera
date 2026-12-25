@@ -19,6 +19,8 @@
 #include "json.hpp"
 #include "pace.hpp"
 #include "policy.hpp"
+#include "profiles.hpp"
+#include "record_json.hpp"
 #include "runner.hpp"
 #include "rx.hpp"
 #include "search.hpp"
@@ -41,6 +43,8 @@ const char* kUsage =
     "  --page URL=FILE    use a page you saved, for this address (repeat it; no network is used)\n"
     "  --replay DIR       use pages saved earlier with --save\n"
     "  --decisions FILE   which sites may be read; needed to read live pages (repeatable)\n"
+    "  --profile NAME     try the sites selected by a catalog profile against saved responses\n"
+    "  --json             structured content preview for saved responses\n"
     "  --site ID          only this site of the file\n"
     "  --items N          pages or threads to read for each site (3)\n"
     "  --save DIR         keep the pages read, to try again without the network\n"
@@ -93,6 +97,7 @@ struct Folder {  // a private folder that goes when the trial ends
 std::string guess_type(const std::string& file, const std::string& body) {
     if (ends_with(ascii_lower(file), ".pdf") || starts_with(body, "%PDF")) return "application/pdf";
     if (ends_with(ascii_lower(file), ".docx")) return docs::kDocxType;
+    if (ends_with(ascii_lower(file), ".csv")) return "text/csv";
     if (ends_with(ascii_lower(file), ".txt")) return "text/plain; charset=utf-8";
     const auto start = body.find_first_not_of(" \t\r\n\xEF\xBB\xBF");
     if (start == std::string::npos) return "text/html";
@@ -315,7 +320,8 @@ int try_command(const std::vector<std::string>& arguments, std::ostream& out, st
     std::vector<std::string> decision_files, test_servers;
     std::vector<std::pair<std::string, std::string>> pages;
     int items = 3;
-    bool detect_languages = false;
+    bool detect_languages = false, structured = false;
+    std::string profile;
     for (size_t i = 0; i < arguments.size(); ++i) {
         const auto& a = arguments[i];
         const auto next = [&]() -> const std::string& {
@@ -333,6 +339,8 @@ int try_command(const std::vector<std::string>& arguments, std::ostream& out, st
         else if (a == "--replay") replay = next();
         else if (a == "--save") save = next();
         else if (a == "--decisions") decision_files.push_back(next());
+        else if (a == "--profile") profile = next();
+        else if (a == "--json") structured = true;
         else if (a == "--site") only = next();
         else if (a == "--items") items = std::clamp(std::stoi(next()), 1, 50);
         else if (a == "--worker") worker_command = next();
@@ -351,7 +359,12 @@ int try_command(const std::vector<std::string>& arguments, std::ostream& out, st
     if (file.empty()) { out << kUsage; return 2; }
     Spec spec;
     try {
-        spec = load_spec_file(file);
+        if (profile.empty()) spec = load_spec_file(file);
+        else {
+            auto catalog = profiles::compile(profiles::read(file));
+            if (!catalog.plans.contains(profile)) throw SpecError("select a profile listed by profiles preview FILE");
+            spec = std::move(catalog.plans.at(profile).spec);
+        }
     } catch (const std::exception& e) {
         out << "This config can't be used yet:\n  " << e.what() << "\n";
         return 2;
@@ -361,6 +374,7 @@ int try_command(const std::vector<std::string>& arguments, std::ostream& out, st
         if (spec.sites.empty()) { out << "There is no site " << only << " in this file.\n"; return 2; }
     }
     const bool saved = !pages.empty() || !replay.empty();
+    if (!saved && (structured || !profile.empty())) throw SpecError("catalog and JSON previews require --page or --replay");
     if (saved && !search_file.empty()) throw std::runtime_error("--search asks search engines, so it goes with the live site, not saved pages");
     if (saved && !attended_file.empty()) throw std::runtime_error("--attended-browser opens the live site, not saved pages");
     if (!pages.empty() && !replay.empty()) throw std::runtime_error("use --page or --replay, not both");
@@ -419,6 +433,41 @@ int try_command(const std::vector<std::string>& arguments, std::ostream& out, st
     Runner runner(net, state, *pacer, decisions, options);
     const auto result = runner.run(spec, utc_stamp(now_seconds()));
 
+    if (structured) {
+        // Content is explicitly requested from a local fixture. Keep transport,
+        // session data, response headers and free-form diagnostics out of it.
+        auto display = [](const std::string& url) {
+            if (!is_authored_http_url(url)) return std::string();
+            return url.substr(0, url.find_first_of("?#"));
+        };
+        json::Array rows, links, errors;
+        for (const auto& item : result.items) {
+            auto row = ai::fields({{"site", item.find("watch")->str("site_id")}, {"url", display(item.str("url"))}});
+            for (auto key : {"item_id", "item_kind", "title", "text", "language", "published_at", "version"})
+                if (const auto* v = item.find(key)) row.set(key, *v);
+            if (auto thread = item.find("thread")) {
+                row.set("root_id", thread->str("root_id"));
+                row.set("parent_id", thread->str("parent_id"));
+            }
+            if (const auto* provider = item.find("provider_record"))
+                if (const auto* pictures = provider->find("pictures")) row.set("pictures", static_cast<long long>(pictures->size()));
+            rows.push_back(std::move(row));
+        }
+        std::set<std::string> seen;
+        for (const auto& [url, response] : net.pages()) {
+            if (response.content_type() != "text/html" || response.body.empty()) continue;
+            HtmlDoc doc(decode_body(response.body, response.header("content-type")));
+            for (const auto& [target, label] : anchors(doc, url)) {
+                if (links.size() >= 200) break;
+                const auto shown = display(target);
+                if (!shown.empty() && seen.insert(shown).second)
+                    links.push_back(ai::fields({{"from", display(url)}, {"url", shown}, {"label", py_prefix(label, 200)}}));
+            }
+        }
+        for (const auto& refusal : result.receipt.find("refusals")->as_array()) errors.push_back(refusal.str("reason"));
+        out << json::dump(ai::fields({{"schema", "ghimera.site-preview/1"}, {"items", rows}, {"links", links}, {"refusals", errors}})) << "\n";
+        return rows.empty() ? 1 : 0;
+    }
     out << spec.title << "\n" << (saved ? "Read from saved pages." : "Read from the live site.") << " Nothing was stored or sent.\n";
     bool clean = true;
     for (const auto& site : spec.sites) {

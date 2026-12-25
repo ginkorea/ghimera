@@ -484,6 +484,29 @@ class Models(http.server.BaseHTTPRequestHandler):
             self.wfile.write(body)
 
 
+def test_guided_site_and_content_preview(binary):
+    with fixture(binary) as f:
+        url = "https://one.test/start"
+        cmd = [binary, "profiles", "init"]
+        draft = json.loads(subprocess.check_output(cmd, input=f"one\n{url}\n\n\n".encode()))
+        assert draft == json.loads(subprocess.check_output(cmd + ["one", url]))
+        draft["templates"] = {"article": {"extraction": {"body": ["article"]}}}
+        draft["sites"]["one"].update(template="article", comments={"row": ".post", "body": "p", "id_attribute": "data-id"})
+        page = f.root / "article.html"
+        page.write_text('<article>Report<a href="/more?key=protected">Next</a></article>'
+                        '<div class="post" data-id="123"><p>Reply</p></div>')
+        config = f.root / "draft.json"
+        config.write_text(json.dumps(draft))
+        trial = [binary, "try", config, "--profile", "monitor", "--json", "--page", f"{url}={page}"]
+        data = json.loads(subprocess.check_output(trial))
+        assert "protected" not in str(data) and data["links"][0]["url"] == "https://one.test/more"
+        article, comment = data["items"]
+        assert comment["root_id"] == article["item_id"] and comment["text"] == "Reply"
+        draft["templates"]["article"]["hosts"] = ["other.test"]
+        config.write_text(json.dumps(draft))
+        assert subprocess.run(trial, capture_output=True).returncode != 0
+
+
 def test_catalog_activation_preserves_running_work(binary):
     with fixture(binary) as f:
         f.settings()
