@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 import os
 import statistics
 import sys
@@ -21,21 +22,41 @@ def usage(pid):
     return cpu, peak, writes
 
 
-def measure(binary, workers, count, monitor):
+def measure(binary, workers, count, monitor, limits=False, idle=0):
     with fixture(binary) as f:
-        f.settings(f"[jobs]\nmax_active_jobs = {workers}\n")
+        policy = f"[resources]\nmax_active = {workers}\n" if limits else ""
+        f.settings(f"[jobs]\nmax_active_jobs = {workers}\n" + policy)
         for name in f.names:
             f.free(name)
         start = time.perf_counter()
         with f.running() as proc:
             startup = time.perf_counter() - start
-            configs = [f.http("POST", "/v1/configurations", dict(id=name, mode="mission", recipe=name,
-                              max_requests=50, max_seconds=60), status=201) for name in f.names]
+            initial_cpu, _, _ = usage(proc.pid)
+            if idle:
+                time.sleep(idle)
+            idle_cpu = usage(proc.pid)[0] - initial_cpu
+            configs = [
+                f.http(
+                    "POST",
+                    "/v1/configurations",
+                    dict(id=name, mode="mission", recipe=name, max_requests=50, max_seconds=60),
+                    status=201,
+                )
+                for name in f.names
+            ]
 
             def admit(n):
                 config = configs[n % len(configs)]
-                return f.http("POST", "/v1/collections", dict(configuration_id=config["id"],
-                              revision=config["revision"], idempotency_key=f"sample-{n}"), status=202)
+                return f.http(
+                    "POST",
+                    "/v1/collections",
+                    dict(
+                        configuration_id=config["id"],
+                        revision=config["revision"],
+                        idempotency_key=f"sample-{n}",
+                    ),
+                    status=202,
+                )
 
             f.reach(admit(count), "completed")
             before, _, written = usage(proc.pid)
@@ -60,10 +81,24 @@ def measure(binary, workers, count, monitor):
             stored = sum(p.stat().st_size for p in (f.root / "state").rglob("*") if p.is_file())
             for job in jobs:
                 f.items(job)
-            return dict(binary=binary, concurrency=workers, monitor=monitor, missions=count,
-                        ready_ms=startup * 1000, median_submit_ms=statistics.median(latencies),
-                        items_per_second=count * 2 / elapsed, seconds=elapsed, cpu_seconds=cpu - before,
-                        peak_rss_kib=peak, state_bytes=stored, write_bytes=writes - written)
+            return dict(
+                binary=binary,
+                concurrency=workers,
+                monitor=monitor,
+                limits=limits,
+                missions=count,
+                idle_seconds=idle,
+                idle_cpu_seconds=idle_cpu,
+                p95_submit_ms=sorted(latencies)[math.ceil(0.95 * count) - 1],
+                ready_ms=startup * 1000,
+                median_submit_ms=statistics.median(latencies),
+                items_per_second=count * 2 / elapsed,
+                seconds=elapsed,
+                cpu_seconds=cpu - before,
+                peak_rss_kib=peak,
+                state_bytes=stored,
+                write_bytes=writes - written,
+            )
 
 
 if __name__ == "__main__":
@@ -71,12 +106,39 @@ if __name__ == "__main__":
     parser.add_argument("binaries", nargs="+")
     parser.add_argument("--count", type=int, default=24)
     parser.add_argument("--pairs", type=int, default=3)
-    parser.add_argument("--monitor", action="store_true", help="poll operations on the last binary per submission")
+    parser.add_argument(
+        "--monitor", action="store_true", help="poll operations on the last binary per submission"
+    )
+    parser.add_argument(
+        "--limits", action="store_true", help="also run the final binary with shared limits"
+    )
+    parser.add_argument(
+        "--all-limits", action="store_true", help="compare only builds with shared limits enabled"
+    )
+    parser.add_argument(
+        "--idle", type=float, default=0, help="sample idle CPU over this many seconds"
+    )
+    parser.add_argument(
+        "--min-relative", type=float, help="minimum throughput ratio to the first binary"
+    )
     args = parser.parse_args()
+    if args.count < 1 or args.pairs < 1 or args.idle < 0:
+        parser.error("use positive counts and nonnegative idle seconds")
     for width in (1, 3):
-        runs = [(name, False) for name in args.binaries]
+        runs = [(name, False, args.all_limits) for name in args.binaries]
         if args.monitor:
-            runs.append((args.binaries[-1], True))
+            runs.append((args.binaries[-1], True, args.all_limits))
+        if args.limits and not args.all_limits:
+            runs.append((args.binaries[-1], False, True))
+        rates = {run: [] for run in runs}
         for i in range(args.pairs):
-            for name, monitor in runs[::(-1 if i % 2 else 1)]:
-                print(json.dumps(measure(name, width, args.count, monitor)), flush=True)
+            for run in runs[:: (-1 if i % 2 else 1)]:
+                name, monitor, limits = run
+                result = measure(name, width, args.count, monitor, limits, args.idle)
+                rates[run].append(result["items_per_second"])
+                print(json.dumps(result), flush=True)
+        if args.min_relative is not None:
+            floor = statistics.median(rates[runs[0]]) * args.min_relative
+            for run in runs[1 : len(args.binaries)]:
+                if statistics.median(rates[run]) < floor:
+                    raise SystemExit(f"throughput regression at concurrency {width} for {run[0]}")

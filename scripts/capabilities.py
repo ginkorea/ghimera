@@ -1,5 +1,6 @@
 """Validate the inventory in NEXT-STEPS.md and export it as JSON."""
 
+import argparse
 import json
 import re
 from pathlib import Path
@@ -34,7 +35,19 @@ def native_tests(cell):
     return tests
 
 
+def check_boundaries():
+    # Operational policies must stay usable without individual acquisition engines.
+    forbidden = {"runner", "control", "research", "browser", "worker", "pages", "profiles"}
+    for name in ("resources", "operations", "maintenance"):
+        for extension in ("cpp", "hpp"):
+            source = ROOT / "native/src" / f"{name}.{extension}"
+            imports = set(re.findall(r'^#include "([^"]+)\.hpp"', source.read_text(), re.M))
+            if imports & forbidden:
+                raise ValueError(f"{source.name} depends directly on {imports & forbidden}")
+
+
 def inventory():
+    check_boundaries()
     rows = {}
     for line in (ROOT / "NEXT-STEPS.md").read_text().splitlines():
         if not re.match(r"^\| [A-Z]\d+ ", line):
@@ -54,6 +67,16 @@ def inventory():
             "python": files("src/ghimera", py),
             "python_tests": files("tests", pytest),
         }
+    # A status downgrade must be reviewed separately from a documentation edit.
+    expected = {
+        "Python only": {"A15", "B28", "B29", "B30"},
+        "Partly": {"B31", "D20"},
+        "Needs a library": {"C41", "C42", "C43"},
+    }
+    for status, keys in expected.items():
+        actual = {key for key, row in rows.items() if row["status"] == status}
+        if actual != keys:
+            raise ValueError(f"review native coverage changes for {status}: {keys ^ actual}")
     missing = BASELINE.difference(rows)
     if missing:
         raise ValueError(f"missing capabilities {sorted(missing)}")
@@ -61,4 +84,13 @@ def inventory():
 
 
 if __name__ == "__main__":
-    print(json.dumps(inventory(), ensure_ascii=False, indent=2))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--test-log", type=Path, help="require a passing result per native case")
+    args = parser.parse_args()
+    data = inventory()
+    if args.test_log:
+        seen = set(re.findall(r"^ok +([A-Za-z0-9_]+)$", args.test_log.read_text(), re.M))
+        required = {test["case"] for row in data.values() for test in row["native_tests"]}
+        if required - seen:
+            raise SystemExit(f"Missing passing native tests: {sorted(required - seen)}")
+    print(json.dumps(data, ensure_ascii=False, indent=2))

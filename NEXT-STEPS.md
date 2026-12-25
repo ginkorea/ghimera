@@ -22,7 +22,7 @@ More rules:
 | Part | Where | State |
 |---|---|---|
 | Python library and commands | `src/ghimera/`, 246 files | complete: all 192 capabilities |
-| C++ collector | `native/`, about 70,000 lines | 180 of the 192, 5 partly, 7 not |
+| C++ collector | `native/`, about 70,000 lines | 183 of the 192, 2 partly, 4 Python only, 3 need additional libraries |
 | Tests | `tests/` (Python), `native/tests/` (C++, and Python scripts that drive it) | see [verification](#verification) |
 | Docs | `docs/`; for the C++ start with [NATIVE.md](docs/NATIVE.md) | |
 
@@ -46,6 +46,16 @@ enter persisted identity or affect a decision. Python remains a library and comp
 
 The first shared page implementation uses existing site settings and execution contexts.
 See [shared readers](docs/NATIVE.md#shared-readers-and-site-overrides).
+
+## Milestone 5 qualification
+
+The native service now shares resource limits across execution modes. Operators can adjust
+admission limits online, inspect pressure, review evidence and restore verified offline copies.
+See [deployment and qualification](docs/PRODUCTION.md) for the scope of each guarantee.
+A29, B18 and B19 now have native implementations covering browser capture provenance and
+the full language candidate list. The language detector is heuristic. Classification here
+means the function is available and tested, with no claim of identical decisions to Lingua.
+Model runtimes, optional Python operations and physical-device tests remain explicit gates.
 
 ## Milestone 4 implementation
 
@@ -302,7 +312,7 @@ State: **C++** means the C++ does it by itself. **Partly**: the C++ does most of
 | A26 | Turn pages by clicking in the person's browser | C++ | attended.cpp | test_browser.cpp: `a_next_page_is_reached_by_the_click_its_settings_name` | browser_pagination_types.py, human_browser.py | test_human_browser.py, test_human_browser_collection.py |
 | A27 | Check every move of the person's browser before it leaves the page | C++ | attended.cpp | test_browser.cpp: `every_move_of_the_persons_browser_is_asked_about_before_it_is_made` | browser_navigation.py, browser_navigation_types.py, browser_operation.py, browser_operation_types.py | test_browser_navigation_guard.py, test_browser_pagination_tor.py |
 | A28 | Prove that the person's browser really goes through Tor | C++ | attended.cpp | test_browser.cpp: `a_browser_that_does_not_prove_tor_reads_nothing` | browser_tor.py, human_browser.py | test_human_browser.py, test_human_browser_collection.py |
-| A29 | Record and re-check how a browser page was obtained | Partly | browser_records.cpp, browser_log.cpp | test_browser.cpp: `browser_records_of_the_python_version_hold_here_and_a_changed_one_does_not` | human_browser_validation.py, human_browser_types.py, browser_types.py | test_attended_browser.py, test_browser_downloads.py |
+| A29 | Record and re-check how a browser page was obtained | C++ | browser_records.cpp, browser_log.cpp, source_check.cpp, graph_records.cpp | test_browser.cpp: `browser_records_of_the_python_version_hold_here_and_a_changed_one_does_not`; test_sources.cpp: `a_research_run_reads_through_the_persons_browser_and_asks_them_at_a_login` | human_browser_validation.py, human_browser_types.py, browser_types.py | test_attended_browser.py, test_browser_downloads.py |
 | A30 | Search with your own SearXNG, JSON or HTML answers | C++ | search.cpp | test_search.cpp: `a_searxng_server_answers_in_json_or_in_its_own_page` | search.py, searxng.py, search_config.py, search_html_types.py | test_intent_research.py, test_search_conformance.py |
 | A31 | Search an Ahmia onion index that you run | C++ | search.cpp | test_search.cpp: `an_ahmia_index_is_asked_exactly_and_partly_answered_is_not_answered` | ahmia.py, ahmia_config.py, ahmia_wire.py | test_ahmia.py |
 | A32 | Search through an MCP tool | C++ | search.cpp | test_search.cpp: `a_search_tool_is_called_through_its_route_or_an_mcp_session` | mcp_leads.py, mcp_lead_config.py, watch_grounding.py | test_mcp_leads.py, test_watch.py |
@@ -347,8 +357,8 @@ State: **C++** means the C++ does it by itself. **Partly**: the C++ does most of
 | B15 | Set size and time limits for reading a page, cutting long pages and saying how much was cut | C++ | reading.cpp | test_read.cpp: `limits_cut_a_page_and_say_how_much` | extraction.py, extraction_config.py | test_html_extraction.py, test_extraction_recovery.py |
 | B16 | Parse untrusted pages in a separate process that has no network and can be killed | C++ | sealed.cpp, pages.cpp | test_pages.cpp: `a_page_that_breaks_the_reader_costs_only_itself`; test_pages.cpp: `nothing_is_in_reach_from_inside_the_sandbox` | html_worker.py, extraction.py, passive_worker.py, persistent_worker.py | test_html_extraction.py, test_extraction_recovery.py |
 | B17 | Record how each page was read: source and text digests, config, encoding, method, missed fields | C++ | reading.cpp | test_read.cpp: `limits_cut_a_page_and_say_how_much` | extraction_types.py, extraction_attempts.py, extraction.py | test_extraction_recovery.py, test_html_extraction.py |
-| B18 | Tell the language of a text when the site config does not say, and Traditional from Simplified Chinese | Partly | language.cpp | test_language.cpp: `short_news_is_told_apart_in_the_languages_the_python_version_knows` | watch_extract.py, native_worker.py | test_native_worker.py, test_watch.py |
-| B19 | Choose the candidate languages and how sure the detector must be, and flag pages whose declared language disagrees | Partly | language.cpp | test_language.cpp: `how_sure_it_must_be_is_a_setting`; test_language.cpp: `a_declared_language_disagrees_only_when_it_is_another_language` | html_worker.py, fast_reader.py, document_worker.py, extraction_config.py | test_fast_reader.py, test_html_extraction.py |
+| B18 | Tell the language of a text when the site config does not say, and Traditional from Simplified Chinese | C++ | language.cpp | test_language.cpp: `short_news_is_told_apart_in_the_languages_the_python_version_knows`; test_language.cpp: `all_candidate_languages_are_selectable_and_low_evidence_is_inconclusive` | watch_extract.py, native_worker.py | test_native_worker.py, test_watch.py |
+| B19 | Choose the candidate languages and how sure the detector must be, and flag pages whose declared language disagrees | C++ | language.cpp | test_language.cpp: `how_sure_it_must_be_is_a_setting`; test_language.cpp: `a_declared_language_disagrees_only_when_it_is_another_language` | html_worker.py, fast_reader.py, document_worker.py, extraction_config.py | test_fast_reader.py, test_html_extraction.py |
 | B20 | Read the text layer of a PDF and the web links written into it | C++ | pdfium.cpp, documents.cpp | test_documents.cpp: `a_watch_reads_pdf_and_word_files_without_python` | watch_extract.py, native_worker.py | test_native_worker.py, test_watch.py |
 | B21 | Convert a PDF to structured text (headings, lists, page count) with no AI models | C++ | pdf_layout.cpp | test_documents.cpp: `a_pdf_becomes_headings_columns_tables_and_captions` | documents.py, document_worker.py, document_types.py, native_document.py | test_browser_downloads.py, test_browser_guarded_collection.py |
 | B22 | Convert a Word (.docx) file to text with headings, lists, tables and links | C++ | docx.cpp | test_documents.cpp: `word_files_become_headings_lists_tables_and_links` | documents.py, document_worker.py | test_browser_downloads.py, test_browser_guarded_collection.py |

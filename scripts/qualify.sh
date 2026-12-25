@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Local synthetic qualification only. No installation, publication or service manager changes.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+baseline=$(realpath "${1:?supply a previous build containing ghimera-native and ghn_tests}")
+for name in $(compgen -e | grep -E '(^|_)(TOKEN|SECRET|PASSWORD|API_KEY)$' || true); do
+    unset "$name"
+done
+umask 077
+mkdir -p gate-work
+work=$(mktemp -d "$PWD/gate-work/qualification.XXXXXXXX")
+echo "Reports in $work"
+python=${GHIMERA_GATE_PYTHON:-$PWD/.venv/bin/python}
+export GHIMERA_NATIVE_BUILD=${GHIMERA_NATIVE_BUILD:-$PWD/gate-work/build}
+build=$(realpath -m "$GHIMERA_NATIVE_BUILD")
+[[ "$baseline" != "$build" && -x "$baseline/ghn_tests" && -x "$baseline/ghimera-native" ]]
+git rev-parse HEAD > "$work/commit"
+uname -sm > "$work/platform"
+scripts/verify.sh release 2>&1 | tee "$work/regression.log"
+cp "$build/capabilities.json" "$work/"
+cp "$build/Testing/Temporary/LastTest.log" "$work/integration.log"
+cmake -S native -B "$work/core" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+cmake --build "$work/core" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
+for copy in one two; do
+    scripts/package-native.sh "$work/core" "$work/$copy" | tee "$work/package-$copy.log"
+done
+cmp "$work/one.tar.gz" "$work/two.tar.gz"
+sed "s|/opt/ghimera/current|$work/one|" native/deploy/ghimera.service > "$work/ghimera.service"
+systemd-analyze verify "$work/ghimera.service"
+"$python" scripts/verify_install.py "$work/one" | tee "$work/fresh.log"
+"$python" scripts/verify_install.py "$work/one" --previous "$baseline/ghimera-native" | tee "$work/upgrade.log"
+"$python" scripts/benchmark.py "$build/ghn_tests" --baseline "$baseline/ghn_tests" > "$work/latency.jsonl"
+"$python" scripts/benchmark_service.py "$baseline/ghimera-native" "$work/one/bin/ghimera-native" \
+    --count 72 --pairs 7 --monitor --limits --idle 1 --min-relative 0.8 > "$work/throughput.jsonl"
+"$python" scripts/endurance.py "$work/one/bin/ghimera-native" \
+    --seconds "${GHIMERA_ENDURANCE_SECONDS:-3600}" --restart 300 | tee "$work/endurance.jsonl"
+cmake -S native -B "$work/san" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DGHN_SANITIZE=ON \
+    -DCMAKE_CXX_FLAGS_DEBUG="-O0 -g1" -DGHN_SEALED_TEST_BINARY="$build/ghn_tests"
+cmake --build "$work/san" --parallel "${GHIMERA_SANITIZER_JOBS:-1}"
+shards=${GHIMERA_SANITIZER_SHARDS:-1}
+[[ "$shards" =~ ^[1-9][0-9]*$ && "$shards" -le 8 ]]
+pids=()
+for ((n = 0; n < shards; n++)); do
+    ASAN_OPTIONS=detect_leaks=1 "$work/san/ghn_tests" --shard "$n" "$shards" > "$work/san-$n.log" 2>&1 &
+    pids+=("$!")
+done
+failed=0
+for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+cat "$work"/san-*.log > "$work/sanitizers.log"
+[[ "$failed" == 0 ]]
+grep -E '^[0-9]+ tests, 0 failures$' "$work/sanitizers.log"
+"$python" scripts/capabilities.py --test-log "$work/sanitizers.log" > "$work/sanitized.json"
+echo "All local checks passed for $(cat "$work/commit") on $(cat "$work/platform")" | tee "$work/result"

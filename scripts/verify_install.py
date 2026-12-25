@@ -4,6 +4,8 @@ import argparse
 import contextlib
 import json
 import os
+import resource
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -41,7 +43,7 @@ def verify(stage, previous):
             run("preflight", *policy, "--service", stage / f"deploy/{settings}.toml")
 
         @contextlib.contextmanager
-        def running(program, current):
+        def running(program, current, *, empty=False):
             args = [
                 program,
                 "api",
@@ -55,6 +57,25 @@ def verify(stage, previous):
                 f.root,
                 *policy,
             ]
+            if empty:
+                blank = f.root / "empty"
+                blank.mkdir()
+                args = [
+                    program,
+                    "api",
+                    "--socket",
+                    f.sock,
+                    "--state",
+                    f.root / "idle",
+                    "--out",
+                    f.root / "idle/out",
+                    "--specs",
+                    blank,
+                    "--allow-sources",
+                    "web_news",
+                    "--decisions",
+                    stage / "deploy/decisions.toml",
+                ]
             if current:
                 args.extend(service)
             proc = subprocess.Popen(
@@ -98,9 +119,28 @@ def verify(stage, previous):
             assert receipt["feed"]["written"] == 2, receipt
             return mission, receipt
 
+        with running(binary, True, empty=True):
+            assert not request(f.sock, "operations")["active"]
         with running(previous or binary, not previous):
             original = collect("before")
+
+        # Force an actual failed write after staging starts. The original must
+        # still pass audit and the destination must remain unpublished.
+        def limit_writes():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (4096, 4096))
+
         backup = f.root / "backup"
+        failed = subprocess.run(
+            [binary, "maintenance", "backup", state, backup, "--apply"],
+            env=clean,
+            preexec_fn=limit_writes,
+            capture_output=True,
+            timeout=30,
+        )
+        assert failed.returncode > 0 and not backup.exists()
+        assert not list(f.root.glob(".ghimera-snapshot-*"))
+        assert run("maintenance", "audit", state)["database"] == "ok"
         digest = run("maintenance", "backup", state, backup, "--apply")["sha256"]
         run("maintenance", "verify", backup, digest)
         with running(binary, True):
