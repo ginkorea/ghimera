@@ -35,7 +35,7 @@ def check_research(f, run_id):
     assert b"fixture-model-key" not in result
 
 
-def exercise(binary, seconds, restart, max_rss, mixed=False):
+def exercise(binary, seconds, restart, max_rss, mixed=False, pause=0.35, min_missions=0):
     started = time.monotonic()
     batches = crashes = restarts = peak = descriptors = 0
     cpu = 0.0
@@ -45,6 +45,7 @@ def exercise(binary, seconds, restart, max_rss, mixed=False):
         f.settings(
             "[jobs]\nmax_active_jobs=3\nmax_jobs=32\nmax_queued=12\n"
             "[resources]\nmax_active=3\nmax_per_host=1\nmin_free_bytes=16777216\n"
+            "min_free_inodes=8192\n"
             + ("reserved_research=1\nreserved_collection=1\n" if mixed else "")
             + extra
         )
@@ -123,11 +124,12 @@ def exercise(binary, seconds, restart, max_rss, mixed=False):
                     if peak > max_rss or descriptors > 128:
                         raise RuntimeError(dict(peak_rss_kib=peak, max_fds=descriptors))
                     now = time.monotonic()
-                    if now >= until or now - started >= seconds:
+                    finished = now - started >= seconds and batches * 6 >= min_missions
+                    if now >= until or finished:
                         cpu += used
                         crashes += int(crash)
                         break
-                    time.sleep(0.35)
+                    time.sleep(pause)
             elapsed = time.monotonic() - started
             print(
                 json.dumps(
@@ -140,11 +142,12 @@ def exercise(binary, seconds, restart, max_rss, mixed=False):
                         cpu_seconds=cpu,
                         peak_rss_kib=peak,
                         max_fds=descriptors,
+                        available_inodes=ops["scheduler"]["available_inodes"],
                     )
                 ),
                 flush=True,
             )
-            if elapsed >= seconds and not crash:
+            if finished and not crash:
                 break
             restarts += 1
         state = f.root / "state"
@@ -159,5 +162,19 @@ if __name__ == "__main__":
     parser.add_argument("--restart", type=float, default=60)
     parser.add_argument("--max-rss-kib", type=int, default=262144)
     parser.add_argument("--mixed", action="store_true", help="add concurrent research on loopback")
+    parser.add_argument("--pause", type=float, default=0.35, help="seconds between batches")
+    parser.add_argument("--min-missions", type=int, default=0, help="minimum bounded mission count")
     args = parser.parse_args()
-    exercise(args.binary, args.seconds, args.restart, args.max_rss_kib, args.mixed)
+    if args.seconds <= 0 or args.restart <= 0 or args.pause < 0 or args.min_missions < 0:
+        parser.error("use positive durations and nonnegative pauses and counts")
+    if args.mixed and args.min_missions:
+        parser.error("use --seconds to size the research workload")
+    exercise(
+        args.binary,
+        args.seconds,
+        args.restart,
+        args.max_rss_kib,
+        args.mixed,
+        args.pause,
+        args.min_missions,
+    )
