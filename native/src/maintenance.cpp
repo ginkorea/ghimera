@@ -1,6 +1,9 @@
 #include "maintenance.hpp"
 
 #include <sqlite3.h>
+#include <zlib.h>
+#include <array>
+#include <algorithm>
 #include <sys/stat.h>
 #include <filesystem>
 #include <memory>
@@ -19,6 +22,30 @@ using ai::fields;
 
 void require(bool ok, const char* why) {
     if (!ok) throw std::runtime_error(why);
+}
+
+// Follow only relative components beneath the locked state root. A receipt
+// can reference a separate store, which must be audited by its own operator.
+void verify_batch(const fs::path& root, const fs::path& folder, const Value& item) {
+    const fs::path key(item.str("key"));
+    require(!key.empty() && key.is_relative() && key.string().find('\0') == std::string::npos, "invalid evidence key");
+    const auto path = folder / key;
+    for (const auto& part : path)
+        require(part != ".." && !part.empty(), "invalid evidence key");
+    int fd = ::open(root.c_str(), O_CLOEXEC | O_NOFOLLOW | O_DIRECTORY);
+    require(fd >= 0, "cannot access state");
+    for (const auto& part : path) {
+        const auto next = ::openat(fd, part.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+        ::close(fd);
+        require(next >= 0, "missing evidence batch");
+        fd = next;
+    }
+    File file(::fdopen(fd, "rb"), std::fclose);
+    if (!file) ::close(fd);
+    struct stat st{};
+    require(file && !::fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_uid == ::geteuid() &&
+            st.st_size == item.integer("bytes", -1) && sha256_file(file.get(), st.st_size) == item.str("sha256"),
+            "evidence batch disagrees with its receipt");
 }
 
 void check_db(const fs::path& root, Value& report) {
@@ -55,9 +82,34 @@ void check_db(const fs::path& root, Value& report) {
           "WHERE c.kind='catalog' AND c.id='active' AND s.id IS NULL", "missing active catalog");
     empty("SELECT 1 FROM native_outbox WHERE item_offset < 0 OR item_offset > coalesce(item_total,json_array_length(items)) "
           "OR attempt_count<0 LIMIT 1", "invalid delivery cursor");
-    long long packed = 0;
-    query("SELECT value FROM native_control WHERE kind GLOB 'runs:*' AND json_type(value,'$.receipt_gzip') IS NOT NULL",
-          [&](const auto& row) { auto run = json::parse(row); restore(run); ++packed; });
+    long long packed = 0, verified = 0, external = 0;
+    query("SELECT value FROM native_control WHERE kind GLOB 'runs:*'", [&](const auto& row) {
+        auto run = json::parse(row);
+        if (run.has("receipt_gzip")) {
+            restore(run);
+            ++packed;
+        }
+        const auto* receipt = run.find("receipt");
+        const auto* feed = receipt ? receipt->find("feed") : nullptr;
+        const auto* batches = feed ? feed->find("batches") : nullptr;
+        if (!batches || !batches->is_array()) return;
+        for (const auto& batch : batches->as_array()) {
+            const auto store = batch.str("store");
+            const auto folder = starts_with(store, "dir:/") ?
+                fs::path(store.substr(4)).lexically_relative(root) : fs::path{};
+            if (folder.empty() || *folder.begin() == "..") {
+                ++external;
+                continue;
+            }
+            if (const auto* keys = batch.find("keys"))
+                for (const auto& item : keys->as_array()) {
+                    verify_batch(root, folder, item);
+                    ++verified;
+                }
+        }
+    });
+    report.set("checked_batches", verified);
+    report.set("external_batches", external);
     query("SELECT json_array(id,json(value)) FROM native_control WHERE kind='catalog-snapshots'", [](const auto& row) {
         const auto pair = json::parse(row);
         const auto& saved = pair.as_array().at(1);
@@ -80,9 +132,26 @@ void sync_dir(const fs::path& dir) {
     require(synced, "cannot sync snapshot directory");
 }
 
-// Hash a deterministic, length-delimited inventory. Never interpret paths from
-// an untrusted manifest. Digest verification covers relative names as well as bytes.
+void verify_original(int fd, const std::string& digest) {
+    const int copy = ::dup(fd);
+    require(copy >= 0, "cannot open original");
+    auto* stream = ::gzdopen(copy, "rb");
+    if (!stream) ::close(copy);
+    require(stream, "cannot read original");
+    std::unique_ptr<gzFile_s, decltype(&gzclose)> input(stream, gzclose);
+    require(!::gzdirect(stream), "invalid compressed original");
+    Sha256 hash;
+    std::array<char, 65536> buffer;
+    int size;
+    while ((size = ::gzread(stream, buffer.data(), buffer.size())) > 0)
+        require(hash.update({buffer.data(), static_cast<size_t>(size)}), "original digest failure");
+    require(!size && ::gzclose(input.release()) == Z_OK && hash.finish() == digest, "original digest mismatch");
+}
+
+// Hash length-delimited names and bytes, including directory boundaries.
 struct Inventory {
+    bool originals = false;
+    long long checked = 0;
     long long bytes = 0, files = 0;
     Sha256 hash;
     void visit(const fs::path& dir, const fs::path& dest = {}) {
@@ -107,6 +176,13 @@ struct Inventory {
             if (!file) ::close(fd);
             struct stat st{};
             require(file && !::fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_uid == ::geteuid(), "expected owned regular file");
+            if (originals && key.size() > 64 && key[64] == '.' && key.ends_with(".gz") &&
+                std::find(path.begin(), path.end(), "raw") != path.end() &&
+                key.find_first_not_of("0123456789abcdef") == 64) {
+                verify_original(fd, key.substr(0, 64));
+                seek_file(file.get(), 0);
+                ++checked;
+            }
             const auto digest = sha256_file(file.get(), st.st_size);
             require(hash.update("F" + digest), "snapshot digest failure");
             if (!dest.empty()) {
@@ -158,7 +234,9 @@ Value maintenance(const std::vector<std::string>& args) {
         }
     }
     Inventory inventory;
+    inventory.originals = action == "audit" || backup;
     inventory.visit(root, stage.dir);
+    report.set("checked_originals", inventory.checked);
     const auto digest = inventory.hash.finish();
     if (restoring || verify) require(digest == args[count - 1], "snapshot digest mismatch");
     report.set("sha256", digest);

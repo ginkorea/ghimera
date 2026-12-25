@@ -245,7 +245,14 @@ def test_offline_maintenance_preserves_admission_and_delivery(binary):
             maintain("backup", state, snapshot, "--apply", ok=False)
             assert not snapshot.exists()
         initial = maintain("audit", state)
-        assert initial["database"] == "ok"
+        assert initial["database"] == "ok" and initial["checked_batches"] == 1
+        assert initial["checked_originals"] > 0
+        for kind in ("*.items.jsonl.gz", "*.html.gz"):
+            evidence = next(state.rglob(kind))
+            held = evidence.read_bytes()
+            evidence.write_bytes(held[:-1] + bytes([held[-1] ^ 1]))
+            maintain("audit", state, ok=False)
+            evidence.write_bytes(held)
         report = f.root / "audit.json"
         report.write_text(json.dumps(initial))
         (state / "sample").write_bytes(b"x" * 8192)
