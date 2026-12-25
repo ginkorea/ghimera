@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Stage one locally built Linux package. No privileged installation here.
+set -euo pipefail
+build=$(realpath "${1:?supply build directory and new staging path}")
+target=$(realpath -m "${2:?supply new staging path}")
+cd "$(dirname "$0")/.."
+case "$(uname -m)" in aarch64|x86_64) ;; *) echo 'Use a supported Linux build host' >&2; exit 1 ;; esac
+if [[ -e "$target" || -e "$target.tar.gz" ]]; then echo "Staging path already in use" >&2; exit 1; fi
+mkdir -m 755 "$target"
+cmake --install "$build" --prefix "$target"
+install -d "$target/lib" "$target/deploy"
+install -m 644 native/deploy/{ghimera.service,service.toml,server.toml,decisions.toml} "$target/deploy/"
+# Use host platform libraries except the two libraries that may be private to the build.
+ldd "$build/ghimera-native" | awk '$1 ~ /^lib(minizip|curl-impersonate)\.so\./ {print $1,$3}' |
+while read -r soname library; do
+    install -m 644 "$library" "$target/lib/$soname"
+done
+(
+    cd "$target"
+    env -u LD_LIBRARY_PATH -u LD_PRELOAD PATH=/nonexistent ./bin/ghimera-native version
+    export LC_ALL=C
+    find bin lib deploy -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+    sha256sum --check SHA256SUMS
+    tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@${SOURCE_DATE_EPOCH:-0}" -cf - bin lib deploy SHA256SUMS | gzip -n > "$target.tar.gz"
+)
+sha256sum "$target.tar.gz"

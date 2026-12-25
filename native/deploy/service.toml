@@ -1,0 +1,20 @@
+schema = "ghimera.native-service/1"
+unix_only = true
+
+[jobs]
+max_jobs = 128
+max_active_jobs = 2
+max_queued = 16
+shutdown_grace_seconds = 45
+
+[resources]
+max_active = 2
+max_per_host = 1
+max_per_profile = 1
+max_per_source = 2
+min_free_bytes = 536870912
+standing_priority_seconds = 5
+
+[recovery]
+on_restart = "hold"
+max_attempts = 2

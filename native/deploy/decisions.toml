@@ -1,0 +1,3 @@
+# No hosts approved. Install reviewed decisions before activating any site.
+schema = "ghimera.decisions/1"
+decision = []

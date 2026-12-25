@@ -1,0 +1,42 @@
+[Unit]
+Description=Ghimera native collection service
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=ghimera
+Group=ghimera
+UMask=0077
+StateDirectory=ghimera
+StateDirectoryMode=0700
+RuntimeDirectory=ghimera
+RuntimeDirectoryMode=0700
+WorkingDirectory=/var/lib/ghimera
+ExecStart=/opt/ghimera/current/bin/ghimera-native api --socket /run/ghimera/api.sock --state /var/lib/ghimera --out /var/lib/ghimera/out --specs /etc/ghimera/specs --decisions /etc/ghimera/decisions.toml --service /etc/ghimera/service.toml --allow-sources web_news
+Restart=on-failure
+RestartSec=10
+KillMode=mixed
+TimeoutStopSec=90
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LockPersonality=yes
+LimitNOFILE=2048
+TasksMax=128
+MemoryHigh=384M
+MemoryMax=512M
+CPUQuota=150%
+TemporaryFileSystem=/tmp:rw,nosuid,nodev,size=64M
+
+[Install]
+WantedBy=multi-user.target

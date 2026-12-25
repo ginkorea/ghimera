@@ -71,12 +71,26 @@ set_target_properties(ghimera-native PROPERTIES
 target_link_libraries(ghimera-native PRIVATE ghn_core)
 install(TARGETS ghimera-native RUNTIME DESTINATION bin)
 
-enable_testing()
+include(CTest)
+if(BUILD_TESTING)
 add_executable(ghn_tests tests/test_main.cpp tests/test_core.cpp tests/test_profiles.cpp tests/test_names.cpp tests/test_runner.cpp tests/test_forum.cpp
   tests/test_sink.cpp tests/test_media.cpp tests/test_stream.cpp tests/test_reach.cpp tests/test_search.cpp tests/test_watch.cpp tests/test_golive.cpp tests/test_language.cpp tests/test_pages.cpp tests/test_fetching.cpp tests/test_read.cpp tests/test_store.cpp tests/test_records.cpp
   tests/test_delivery.cpp tests/test_service.cpp tests/test_graph.cpp
   tests/test_ai.cpp tests/test_collect.cpp tests/test_research.cpp tests/test_research_command.cpp tests/test_research_service.cpp tests/test_question.cpp tests/test_browser.cpp tests/test_browser_real.cpp tests/test_documents.cpp tests/test_vision.cpp tests/test_page_models.cpp tests/test_sources.cpp)
 target_link_libraries(ghn_tests PRIVATE ghn_core)
+if(GHN_SANITIZE)
+  set(GHN_SEALED_TEST_BINARY "" CACHE FILEPATH "Unsanitized test helper for address-limited subprocesses")
+  if(GHN_SEALED_TEST_BINARY)
+    if(NOT IS_ABSOLUTE "${GHN_SEALED_TEST_BINARY}" OR NOT EXISTS "${GHN_SEALED_TEST_BINARY}")
+      message(FATAL_ERROR "Supply the absolute path of the release ghn_tests built from the same source")
+    endif()
+    # The real memory limit is incompatible with ASan shadow memory. Only
+    # the test executable uses the separate release helper, even in ASan builds.
+    target_sources(ghn_tests PRIVATE src/sealed.cpp)
+    set_property(SOURCE src/sealed.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+      "$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,ghn_tests>:GHN_SEALED_TEST_BINARY=\"${GHN_SEALED_TEST_BINARY}\">")
+  endif()
+endif()
 # The engines that read documents are no build dependency. Tests that need one are skipped, with a word
 # saying so, unless it is named here or found in the Python version's own environment.
 get_filename_component(GHN_PROJECT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
@@ -106,3 +120,4 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME ghn_records_python COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_records_python.py
     $<TARGET_FILE:ghimera-native> $<TARGET_FILE:ghn_tests>)
 endif()
+endif() # BUILD_TESTING

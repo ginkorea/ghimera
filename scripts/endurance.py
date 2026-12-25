@@ -14,8 +14,10 @@ def exercise(binary, seconds, restart, max_rss):
     batches = crashes = restarts = peak = descriptors = 0
     cpu = 0.0
     with fixture(binary) as f:
-        f.settings("[jobs]\nmax_active_jobs=3\nmax_jobs=32\nmax_queued=12\n"
-                   "[resources]\nmax_active=3\nmax_per_host=1\nmin_free_bytes=16777216\n")
+        f.settings(
+            "[jobs]\nmax_active_jobs=3\nmax_jobs=32\nmax_queued=12\n"
+            "[resources]\nmax_active=3\nmax_per_host=1\nmin_free_bytes=16777216\n"
+        )
         for name in f.names:
             # The replay runs through hours of synthetic requests in seconds.
             recipe = f.root / f"{name}.toml"
@@ -27,20 +29,45 @@ def exercise(binary, seconds, restart, max_rss):
             with f.running(kill=crash) as proc:
                 until = time.monotonic() + restart
                 if watch is None:
-                    config = f.http("POST", "/v1/configurations", dict(id="monitor", mode="standing", recipe="one"), status=201)
-                    watch = f.http("POST", "/v1/collections", dict(configuration_id="monitor",
-                                   revision=config["revision"], idempotency_key="watch", run_now=True), status=202)
+                    config = f.http(
+                        "POST",
+                        "/v1/configurations",
+                        dict(id="monitor", mode="standing", recipe="one"),
+                        status=201,
+                    )
+                    watch = f.http(
+                        "POST",
+                        "/v1/collections",
+                        dict(
+                            configuration_id="monitor",
+                            revision=config["revision"],
+                            idempotency_key="watch",
+                            run_now=True,
+                        ),
+                        status=202,
+                    )
                 scheduler = f.http("GET", "/v1/operations")["scheduler"]
                 while True:
                     if batches % 4 == 0:
-                        scheduler = f.http("POST", "/v1/operations/limits", {
-                            "revision": scheduler["revision"],
-                            "limits": dict(scheduler["limits"], max_active=2 if batches % 8 else 3)})
+                        scheduler = f.http(
+                            "POST",
+                            "/v1/operations/limits",
+                            {
+                                "revision": scheduler["revision"],
+                                "limits": dict(
+                                    scheduler["limits"], max_active=2 if batches % 8 else 3
+                                ),
+                            },
+                        )
                     if "active_run" not in f.http("GET", "/v1/collections/" + watch["id"]):
                         f.act(watch, "run_now", key=f"run-{batches}")
-                    jobs = [f.mission(name, f"job-{batches}-{i}") for i, name in enumerate(f.names * 2)]
+                    jobs = [
+                        f.mission(name, f"job-{batches}-{i}") for i, name in enumerate(f.names * 2)
+                    ]
                     ops = f.http("GET", "/v1/operations")
-                    assert ops["scheduler"]["active"] <= 3 and not ops["scheduler"]["storage_pressure"]
+                    assert (
+                        ops["scheduler"]["active"] <= 3 and not ops["scheduler"]["storage_pressure"]
+                    )
                     for job in jobs:
                         f.reach(job, "completed")
                         f.items(job)
@@ -48,7 +75,9 @@ def exercise(binary, seconds, restart, max_rss):
                     batches += 1
                     used, rss, _ = usage(proc.pid)
                     peak = max(peak, rss)
-                    descriptors = max(descriptors, len(list(Path(f"/proc/{proc.pid}/fd").iterdir())))
+                    descriptors = max(
+                        descriptors, len(list(Path(f"/proc/{proc.pid}/fd").iterdir()))
+                    )
                     if peak > max_rss or descriptors > 128:
                         raise RuntimeError(dict(peak_rss_kib=peak, max_fds=descriptors))
                     now = time.monotonic()
@@ -58,8 +87,20 @@ def exercise(binary, seconds, restart, max_rss):
                         break
                     time.sleep(0.35)
             elapsed = time.monotonic() - started
-            print(json.dumps(dict(seconds=elapsed, missions=batches * 6, restarts=restarts, kills=crashes,
-                                  cpu_seconds=cpu, peak_rss_kib=peak, max_fds=descriptors)), flush=True)
+            print(
+                json.dumps(
+                    dict(
+                        seconds=elapsed,
+                        missions=batches * 6,
+                        restarts=restarts,
+                        kills=crashes,
+                        cpu_seconds=cpu,
+                        peak_rss_kib=peak,
+                        max_fds=descriptors,
+                    )
+                ),
+                flush=True,
+            )
             if elapsed >= seconds and not crash:
                 break
             restarts += 1

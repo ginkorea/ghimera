@@ -17,7 +17,11 @@ namespace ghn {
 
 std::vector<std::string> sealed_command(const std::string& bubblewrap, const std::vector<std::string>& arguments, const SealedView& view) {
     namespace fs = std::filesystem;
+#ifdef GHN_SEALED_TEST_BINARY
+    const auto program = fs::canonical(GHN_SEALED_TEST_BINARY).string();
+#else
     const auto program = fs::canonical("/proc/self/exe").string();
+#endif
     std::vector<std::string> command{bubblewrap, "--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--clearenv", "--setenv", "LANG", "C.UTF-8"};
     // Every library this process runs with, at the place the loader finds it.
     std::set<std::string> files;
