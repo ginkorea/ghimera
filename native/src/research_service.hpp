@@ -82,7 +82,13 @@ private:
     std::string output(const std::string& run_id) const { return directory_ + "/" + run_id + ".output"; }
 
     Value config_;
-    std::string directory_, policy_, recipe_sha256_;
+    std::string directory_, policy_, recipe_sha256_, base_digest_;
+    using Prepared = std::pair<Recipe, Value>;
+    std::shared_ptr<const Prepared> prepare(const profiles::Plan&) const;
+    // Only the last compiled plan. Authorization is always checked from live files.
+    mutable std::mutex plans_;
+    mutable std::string prepared_key_, prepared_snapshot_;
+    mutable std::shared_ptr<const Prepared> prepared_;
     long long most_input_ = 0, most_result_ = 0;
     std::optional<Recipe> recipe_;
     Executor run_;

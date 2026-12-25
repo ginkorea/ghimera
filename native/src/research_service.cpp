@@ -173,6 +173,7 @@ RunService::RunService(const Value& table, JobOptions options, Executor run, Ser
 
     recipe_ = read_base(command);
     recipe_sha256_ = record::digest(recipe_->record);
+    base_digest_ = ai::content_digest_of(recipe_->raw);
     must(recipe_->journal && recipe_->section("continuation"), "command.config_path", "the recipe needs [journal] and [continuation]");
     if (const auto form = recovery_form(config_); !form.empty()) {
         const auto& recovery = *config_.find("recovery");
@@ -466,7 +467,7 @@ std::string RunService::binding(const std::string& snapshot, const std::string& 
     } catch (const std::exception&) {
         throw Conflict("research access settings unavailable");
     }
-    return sha256_hex("profile/1:" + policy_ + access + ai::content_digest_of(recipe_->raw) + sha256_hex(snapshot) + sha256_hex(request));
+    return sha256_hex("profile/1:" + policy_ + access + base_digest_ + sha256_hex(snapshot) + sha256_hex(request));
 }
 
 Recipe RunService::effective(const Value& job) const {
@@ -475,7 +476,12 @@ Recipe RunService::effective(const Value& job) const {
     const auto snapshot = read_private_file(snapshot_path(id), most_input_);
     const auto request = read_private_file(directory_ + "/" + id + ".request", most_input_);
     need(binding(snapshot, request) == job.str("policy_sha256"), "profile policy, snapshot or request changed");
-    auto recipe = Recipe::read(json::parse(snapshot));
+    std::shared_ptr<const Prepared> match;
+    {
+        std::lock_guard lock(plans_);
+        if (prepared_snapshot_ == snapshot) match = prepared_;
+    }
+    auto recipe = match ? match->first : Recipe::read(json::parse(snapshot));
     need(record::digest(recipe.record) == job.str("recipe_sha256"), "profile recipe changed");
     return recipe;
 }
@@ -509,8 +515,26 @@ std::pair<Recipe, Value> RunService::derive(const profiles::Plan& plan, const Re
     return {std::move(derived), std::move(request)};
 }
 
+std::shared_ptr<const RunService::Prepared> RunService::prepare(const profiles::Plan& plan) const {
+    // Derivation depends only on the immutable service recipe and these inputs.
+    // Preserve member order because the private snapshot is byte-bound.
+    const auto key = json::dump(json::Array{plan.mode, plan.spec.record_source, plan.limits, plan.research});
+    {
+        std::lock_guard lock(plans_);
+        if (prepared_key_ == key) return prepared_;
+    }
+    auto value = std::make_shared<const Prepared>(derive(plan, *recipe_, source_, most_input_));
+    auto snapshot = json::dump(value->first.raw);
+    std::lock_guard lock(plans_);
+    prepared_key_ = key;
+    prepared_snapshot_ = std::move(snapshot);
+    prepared_ = value;
+    return value;
+}
+
 std::string RunService::preview(const profiles::Plan& plan) const {
-    auto [recipe, request] = derive(plan, *recipe_, source_, most_input_);
+    const auto held = prepare(plan);
+    const auto& [recipe, request] = *held;
     return binding(json::dump(recipe.raw), record::text(request));
 }
 
@@ -531,8 +555,8 @@ bool RunService::contains_origin(const std::string& id, const std::string& origi
 
 Value RunService::submit_profile(const profiles::Plan& plan, const std::string& key, const std::string& approved) {
     need(!key.empty(), "missing profile admission key");
-    auto [recipe, request] = derive(plan, *recipe_, source_, most_input_);
-    return enqueue(request, recipe, key, approved);
+    const auto held = prepare(plan);
+    return enqueue(held->second, held->first, key, approved);
 }
 
 Value RunService::enqueue(const Value& request, const Recipe& recipe, const std::string& key, const std::string& approved) {
