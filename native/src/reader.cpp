@@ -5,8 +5,16 @@
 
 #include "registry.hpp"
 #include "rows_reader.hpp"
+#include "source_readers.hpp"
+#include "util.hpp"
 
 namespace ghn {
+
+std::string http_validator_binding(const std::string& url, const std::string& etag,
+                                   const std::string& modified, const std::string& observation) {
+    if (etag.empty() && modified.empty()) return {};
+    return sha256_hex(canonical_bytes(json::Array{url, etag, modified, sha256_hex(observation)}));
+}
 
 namespace {
 template <class Reader>
@@ -27,8 +35,11 @@ constexpr Reader readers[] = {
     {"youtube_atom", rows, dedicated, make<ProtocolReader<&Visit::video_channel>>},
     {"jetstream", stream, dedicated, make<ProtocolReader<&Visit::stream>>},
     {"telegram", channel, dedicated, make<ProtocolReader<&Visit::channel>>},
-    {"naver_search", pages, site}, {"naver_rss", pages, site}, {"naver_section", pages, site},
-    {"first_alert", rows, site}, {"ranked_html", rows, site},
+    {"naver_search", pages, site, make<ProtocolReader<&Visit::discussion>>},
+    {"naver_rss", pages, site, make<ProtocolReader<&Visit::discussion>>},
+    {"naver_section", pages, site, make<ProtocolReader<&Visit::discussion>>},
+    {"first_alert", rows, site, make<ProtocolReader<&Visit::alerts>>},
+    {"ranked_html", rows, site, make<ProtocolReader<&Visit::ranked>>},
     {"search", pages, discovery}, {"json", pages, listing},
 };
 
@@ -103,11 +114,11 @@ AbilityPlan plan_abilities(const Site& s, const std::vector<std::string>* select
 }
 
 bool Visit::read_site() {
-    if (!site.seeds.empty() && site.seeds.front().ranked_chart)
-        runner_.emit_ranked_chart(run_, site, site.seeds.front());
-    else if (site.first_alert) runner_.emit_first_alert(run_, site);
-    else if (site.naver) runner_.emit_naver(run_, site);
-    else if (site.discord_messages && !site.discord_messages->next.empty()) runner_.read_discord_pages(run_, site);
+    if (site.seeds.empty()) return false;
+    const auto& seed = site.seeds.front();
+    const auto* reader = reader_for(seed.kind);
+    if (reader && reader->route == Route::site) reader->create()->read(*this, seed);
+    else if (site.discord_messages && !site.discord_messages->next.empty()) SourceReaders(runner_).read_discord_pages(run_, site);
     else return false;
     return true;
 }
@@ -117,20 +128,23 @@ void Visit::read_seeds() {
     for (const auto& seed : site.seeds) {
         if (stopped()) break;
         const auto* descriptor = reader_for(seed.kind);
-        if (!descriptor || !descriptor->create) continue;
+        if (!descriptor || descriptor->route != Route::dedicated) continue;
         auto& reader = readers[seed.kind];
         if (!reader) reader = descriptor->create();
         reader->read(*this, seed);
     }
 }
 
-void Visit::stream(const Seed& seed) { runner_.emit_jetstream(run_, site, seed); }
-void Visit::channel(const Seed& seed) { runner_.emit_telegram(run_, site, seed); }
+void Visit::ranked(const Seed& seed) { SourceReaders(runner_).emit_ranked_chart(run_, site, seed); }
+void Visit::alerts(const Seed&) { SourceReaders(runner_).emit_first_alert(run_, site); }
+void Visit::discussion(const Seed&) { SourceReaders(runner_).emit_naver(run_, site); }
+void Visit::stream(const Seed& seed) { SourceReaders(runner_).emit_jetstream(run_, site, seed); }
+void Visit::channel(const Seed& seed) { SourceReaders(runner_).emit_telegram(run_, site, seed); }
 void Visit::video_channel(const Seed& seed) {
     int emitted = 0;
     int batches = seed.youtube_atom->enrichment ? seed.youtube_atom->enrichment->batches_per_run : 0;
-    if (batches) runner_.emit_youtube_backlog(run_, site, *seed.youtube_atom, emitted, batches);
-    if (emitted < site.max_items_per_run) runner_.emit_youtube_atom(run_, site, seed, emitted, batches);
+    if (batches) SourceReaders(runner_).emit_youtube_backlog(run_, site, *seed.youtube_atom, emitted, batches);
+    if (emitted < site.max_items_per_run) SourceReaders(runner_).emit_youtube_atom(run_, site, seed, emitted, batches);
 }
 
 }  // namespace ghn

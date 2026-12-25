@@ -143,13 +143,13 @@ public:
 
 private:
     friend class Visit;
+    friend class SourceReaders;
     friend class PictureAbility;
     friend class Comments;
     struct Run;
     struct GroundedPage;
     struct RenderedPage;
     using RobotsEntry = RobotsCache::Entry;
-    struct YoutubeVideoBatch;
     static std::pair<std::string, std::string> robots_record(const Site& site, const Got& got);
     void site(Run& run, const Site& site);
     void discover_publisher_site(Run& run, const Site& site);
@@ -224,30 +224,6 @@ private:
                         const EventRecord* event = nullptr, const IndexLink* index = nullptr,
                         const GroundedPage* grounding = nullptr, const std::function<void()>& commit = {},
                         bool publisher_link_refresh = false, const std::function<bool()>& reserve_delivery = {});
-    void emit_ranked_chart(Run& run, const Site& site, const Seed& seed);
-    void read_discord_pages(Run& run, const Site& site);
-    std::optional<std::string> emit_discord_messages(Run& run, const Site& site, const std::string& key,
-                                                     const std::optional<SeenItem>& known, bool revisit,
-                                                     const std::string& url, const Got& got, int& emitted);
-    void emit_naver(Run& run, const Site& site);
-    void emit_first_alert(Run& run, const Site& site);
-    void emit_pageviews(Run& run, const Site& site);
-    void emit_wikimedia_edits(Run& run, const Site& site);
-    void emit_aircraft(Run& run, const Site& site);
-    void emit_maritime(Run& run, const Site& site);
-    bool publish_movement(Run& run, const Site& site, const Got& got, const RawBody& digest,
-                          double observed, const std::vector<MovementAlert>& alerts);
-    void emit_jetstream(Run& run, const Site& site, const Seed& seed);
-    void emit_telegram(Run& run, const Site& site, const Seed& seed);
-    void emit_youtube_atom(Run& run, const Site& site, const Seed& seed, int& emitted, int& video_batches);
-    void emit_youtube_backlog(Run& run, const Site& site, const YoutubeAtomRecipe& recipe, int& emitted, int& video_batches);
-    bool fetch_youtube_api(Run& run, const Site& site, const YoutubeAtomRecipe::VideoRecipe& plan,
-                           const std::string& endpoint, const std::string& query, Got& got, json::Array& rows);
-    std::optional<json::Value> youtube_channel_info(Run& run, const Site& site, const YoutubeAtomRecipe& recipe);
-    bool fetch_youtube_videos(Run& run, const Site& site, const YoutubeAtomRecipe& recipe,
-                              const std::vector<std::string>& ids, int& batches, YoutubeVideoBatch& batch);
-    bool emit_youtube_video(Run& run, const Site& site, const YoutubeAtomRecipe& recipe,
-                            const YoutubeVideoBatch& batch, EventRecord& item, const std::optional<SeenItem>& known);
     void discover_index(Run& run, const Site& site, const Seed& seed);
     void read_indexes(Run& run, const Site& site, const ForumAdapter* forum);
     void emit_page(Run& run, const Site& site, const std::string& key, const std::optional<SeenItem>& known, bool revisit,

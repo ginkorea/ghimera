@@ -51,6 +51,9 @@ public:
     void count(const std::string& what, int n = 1);
     bool read_site();
     void read_seeds();
+    void ranked(const Seed&);
+    void alerts(const Seed&);
+    void discussion(const Seed&);
     void stream(const Seed&);
     void channel(const Seed&);
     void video_channel(const Seed&);
