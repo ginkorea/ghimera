@@ -50,6 +50,19 @@ cmake --build build --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
 emulate=("$GHN_CROSS_BINUTILS/qemu-x86_64-static" -L "$GHN_SYSROOT")
 "${emulate[@]}" build/ghimera-native version
 for group in all_candidate profile_catalog profile_trigger resource_reservations waiting_schedulers \
-    the_parts_a_layout a_table_s_tags a_map_of_the_text; do
-    "${emulate[@]}" build/ghn_tests "$group"
+    the_parts_a_layout a_table_s_tags a_map_of_the_text forum_growth_retains native_senders watch_alerts; do
+    "${emulate[@]}" build/ghn_tests "$group" 2>&1 | tee "$group.log"
+    grep -Eq '^[1-9][0-9]* tests, 0 failures$' "$group.log"
 done
+
+# The Python driver stays on the host. Execute every service and maintenance
+# process through the same emulator with the target sysroot.
+mkdir -p stage/bin
+cp -r "$src/deploy" stage/
+printf '#!/bin/bash\nexec %q -L %q %q "$@"\n' "${emulate[0]}" "$GHN_SYSROOT" \
+    "$work/build/ghimera-native" > stage/bin/ghimera-native
+chmod 755 stage/bin/ghimera-native
+(cd stage && sha256sum bin/* deploy/* > SHA256SUMS)
+python3 "$src/../scripts/verify_install.py" "$work/stage"
+PYTHONPATH="$src/tests" python3 -c 'import test_service_command as t
+t.test_overdue_watch_waits_for_space_and_runs_once("stage/bin/ghimera-native")'
