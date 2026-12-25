@@ -48,25 +48,133 @@ Promotion of a discovered origin requires an approved standing configuration.
 See [site promotion](COLLECTION-API.md#promote-a-mission-site). Watch-triggered missions
 and standalone site profiles are planned extensions.
 
+## Choose abilities
+
+Existing watch files keep their settings and saved state. Native `ghimera.watch/2`
+also accepts an optional `abilities` array on each site. If present, it must name
+exactly the configured members of the three rows below. Other settings such as
+sessions and rendering still use their existing tables. Omit the array to infer
+the three abilities. The engine normalizes a supplied array to execution order.
+
+| Ability | Required input | When it runs |
+|---|---|---|
+| `revisit` | A nonempty `revisit_after_seconds` schedule for directly readable pages or threads | Merge due URLs with discoveries |
+| `pictures` | `media.capture = true`, plus post items on forums or `records.links_path` on mapped rows | After the parent identity and digest are known |
+| `comments` | An inline HTML mapping, publisher mapping, thread endpoint or video comment recipe | After accepting a parent, including an unchanged parent with a pending scan |
+
+For example, add `abilities = ["comments", "revisit"]` beside `site_id` in the
+recipe above and append the following table. It reads a discussion from the
+same HTML response. No additional comment endpoint is contacted.
+
+```toml
+[sites.comments]
+row = ".comment"
+id_attribute = "data-id"
+parent_attribute = "data-parent"
+body = "p"
+author = ".byline"
+items_per_run = 40
+```
+
+Use stable IDs for comments and replies. Duplicate IDs in a response are counted
+as ambiguous and skipped. An interrupted or capped scan saves the parent URL
+with its checkpoint. The next round can finish the discussion even after the
+article leaves its listing. It requests the complete page before resuming the
+cursor. A changed reply can acquire a new version while its article stays at
+version one. For a forum, use its existing post mapping. For linked comment
+pages or JSON feeds use the [publisher mappings](COLLECTION-API.md#shared-publisher-extraction-profiles).
+
+To capture pictures independently, use `[sites.media]` with `capture = true`
+and optionally `kinds = ["image"]`. Include `"pictures"` if the site lists its
+abilities. Capture still requires the configured store and an admission for
+the parent version. For JSON documents and API rows, set `links_path` under
+`[sites.seeds.records]` to a field such as `"attachments.urls"` containing an
+array of public HTTP URLs. The reader recognizes media by URL extension and
+rechecks admissions even when the document bytes have stayed the same. CSV
+rows have no array field.
+
+Run `ghimera-native check FILE` before a trial. Both `check` and `try` reject
+unknown or repeated names, missing settings and incompatible inputs during
+recipe loading. A recipe with mixed seeds can use an ability on the inputs
+that supply its prerequisites.
+
+### Research profiles
+
+An ordinary research page uses the same inline mapping under its host's
+extraction profile. In a native research recipe the entry looks like this.
+
+```toml
+[[extraction.profiles]]
+profile_id = "harbour"
+host = "harbour.example.test"
+body = "article"
+title = "h1"
+
+[extraction.profiles.comments]
+row = ".comment"
+id_attribute = "data-id"
+parent_attribute = "data-parent"
+body = "p"
+items_per_run = 40
+```
+
+Research keeps the bounded rows in `extracted.comments`, separately from the
+article text. Each carries its source digest. Replaying retained bytes works
+offline. Research uses its own source refresh and visual evidence settings.
+It does not start a standing schedule or follow a discussion endpoint.
+A private mission retains its existing deadlines, item and request budgets.
+A mission round reads its own leads and never consumes a standing revisit.
+
+The new ability list, inline mappings and research comment fields are native
+extensions. Keep the existing syntax for files shared with older Python tools.
+
 ## When a format needs code
 
-| Change | Starting point |
+| Change | Starting point in `native/src` |
 |---|---|
 | Interpret a listing, feed or article | `PageCollector` and the parser in `pages.hpp` |
-| Change how a listing link becomes a candidate | `PageNavigation` |
-| Interpret a structured file or API | `RowsReader`, `DocumentReader` or `ApiReader` |
-| Determine whether an item is due | `Revisit` |
+| Decide which links to follow | `PageNavigation` |
+| Read a structured file or API | `rows_reader.cpp` |
+| Read threads or project posts | `forum_reader.cpp` and `ForumAdapter` |
+| Change request rules or historical identity handling | `reader_policy.cpp` |
+| Change the schedule or recovery of direct reads | `revisit.hpp` and `page_revisits.cpp` |
+| Capture and inspect admitted media | `picture_ability.cpp` |
+| Process comments | `comments.cpp` and the article, thread and video adapters |
 
-A new structured reader implements `SiteReader::read(Visit&, const Seed&)` and registers
-its factory in `reader.cpp`. The runner reuses one instance per seed kind within a site run.
-Use `Visit::get` or `Visit::ask` so policy and pacing still apply. Use `Visit::keep` with
-its transaction callback for progress that must be saved with a row. Record a document
-validator only after the corresponding projection completes.
+### Add a reader
 
-A new seed kind also needs schema validation, canonical serialization, native capability
-admission and routing. Check both the listing queue in `Runner::candidates` and the
-reader dispatch in `Runner::site` to keep each seed on exactly one path. Add new translation
-units to the native build. Keep format names independent of the deployment.
+Implement `SiteReader::read(Visit&, const Seed&)`. Add a descriptor in
+`reader.cpp` with the seed spelling, reader family, route and any factory.
+The same table supplies seed validation, native admission and routing.
+A dedicated reader has one instance per seed kind in a site run. A whole-site
+reader handles the site once. Listing and discovery routes share the page
+frontier. Register a new translation unit in `native/CMakeLists.txt`.
+
+Use `Visit::get` or `Visit::ask` for policy and pacing. Use `Visit::keep`
+with its transaction callback when a cursor must advance with a row.
+Record a document validator only after its projection completes. Keep source
+wire formats and legacy state keys inside the relevant adapter.
+
+### Add an ability
+
+1. Define the settings and validation in the site parser. Omit new default
+   fields from existing canonical recipes so their digests stay stable.
+2. Implement a function in its own translation unit with a context from
+   `ability_context.hpp`. The hook type selects discovery, before request,
+   received response, item read or related items. Source bytes remain immutable.
+3. Add an `Ability` ID and an `AbilityRule` in the registry. Supply its name,
+   hook, supported families, activation predicate, corrective guidance and
+   any per-seed input check. The table is checked for stage order at compile
+   time. Functions at the same stage run in registration order.
+4. Test inference, explicit selection, missing inputs, incompatible readers,
+   capped delivery and restart. Reuse the existing evidence writer and
+   admission checks. A hook using an existing context needs no Runner branch.
+
+The comment engine's `Batch` stops on cancellation, counts delivered versions,
+keeps raw evidence and respects staged delivery. Mapped pages can continue
+observing unchanged rows at the limit. Their delivery reservation stops at the
+next changed row. Each adapter owns its cursor shape, retry timing and reply
+pagination, preserving saved progress across the refactor.
 
 ## Prove the change
 
@@ -77,5 +185,5 @@ Check that a mission leaves the next standing revisit due.
 
 Run `scripts/verify.sh fast` during development and `scripts/verify.sh native` before
 merging. Compare `scripts/verify.sh bench` on the same hardware with no other builds
-running. Update the [capability inventory](../NEXT-STEPS.md#the-192-capabilities)
+running. See [Milestone 2 measurements](NATIVE-BENCHMARKS.md). Update the [capability inventory](../NEXT-STEPS.md#the-192-capabilities)
 when adding or moving behavior.

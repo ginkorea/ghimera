@@ -54,15 +54,27 @@ Require separate approvals and launch limits for each template revision. Record 
 template revision and resulting run together, deduplicate retries across crashes, and prevent
 recursive launches. Leave triggers off by default.
 
-## What is wrong with the C++
+## Milestone 2 implementation
 
-- **One class does everything.** `Runner` (`native/src/runner.cpp`) is 6,923 lines. It fetches, reads, saves and also knows every kind of site.
-- **Sites are wired in by name.** The C++ compares the source's name in about 86 places across 11 files. Five kinds of site have saved-state tables or import and export commands of their own.
-- **The same job is written again for each site.** Comments are read by three separate pieces of code: `naver_comments.cpp`, the YouTube part of `runner.cpp`, and the publisher comments in `publisher.cpp` and `runner.cpp`.
-- **Abilities are tied to one kind of site.** Comments under an article only work in `publisher_articles` mode. Marking a row as withdrawn only works for one source.
-- **There is a base class for forums, but only for parsing** (`ForumAdapter`). Everything around it still checks names.
+Native collection now uses the [reader and ability registry](docs/READERS.md#when-a-format-needs-code).
+The original watch, mission and research entry points remain separate. No state conversion
+is required. Existing recipes infer the three abilities. Native watch/2 can list them explicitly.
 
-The site-specific parts should have been configs from the start.
+- `reader.cpp` routes seeds and declares dependencies and ordering. Typed hook functions
+  handle discovery, request, response, item and related evidence stages.
+- `page_revisits.cpp` merges due addresses and retains retry state. `picture_ability.cpp`
+  handles admissions, reuse, capture and OCR. JSON records can map an array of media links.
+- `comments.cpp` supplies one batch engine for mapped article pages, thread endpoints and
+  video replies. The three adapters preserve format-specific cursors and quotas. Ordinary
+  HTML pages and research profiles can also map an inline discussion.
+- Protocol and forum readers, source access rules and evidence formatting have moved out
+  of Runner. The native runner file went from 6,923 to 3,234 lines in this milestone.
+  It still coordinates requests, scheduling, item versions, policy enforcement and delivery.
+
+See [measurements](docs/NATIVE-BENCHMARKS.md) and the [configuration guide](docs/READERS.md).
+The target below describes the longer roadmap. The watch/3 example is a design sketch.
+Use watch/1 or watch/2 for current files. Legacy source names, protocol state and import
+and export formats remain supported. New profile triggers are still future work.
 
 ## The target
 
@@ -78,7 +90,7 @@ SiteReader                 the base class: read(visit, seed)
  │   └─ TableReader        rows in a web page, charts
  └─ StreamReader           a live feed that keeps sending
 
-Ability                    the base class for everything a site can add to its type
+AbilityRule                typed hook, input requirements and compatible readers
 ```
 
 - **Types use inheritance.** Four general ones, and a few specialised ones under them where a format truly needs code.
@@ -159,10 +171,10 @@ This is the proposed format; it does not exist yet. Today's files (`ghimera.watc
 | `clean_text` | strips clutter, keeps headings and tables | pages | `strong_reader` |
 | `redact` | removes set words or addresses from the text | all | `body_redact` |
 | `language` | tells the language, flags mismatches | all | `detect_language` |
-| `pictures` | picks, stores and reads pictures | pages, forum, rows | `[sites.media]` |
+| `pictures` | picks, stores and reads pictures | pages, forum, rows | `picture_ability.cpp`, `[sites.media]` |
 | `keep_only` | by keyword or language | all | `[sites.keep]` |
 | `duplicates` | marks or holds copies | pages | `[duplicates]` |
-| `comments` | comments under an item, with replies | pages, rows | three separate readers |
+| `comments` | comments under an item, with replies | pages, rows | `comments.cpp` and three adapters |
 | `details` | a second call for more facts, like views | rows, stream | in the YouTube and Naver code |
 | `spikes` | raises an item when counts jump | rows, stream | in `first_alert.cpp` |
 | `movement` | raises an item when a ship or aircraft changes | rows, stream | `movement.cpp` |
@@ -206,10 +218,10 @@ These six keep the parsing code that works. It moves to its own file, loses the 
 Every step has the same check: the same input gives the same items, saved state and errors before and after, on the existing tests; the capability list still holds; and it is not slower. One reader or ability per commit.
 
 1. **Rows.** Done: `records` and `api` seeds. The C++ tests pass before and after. Its speed was not measured.
-2. **Verify the shared collector** with the native suite and the regression checks below.
-3. **The `Ability` base class**, with `revisit`, `comments` and `pictures` first. Done when one comments ability replaces the three readers.
-4. **`check` and `try` name an ability that doesn't fit.** Done when each bad pair in the table above has a test.
-5. **Forums:** `forum`, `numbered_board`, `bbs_article`. Done when `runner.cpp` holds no forum's name.
+2. **Verify the shared collector.** Covered by the native suite, integration tests and repeatable benchmark cases.
+3. **Typed abilities.** Implemented for `revisit`, `comments` and `pictures`. One batch engine serves the three comment adapters.
+4. **Preflight.** Both commands explain invalid inputs for the three registered abilities. Extend compatibility tests as further abilities are registered.
+5. **Forums.** Projection and post identity are now in `forum_reader.cpp`. Retain existing dialect names until the new config format.
 6. **The rest of `rows`,** then `owner_post` and `video_channel`. Their saved-state tables become general ones, with a migration that is tested on a copy.
 7. **Streams** and `mtproto_channels`.
 8. **Pages,** the largest and busiest, last. `publisher_articles` stops being a mode.
@@ -242,7 +254,7 @@ State: **C++** means the C++ does it by itself. **Partly**: the C++ does most of
 | A2 | Send a user agent of your own choosing | C++ | fetch.cpp, spec_fetch.inc | test_fetching.cpp: `a_site_can_choose_its_own_user_agent` | http.py | test_http_fetch.py, test_browser_downloads.py |
 | A3 | Limits on page size, headers, redirects, time and kinds of file | C++ | fetch.cpp, spec_fetch.inc | test_fetching.cpp: `headers_kinds_of_file_and_ports_have_limits` | http.py, fetch.py, loop.py | test_http_fetch.py, test_fetch_route_conformance.py |
 | A4 | Never contact a private or internal address, except a declared test server | C++ | fetch.cpp, url.cpp | test_core.cpp: `public_address_guard`; test_fetching.cpp: `a_declared_test_server_is_the_only_private_address_and_then_the_only_address` | http.py, transport.py | test_http_fetch.py, test_tor_transport.py |
-| A5 | Check scope, robots and terms again at every redirect, before following it | C++ | runner.cpp | test_fetching.cpp: `a_redirect_off_the_list_is_never_contacted`; test_fetching.cpp: `a_redirect_to_another_listed_host_reads_that_hosts_robots_first` | fetch.py, transport.py | test_fetch_route_conformance.py, test_http_fetch.py |
+| A5 | Check scope, robots and terms again at every redirect, before following it | C++ | runner.cpp, reader_policy.cpp | test_fetching.cpp: `a_redirect_off_the_list_is_never_contacted`; test_fetching.cpp: `a_redirect_to_another_listed_host_reads_that_hosts_robots_first` | fetch.py, transport.py | test_fetch_route_conformance.py, test_http_fetch.py |
 | A6 | Retry a page after a passing failure, with a growing random wait | C++ | runner.cpp, pace.cpp | test_fetching.cpp: `a_failed_request_waits_longer_each_time` | fetch.py | test_fetch_route_conformance.py, test_http_fetch.py |
 | A7 | Let another program ask for one exact page and get the original answer | C++ | runner.cpp, control.cpp | test_runner.cpp: `original_capture_sends_validators_only_to_the_requested_hop` | http.py | test_http_fetch.py, test_browser_downloads.py |
 | A8 | Space out requests to one site and vary the gap at random | C++ | pace.cpp | test_core.cpp: `pace_caps_cools_persists_and_defers` | politeness.py, cadence_config.py | test_browsing_cadence.py, test_http_fetch.py |
@@ -294,13 +306,13 @@ State: **C++** means the C++ does it by itself. **Partly**: the C++ does most of
 
 | | Capability | State | C++ file | C++ test | Python file | Python test |
 |---|---|---|---|---|---|---|
-| B1 | Read title, date, author and body from a page with your own CSS or XPath selectors, falling back to page metadata and the main article | C++ | html.cpp | test_core.cpp: `html_selectors_text_barriers_and_feeds` | watch_extract.py, html_worker.py, fast_reader.py, extraction.py | test_html_extraction.py, test_fast_reader.py |
+| B1 | Read title, date, author and body from a page with your own CSS or XPath selectors, falling back to page metadata and the main article | C++ | html.cpp, page_collector.cpp, article_comments.cpp, comments.cpp | test_core.cpp: `html_selectors_text_barriers_and_feeds`; test_sources.cpp: `inline_comments_resume_and_revisit_independently_of_article_versions` | watch_extract.py, html_worker.py, fast_reader.py, extraction.py | test_html_extraction.py, test_fast_reader.py |
 | B2 | Clean up what was read: drop parts, strip title endings, find author or date by pattern, redact words | C++ | html.cpp | test_core.cpp: `html_selectors_text_barriers_and_feeds` | watch_extract.py | test_watch.py |
 | B3 | Use any CSS selector lxml accepts | C++ | html.cpp | test_read.cpp: `every_css_selector_the_python_reader_takes` | watch_extract.py, html_worker.py | test_watch.py, test_html_extraction.py |
 | B4 | Read pages in any declared text encoding | C++ | html.cpp | test_read.cpp: `body_selectors_dropped_tags_and_encodings_are_the_owners_choice`; test_core.cpp: `shift_jis_decodes_as_cp932_with_the_jis_forms` | watch_extract.py, fast_reader.py | test_fast_reader.py, test_watch.py |
 | B5 | Read dates as publishers write them (ISO, Chinese, Republic of China, Japanese eras, English, RFC 2822) and dates in addresses | C++ | dates.cpp | test_core.cpp: `dates_read_as_publishers_write_them`; test_read.cpp: `dates_in_squared_and_circled_signs_are_read_when_asked` | watch_dates.py | test_watch.py |
 | B6 | Read links from list pages, feeds and sitemaps, and addresses from pointer and zipped index files | C++ | html.cpp, index.cpp, sitemap.cpp | test_runner.cpp: `index_windows_include_named_archives_before_older_days` | watch_extract.py | test_watch.py |
-| B7 | Read an official JSON or CSV file as one item per record | C++ | records.cpp, rows_reader.cpp | test_runner.cpp: `records_parse_a_bom_and_quoted_multiline_csv_fields` | watch_records.py | test_watch.py |
+| B7 | Read an official JSON or CSV file as one item per record | C++ | records.cpp, rows_reader.cpp, reader.cpp | test_runner.cpp: `records_parse_a_bom_and_quoted_multiline_csv_fields`; test_sources.cpp: `mapped_row_pictures_wait_for_admission_and_recheck_an_unchanged_document` | watch_records.py | test_watch.py |
 | B8 | Keep the links found inside the body, with their link words | C++ | html.cpp | test_core.cpp: `article_evidence_links_follow_the_extracted_body_sections` | watch_extract.py, html_worker.py, fast_reader.py, extraction_types.py | test_fast_reader.py, test_watch.py |
 | B9 | Strip menus, link blocks and other clutter by scoring each block, and keep headings, lists and tables as Markdown | C++ | reading.cpp | test_read.cpp: `the_strong_reader_scores_clutter_away_and_keeps_structure` | html_worker.py, extraction.py | test_html_extraction.py, test_extraction_recovery.py |
 | B10 | Choose the general body selectors and the tags to drop | C++ | html.cpp | test_read.cpp: `body_selectors_dropped_tags_and_encodings_are_the_owners_choice` | html_worker.py, extraction_config.py, fast_reader.py | test_fast_reader.py, test_html_extraction.py |
@@ -330,12 +342,12 @@ State: **C++** means the C++ does it by itself. **Partly**: the C++ does most of
 | B34 | Turn PDF pages into pictures within size limits | C++ | raster.cpp, page_transcriber.cpp | test_vision.cpp: `a_scanned_pdf_is_written_out_by_one_model_and_checked_by_another` | page_renderer.py, page_render_worker.py, page_transcription_config.py | test_page_transcription.py, test_pdf_transcription_stage.py |
 | B35 | Have a vision model write out each PDF page line by line, and a second model check every line | C++ | page_transcriber.cpp, vision.cpp | test_vision.cpp: `a_scanned_pdf_is_written_out_by_one_model_and_checked_by_another` | page_transcriber.py, page_transcription_types.py, page_transcription_config.py | test_page_transcription.py, test_pdf_transcription_stage.py |
 | B36 | Use transcription always, or only when normal PDF reading fails, and keep both readings | C++ | question_documents.cpp | test_question.cpp: `a_question_reads_documents_scanned_pages_and_files_of_ones_own` | pdf_transcription.py, collector.py, loop.py | test_pdf_transcription_stage.py, test_pdf_transcription_corpus.py |
-| B37 | Find the pictures and other media in an article or post | C++ | media.cpp, pictures.cpp | test_read.cpp: `srcset_is_read_as_browsers_read_it`; test_read.cpp: `the_best_declared_picture_is_taken_with_its_caption` | image_candidates.py, visual_config.py | test_responsive_visuals.py, test_visuals.py |
+| B37 | Find the pictures and other media in an article or post | C++ | media.cpp, pictures.cpp, picture_ability.cpp, forum_reader.cpp | test_read.cpp: `srcset_is_read_as_browsers_read_it`; test_read.cpp: `the_best_declared_picture_is_taken_with_its_caption` | image_candidates.py, visual_config.py | test_responsive_visuals.py, test_visuals.py |
 | B38 | Skip logos and icons and keep pictures whose caption or address holds wanted words | C++ | pictures.cpp | test_read.cpp: `logos_icons_and_page_furniture_are_left_out` | image_candidates.py, visual_config.py, visual_stage.py | test_responsive_visuals.py, test_visuals.py |
 | B39 | Pick the best size from srcset, picture and lazy-loading attributes | C++ | pictures.cpp | test_read.cpp: `the_best_declared_picture_is_taken_with_its_caption` | responsive_images.py, responsive_config.py, image_candidates.py | test_responsive_visuals.py, test_visuals.py |
-| B40 | Download the chosen pictures and store them once by content | C++ | media.cpp | test_media.cpp: `media_checks_actor_before_fetch_and_stores_from_magic_bytes` | visual_stage.py, fetch.py | test_fetch_route_conformance.py, test_http_fetch.py |
-| B41 | Check a picture by decoding it: real type, size, animation and oversized-pixel bombs | C++ | raster.cpp, picture_words.cpp | test_fetching.cpp: `pictures_are_decoded_and_read_before_they_are_stored`; test_documents.cpp: `pictures_are_known_by_their_own_header` | image_worker.py, image_ocr.py | test_visuals.py, test_corpus_evidence.py |
-| B42 | Read the words in a picture, with position and confidence, choosing OCR languages from the page's language | C++ | ocr.cpp, picture_words.cpp | test_vision.cpp: `the_words_of_a_picture_keep_their_place_and_follow_its_page_s_language` | image_ocr.py, visual_types.py | test_corpus_evidence.py, test_evidence_corpus.py |
+| B40 | Download the chosen pictures and store them once by content | C++ | media.cpp, picture_ability.cpp | test_media.cpp: `media_checks_actor_before_fetch_and_stores_from_magic_bytes` | visual_stage.py, fetch.py | test_fetch_route_conformance.py, test_http_fetch.py |
+| B41 | Check a picture by decoding it: real type, size, animation and oversized-pixel bombs | C++ | raster.cpp, picture_words.cpp, picture_ability.cpp | test_fetching.cpp: `pictures_are_decoded_and_read_before_they_are_stored`; test_documents.cpp: `pictures_are_known_by_their_own_header` | image_worker.py, image_ocr.py | test_visuals.py, test_corpus_evidence.py |
+| B42 | Read the words in a picture, with position and confidence, choosing OCR languages from the page's language | C++ | ocr.cpp, picture_words.cpp, picture_ability.cpp | test_vision.cpp: `the_words_of_a_picture_keep_their_place_and_follow_its_page_s_language` | image_ocr.py, visual_types.py | test_corpus_evidence.py, test_evidence_corpus.py |
 | B43 | Keep only pictures that matter to the question, and have a vision model state what each shows by region, checked by a second model | C++ | picture_stage.cpp, vision.cpp | test_vision.cpp: `pictures_that_matter_are_read_stated_by_region_and_checked` | visual_model.py, visual_stage.py, visual_types.py, visual_config.py | test_corpus_evidence.py, test_visuals.py |
 | B44 | Pass what was read in pictures on to answers and the research graph, tied to the picture region | C++ | picture_stage.cpp, graph_semantics.cpp | test_sources.cpp: `a_research_run_shows_the_words_of_a_picture_in_its_graph` | visual_evidence.py, visual_types.py | test_visual_evidence_graph.py, test_visual_collector_binding.py |
 | B45 | Cut figures out of PDFs by their captions | C++ | picture_stage.cpp | test_vision.cpp: `figures_of_a_pdf_are_chosen_by_their_captions` | pdf_figures.py, pdf_figure_worker.py, pdf_figure_config.py | test_pdf_figures.py |
@@ -398,29 +410,29 @@ State: **C++** means the C++ does it by itself. **Partly**: the C++ does most of
 
 | | Capability | State | C++ file | C++ test | Python file | Python test |
 |---|---|---|---|---|---|---|
-| D1 | Check watch files offline before using them | C++ | main.cpp, spec.cpp | test_core.cpp: `spec_refuses_what_the_python_core_refuses` | watch_command.py, watch_types.py | test_watch.py |
+| D1 | Check watch files offline before using them | C++ | main.cpp, spec.cpp, registry.hpp, reader.cpp | test_core.cpp: `spec_refuses_what_the_python_core_refuses`; test_core.cpp: `ability_plans_check_requirements_and_use_engine_order` | watch_command.py, watch_types.py | test_watch.py |
 | D2 | Run named watches once, now | C++ | main.cpp, runner.cpp | test_watch.cpp: `a_run_s_files_survive_a_stop_and_a_reused_run_id` | watch_command.py, watch.py | test_watch.py |
 | D3 | Keep running every watch in a folder on its schedule, picking up added, changed and removed files | C++ | standing.cpp, main.cpp | test_watch.cpp: `serve_takes_up_a_changed_file_at_its_next_look` | watch_command.py, watch.py | test_watch.py |
 | D4 | Five-field schedule times in any time zone | C++ | schedule.cpp | test_core.cpp: `cron_fires_like_the_python_schedule` | watch_schedule.py | test_watch.py |
-| D5 | Read the watch file format, with the same fields, defaults, checks and digest | C++ | spec.cpp | test_core.cpp: `spec_digest_is_the_python_digest` | watch_types.py, identifiers.py | test_watch.py, test_refusal_detail.py |
+| D5 | Read the watch file format, with the same fields, defaults, checks and digest | C++ | spec.cpp, registry.hpp | test_core.cpp: `spec_digest_is_the_python_digest` | watch_types.py, identifiers.py | test_watch.py, test_refusal_detail.py |
 | D6 | Write items under any record source name | C++ | item.cpp | test_watch.cpp: `only_known_source_names_are_delivered_unless_asked` | watch_types.py | test_watch.py |
-| D7 | Find new items from list pages, feeds, single pages, index files and records documents, with catch-up and backfill | C++ | runner.cpp, page_collector.cpp, index.cpp, rows_reader.cpp | test_runner.cpp: `discovery_checkpoints_wait_until_capped_candidates_are_processed` | watch.py | test_watch.py |
-| D8 | Collect only what is new or changed: stable ids, versions, conditional requests, timed re-reads | C++ | runner.cpp, revisit.hpp, state.cpp | test_runner.cpp: `records_revisit_completed_bytes_after_a_partial_change_and_after_a_recipe_change`; test_sources.cpp: `one_page_collector_keeps_standing_mission_and_research_reads_independent`; test_runner.cpp: `revisit_distinguishes_late_items_from_completed_comment_scans` | watch.py, watch_state.py | test_watch.py |
+| D7 | Find new items from list pages, feeds, single pages, index files and records documents, with catch-up and backfill | C++ | runner.cpp, page_collector.cpp, index.cpp, rows_reader.cpp, reader.cpp, reader_policy.cpp | test_runner.cpp: `discovery_checkpoints_wait_until_capped_candidates_are_processed` | watch.py | test_watch.py |
+| D8 | Collect only what is new or changed: stable ids, versions, conditional requests, timed re-reads | C++ | runner.cpp, revisit.hpp, state.cpp, page_revisits.cpp, comments.cpp, thread_comments.cpp, video_comments.cpp, article_comments.cpp | test_runner.cpp: `records_revisit_completed_bytes_after_a_partial_change_and_after_a_recipe_change`; test_sources.cpp: `one_page_collector_keeps_standing_mission_and_research_reads_independent`; test_runner.cpp: `revisit_distinguishes_late_items_from_completed_comment_scans`; test_runner.cpp: `youtube_comment_visits_use_channel_priority_and_oldest_due_before_spending_delivery_room`; test_core.cpp: `retained_publisher_comment_scans_have_independent_due_times`; test_core.cpp: `naver_html_comments_keep_links_to_distinct_sections` | watch.py, watch_state.py | test_watch.py |
 | D9 | Remember state across runs in one private file, and take over the Python file | C++ | state.cpp | test_core.cpp: `a_corrupt_state_database_refuses_during_initialization` | watch_state.py, private_database.py | test_private_database.py, test_watch.py |
 | D10 | Pace each host: random gaps, one request at a time, hourly limit, back-off, Retry-After | C++ | pace.cpp | test_core.cpp: `pace_caps_cools_persists_and_defers` | watch_pace.py | test_watch.py |
 | D11 | Obey robots rules, or read past them under a recorded owner decision | C++ | policy.cpp | test_watch.cpp: `a_recipe_s_own_robots_override_is_recorded_on_the_item`; test_runner.cpp: `robots_are_obeyed_where_the_decision_says_obey` | watch.py, watch_types.py, watch_command.py | test_watch.py |
 | D12 | Record blocks, logins and paywalls, and leave the host alone for a set time | C++ | runner.cpp, pace.cpp | test_runner.cpp: `a_block_is_recorded_and_held_never_bypassed` | watch.py, watch_pace.py | test_watch.py |
 | D13 | Fetch with a browser's TLS and headers, public addresses only, size and redirect limits, declared cookies | C++ | fetch.cpp | test_fetching.cpp: `headers_kinds_of_file_and_ports_have_limits`; test_core.cpp: `public_address_guard` | watch_fetch.py | test_watch.py |
 | D14 | When a site is blocked, ask a grounded search and read the other sites it cites | C++ | runner.cpp | test_reach.cpp: `a_blocked_site_is_searched_for_without_the_worker` | watch.py, watch_command.py | test_watch.py |
-| D15 | Ask for one bounded read of named pages or lists right now | C++ | control.cpp, main.cpp | test_runner.cpp: `watch_request_keeps_its_item_budget_when_the_process_reopens_state` | watch_request.py | test_watch.py |
+| D15 | Ask for one bounded read of named pages or lists right now | C++ | control.cpp, main.cpp, article_comments.cpp | test_runner.cpp: `watch_request_keeps_its_item_budget_when_the_process_reopens_state`; test_sources.cpp: `inline_comments_resume_and_revisit_independently_of_article_versions` | watch_request.py | test_watch.py |
 | D16 | Drop a request file in a folder, or run one request file from the command line | C++ | watch_files.cpp | test_watch.cpp: `a_folder_is_read_by_watch_and_a_file_that_does_not_load_is_named` | watch_command.py, watch_request.py | test_watch.py |
-| D17 | Per-run receipts: counts by site and host, refusals with reasons, robots overrides | C++ | runner.cpp | test_watch.cpp: `a_recipe_s_own_robots_override_is_recorded_on_the_item` | watch_types.py, watch_sink.py | test_watch.py |
+| D17 | Per-run receipts: counts by site and host, refusals with reasons, robots overrides | C++ | runner.cpp, run_context.hpp | test_watch.cpp: `a_recipe_s_own_robots_override_is_recorded_on_the_item` | watch_types.py, watch_sink.py | test_watch.py |
 | D18 | Write results as plain JSON lines, one file per watch and run (ghimera.watch-item/1) | C++ | watch_files.cpp | test_watch.cpp: `a_watch_item_and_an_external_item_hold_the_same_record` | watch_sink.py, watch_types.py | test_watch.py |
 | D19 | Run parser helpers in a pool of locked-down child processes | C++ | worker.cpp | test_service.cpp: `helper_processes_run_side_by_side_from_a_pinned_copy_and_without_the_collectors_secrets` | passive_worker.py, persistent_worker.py, owned_worker.py, worker_package.py | test_worker_package.py, test_fast_reader.py |
 | D20 | The Python helper that C++ calls: PDF text, language, grounded search, page rendering, documents, a person's open browser | Partly | worker.cpp | test_stream.cpp: `worker_waiting_calls_expire_without_interrupting_the_active_worker` | native_worker.py | test_native_worker.py, test_release_metadata.py |
 | D21 | One fixed list of refusal reasons with safe detail text, and refusal of old removed settings by name | C++ | refusals.cpp | test_service.cpp: `refusals_come_from_one_list_and_removed_settings_are_named` | refusals.py, removed_ceilings.py, response.py | test_ahmia.py, test_attended_browser.py |
 | D22 | Swap in your own judge, encoder, extractor or test doubles | C++ | ai.hpp, scoring.hpp, stages.hpp | test_collect.cpp: `pages_are_read_side_by_side_within_the_set_numbers_and_each_only_once` | ports.py, doubles.py | test_browser_downloads.py, test_browser_guarded_collection.py |
-| D23 | Run one research question from a job file and seal the full result (ghimera --job) | C++ | research_command.cpp | test_research_command.cpp: `a_research_job_runs_from_its_files_to_a_sealed_answer` | command.py, identifiers.py, result_archive.py | test_collector_command.py, test_command_continuation.py |
+| D23 | Run one research question from a job file and seal the full result (ghimera --job) | C++ | research_command.cpp, runner_pages.cpp, research_check.cpp | test_research_command.cpp: `a_research_job_runs_from_its_files_to_a_sealed_answer`; test_sources.cpp: `research_job_persists_inline_comments_in_the_verified_document` | command.py, identifiers.py, result_archive.py | test_collector_command.py, test_command_continuation.py |
 | D24 | Add a finished run to the evidence library, retry only that step, and search the library through the service (POST /corpus/query) | C++ | result_archive.cpp, research_service.cpp | test_research_command.cpp: `a_finished_run_is_added_to_a_store_and_only_that_step_is_tried_again` | command_corpus.py, persistent_collector.py, delivery_collector.py, collection_service.py | test_command_corpus.py, test_collection_service.py |
 | D25 | Run several research jobs at once, with limits on jobs and on each stage's parallel work | C++ | research_service.cpp | test_service.cpp: `each_kind_of_step_has_its_own_places` | collection_service.py, execution.py | test_collection_service.py, test_execution.py |
 | D26 | Give each model, encoder and signed-in source its secret by environment variable name | C++ | credentials.cpp | test_service.cpp: `secrets_are_bound_by_the_name_of_their_variable` | command.py | test_collector_command.py, test_command_continuation.py |
@@ -440,7 +452,7 @@ State: **C++** means the C++ does it by itself. **Partly**: the C++ does most of
 | D40 | Tamper-evident log of every step of a run, with a check command | C++ | run_journal.cpp, run_log.cpp | test_records.cpp: `a_run_log_is_chained_sealed_and_checked` | journal.py, journal_config.py, journal_types.py | test_run_journal.py, test_embedding_scoring.py |
 | D41 | Keep every fetched original before processing, and never fetch it twice after a crash | C++ | source_work.cpp | test_records.cpp: `a_page_that_came_before_a_crash_is_not_asked_for_again` | source_work.py, source_work_config.py, source_work_types.py, source_frontier.py | test_local_source_work.py, test_retained_source_work.py |
 | D42 | Continue a stopped research run at a model or search answer already received | C++ | research.cpp, model_log.cpp, search_history.cpp | test_research.cpp: `a_research_run_cut_off_at_any_contact_goes_on_and_ends_the_same` | research_recovery_store.py, research_recovery_types.py, research_recovery_config.py | test_research_recovery_store.py, test_query_control_recovery.py |
-| D43 | Continue a stopped run inside one source: after fetch, during reading, or after it finished | C++ | source_work.cpp | test_sources.cpp: `a_page_that_came_before_a_stop_is_read_from_its_bytes` | source_completion.py, source_processing.py, source_processing_work.py, source_processing_validation.py | test_source_processing_interfaces.py, test_source_processing_recovery.py |
+| D43 | Continue a stopped run inside one source: after fetch, during reading, or after it finished | C++ | source_work.cpp, runner_pages.cpp | test_sources.cpp: `a_page_that_came_before_a_stop_is_read_from_its_bytes`; test_sources.cpp: `research_keeps_mapped_comments_separate_and_replays_without_network` | source_completion.py, source_processing.py, source_processing_work.py, source_processing_validation.py | test_source_processing_interfaces.py, test_source_processing_recovery.py |
 | D44 | Log every model call before it is sent, hold when the outcome is unknown, and reuse saved answers | C++ | model_log.cpp | test_records.cpp: `a_model_call_is_on_disk_before_it_is_sent_and_its_answer_is_read_not_asked_again` | model_work.py, model_work_types.py | test_model_work.py, test_command_corpus.py |
 | D45 | Let a person decide what to do about a model call with an unknown outcome | C++ | model_log.cpp | test_records.cpp: `a_person_gives_an_unknown_call_up_and_allows_one_new_attempt` | model_reconciliation.py, model_reconciliation_types.py, collection_service.py, service_command.py | test_service_model_reconciliation.py, test_collection_service.py |
 | D46 | Log text-encoding calls, replay saved vectors, and let a person release an uncertain call | C++ | run_vectors.cpp | test_records.cpp: `a_runs_vectors_are_paid_for_once` | run_encoding.py, run_encoding_types.py, encoding_reconciliation.py | test_run_encoding.py, test_encoding_reconciliation.py |

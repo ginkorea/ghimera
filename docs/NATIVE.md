@@ -36,6 +36,11 @@
 ## Shared readers and site overrides
 
 See [Adding a site or reader](READERS.md) for a working recipe and extension points.
+The typed registry in `registry.hpp` and `reader.cpp` supplies seed names, reader
+routes and ordered ability hooks. Existing configurations infer their abilities.
+The native [ability list](READERS.md#choose-abilities) can make the selection explicit.
+Mapped comments use a common delivery engine and separate adapters for article
+pages, thread APIs and video replies. [Benchmarks](NATIVE-BENCHMARKS.md) cover each migration.
 
 Standing watches and missions use the same C++ runner for policy checks, fetching,
 pacing, checkpoints, and delivery. A reader supplies the navigation and parsing
