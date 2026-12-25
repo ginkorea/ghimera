@@ -633,7 +633,7 @@ def profile_demo(f, server, base):
     plans["monitor"].update(schedule="0 0 29 2 *", sites=["port", "other"])
     plans["promoted"] = dict(plans["monitor"], sites=["bulletins"])
     for reason in ("unapproved", "expired", "out_of_scope"):
-        plans[reason] = dict(plans["collect"], sites=["other"], overrides={})
+        plans[reason] = dict(plans["collect"], sites=["other"], overrides={}, limits=dict(plans["collect"]["limits"]))
         rule = dict(catalog["triggers"]["collect"])
         if reason == "expired":
             rule["expires_at"] = 1
@@ -658,15 +658,24 @@ def profile_demo(f, server, base):
     def finished(watch):
         return wait_until(lambda: request(f.sock, "collections/" + watch["id"]), lambda item: "active_run" not in item)
 
-    with f.running(*options):
+    with f.running(*options, kill=True):
         initial = preview()
         for target, rule in initial["triggers"].items():
             assert rule["refusal"] == "disabled"
             catalog["triggers"][target]["enabled"] = True
             if target != "unapproved":
                 catalog["triggers"][target]["approval"] = rule["required_approval"]
-    file.write_text(json.dumps(catalog))
-    with f.running(*options, kill=True):
+
+        def candidate():
+            file.write_text(json.dumps(catalog))
+            return request(f.sock, "catalog/preview", {})
+
+        def activate(review):
+            return request(f.sock, "catalog/activate", {"base": review["base"], "review": review["review"]})
+
+        approved = candidate()
+        assert approved["renew_approval"] == ["unapproved"]
+        activate(approved)
         active = preview()
         assert {name: rule["refusal"] for name, rule in active["triggers"].items() if rule["refusal"]} == {
             "unapproved": "unapproved", "expired": "expired"}
@@ -697,6 +706,18 @@ def profile_demo(f, server, base):
         jobs = {row["target"]: row["job_id"] for row in events}
         bounded, research = jobs["collect"], jobs["investigate"]
         f.began("one")
+        # A larger allowance changes only this template's approval. It cannot
+        # enlarge the admitted mission or take authority from the other rule.
+        budget = plans["collect"]["limits"]
+        budget["max_requests"] += 1
+        wider = candidate()
+        assert set(wider["renew_approval"]) == {"collect", "unapproved"}
+        activate(wider)
+        assert preview()["triggers"]["collect"]["refusal"] == "unapproved"
+        assert request(f.sock, "collections/" + bounded)["max_requests"] == budget["max_requests"] - 1
+        budget["max_requests"] -= 1
+        activate(candidate())
+        assert preview()["triggers"]["collect"]["refusal"] == ""
         study = wait_until(lambda: f.http("GET", "/runs/" + research),
                            lambda job: job["phase"] in ("completed", "failed", "held"), timeout=45)
         assert study["phase"] == "completed", (study, (f.root / "research" / (research + ".log")).read_text())
