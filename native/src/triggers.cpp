@@ -86,11 +86,6 @@ Value bind(const Catalog& catalog, const std::string& policy, const Value& resea
     auto rules = catalog.rules;
     for (auto& [target, rule] : rules.members()) {
         const auto& plan = catalog.plans.at(target);
-        for (const auto& site : plan.spec.sites) {
-            if (site.hosts.empty() || site.grounding) strict::refuse(target, "trigger targets need a fixed site scope");
-            for (const auto& seed : site.seeds)
-                if (seed.elsewhere) strict::refuse(target, "automatic collection cannot admit new hosts");
-        }
         rule.set("target", target);
         rule.set("mode", plan.mode);
         rule.set("profile_revision", plan.revision);

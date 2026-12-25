@@ -36,6 +36,8 @@ public:
     // Nothing when the address is not one of these routes.
     std::optional<ApiReply> answer(const ApiRequest& request);
     // Installed profiles use a deterministic admission key across the control and research stores.
+    static Recipe read_base(const Value& command);
+    static std::pair<Recipe, Value> derive(const profiles::Plan& plan, const Recipe& recipe, const std::string& source, long long max_input);
     std::string preview(const profiles::Plan& plan) const;
     Value submit_profile(const profiles::Plan& plan, const std::string& key);
     Value inspect(const std::string& id) const;
@@ -67,7 +69,6 @@ private:
     Value request_of(const std::string& run_id) const;
     Value submit(const std::string& body);
     Value enqueue(const Value& request, const Recipe& recipe, const std::string& key);
-    Recipe derive(const profiles::Plan& plan) const;
     Recipe effective(const Value& job) const;
     std::string binding(const std::string& snapshot, const std::string& request) const;
     std::string snapshot_path(const std::string& id) const { return directory_ + "/" + id + ".profile"; }

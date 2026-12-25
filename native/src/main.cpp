@@ -1358,6 +1358,7 @@ json::Value collection_capabilities(const Options& o, bool text_streams, const W
     capabilities.set("private_original_response", true);
     capabilities.set("mission_site_resolution", true);
     capabilities.set("configuration_preflight", true);
+    capabilities.set("profiles", "ghimera.profiles/1");
     capabilities.set("standing_ptt_origin_evidence", o.standing_ptt_origin_evidence());
     capabilities.set("conditional_original_response", true);
     capabilities.set("recover_unobserved_captures", true);
@@ -1615,13 +1616,14 @@ int cmd_preflight(const Options& o) {
                 paths.push_back(entry.path().string());
         std::sort(paths.begin(), paths.end());
     }
-    if (paths.empty() && (!o.specs_dir.empty() || o.preflight_state.empty()))
+    const auto catalog = profiles::installed(o.specs_dir);
+    if (paths.empty() && catalog.plans.empty() && (!o.specs_dir.empty() || o.preflight_state.empty()))
         throw std::runtime_error("no recipes to check");
 
     Decisions decisions;
     for (const auto& file : o.decisions) decisions.load_file(file);
     std::unique_ptr<Worker> worker;
-    if (!o.service.empty()) read_service_settings(toml_to_json(read_file(o.service)));
+    const auto service = o.service.empty() ? ServiceSettings{} : read_service_settings(toml_to_json(read_file(o.service)));
     if (!o.delivery_queue.empty()) load_delivery_file(o.delivery_queue);
     if (!o.worker_pool.empty()) read_worker_pool(toml_to_json(read_file(o.worker_pool)));
     if (!o.worker.empty()) {
@@ -1683,6 +1685,30 @@ int cmd_preflight(const Options& o) {
     }
     auto result = json::Value::object();
     result.set("schema", "ghimera.collection-preflight/1");
+    if (!catalog.plans.empty()) {
+        auto preview = catalog.preview();
+        std::optional<research::Recipe> base;
+        for (const auto& [id, plan] : catalog.plans) {
+            auto& row = *preview.find("profiles")->find(id);
+            const auto* reason = preflight_refusal(o, plan.spec, capabilities, plan.mode != "standing");
+            if (plan.mode == "research" && !reason) {
+                const auto* command = service.research.find("command");
+                if (!command) reason = "research_service_required";
+                else {
+                    const auto most = command->integer("max_input_bytes");
+                    if (!base) base = research::RunService::read_base(*command);
+                    research::RunService::derive(plan, *base, service.research_source, most);
+                }
+            }
+            const auto routes = check_recipe_routes(plan.spec, decisions);
+            if (reason) row.set("reason", reason);
+            row.set("seed_refusals", routes.seed_refusals);
+            row.set("credential_refusals", routes.credential_refusals);
+            row.set("ok", !reason && routes.ready());
+            ready = ready && !reason && routes.ready();
+        }
+        result.set("catalog", preview);
+    }
     if (!o.preflight_state.empty()) {
         try {
             if (!state) throw std::runtime_error("saved state unavailable");

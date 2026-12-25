@@ -454,6 +454,7 @@ def profile_demo(f, server, base):
     base = base.replace("127.0.0.1", "localhost.localdomain")
     original = "<article><h1>Harbour</h1><p>The eastern port is open this morning.</p></article>"
     changed = original.replace("open", "closed for maintenance")
+    changed += "<div class='comment' data-id='notice'><p>Reader response.</p></div>"
     page = f.root / "bodies/start"
     page.write_text(original)
     server.page = changed
@@ -463,8 +464,8 @@ def profile_demo(f, server, base):
                               "headers": {"content-type": mime}}), file=responses)
     with (f.root / "decisions.toml").open("a") as decisions:
         decisions.write('[[decision]]\nid="test"\nsources=["web_news"]\nhosts=["localhost.localdomain", "one.test"]\ndecision="collect"\nrobots="obey"\n')
-    folder = f.root / "profiles"
-    folder.mkdir()
+    folder = f.root / "recipes/profiles"
+    folder.mkdir(parents=True)
     source = Path(__file__).parents[2] / "examples/profiles.toml"
     catalog = (source.read_text().replace("https://example.org/start", base + "/start")
                .replace('"example.org"', '"localhost.localdomain"').replace("*/15 * * * *", "0 0 29 2 *")
@@ -474,7 +475,15 @@ def profile_demo(f, server, base):
     catalog += '\n[profiles.promoted]\nmode="standing"\nsites=["bulletins"]\nrecord_source="web_news"\nschedule="0 0 29 2 *"\n'
     file = folder / "catalog.toml"
     file.write_text(catalog)
-    options = ("--allow-sources", "outlet_fetch,web_news", "--test-server", address, "--test-server", f"[::1]:{server.server_port}")
+    options = ("--specs", str(folder.parent), "--allow-sources", "outlet_fetch,web_news",
+               "--test-server", address, "--test-server", f"[::1]:{server.server_port}")
+
+    check = subprocess.run([
+        f.binary, "preflight", "--decisions", str(f.root / "decisions.toml"),
+        "--service", str(f.root / "service.settings"), "--worker", f"{sys.executable} {f.root / 'worker.py'}", *options], capture_output=True)
+    assert check.returncode == 0, (check.stdout, check.stderr)
+    checked = json.loads(check.stdout)
+    assert checked["catalog"]["profiles"]["investigate"]["routes"]["port"]["abilities"] == ["comments"]
 
     def preview():
         return json.loads(subprocess.check_output([f.binary, "profiles", "api", str(f.sock), "/v1/profiles"]))
@@ -501,7 +510,8 @@ def profile_demo(f, server, base):
         page.write_text(changed)
         f.act(watch, "run_now")
         finished(watch)
-        events = wait_until(lambda: request(f.sock, "events")["items"], lambda rows: len(rows) == 2)
+        events = wait_until(lambda: request(f.sock, "events")["items"],
+                            lambda rows: len(rows) == 2 and all(row["state"] != "pending" for row in rows))
         assert len({row["observation"] for row in events}) == 1
         for row in events:
             assert row["version"] == 2 and row["state"] == "launched", row
@@ -515,7 +525,9 @@ def profile_demo(f, server, base):
                            lambda job: job["phase"] in ("completed", "failed", "held"))
         assert study["phase"] == "completed", (study, (f.root / "research" / (research + ".log")).read_text())
         result = json.loads((f.root / "research" / (research + ".output/result.json")).read_text())
-        assert any(doc["url"] == base + "/start" for doc in result["harvest"]["documents"]), result["harvest"]["ledger"]
+        document, = [doc for doc in result["harvest"]["documents"] if doc["url"] == base + "/start"]
+        comment, = document["extracted"]["comments"]
+        assert comment["text"] == "Reader response." and comment["source_sha256"] == document["sha256"]
     f.free("one")
     with f.running(*options):
         mission = f.reach({"id": bounded}, "completed")
@@ -524,7 +536,12 @@ def profile_demo(f, server, base):
         assert f.http("GET", "/runs/" + research) == study
         rows = [json.loads(line) for path in (f.root / "state/missions" / bounded).rglob("*.items.jsonl.gz")
                 for line in gzip.decompress(path.read_bytes()).splitlines()]
-        assert sorted(row["url"] for row in rows) == sorted([base + "/start", "https://one.test/held-one"])
+        replies = [row for row in rows if row.get("thread", {}).get("root_id")]
+        articles = [row for row in rows if not row.get("thread", {}).get("root_id")]
+        assert sorted(row["url"] for row in articles) == sorted([base + "/start", "https://one.test/held-one"])
+        parent, = [row for row in articles if row["url"] == base + "/start"]
+        reply, = replies
+        assert reply["thread"]["root_id"] == parent["item_id"] and reply["text"] == comment["text"]
         route = "collections/" + bounded
         run, = request(f.sock, route + "/runs")["items"]
         proof = {"run_id": run["id"], "url": "https://one.test/held-one"}

@@ -138,6 +138,20 @@ Executor own_process(const std::string& program, const std::string& directory, J
 
 // ── the service ──
 
+Recipe RunService::read_base(const Value& command) {
+    check_job(command);
+    // Bound here for the encoder of the store; each job reads the file itself.
+    if (given(command, "bindings_path")) {
+        auto bindings = read_credentials(json::parse(bounded_file(command.str("bindings_path"), command.integer("max_input_bytes"))));
+        bindings.check();
+        const auto& held = bound_credentials();
+        if (!held.completions.empty() || !held.encoder.empty() || !held.sources.empty())
+            refuse("research.command.bindings_path", "and --credentials cannot both name secrets");
+        bind_credentials(std::move(bindings));
+    }
+    return Recipe::read(toml_to_json(bounded_file(command.str("config_path"), command.integer("max_input_bytes"))));
+}
+
 RunService::RunService(const Value& table, JobOptions options, Executor run, ServiceWire* services) : run_(std::move(run)), services_(services) {
     source_ = options.source;
     config_ = [&] {
@@ -151,20 +165,11 @@ RunService::RunService(const Value& table, JobOptions options, Executor run, Ser
     must(directory_.starts_with('/') && directory_ != "/" && directory_.find("..") == std::string::npos, "directory", "is an absolute path of its own");
     must(command.str("schema") == "ghimera.collector-command/2", "command.schema", "is ghimera.collector-command/2, whose runs can pause");
     must(config_.integer("max_active_jobs") <= config_.integer("max_jobs"), "max_active_jobs", "is at most max_jobs");
-    check_job(command);
     if (given(config_, "recovery")) check_recovery(*config_.find("recovery"));
     policy_ = record::digest(config_);
     most_input_ = command.integer("max_input_bytes"), most_result_ = command.integer("max_result_bytes");
 
-    // Bound here for the encoder of the store; each job reads the file itself.
-    if (given(command, "bindings_path")) {
-        auto bindings = read_credentials(json::parse(bounded_file(command.str("bindings_path"), most_input_)));
-        bindings.check();
-        const auto& held = bound_credentials();
-        must(held.completions.empty() && held.encoder.empty() && held.sources.empty(), "command.bindings_path", "and --credentials cannot both name secrets");
-        bind_credentials(std::move(bindings));
-    }
-    recipe_ = Recipe::read(toml_to_json(bounded_file(command.str("config_path"), most_input_)));
+    recipe_ = read_base(command);
     recipe_sha256_ = record::digest(recipe_->record);
     must(recipe_->journal && recipe_->section("continuation"), "command.config_path", "the recipe needs [journal] and [continuation]");
     if (const auto form = recovery_form(config_); !form.empty()) {
@@ -463,10 +468,10 @@ Recipe RunService::effective(const Value& job) const {
     return recipe;
 }
 
-Recipe RunService::derive(const profiles::Plan& plan) const {
-    need(plan.mode == "research" && plan.spec.record_source == source_, "research source differs from service");
-    auto raw = recipe_->raw;
-    const auto& base = recipe_->research();
+std::pair<Recipe, Value> RunService::derive(const profiles::Plan& plan, const Recipe& recipe, const std::string& source, long long max_input) {
+    need(plan.mode == "research" && plan.spec.record_source == source, "research source differs from service");
+    auto raw = recipe.raw;
+    const auto& base = recipe.research();
     auto& policy = *raw.find("research");
     const auto& hosts = *plan.research.find("hosts");
     for (const auto& host : hosts.as_array()) {
@@ -482,15 +487,16 @@ Recipe RunService::derive(const profiles::Plan& plan) const {
     }
     policy.set("search_concurrency", std::min(base.integer("search_concurrency"), policy.integer("max_queries_per_round")));
     raw.find("extraction")->set("profiles", *plan.research.find("profiles"));
-    need(static_cast<long long>(json::dump(raw).size()) <= most_input_, "derived recipe exceeds max_input_bytes");
-    return Recipe::read(raw);
+    need(static_cast<long long>(json::dump(raw).size()) <= max_input, "derived recipe exceeds max_input_bytes");
+    auto derived = Recipe::read(raw);
+    auto request = read_request(derived, *plan.research.find("request"));
+    need(static_cast<long long>(record::text(request).size()) <= max_input, "question exceeds max_input_bytes");
+    return {std::move(derived), std::move(request)};
 }
 
 std::string RunService::preview(const profiles::Plan& plan) const {
-    auto recipe = derive(plan);
-    const auto request = record::text(read_request(recipe, *plan.research.find("request")));
-    need(static_cast<long long>(request.size()) <= most_input_, "question exceeds max_input_bytes");
-    return binding(json::dump(recipe.raw), request);
+    auto [recipe, request] = derive(plan, *recipe_, source_, most_input_);
+    return binding(json::dump(recipe.raw), record::text(request));
 }
 
 Value RunService::inspect(const std::string& id) const {
@@ -510,8 +516,8 @@ bool RunService::contains_origin(const std::string& id, const std::string& origi
 
 Value RunService::submit_profile(const profiles::Plan& plan, const std::string& key) {
     need(!key.empty(), "missing profile admission key");
-    auto recipe = derive(plan);
-    return enqueue(read_request(recipe, *plan.research.find("request")), recipe, key);
+    auto [recipe, request] = derive(plan, *recipe_, source_, most_input_);
+    return enqueue(request, recipe, key);
 }
 
 Value RunService::enqueue(const Value& request, const Recipe& recipe, const std::string& key) {

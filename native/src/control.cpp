@@ -774,12 +774,9 @@ std::string Control::trigger_policy() const {
 }
 
 void Control::load_catalog() {
-    const auto path = specs + "/profiles/catalog.";
-    const bool toml = std::filesystem::exists(path + "toml"), json = std::filesystem::exists(path + "json");
-    if (toml && json) throw SpecError("install only one profiles/catalog.toml or profiles/catalog.json");
     pending_events = !state.control_list("trigger-pending", "", 1).empty();
-    if (!toml && !json) return;
-    catalog = profiles::compile(profiles::read(path + (toml ? "toml" : "json")));
+    catalog = profiles::installed(specs);
+    if (catalog.plans.empty()) return;
     for (const auto& [id, plan] : catalog.plans) {
         if (plan.mode != "research") require_recipe_admission(plan.spec, plan.mode == "mission");
         else {

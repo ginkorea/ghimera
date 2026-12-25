@@ -46,7 +46,19 @@ TEST(profile_catalog_migration_preserves_existing_watch_digest) {
     auto migrated = profiles::compile(profiles::migrate(raw));
     CHECK_EQ(migrated.plans.at("watch").spec.digest, spec_from_value(raw).digest);
     CHECK_EQ(migrated.rules.size(), 0U);
+    auto classic = toml_to_json(R"(schema = "ghimera.watch/1"
+watch_id = "legacy"
+title = "Existing watch"
+schedule = "0 * * * *"
+record_source = "web_news"
+[[sites]]
+site_id = "news"
+hosts = ["example.test"]
+seeds = [{kind = "item", url = "https://example.test/"}]
+)");
+    CHECK_EQ(profiles::compile(profiles::migrate(classic)).plans.at("watch").spec.digest, spec_from_value(classic).digest);
 }
+
 std::string temp_dir();
 
 namespace {

@@ -1,6 +1,8 @@
 #include "profiles.hpp"
 
+#include <filesystem>
 #include <set>
+#include "registry.hpp"
 #include "record_json.hpp"
 #include "running_api.hpp"
 #include "rx.hpp"
@@ -46,8 +48,8 @@ Value research_plan(Model& model, const Spec& spec, const Value& definitions) {
         const auto& host = site.hosts.front();
         hosts.push(host);
         for (const auto& seed : site.seeds) {
-            if ((seed.kind != "item" && seed.kind != "list") || url_host(seed.url) != host)
-                refuse(where, "research needs HTML item or list seeds on the declared host");
+            if (seed.kind != "item" || url_host(seed.url) != host)
+                refuse(where, "research needs HTML item seeds on the declared host");
             seeds.push(seed.url);
         }
         auto mapping = fields({{"profile_id", site.site_id}, {"host", host}});
@@ -136,6 +138,11 @@ Value rule(const std::string& target, const Value& raw, const Catalog& catalog) 
         refuse(m.where(), "source must be a standing profile containing the named site");
     if (!catalog.plans.contains(target) || catalog.plans.at(target).mode == "standing")
         refuse(m.where(), "target must be a bounded or research profile");
+    for (const auto& route : catalog.plans.at(target).spec.sites) {
+        if (route.hosts.empty() || route.grounding) refuse(m.where(), "trigger targets need a fixed site scope");
+        for (const auto& seed : route.seeds)
+            if (seed.elsewhere) refuse(m.where(), "automatic collection cannot admit new hosts");
+    }
     m.boolean("enabled", false);
     m.literal("change", "changed", {"new", "changed", "withdrawn"});
     m.integer("max_active", 1, 1, 1000);
@@ -151,8 +158,27 @@ Value rule(const std::string& target, const Value& raw, const Catalog& catalog) 
 }  // namespace
 
 Value Plan::summary() const {
-    return fields({{"mode", mode}, {"revision", revision}, {"spec_sha256", spec.digest}, {"watch_id", spec.watch_id},
+    auto view = fields({{"mode", mode}, {"revision", revision}, {"spec_sha256", spec.digest}, {"watch_id", spec.watch_id},
                    {"record_source", spec.record_source}, {"sites", sites}, {"limits", limits}});
+    if (mode == "standing") {
+        view.set("schedule", spec.schedule);
+        view.set("schedule_timezone", spec.schedule_timezone);
+    }
+    auto routes = Value::object();
+    for (const auto& site : spec.sites) {
+        auto readers = Value::array(), abilities = Value::array();
+        for (const auto& seed : site.seeds) readers.push(seed.kind);
+        for (const auto* ability : plan_abilities(site).ordered)
+            if (mode == "standing" || ability->id != Ability::revisit) abilities.push(ability->name);
+        auto route = fields({{"readers", readers}, {"abilities", abilities}});
+        if (mode != "research") {
+            route.set("max_pages_per_run", site.max_pages_per_run);
+            route.set("max_items_per_run", site.max_items_per_run);
+        }
+        routes.set(site.site_id, route);
+    }
+    view.set("routes", routes);
+    return view;
 }
 
 Value Catalog::preview() const {
@@ -178,6 +204,15 @@ Catalog compile(const Value& document) {
         for (const auto& [id, raw] : table(triggers, "triggers").members()) catalog.rules.set(id, rule(id, raw, catalog));
     top.finish();
     return catalog;
+}
+
+Catalog installed(const std::string& directory) {
+    if (directory.empty()) return {};
+    const auto path = directory + "/profiles/catalog.";
+    const bool toml = std::filesystem::exists(path + "toml"), json = std::filesystem::exists(path + "json");
+    if (toml && json) throw SpecError("install only one profiles/catalog.toml or profiles/catalog.json");
+    if (!toml && !json) return {};
+    return compile(read(path + (toml ? "toml" : "json")));
 }
 
 Value migrate(const Value& watch) {

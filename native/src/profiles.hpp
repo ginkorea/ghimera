@@ -20,6 +20,7 @@ struct Catalog {
 };
 
 Catalog compile(const Value& document);
+Catalog installed(const std::string& specs_directory);
 Value migrate(const Value& watch);
 Value read(const std::string& path);
 Value command(const std::vector<std::string>& args);
