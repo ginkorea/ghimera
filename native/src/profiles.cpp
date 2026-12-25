@@ -43,17 +43,18 @@ Value research_plan(Model& model, const Spec& spec, const Value& definitions) {
         static const std::set<std::string> supported{
             "hosts", "seeds", "extraction", "comments", "abilities", "max_pages_per_run", "max_items_per_run",
             "revisit_after_seconds", "follow", "stop", "paginate", "max_links_per_page", "thread",
-            "document_config_sha256", "media"};
+            "document_config_sha256", "media", "conversation"};
         for (const auto& [key, _] : raw.members())
             if (!supported.contains(key)) refuse(where + "." + key, "cannot be applied by the research page reader");
-        bool shared = site.thread.has_value() || !site.follow.empty() || !site.stop.empty() ||
+        bool shared = site.conversation.has_value() || !site.follow.empty() || !site.stop.empty() ||
                       !site.paginate.empty() || site.max_links_per_page || !site.document_config_sha256.empty() || raw.has("media");
+        if (site.conversation && site.conversation->retain_origin_evidence)
+            refuse(where, "restricted forum metadata requires a dedicated collector");
         if (site.thread && !site.thread->comments_url.empty())
             refuse(where, "use a bounded mission for a separate forum comments endpoint");
         std::set<std::string> urls;
         for (const auto& seed : site.seeds) {
-            if (seed.kind != "item" && seed.kind != "list" && seed.kind != "feed" &&
-                seed.kind != "sitemap" && seed.kind != "json" && !seed.records)
+            if (reader_for(seed.kind)->research == ResearchInput::dedicated_only)
                 refuse(where, seed.kind + " requires a dedicated collector and cannot be read as a research page");
             if (seed.api && (!seed.api->credential_env.empty() || !seed.api->cursor_path.empty() ||
                              !seed.api->quota_scope.empty() || !seed.api->quota_error_path.empty()))
@@ -68,8 +69,13 @@ Value research_plan(Model& model, const Spec& spec, const Value& definitions) {
             {"title", "title"}, {"author", "byline"}, {"published", "date"}, {"body", "body"}};
         if (auto extraction = raw.find("extraction"))
             for (const auto& [key, values] : extraction->members()) {
-                if (!selectors.contains(key) || values.size() != 1)
-                    refuse(where + ".extraction." + key, "research supports one body, title, author or published selector");
+                if (key == "timezone" || key == "language" || key == "drop") {
+                    shared = true;
+                    continue;
+                }
+                if (!selectors.contains(key) || values.size() == 0)
+                    refuse(where + ".extraction." + key, "expected body, title, author, published, timezone, language or drop");
+                shared |= values.size() > 1;
                 mapping.set(selectors.at(key), values.as_array().front());
             }
         if (mapping.str("body").empty()) mapping.set("body", "body");

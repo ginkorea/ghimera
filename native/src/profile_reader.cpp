@@ -8,6 +8,7 @@
 #include "record_json.hpp"
 #include "record_shapes.hpp"
 #include "records.hpp"
+#include "registry.hpp"
 #include "rx.hpp"
 #include "strict.hpp"
 #include "url.hpp"
@@ -45,11 +46,12 @@ void install_reader(RunnerPages::Settings& settings, const json::Value& profile,
     if (reader.media.pictures && reader.media.pictures->reading)
         strict::refuse(id, "configure research image analysis under visuals, or run picture reading in a bounded mission");
     for (const auto& seed : reader.seeds) {
-        if (seed.records || seed.kind == "json" || (reader.thread && reader.thread->json && seed.kind == "item")) {
+        const auto input = reader_for(seed.kind)->research;
+        if (input == ResearchInput::structured || (reader.thread && reader.thread->json && seed.kind == "item")) {
             const std::string mime = seed.records && seed.records->format == "csv" ? "text/csv" : "application/json";
             if (!contains(*policy, "content_types", mime)) strict::refuse(id, "requires research.content_types to include " + mime);
         }
-        if (seed.kind == "feed" || seed.kind == "sitemap") {
+        if (input == ResearchInput::feed) {
             bool approved = false;
             if (settings.feeds.is_object()) {
                 const auto& f = settings.feeds;
@@ -88,7 +90,7 @@ bool read_rows(const Site& site, const RunnerPages::Settings& settings, const st
     const auto* seed = seed_at(site, page.url);
     const bool records = seed && seed->records;
     const bool listing = seed && seed->kind == "json";
-    if (!records && !listing && (!site.thread || (seed && seed->kind != "item"))) return false;
+    if (!records && !listing && (!site.conversation || (seed && seed->kind != "item"))) return false;
     if (page.raw.size() > static_cast<size_t>(settings.extraction.integer("max_input_bytes", 16 << 20)))
         throw PageRefused("bound_exceeded", "source exceeds extraction.max_input_bytes");
     json::Array rows, media;
@@ -100,7 +102,7 @@ bool read_rows(const Site& site, const RunnerPages::Settings& settings, const st
         }
     };
     std::set<std::string> ids, seen;
-    const auto limit = static_cast<size_t>(site.max_items_per_run);
+    const auto limit = static_cast<size_t>(site.conversation ? std::min(site.max_items_per_run, site.conversation->max_posts) : site.max_items_per_run);
     const auto max_links = static_cast<size_t>(settings.extraction.integer("max_links", 200));
     const auto max_chars = settings.extraction.integer("max_text_chars", 100000);
     long long used = 0, omitted = 0;
@@ -134,7 +136,7 @@ bool read_rows(const Site& site, const RunnerPages::Settings& settings, const st
         for (const auto& row : records_of(page.raw, mapping)) {
             if (rows.size() == limit) break;
             if (record_missing(row, mapping)) continue;
-            const auto item = read_record(row, mapping, "UTC", seed->url);
+            const auto item = read_record(row, mapping, site.extraction.timezone, seed->url);
             json::Array parents;
             if (item.thread.is_object() && !item.thread.str("parent_id").empty()) parents.push_back(item.thread.str("parent_id"));
             add(item.key, item.body.empty() ? item.title : item.body, item.url, std::move(parents));
@@ -143,14 +145,18 @@ bool read_rows(const Site& site, const RunnerPages::Settings& settings, const st
             for (const auto& url : item.links) link(url, item.title);
         }
     } else {
-        if (site.thread->json ? type != "application/json" : (type != "text/html" && type != "application/xhtml+xml"))
+        if (site.thread && site.thread->json ? type != "application/json" : (type != "text/html" && type != "application/xhtml+xml"))
             throw PageRefused("content_type_unwanted", "response type differs from forum mapping");
-        const auto thread = recipe_forum(site)->read(decode_body(page.raw, page.response.str("content_type")), page.url, "UTC", false, &site.media);
+        const auto described = site.thread ? recipe_forum(site) : nullptr;
+        const auto& reader = described ? *described : forum_adapter(site.conversation->dialect);
+        const auto thread = reader.read(decode_body(page.raw, page.response.str("content_type")), page.url,
+                                        site.extraction.timezone, false, &site.media);
         page.title = thread.title;
         for (const auto& post : thread.posts) {
             if (rows.size() == limit) break;
             json::Array parents;
             for (const auto& id : post.reply_ids) parents.push_back(id);
+            if (parents.empty()) for (auto parent : post.replies_to) parents.push_back(std::to_string(parent));
             positions(post.key, post.media);
             add(post.key, post.text, post.permalink, std::move(parents));
             for (const auto& url : post.links) link(url, post.key);
@@ -158,7 +164,7 @@ bool read_rows(const Site& site, const RunnerPages::Settings& settings, const st
     }
     if (py_strip(page.text).empty()) throw PageRefused("extraction_failed", "no readable rows matched the site mapping");
     if (page.title.empty()) page.title = page.url;
-    page.language = "und";
+    page.language = site.extraction.language.empty() ? "und" : site.extraction.language;
     page.about.set("extracted", fields({{"native_rows", std::move(rows)}}));
     if (!media.empty()) page.about.find("extracted")->set("media_positions", media);
     page.parse = fields({{"schema", "chimera.extraction-evidence/1"}, {"source_sha256", page.sha256}, {"source_url", page.url},

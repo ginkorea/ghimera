@@ -29,10 +29,10 @@ struct ProtocolReader final : SiteReader {
 using enum ReaderKind;
 using enum Route;
 constexpr Reader readers[] = {
-    {"list", pages, listing}, {"feed", pages, listing}, {"sitemap", pages, discovery},
-    {"item", pages, listing}, {"index", pages, listing},
-    {"records", rows, dedicated, make<DocumentReader>},
-    {"api", rows, dedicated, make<ApiReader>},
+    {"list", pages, listing, nullptr, ResearchInput::html}, {"feed", pages, listing, nullptr, ResearchInput::feed}, {"sitemap", pages, discovery, nullptr, ResearchInput::feed},
+    {"item", pages, listing, nullptr, ResearchInput::html}, {"index", pages, listing},
+    {"records", rows, dedicated, make<DocumentReader>, ResearchInput::structured},
+    {"api", rows, dedicated, make<ApiReader>, ResearchInput::structured},
     {"youtube_atom", rows, dedicated, make<ProtocolReader<&Visit::video_channel>>},
     {"jetstream", stream, dedicated, make<ProtocolReader<&Visit::stream>>},
     {"telegram", channel, dedicated, make<ProtocolReader<&Visit::channel>>},
@@ -41,7 +41,7 @@ constexpr Reader readers[] = {
     {"naver_section", pages, site, make<ProtocolReader<&Visit::discussion>>},
     {"first_alert", rows, site, make<ProtocolReader<&Visit::alerts>>},
     {"ranked_html", rows, site, make<ProtocolReader<&Visit::ranked>>},
-    {"search", pages, discovery}, {"json", pages, listing},
+    {"search", pages, discovery}, {"json", pages, listing, nullptr, ResearchInput::structured},
 };
 
 constexpr ReaderKind articles[] = {pages, forum};

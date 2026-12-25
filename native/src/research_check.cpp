@@ -13,6 +13,7 @@
 #include "record_json.hpp"
 #include "record_shapes.hpp"
 #include "references.hpp"
+#include "profile_reader.hpp"
 #include "research_records.hpp"
 #include "run_vectors.hpp"
 #include "scoring.hpp"
@@ -151,9 +152,33 @@ private:
             if (attempts && attempts->size()) holds(*attempts == Value(tries[key(evidence)]), "a page's readings are not those of the log");
         };
         for (const auto& row : rows_) if (const auto* one = part(row, "extraction")) read(*one);
+        std::optional<ai::RunnerPages::Settings> readers;
         for (const auto& page : sources_) if (page->parsed_as == "extraction" && page->parse.is_object()) {
             read(page->parse);
             const auto* extracted = page->about.find("extracted");
+            const auto parser = page->parse.str("parser_revision");
+            if ((extracted && extracted->has("native_rows")) || parser == "ghimera-native/thread" ||
+                parser == "ghimera-native/json" || parser == "ghimera-native/records") {
+                if (!readers) readers = ai::page_settings(recipe_.raw);
+                const auto at = readers->readers.find(url_host(page->url));
+                holds(at != readers->readers.end(), "rows have no site mapping");
+                const auto& site = at->second;
+                const auto* seed = ai::seed_at(site, page->url);
+                const auto type = seed && seed->records && seed->records->format == "csv" ? "text/csv" :
+                    site.conversation && !(site.thread && site.thread->json) ? "text/html" : "application/json";
+                ai::KeptPage replay;
+                replay.url = page->url;
+                replay.raw = page->raw;
+                replay.sha256 = page->sha256;
+                replay.response.set("content_type", type);
+                holds(ai::read_rows(site, *readers, type, replay) && page->text == replay.text &&
+                      parser == replay.parse.str("parser_revision") && extracted, "rows disagree with their source");
+                const auto& expected = *replay.about.find("extracted");
+                for (const char* field : {"native_rows", "media_positions"})
+                    holds(expected.has(field) == extracted->has(field) &&
+                          (!expected.has(field) || *expected.find(field) == *extracted->find(field)),
+                          "row relationships disagree with their source");
+            }
             for (const char* field : {"native_rows", "media_positions"})
                 if (const auto* rows = extracted ? extracted->find(field) : nullptr)
                     for (const auto& row : rows->as_array())

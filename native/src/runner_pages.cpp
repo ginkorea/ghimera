@@ -124,6 +124,14 @@ RunnerPages::Settings page_settings(const json::Value& recipe) {
             if (const auto percent = raw->integer("locator_min_percent"); percent > 0) own.set("relocate_min_percent", percent);
             if (const auto* drift = raw->find("locator_drift"); drift && drift->is_object()) own.set("selector_miss_limit", drift->integer("consecutive_miss_limit"));
             if (const auto* mapping = profile.find("comments")) own.set("comments", *mapping);
+            if (const auto* native = profile.find("native_reader"); native && native->is_object())
+                if (const auto* site = native->find("site"); site && site->is_object())
+                    if (const auto* spec = site->find("extraction"); spec && spec->is_object())
+                        for (const auto& [key, value] : spec->members()) {
+                            if (key == "language" || key == "timezone") own.set(key, value);
+                            if (key == "drop" || key == "body" || key == "title" || key == "author" || key == "published")
+                                own.set(key, value);
+                        }
             out.profiles.emplace(profile.str("host"), std::move(own));
         }
     strict::Model m(recipe, "");
@@ -386,6 +394,7 @@ Spec RunnerPages::spec(const std::string& url, const Scope& scope, long long max
         for (const auto& [key, value] : profile->second.members())
             if (key == "site_id") site_id = value.as_string();
             else if (key == "comments") site.set(key, value);
+            else if (key == "language" || key == "timezone") extraction.set(key, value);
             else extraction.set(key, value.is_string() ? json::Value(json::Array{value}) : value);
     for (const auto& [key, value] : std::initializer_list<json::Member>{{"site_id", site_id}, {"hosts", strings(hosts)}, {"seeds", json::Array{fields({{"url", url}, {"kind", "item"}})}},
                                                                         {"extraction", extraction}, {"content_types", strings(scope.content_types)}}) site.set(key, value);

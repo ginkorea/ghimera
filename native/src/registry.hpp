@@ -12,12 +12,16 @@ struct Seed;
 class SiteReader;
 
 enum class ReaderKind { pages, forum, rows, stream, channel };
+// The research planner can request a bounded, replayable response. Protocols
+// which need their own session, cursor or long-running subscription opt out.
+enum class ResearchInput { dedicated_only, html, feed, structured };
 enum class Route { listing, discovery, dedicated, site };
 struct Reader {
     const char* seed;
     ReaderKind kind;
     Route route;
     std::unique_ptr<SiteReader> (*create)() = nullptr;
+    ResearchInput research = ResearchInput::dedicated_only;
 };
 
 const Reader* reader_for(std::string_view seed);

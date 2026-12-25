@@ -921,3 +921,26 @@ TEST(shared_research_readers_parse_and_replay_original_bytes) {
         CHECK_EQ(asked, d.requests.size());
     }
 }
+
+TEST(shared_research_readers_keep_verified_record_relationships) {
+    SourceJobs d;
+    const std::string url = "https://example.org/more";
+    d.answers[url] = answer(R"([{"id":"notice-1","name":"Ports are described in a report by the harbour bureau.","date":"2026-01-02"}])", "application/json");
+    auto raw = ghn::profiles::read(std::string(GHN_FIXTURES) + "/../../../examples/profiles.toml");
+    auto mapping = fields({{"id", "{id}"}, {"title", "{name}"}, {"published", "date"}});
+    auto seed = fields({{"kind", "records"}, {"url", url}, {"records", mapping}});
+    raw.find("sites")->set("port", fields({{"hosts", Array{"example.org"}}, {"seeds", Array{seed}}, {"max_items_per_run", 8}}));
+    const auto study = ghn::profiles::compile(raw).plans.at("investigate");
+    d.recipe.find("extraction")->set("profiles", *study.research.find("profiles"));
+    d.table("research").set("content_types", Array{"text/html", "application/json"});
+    CHECK_EQ(d.run(d.job()), 0);
+    CHECK_EQ(d.complaint, "");
+    auto result = d.sealed().result;
+    auto page = document(result, url);
+    CHECK_EQ(page.find("extracted")->find("native_rows")->as_array().at(0).str("id"), "notice-1");
+    CHECK(d.sound());
+    for (auto& one : result.find("harvest")->find("documents")->as_array())
+        if (one.str("url") == url)
+            one.find("extracted")->find("native_rows")->as_array().front().set("id", "another-notice");
+    CHECK_THROWS(check_result(result));
+}
