@@ -10,6 +10,7 @@ struct Plan {
     Spec spec;
     std::string mode, revision;
     Value limits, research, sites;
+    bool enabled = true;
     Value summary() const;
 };
 

@@ -94,6 +94,7 @@ Plan plan(const std::string& id, const Value& raw, const Value& definitions) {
     Model model(raw, "profiles." + id);
     name(id, model.where());
     Plan out;
+    out.enabled = model.boolean("enabled", true);
     out.mode = model.literal("mode", "", {"standing", "mission", "research"}, true);
     auto recipe = settings(model, "options");
     for (auto key : {"sites", "route", "tor", "user_agent", "watch_id", "title", "schedule", "record_source"})
@@ -161,7 +162,8 @@ Value rule(const std::string& target, const Value& raw, const Catalog& catalog) 
         for (const auto& seed : route.seeds)
             if (seed.elsewhere) refuse(m.where(), "automatic collection cannot admit new hosts");
     }
-    m.boolean("enabled", false);
+    if (m.boolean("enabled", false) && (!catalog.plans.at(target).enabled || !catalog.plans.at(watch).enabled))
+        refuse(m.where(), "disable this trigger before disabling a source or target");
     m.literal("change", "changed", {"new", "changed", "withdrawn"});
     m.integer("max_active", 1, 1, 1000);
     m.integer("max_launches", 0, 1, 1000000);
@@ -178,6 +180,7 @@ Value rule(const std::string& target, const Value& raw, const Catalog& catalog) 
 Value Plan::summary() const {
     auto view = fields({{"mode", mode}, {"revision", revision}, {"spec_sha256", spec.digest}, {"watch_id", spec.watch_id},
                    {"record_source", spec.record_source}, {"sites", sites}, {"limits", limits}});
+    if (!enabled) view.set("enabled", false);
     if (mode == "standing") {
         view.set("schedule", spec.schedule);
         view.set("schedule_timezone", spec.schedule_timezone);
@@ -225,9 +228,14 @@ Catalog compile(const Value& document) {
             if (field != "extraction" || !value.is_object())
                 refuse("templates." + id, "only extraction settings may be inherited");
     }
-    std::set<std::string> applied;
+    std::set<std::string> applied, disabled;
     for (auto& [id, site] : resolved.members()) {
         if (!site.is_object()) refuse("sites." + id, "expected a table");
+        if (const auto* enabled = site.find("enabled")) {
+            if (!enabled->is_bool()) refuse("sites." + id + ".enabled", "expected true or false");
+            if (!enabled->as_bool()) disabled.insert(id);
+            site.erase("enabled");
+        }
         if (!site.has("template")) continue;
         const auto key = site.str("template");
         const auto* pattern = templates.find(key);
@@ -254,7 +262,15 @@ Catalog compile(const Value& document) {
             else if (site.integer(key) > value.as_int()) refuse("sites." + id + "." + key, "exceeds the shared ceiling");
         }
     }
-    for (const auto& [id, raw] : profiles.members()) catalog.plans.emplace(id, plan(id, raw, resolved));
+    for (const auto& [id, raw] : profiles.members()) {
+        auto compiled = plan(id, raw, resolved);
+        for (const auto& site : disabled)
+            if (compiled.sites.has(site)) {
+                compiled.enabled = false;
+                compiled.revision = ai::content_digest_of(fields({{"disabled_by", site}, {"revision", compiled.revision}}));
+            }
+        catalog.plans.emplace(id, std::move(compiled));
+    }
     for (const auto& [id, _] : definitions.members()) {
         bool used = false;
         for (const auto& [key, plan] : catalog.plans) used |= plan.sites.has(id);
@@ -290,7 +306,8 @@ Value changes(const Catalog& before, const Catalog& after) {
         if (prior == before.plans.end()) result.set(id, "add");
         else if (prior->second.revision != plan.revision) {
             const auto& old = prior->second;
-            result.set(id, old.mode != plan.mode || old.spec.watch_id != plan.spec.watch_id ||
+            result.set(id, !plan.enabled ? "disable" : !old.enabled ? "enable" :
+                old.mode != plan.mode || old.spec.watch_id != plan.spec.watch_id ||
                 old.spec.record_source != plan.spec.record_source ? "fresh_identity_required" :
                 plan.mode == "standing" && !compatible(old.spec, plan.spec) ? "backfill_required" : "revise");
         }

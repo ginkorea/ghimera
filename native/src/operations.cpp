@@ -101,6 +101,14 @@ Value inspect(State& db, const Value& collection) {
     if (!receipt || !receipt->is_object()) return out;
     const auto items = receipt->integer("items_new") + receipt->integer("items_changed");
     out.set("items", items);
+    if (const auto* feed = receipt->find("feed"); feed && feed->is_object()) {
+        auto deliveries = Value::array();
+        if (const auto* batches = feed->find("batches"); batches && batches->is_array())
+            for (const auto& batch : batches->as_array())
+                deliveries.push(fields({{"receipt_sha256", ai::content_digest_of(batch)}, {"written", batch.integer("written")},
+                    {"duplicates", batch.integer("duplicates")}, {"capped", batch.integer("capped")}}));
+        out.set("delivery", fields({{"written", feed->integer("written")}, {"batches", deliveries}}));
+    }
     if (start && elapsed > 0) out.set("items_per_second", items / elapsed);
     if (const auto* sites = receipt->find("sites"); sites && sites->is_object()) {
         auto summary = Value::object();
@@ -114,14 +122,14 @@ Value inspect(State& db, const Value& collection) {
     auto issues = Value::object();
     if (const auto* refusals = receipt->find("refusals"); refusals && refusals->is_array())
         for (const auto& refusal : refusals->as_array()) {
-            static const std::set<std::string> safe{"extraction_failed", "locator_drift", "content_type_unwanted",
+            static const std::set<std::string> safe{"extraction_failed", "locator_drift", "selector_stopped_matching", "selectors_set_aside", "content_type_unwanted",
                 "fetch_failed", "robots_disallowed", "site_failed", "out_of_scope", "bound_exceeded",
                 "acquisition_stopped", "login_wall", "paywall", "challenge_not_solved", "port_not_allowed"};
             const auto reason = refusal.str("reason");
             const auto key = safe.contains(reason) ? reason : "other";
             issues.set(key, issues.integer(key) + 1);
         }
-    if (issues.has("extraction_failed") || issues.has("locator_drift"))
+    if (issues.has("extraction_failed") || issues.has("locator_drift") || issues.has("selectors_set_aside") || issues.has("selector_stopped_matching"))
         out.set("remedy", "Check the response type and test the site selectors against saved pages.");
     out.set("refusals", issues);
     return out;

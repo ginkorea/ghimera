@@ -1,0 +1,179 @@
+# Offline validation catalog. Every name and endpoint is synthetic.
+# Split by record source before deploying. Provider bindings require separate approval.
+schema = "ghimera.profiles/1"
+[defaults]
+max_items_per_run = 20
+max_pages_per_run = 3
+
+[templates.story.extraction]
+body = ["article"]
+
+[sites.news]
+hosts = ["paper.example.test"]
+template = "story"
+follow = ["/story/"]
+stop = ["/private/"]
+abilities = ["revisit", "comments", "pictures"]
+revisit_after_seconds = [3600]
+seeds = [
+  {kind = "item", url = "https://paper.example.test/story/1"},
+  {kind = "list", url = "https://paper.example.test/news"},
+  {kind = "feed", url = "https://paper.example.test/feed"},
+  {kind = "sitemap", url = "https://paper.example.test/sitemap.xml"}
+]
+[sites.news.comments]
+row = ".reply"
+body = "p"
+id_attribute = "data-id"
+parent_attribute = "data-parent"
+[sites.news.media]
+capture = true
+kinds = ["image"]
+
+[sites.board]
+hosts = ["forum.example.test"]
+seeds = [{kind = "item", url = "https://forum.example.test/thread/1"}]
+[sites.board.thread]
+post = ".post"
+id = "i"
+body = "p"
+
+[sites.records]
+hosts = ["events.example.test"]
+[[sites.records.seeds]]
+kind = "records"
+url = "https://events.example.test/events.csv"
+records = {format = "csv", id = "{key}", title = "{name}", published = "date"}
+[[sites.records.seeds]]
+kind = "api"
+url = "https://events.example.test/bulletins"
+records = {path = "results", id = "{key}", title = "{name}", published = "date"}
+api = {}
+[[sites.records.seeds]]
+kind = "json"
+url = "https://events.example.test/reports"
+links = [{relation = "result", rows = "documents", title = "name", url = "href"}]
+
+[profiles.monitor]
+mode = "standing"
+sites = ["news", "board", "records"]
+record_source = "web_news"
+schedule = "0 * * * *"
+[profiles.collect]
+mode = "mission"
+sites = ["news", "board", "records"]
+record_source = "web_news"
+limits = {max_requests = 20, max_seconds = 120}
+[profiles.study]
+mode = "research"
+sites = ["news", "board", "records"]
+record_source = "web_news"
+intent = "Which harbour closures are confirmed by a dated bulletin?"
+languages = ["en"]
+limits = {max_questions = 2, max_queries_per_round = 1, max_pages_per_round = 8}
+
+[sites.archive]
+hosts = ["paper.example.test"]
+follow = ["/story/"]
+seeds = [
+  {kind = "index", url = "https://paper.example.test/latest", index_pointer_pattern = "[.]idx$", index_url_column = 0},
+  {kind = "search", url = "https://paper.example.test/", query = "harbour"}
+]
+[profiles.archive]
+mode = "standing"
+sites = ["archive"]
+record_source = "web_news"
+schedule = "0 1 * * *"
+
+[sites.video]
+hosts = ["video.example.test"]
+seeds = [{kind = "youtube_atom", url = "https://video.example.test/feed", youtube_atom = {channel_id = "fixture", canonical_origin = "https://video.example.test"}}]
+[profiles.video]
+mode = "standing"
+sites = ["video"]
+record_source = "youtube"
+schedule = "0 2 * * *"
+
+[sites.stream]
+hosts = ["stream.example.test", "profile.example.test"]
+terms_decision = "fixture.stream"
+[[sites.stream.seeds]]
+kind = "jetstream"
+url = "https://stream.example.test/subscribe"
+[sites.stream.seeds.jetstream]
+profile_url = "https://profile.example.test/show"
+profile_terms_decision = "fixture.profile"
+canonical_origin = "https://posts.example.test"
+actors = ["did:plc:synthetic"]
+languages = ["en"]
+[profiles.stream]
+mode = "standing"
+sites = ["stream"]
+record_source = "bluesky"
+schedule = "0 3 * * *"
+
+[sites.channel]
+hosts = ["policy.example.test"]
+terms_decision = "fixture.channel"
+[[sites.channel.seeds]]
+kind = "telegram"
+url = "https://policy.example.test/"
+telegram = {binding = "fixture", channels = ["synthetic"], canonical_origin = "https://posts.example.test"}
+[profiles.channel]
+mode = "standing"
+sites = ["channel"]
+record_source = "telegram"
+schedule = "0 4 * * *"
+
+[sites.chart]
+terms_decision = "fixture.chart"
+hosts = ["chart.example.test"]
+[[sites.chart.seeds]]
+kind = "ranked_html"
+url = "https://chart.example.test/live"
+ranked_chart = {kind = "aggregate", name = "Current ranks", rows = ".row", rank = ".rank", headline = "a.headline", platform = ".platform", heat = ".heat"}
+[profiles.chart]
+mode = "standing"
+sites = ["chart"]
+record_source = "web_ranking"
+schedule = "0 5 * * *"
+
+[sites.outages]
+hosts = ["alerts.example.test"]
+seeds = [{kind = "first_alert", url = "https://alerts.example.test/changes"}]
+first_alert = {provider = "cloudflare", credential_env = "FIXTURE_ALERT_KEY"}
+[profiles.outages]
+mode = "standing"
+sites = ["outages"]
+record_source = "first_alert"
+schedule = "0 6 * * *"
+
+[sites.section]
+hosts = ["content.example.test"]
+seeds = [
+  {kind = "naver_section", url = "https://content.example.test/section"},
+  {kind = "naver_search", url = "https://content.example.test/search", naver_query = "harbour"}
+]
+[sites.section.naver]
+kind = "news"
+lead_pattern = 'https://content[.]example[.]test/read/(?<owner>[a-z]+)/(?<post>[0-9]+)'
+public_url = "https://content.example.test/read/{owner}/{post}"
+article_url = "https://content.example.test/read/{owner}/{post}"
+author_scope = "example"
+[sites.blog]
+hosts = ["content.example.test"]
+seeds = [{kind = "naver_rss", url = "https://content.example.test/feeds/writer"}]
+[sites.blog.naver]
+kind = "blog"
+lead_pattern = 'https://content[.]example[.]test/read/(?<owner>[a-z]+)/(?<post>[0-9]+)'
+public_url = "https://content.example.test/read/{owner}/{post}"
+article_url = "https://content.example.test/read/{owner}/{post}"
+author_scope = "example"
+rss_url = "https://content.example.test/feeds/{owner}"
+rss_owners = ["writer"]
+rss_refresh_seconds = 60
+[profiles.articles]
+mode = "standing"
+sites = ["section", "blog"]
+record_source = "naver"
+schedule = "0 7 * * *"

@@ -884,6 +884,10 @@ Value Control::catalog_request(const Request& req, const std::string& action) {
                               {"triggers", bound}, {"policies", policies}, {"deployment", trigger_policy()}});
     review.set("review", ai::content_digest_of(review));
     if (action == "preview") {
+        auto renew = Value::array();
+        for (const auto& [id, rule] : bound.members())
+            if (flag(rule, "enabled") && rule.str("required_approval") != rule.str("approval")) renew.push(id);
+        review.set("renew_approval", renew);
         review.set("profiles", *next.preview().find("profiles"));
         return review;
     }
@@ -900,7 +904,7 @@ Value Control::catalog_request(const Request& req, const std::string& action) {
             auto held = fetch("collections", *owner);
             if (held.str("profile") != name || held.str("state") == "stopped") continue;
             if (held.has("pending_revision")) throw BadRequest(409, "publisher_refresh_pending");
-            if (change.as_string() == "retire") {
+            if (change.as_string() == "retire" || change.as_string() == "disable") {
                 held.erase("next_profile");
                 held.set("state", "stopped");
             } else {
@@ -1021,6 +1025,7 @@ std::pair<int, Value> Control::profile_request(const Request& req, const std::ve
     const auto& plan = catalog.plans.at(p[3]);
     if (get && p.size() == 4) return {200, plan.summary()};
     if (get || p.size() != 5) throw BadRequest(404, "unknown_route");
+    if (!plan.enabled) throw BadRequest(409, "profile_disabled");
     if (field(body, "revision") != plan.revision) throw BadRequest(409, "stale_profile");
     if (p[4] == "register" && plan.mode != "research") {
         fields(body, {"revision"});
@@ -1137,6 +1142,15 @@ Value Control::queue(Value& collection, double now, const Value& leads, const st
     record.set("queued_at", now);
     for (auto key : {"revision", "profile_revision", "authorization", "trigger"})
         if (const auto* value = collection.find(key)) record.set(key, *value);
+    if (!delivery_only && collection.has("profile") && collection.str("mode") == "standing") {
+        // A queued observation may survive activation and recovery. Only rules already
+        // present with this exact approval at queue time may receive it.
+        auto pins = Value::object();
+        for (const auto& [target, rule] : rules.members())
+            if (flag(rule, "enabled") && rule.str("watch") == collection.str("profile"))
+                pins.set(target, ai::content_digest_of(rule));
+        record.set("trigger_pins", pins);
+    }
     if (scheduled) record.set("scheduled_at", *scheduled);
     if (delivery_only) record.set("delivery_only", true);
     if (!capture.is_null()) record.set("capture", capture);
@@ -1166,7 +1180,7 @@ Value Control::activate(const Value& body, const Value& config, const Spec& spec
     if (draining) throw BadRequest(409, "service_draining");
     bool standing = config.str("mode") == "standing";
     if (config.has("profile") && state.control_get("catalog", "active") &&
-        (!catalog.plans.contains(config.str("profile")) ||
+        (!catalog.plans.contains(config.str("profile")) || !catalog.plans.at(config.str("profile")).enabled ||
          catalog.plans.at(config.str("profile")).revision != config.str("profile_revision")))
         throw BadRequest(409, "retired_profile_revision");
     require_recipe_admission(spec, !standing);
@@ -1362,6 +1376,7 @@ Value Control::action(Value collection, const Value& body) {
         } else if ((verb == "resume" && status == "paused") || (verb == "recover" && status == "held")) {
             const auto active = collection.str("active_run");
             auto record = active.empty() ? Value{} : fetch("runs:" + id, active);
+            if (record.str("state") != "queued" && !active.empty() && full()) throw BadRequest(409, "queue_full");
             if (verb == "recover") {
                 if (!settings.recovery) throw BadRequest(409, "recovery_disabled");
                 if (const auto* hold = recovery_hold(collection, record)) throw BadRequest(409, hold);
@@ -1940,6 +1955,13 @@ void Control::run(Value collection, Value record, std::optional<Work>& slot) {
         std::make_shared<std::atomic<bool>>(false) : nullptr;
     // Capture the binding on the controller thread. Reload may replace rules during acquisition.
     auto source_rules = delivery_only ? Value{} : profiles::arm(rules, collection, run_id);
+    if (source_rules.is_object()) {
+        const auto* pins = record.find("trigger_pins");
+        auto kept = Value::object();
+        for (const auto& [target, rule] : source_rules.find("rules")->members())
+            if (pins && pins->str(target) == ai::content_digest_of(rule)) kept.set(target, rule);
+        source_rules.set("rules", kept);
+    }
     std::packaged_task<Value()> task([this, spec = std::move(spec), id, run_id,
                                                   source_rules = std::move(source_rules),
                                                   collection = std::move(collection), mission, cancel, delivery_only,

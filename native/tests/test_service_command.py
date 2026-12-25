@@ -514,6 +514,7 @@ def test_catalog_activation_preserves_running_work(binary):
         path = directory / "catalog.json"
         site = tomllib.loads(recipe("one"))["sites"][0]
         del site["site_id"]
+        site["extraction"].update(body=[".old-layout"], selector_miss_limit=1)
         settings = {"schema": "ghimera.profiles/1", "defaults": {"max_items_per_run": 10},
                     "sites": {"first": site},
                     "profiles": {"monitor": {"mode": "standing", "record_source": "outlet_fetch",
@@ -528,6 +529,9 @@ def test_catalog_activation_preserves_running_work(binary):
 
         with f.running():
             directory.mkdir()
+            settings["sites"]["listing"] = {"hosts": ["two.test"], "follow": ["/plain$"],
+                                             "seeds": [{"kind": "list", "url": "https://two.test/plain"}]}
+            settings["profiles"]["daily"] = dict(settings["profiles"]["monitor"], sites=["listing"])
             first = preview()
             assert first["base"] == "empty" and first["changes"]["monitor"] == "add"
             apply(first)
@@ -554,8 +558,13 @@ def test_catalog_activation_preserves_running_work(binary):
             assert request(f.sock, uri + "/runs")["items"][0]["revision"] == watch["revision"]
             run = uri + "/runs/0000000000000001"
             before = request(f.sock, run)
+            state = request(f.sock, "operations/" + watch["id"])
+            assert state["refusals"]["selectors_set_aside"] and "remedy" in state, state
             request(f.sock, uri + "/actions", {"action": "run_now", "idempotency_key": "second"}, 202)
             wait_until(lambda: request(f.sock, uri), lambda row: "active_run" not in row)
+            corrected = request(f.sock, "operations/" + watch["id"])
+            assert "selectors_set_aside" not in corrected["refusals"], corrected
+            assert corrected["last_run"] == "0000000000000002"
             compact = "operations/" + watch["id"] + "/compact"
             estimate = request(f.sock, compact, {"keep": 1})
             assert estimate["eligible"] == 1 and estimate["bytes_saved"] > 0, estimate
@@ -576,6 +585,12 @@ def test_catalog_activation_preserves_running_work(binary):
             settings["profiles"]["collect"] = {"mode": "mission", "sites": ["first"],
                                                 "record_source": "outlet_fetch",
                                                 "limits": {"max_seconds": 60, "max_requests": 8}}
+            settings["sites"]["listing"]["enabled"] = False
+            disabled = preview()
+            assert disabled["changes"]["daily"] == "disable"
+            apply(disabled)
+            request(f.sock, "profiles/daily/start", {"idempotency_key": "stopped",
+                    "revision": disabled["profiles"]["daily"]["revision"]}, 409)
             del settings["profiles"]["monitor"]
             apply(preview())
             assert request(f.sock, uri)["state"] == "stopped"
@@ -695,6 +710,9 @@ def profile_demo(f, server, base):
     with f.running(*options):
         mission = f.reach({"id": bounded}, "completed")
         assert mission["recovery_attempts"] == 1 and mission["run_count"] == 1
+        chain = request(f.sock, "operations/" + bounded)
+        assert chain["event_id"] == request(f.sock, "profile-runs/" + bounded)["id"]
+        assert chain["delivery"]["written"] >= 2 and chain["delivery"]["batches"], chain
         assert request(f.sock, "events")["items"] == decisions
         assert f.http("GET", "/runs/" + research) == study
         rows = [json.loads(line) for path in (f.root / "state/missions" / bounded).rglob("*.items.jsonl.gz")

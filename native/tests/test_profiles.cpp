@@ -1,4 +1,6 @@
 #include "profiles.hpp"
+#include "registry.hpp"
+#include <set>
 #include "triggers.hpp"
 #include "record_json.hpp"
 #include "testing.hpp"
@@ -168,4 +170,28 @@ TEST(profile_trigger_approvals_cannot_be_inherited_or_applied_retroactively) {
     f.watch.set("spec_sha256", "changed");
     CHECK(profiles::arm(f.rules, f.watch, "one").is_null());
     CHECK_EQ(f.launches, 0);
+}
+
+TEST(profile_catalog_examples_cover_every_registered_reader_and_ability) {
+    auto raw = profiles::read(std::string(GHN_FIXTURES) + "/../../../examples/readers.toml");
+    auto catalog = profiles::compile(raw);
+    std::set<std::string> readers, abilities;
+    for (const auto& [id, plan] : catalog.plans)
+        for (const auto& site : plan.spec.sites) {
+            for (const auto& seed : site.seeds) readers.insert(seed.kind);
+            for (const auto* ability : plan_abilities(site).ordered) abilities.insert(ability->name);
+        }
+    for (const auto& kind : seed_kinds()) CHECK(readers.contains(kind));
+    for (const auto& ability : ability_registry()) CHECK(abilities.contains(ability.name));
+    raw.find("sites")->find("news")->set("enabled", false);
+    auto disabled = profiles::compile(raw);
+    for (auto id : {"monitor", "collect", "study"}) {
+        CHECK(!disabled.plans.at(id).enabled);
+        CHECK_EQ(profiles::changes(catalog, disabled).str(id), "disable");
+    }
+    CHECK(disabled.plans.at("stream").enabled);
+    auto rules = example();
+    rules.find("profiles")->find("investigate")->set("enabled", false);
+    rules.find("triggers")->find("investigate")->set("enabled", true);
+    CHECK_THROWS(profiles::compile(rules));
 }
