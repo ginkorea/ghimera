@@ -1,0 +1,58 @@
+# Install as profiles/catalog.toml below --specs. All automation starts disabled.
+schema = "ghimera.profiles/1"
+
+[sites.port]
+hosts = ["example.org"]
+seeds = [{url = "https://example.org/start", kind = "item"}]
+max_items_per_run = 8
+abilities = ["comments"]
+[sites.port.extraction]
+body = ["article"]
+[sites.port.comments]
+row = ".comment"
+body = "p"
+id_attribute = "data-id"
+
+[sites.bulletins]
+hosts = ["bulletins.example.org"]
+seeds = [{url = "https://bulletins.example.org/news", kind = "item"}]
+extraction = {body = ["main"]}
+
+[profiles.monitor]
+mode = "standing"
+sites = ["port"]
+record_source = "web_news"
+schedule = "*/15 * * * *"
+
+[profiles.collect]
+mode = "mission"
+sites = ["port", "bulletins"]
+record_source = "web_news"
+limits = {max_requests = 12, max_seconds = 60}
+overrides.port = {max_items_per_run = 4}
+
+[profiles.investigate]
+mode = "research"
+record_source = "web_news"
+sites = ["port"]
+intent = "How did the harbour bureau describe new ports"
+languages = ["en"]
+limits = {max_questions = 2, max_queries_per_round = 2, max_pages_per_round = 3}
+
+[triggers.collect]
+watch = "monitor"
+site = "port"
+change = "changed"
+max_active = 1
+max_launches = 5
+cooldown_seconds = 900
+expires_at = 1893456000
+
+[triggers.investigate]
+watch = "monitor"
+site = "port"
+change = "changed"
+max_active = 1
+max_launches = 2
+cooldown_seconds = 3600
+expires_at = 1893456000

@@ -1,0 +1,223 @@
+#include "profiles.hpp"
+
+#include <set>
+#include "record_json.hpp"
+#include "running_api.hpp"
+#include "rx.hpp"
+#include "strict.hpp"
+#include "url.hpp"
+
+namespace ghn::profiles {
+namespace {
+using ai::fields;
+using strict::Model;
+using strict::refuse;
+
+void name(const std::string& id, const std::string& path) {
+    static const Regex valid(R"(\A[A-Za-z0-9][A-Za-z0-9_.-]{0,95}\z)");
+    if (!valid.search(id)) refuse(path, "expected a short API identifier");
+}
+
+const Value& table(const Value* value, const std::string& path) {
+    if (!value || !value->is_object()) refuse(path, "expected a table");
+    return *value;
+}
+
+Value settings(Model& model, const std::string& key) {
+    auto raw = model.get(key);
+    return raw ? table(raw, model.where() + "." + key) : Value::object();
+}
+
+// A research page is read by RunnerPages. Its host mapping has a single
+// selector per field. Reject unsupported access requirements before admission.
+Value research_plan(Model& model, const Spec& spec, const Value& definitions) {
+    auto seeds = Value::array(), profiles = Value::array(), hosts = Value::array();
+    std::set<std::string> seen;
+    for (const auto& site : spec.sites) {
+        const auto where = model.where() + "." + site.site_id;
+        const auto& raw = *definitions.find(site.site_id);
+        static const std::set<std::string> supported{
+            "hosts", "seeds", "extraction", "comments", "abilities", "max_pages_per_run", "max_items_per_run",
+            "follow", "stop", "paginate", "revisit_after_seconds", "site_id"};
+        for (const auto& [key, _] : raw.members())
+            if (!supported.contains(key)) refuse(where + "." + key, "cannot be applied by the research page reader");
+        if (site.hosts.size() != 1 || site.hosts.front().starts_with('.') || !seen.insert(site.hosts.front()).second)
+            refuse(where, "research needs a distinct exact host for each site");
+        const auto& host = site.hosts.front();
+        hosts.push(host);
+        for (const auto& seed : site.seeds) {
+            if ((seed.kind != "item" && seed.kind != "list") || url_host(seed.url) != host)
+                refuse(where, "research needs HTML item or list seeds on the declared host");
+            seeds.push(seed.url);
+        }
+        auto mapping = fields({{"profile_id", site.site_id}, {"host", host}});
+        const std::map<std::string, std::string> selectors{
+            {"title", "title"}, {"author", "byline"}, {"published", "date"}, {"body", "body"}};
+        if (auto extraction = raw.find("extraction"))
+            for (const auto& [key, values] : extraction->members()) {
+                if (!selectors.contains(key) || values.size() != 1)
+                    refuse(where + ".extraction." + key, "research supports one body, title, author or published selector");
+                mapping.set(selectors.at(key), values.as_array().front());
+            }
+        if (mapping.str("body").empty()) refuse(where, "research requires an explicit body selector");
+        if (auto comments = raw.find("comments")) mapping.set("comments", *comments);
+        profiles.push(mapping);
+    }
+    const auto intent = model.str("intent", "", true);
+    if (py_strip(intent).empty()) refuse(model.where(), "research requires an objective");
+    model.strs("languages");
+    return fields({{"request", fields({{"intent", intent}, {"languages", *model.out().find("languages")}, {"seeds", seeds}})},
+                   {"profiles", profiles}, {"hosts", hosts}});
+}
+
+Plan plan(const std::string& id, const Value& raw, const Value& definitions) {
+    Model model(raw, "profiles." + id);
+    name(id, model.where());
+    Plan out;
+    out.mode = model.literal("mode", "", {"standing", "mission", "research"}, true);
+    auto recipe = settings(model, "options");
+    for (auto key : {"sites", "route", "tor", "user_agent", "watch_id", "title", "schedule", "record_source"})
+        if (recipe.has(key)) refuse(model.where() + ".options." + key, "belongs in the profile or the site");
+    if (!recipe.has("schema")) recipe.set("schema", "ghimera.watch/2");
+    recipe.set("watch_id", model.str("watch_id", id));
+    recipe.set("title", model.str("title", id));
+    recipe.set("record_source", model.str("record_source", "", true));
+    recipe.set("schedule", out.mode == "standing" ? model.str("schedule", "", true) : "0 0 * * *");
+    const auto overrides = settings(model, "overrides");
+    if (out.mode == "research" && (overrides.size() || recipe.size() != 5))
+        refuse(model.where(), "research uses service settings and its own limits");
+    auto sites = Value::array();
+    out.sites = Value::object();
+    for (const auto& key : model.strs("sites")) {
+        const auto path = model.where() + ".sites." + key;
+        auto site = table(definitions.find(key), path);
+        if (site.has("site_id")) refuse(path, "site_id is the site table name");
+        out.sites.set(key, ai::content_digest_of(site));
+        site.set("site_id", key);
+        if (const auto* patch = overrides.find(key)) {
+            Model limits(*patch, model.where() + ".overrides." + key);
+            for (auto [field, fallback] : {std::pair{"max_pages_per_run", 3}, {"max_items_per_run", 60}})
+                if (limits.get(field)) site.set(field, limits.integer(field, 0, 1, site.has(field) ? site.integer(field) : fallback));
+            limits.finish();
+        }
+        sites.push(site);
+    }
+    for (const auto& [key, _] : overrides.members())
+        if (!out.sites.has(key)) refuse(model.where() + ".overrides." + key, "site is not selected");
+    recipe.set("sites", sites);
+    out.spec = spec_from_value(recipe);
+    out.limits = Value::object();
+    if (out.mode != "standing") {
+        Model limits(table(model.get("limits"), model.where() + ".limits"), model.where() + ".limits");
+        if (out.mode == "mission") {
+            limits.integer("max_requests", 0, 1, 10000);
+            limits.integer("max_seconds", 0, 1, 86400);
+        } else {
+            out.research = research_plan(model, out.spec, definitions);
+            for (auto key : {"max_pages_per_round", "max_queries_per_round", "max_questions"})
+                limits.integer(key, 0, 1, 10000);
+        }
+        limits.finish();
+        out.limits = limits.out();
+    }
+    model.finish();
+    out.revision = ai::content_digest_of(fields({{"id", id}, {"plan", out.summary()}, {"research", out.research}}));
+    return out;
+}
+
+Value rule(const std::string& target, const Value& raw, const Catalog& catalog) {
+    Model m(raw, "triggers." + target);
+    const auto watch = m.str("watch", "", true), site = m.str("site", "", true);
+    if (!catalog.plans.contains(watch) || catalog.plans.at(watch).mode != "standing" || !catalog.plans.at(watch).sites.has(site))
+        refuse(m.where(), "source must be a standing profile containing the named site");
+    if (!catalog.plans.contains(target) || catalog.plans.at(target).mode == "standing")
+        refuse(m.where(), "target must be a bounded or research profile");
+    m.boolean("enabled", false);
+    m.literal("change", "changed", {"new", "changed", "withdrawn"});
+    m.integer("max_active", 1, 1, 1000);
+    m.integer("max_launches", 0, 1, 1000000);
+    m.integer("cooldown_seconds", 0, 0, 31536000);
+    m.integer("expires_at", 0, 1, 253402300799LL);
+    const auto approval = m.str("approval", "");
+    if (!approval.empty() && !Regex(R"(\A[0-9a-f]{64}\z)").search(approval))
+        refuse(m.where(), "approval must be the reviewed SHA-256 fingerprint");
+    m.finish();
+    return m.out();
+}
+}  // namespace
+
+Value Plan::summary() const {
+    return fields({{"mode", mode}, {"revision", revision}, {"spec_sha256", spec.digest}, {"watch_id", spec.watch_id},
+                   {"record_source", spec.record_source}, {"sites", sites}, {"limits", limits}});
+}
+
+Value Catalog::preview() const {
+    auto profiles = Value::object();
+    for (const auto& [id, plan] : plans) profiles.set(id, plan.summary());
+    return fields({{"schema", "ghimera.profile-preview/1"}, {"profiles", profiles}, {"triggers", rules}});
+}
+
+Catalog compile(const Value& document) {
+    Model top(document, "catalog");
+    top.literal("schema", "", {"ghimera.profiles/1"}, true);
+    const auto& definitions = table(top.get("sites"), "sites");
+    const auto& profiles = table(top.get("profiles"), "profiles");
+    if (!profiles.size()) refuse("profiles", "expected at least one profile");
+    Catalog catalog;
+    for (const auto& [id, raw] : profiles.members()) catalog.plans.emplace(id, plan(id, raw, definitions));
+    for (const auto& [id, _] : definitions.members()) {
+        bool used = false;
+        for (const auto& [key, plan] : catalog.plans) used |= plan.sites.has(id);
+        if (!used) refuse("sites." + id, "select the site in a profile to validate it");
+    }
+    if (auto triggers = top.get("triggers"))
+        for (const auto& [id, raw] : table(triggers, "triggers").members()) catalog.rules.set(id, rule(id, raw, catalog));
+    top.finish();
+    return catalog;
+}
+
+Value migrate(const Value& watch) {
+    const auto spec = spec_from_value(watch);
+    auto definitions = Value::object(), names = Value::array(), options = watch;
+    for (auto site : watch.find("sites")->as_array()) {
+        const auto id = site.str("site_id");
+        names.push(id);
+        site.erase("site_id");
+        for (auto key : {"route", "tor", "user_agent"})
+            if (auto value = watch.find(key); value && !site.has(key) && (std::string(key) != "tor" || site.str("route") == "tor"))
+                site.set(key, *value);
+        definitions.set(id, site);
+    }
+    options.erase("sites");
+    auto profile = fields({{"mode", "standing"}, {"sites", names}});
+    for (auto key : {"watch_id", "title", "record_source", "schedule"}) {
+        profile.set(key, *watch.find(key));
+        options.erase(key);
+    }
+    profile.set("options", options);
+    auto out = fields({{"schema", "ghimera.profiles/1"}, {"sites", definitions}, {"profiles", fields({{"watch", profile}})}});
+    if (compile(out).plans.at("watch").spec.digest != spec.digest) refuse("migration", "would change the recipe");
+    return out;
+}
+
+Value read(const std::string& path) {
+    const auto input = read_file(path);
+    return input.find_first_not_of(" \t\r\n") == input.find('{') && input.find('{') != std::string::npos
+        ? json::parse(input) : toml_to_json(input);
+}
+
+Value command(const std::vector<std::string>& args) {
+    if (args.size() == 2) {
+        if (args[0] == "migrate") return migrate(read(args[1]));
+        if (args[0] == "preview" || args[0] == "check") return compile(read(args[1])).preview();
+    }
+    if (args.size() >= 3 && args.size() <= 4 && args[0] == "api") {
+        if (!args[2].starts_with("/v1/") && !args[2].starts_with("/runs")) refuse("profiles api", "expected /v1/... or /runs");
+        const auto reply = RunningApi(args[1], args[1].starts_with("http://") ? "GHIMERA_API_TOKEN" : "")
+            .ask(args.size() == 4 ? "POST" : "GET", args[2], args.size() == 4 ? json::parse(args[3]) : Value{});
+        if (reply.status < 200 || reply.status >= 300) refuse("profiles api", json::dump(reply.body));
+        return reply.body;
+    }
+    refuse("profiles", "use check|preview|migrate FILE or api SOCKET|URL PATH [JSON]");
+}
+}  // namespace ghn::profiles

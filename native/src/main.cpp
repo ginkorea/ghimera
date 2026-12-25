@@ -105,6 +105,7 @@
 #include "first_alert.hpp"
 #include "first_alert_state.hpp"
 #include "golive.hpp"
+#include "profiles.hpp"
 #include "graph_command.hpp"
 #include "movement.hpp"
 #include "refusals.hpp"
@@ -1979,7 +1980,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (argc < 2) {
-        std::cerr << "usage: ghimera-native check|try|golive|question|research|preflight|run|serve|request|api|delivery|document|selectors|copies|refusals|store|run-log|originals|source-versions|model-calls|probe|graph|import-youtube-state|export-youtube-state"
+        std::cerr << "usage: ghimera-native profiles|check|try|golive|question|research|preflight|run|serve|request|api|delivery|document|selectors|copies|refusals|store|run-log|originals|source-versions|model-calls|probe|graph|import-youtube-state|export-youtube-state"
                      "|import-bluesky-state|export-bluesky-state|import-telegram-state|export-telegram-state|version ...\n";
         return 2;
     }
@@ -1995,6 +1996,7 @@ int main(int argc, char** argv) {
         }
         if (cmd == "page-reader") return page_reader_child(std::vector<std::string>(argv + 2, argv + argc));
         if (cmd == "document-helper") return docs::document_helper(std::vector<std::string>(argv + 2, argv + argc));
+        if (cmd == "profiles") { emit(profiles::command(std::vector<std::string>(argv + 2, argv + argc))); return 0; }
         if (cmd == "check") return cmd_check(std::vector<std::string>(argv + 2, argv + argc));
         if (cmd == "preflight") return cmd_preflight(parse(argc, argv, 2, true));
         if (cmd == "try") return try_command(std::vector<std::string>(argv + 2, argv + argc), std::cout);

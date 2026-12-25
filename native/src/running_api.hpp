@@ -61,12 +61,12 @@ public:
     HeldWatch refresh(const HeldWatch& there, const std::string& digest, const std::string& recipe);
     void take_out(const HeldWatch& there);
 
-private:
     struct Reply {
         int status = 0;
         json::Value body;
     };
     Reply ask(const std::string& method, const std::string& path, const json::Value& body = {}, const std::string& query = {});
+private:
     json::Value get(const std::string& path);
     std::vector<json::Value> list(const std::string& path);
     HeldWatch shown(const json::Value& collection);
