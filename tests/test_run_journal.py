@@ -168,6 +168,7 @@ def test_unsafe_paths_limits_and_missing_run_identity_refuse_before_fetch(tmp_pa
             DirectoryLedgerSink(cfg, run_id, Goal(text="ports"), FakeJudge().model)
     root = tmp_path / "shared"
     root.mkdir(mode=0o755)
+    root.chmod(0o755)  # Keep the fixture shared even under a private umask.
     shared = configured(tmp_path, directory=str(root))
     with pytest.raises(GhimeraRefused, match="ledger_sink_failed"):
         DirectoryLedgerSink(shared, "shared", Goal(text="ports"), FakeJudge().model)

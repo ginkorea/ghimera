@@ -242,6 +242,7 @@ def test_extractor_binding_refuses_before_collection(tmp_path):
 def test_shared_state_directory_is_not_reused(tmp_path):
     shared = tmp_path / "worker"
     shared.mkdir(mode=0o755)
+    shared.chmod(0o755)  # Keep the fixture shared even under a private umask.
     # The rich worker never runs in a shared directory; the in-process plain
     # reading keeps the page and names the refused rich tier.
     parsed = asyncio.run(extractor(tmp_path).extract(page()))
