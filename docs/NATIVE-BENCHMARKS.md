@@ -1,5 +1,133 @@
 # Native collection benchmarks
 
+## Milestone 5
+
+Native AArch64 Linux, GCC 16.2.1, Release, system curl. Compared Milestone 4
+`49f476c` with `ceacec7` on the same host. Synthetic fixtures only. Other
+qualification jobs ran concurrently. This is a development host measurement.
+There are no physical Pi timings here.
+
+### Service throughput and overhead
+
+```sh
+python scripts/benchmark_service.py OLD/ghimera-native NEW/ghimera-native \
+  --count 72 --pairs 7 --idle 0.5 --limits --monitor --min-relative 0.8
+python scripts/benchmark_service.py BEFORE_CACHE/ghimera-native NEW/ghimera-native \
+  --count 72 --pairs 9 --all-limits
+python scripts/benchmark.py NEW/ghn_tests --baseline OLD/ghn_tests
+```
+
+Each service trial warms up with one mission and admits 72 missions yielding
+144 items. Alternate trial order. Each cell below is a median over seven
+trials. Submission includes a synchronous operations poll in monitoring rows.
+CPU and peak RSS measure the parent controller. The ready signal uses a
+50 ms polling interval. Idle sampling over half a second has limited resolution.
+State occupied about 4.9–5.1 MB per trial. The temporary filesystem reported
+zero block writes. Those results cannot estimate persistent storage wear.
+
+| Slots | Build and option | Items/s | Submit median ms | Submit p95 ms | CPU seconds | Peak KiB |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | M4 | 921.9 | 0.449 | 0.951 | 0.17 | 28760 |
+| 1 | M5 default | 943.9 | 0.473 | 0.937 | 0.16 | 28964 |
+| 1 | M5 shared limits | 893.9 | 0.492 | 1.004 | 0.17 | 28920 |
+| 1 | M5 monitoring | 1003.4 | 0.844 | 1.359 | 0.17 | 29104 |
+| 3 | M4 | 1216.1 | 0.558 | 1.325 | 0.17 | 37040 |
+| 3 | M5 default | 1199.6 | 0.553 | 1.568 | 0.17 | 36868 |
+| 3 | M5 shared limits | 1228.6 | 0.809 | 1.802 | 0.17 | 36616 |
+| 3 | M5 monitoring | 1101.1 | 1.329 | 2.589 | 0.17 | 37128 |
+
+Median readiness was 50.5–50.6 ms using the 50 ms poll. Each group recorded
+a median 0.00 CPU seconds idle at the sampling resolution. Default throughput
+changed by +2.4% with one slot and −1.4% with three. The three-slot p95
+submission time increased by 0.243 ms in this sample.
+
+A full operations poll per submission roughly doubled median submission
+latency. Poll at a fixed interval. Shared admission added work on the
+controller, including active scope checks. Nine interleaved comparisons with
+the pre-cache build `b9dc6ff` measured 642 to 784 items/s for one slot and
+1088 to 1110 for three. Median controller CPU fell from 0.25 to 0.20 seconds
+for one slot and remained at 0.19 seconds for three. Only the immutable
+revision footprint is cached. Every admission still checks current limits.
+The 80% throughput floor is a coarse regression signal. Differences between
+experiments show why small speedups should be treated as provisional.
+
+### Larger queue and persistent storage
+
+With 192 missions per trial and CPU affinity 4–11, an 11-pair run during
+the Btrfs measurement showed three-slot throughput down 12.0% (1,296.3 to
+1,140.7 items/s). The p95 submission time improved from 2.323 to 2.169 ms.
+After the Btrfs test finished, 31 alternating pairs with the same affinity,
+default settings and 0.1 s idle measured 1,312.4 to 1,303.5 items/s (−0.7%).
+The p95 was 2.227 to 2.224 ms. One-slot medians were 817.8 to 864.0 items/s.
+Other qualification processes continued. The larger drop did not reproduce
+consistently. The throughput gate compares uninstrumented defaults at both
+widths. Monitoring and limits are separate measurements.
+
+The seven-pair Btrfs trial used the same 72-mission recipe with `TMPDIR`
+on the workspace volume. Each row is the median of seven trials. The
+pre-replacement binary predates the atomic writer consolidation.
+
+| Slots | Build | Items/s | Submit p95 ms | CPU s | Parent write bytes |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | M4 | 63.0 | 6.49 | 0.78 | 106,352,640 |
+| 1 | M5 before writer change | 61.8 | 6.11 | 0.77 | 103,608,320 |
+| 1 | M5 | 63.2 | 6.61 | 0.78 | 105,328,640 |
+| 3 | M4 | 69.6 | 22.50 | 0.66 | 107,335,680 |
+| 3 | M5 before writer change | 68.3 | 28.80 | 0.67 | 107,679,744 |
+| 3 | M5 | 67.7 | 20.37 | 0.68 | 105,787,392 |
+
+The host's Linux process I/O counters show about 105 MB written to retain
+about 5 MB of state for 72 very small jobs. SQLite journaling, metadata,
+staging and durability boundaries matter on this workload. The counters
+cannot establish device-level write amplification. Preserve synchronization
+and measure physical storage wear before setting an SD-card workload budget.
+
+```sh
+taskset -c 4-11 python scripts/benchmark_service.py OLD/ghimera-native NEW/ghimera-native \
+  --count 192 --pairs 31 --idle 0.1 --min-relative 0.8
+TMPDIR=/path/on/test/volume python scripts/benchmark_service.py \
+  OLD/ghimera-native PREVIOUS/ghimera-native NEW/ghimera-native \
+  --count 72 --pairs 7 --idle 0.5 --min-relative 0.8
+```
+
+### Cold synthetic tests
+
+Each trial launches a new process with fixture setup and SQLite where used.
+The table gives medians in milliseconds across 21 pairs after warmup.
+
+| Test filter | M4 | M5 |
+| --- | ---: | ---: |
+| `one_page_collector` | 15.53 | 15.57 |
+| `records_resume_capped` | 15.54 | 15.35 |
+| `mixed_index_and_listing` | 20.33 | 20.36 |
+| `pictures_are_decoded` | 156.95 | 152.10 |
+| `youtube_comment_visits` | 14.93 | 14.86 |
+| `retained_publisher_comment_scans` | 8.95 | 8.95 |
+| `naver_html_comments` | 6.08 | 5.70 |
+| `a_revisit_reads_only_new_posts` | 15.46 | 14.73 |
+| `inline_comments_resume` | 17.11 | 17.14 |
+| `research_keeps_mapped_comments` | 14.83 | 14.93 |
+| `profile_catalog_composes` | 10.49 | 10.35 |
+| `profile_trigger_transactions` | 13.46 | 13.15 |
+| `profile_research_admission` | 89.33 | 90.12 |
+
+An earlier comparison against the first cache implementation found a
+10.1% increase in the inline comment median. A 61-pair
+repeat reversed the sign, while Naver comments rose 12.6% on that repeat.
+A further 101 pairs pinned to the same CPU measured 11.874 to 11.909 ms
+for inline comments and 3.996 to 4.015 ms for Naver. Neither slowdown
+reproduced under fixed placement. Keep monitoring on target hardware.
+
+### Forum growth
+
+A two-pass synthetic forum watch with 1,503 candidates exercises growth
+selection across multiple database batches. Both binaries used the same
+fixture. Across 21 alternating pairs on CPU 5, `forum_growth_retains`
+fell from 152.21 to 115.54 ms median wall time (24.1%). Median process CPU
+fell from 151.32 to 114.74 ms. Peak RSS was similar at 23,672 and 23,784 KiB.
+The implementation in `9aec4cc` replaces repeated candidate lookups and
+sorting the full eligible set with indexed batches and a bounded heap.
+
 ## Milestone 4
 
 ARM64 Linux, Release builds. The baseline is Milestone 3 at `18f1086`.

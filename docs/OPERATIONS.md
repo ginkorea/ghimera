@@ -125,6 +125,105 @@ ghimera-native profiles api "$socket" /v1/catalog/rollback \
   "$(jq -c '{base,review,restore:.revision}' "$work/restore.json")"
 ```
 
+## Shared admission and live limits
+
+See [the installation guide](PRODUCTION.md) for the socket-only service and
+hardware profiles. To coordinate both pools add this table to a reviewed HTTP
+service file with research configured. The table is optional for legacy services.
+
+```toml
+[resources]
+max_active = 4
+max_standing = 2
+max_mission = 2
+max_research = 2
+max_per_source = 3
+max_per_profile = 2
+max_per_host = 2
+reserved_research = 1
+reserved_collection = 1
+min_free_bytes = 536870912
+min_free_inodes = 4096
+min_temp_free_bytes = 16777216
+min_temp_free_inodes = 1024
+max_process_rss_bytes = 268435456
+standing_priority_seconds = 5
+```
+
+A slot covers a running job including synchronous helper work and handoff.
+The controller and research scheduler share one ledger. Workers keep their own
+process and request limits. The per-host setting counts overlapping configured
+host sets across active jobs. Research reserves its base recipe's host set.
+Open discovery counts against every host. Continue to enforce individual
+request pacing, delegated service limits, destination quotas and cgroup limits.
+Standalone delivery processes and other service instances have separate budgets.
+
+The optional floors apply to the state volume and service temporary directory
+separately. `available_inodes` and `temp_available_inodes` are null on filesystems
+with no fixed inode count, such as Btrfs. A failed check returns -1 and defers
+work when the corresponding floor is set. `inode_pressure` and
+`temporary_inode_pressure` indicate a shortage of file entries. Check `df -i`.
+Check `df -h` for `storage_pressure` or `temporary_storage_pressure`.
+The optional RSS limit reads the parent service's resident pages from
+`/proc/self/statm`. It holds new jobs on `memory_pressure`. Children and active
+work can still allocate. Enforce hard limits for the whole service through
+systemd and monitor external evidence and delivery volumes separately.
+
+With `--delivery-queue` add `max_delivery_backlog` to the table to defer standing
+collection when pending plus in-flight deliveries reach the limit. The default
+omits this setting. Native enqueue checks capacity in the transaction and
+accepts existing identities. `delivery_backpressure` signals the backlog limit,
+`delivery_capacity` the store limit and `delivery_unavailable` a queue read
+failure. Reconcile `delivery_exhausted` with destination receipts before retry.
+Status can lag by 250 ms. Private missions retain independent destinations.
+Native senders sharing a queue and matching `dispatch_concurrency` count
+outstanding unexpired leases together. Keep separate processes on consistent
+settings. Python senders have their own policies.
+
+Capacity reserved for the opposite pool is unavailable even when idle.
+For one shared slot use zero reservations. On contention an eligible waiting
+pool gets first opportunity at the next available slot. The preference
+expires after two seconds without a fresh wait. Standing priority shifts
+the ordering of eligible collection work by up to one hour in either direction.
+Positive values favor watches. Queued timestamps and mission deadlines stay
+unchanged. Profile grouping uses profile or configuration ID for collection
+and recipe digest for research.
+
+The operations report contains a scheduler section when this table is active.
+Use the current revision and send the **complete** effective limits object.
+The following example uses jq for the administrative edit.
+
+```sh
+snapshot=$(ghimera-native profiles api "$socket" /v1/operations)
+change=$(printf '%s' "$snapshot" | jq -c '.scheduler | {revision, limits} | .limits.max_active = 3')
+ghimera-native profiles api "$socket" /v1/operations/limits "$change"
+```
+
+The live endpoint adjusts admission ceilings, reservations, ordering and storage floors.
+Optional thresholds must remain present if installed.
+Live ceilings cannot exceed the installed configuration. Reserved slots and
+disk floors cannot fall below installed minima. Active permits run to completion.
+The new values persist before acknowledgment. A stale revision yields
+`limits_changed`. Reload and inspect before retrying. Submit the installed
+`ceiling` as the new limits to revert. An incompatible saved policy refuses
+startup. Restore the compatible service file and review its limits first.
+Changing process pool size or enabling new integrations requires restart.
+
+Watch the `alerts` array for queue pressure, storage, recovery holds, failed
+missions, drift, worker recovery and pending deliveries. A backlog alert
+reports outstanding work even during normal delivery. For sustained stalls
+alert externally on repeated samples with increasing queue age, zero progress
+or a growing backlog. View `waiting_for` on a queued collection to distinguish
+capacity, scheduler turns and worker recovery. Use the scheduler's
+`research_wait` for a current research deferral.
+
+For individual collections inspect `GET /v1/operations/ID`. Its `alerts` flag
+an active watch more than a minute past its next schedule (`watch_overdue`).
+Long runs and an intentional drain can explain a late watch. Look for
+`repeated_run_failure` or `repeated_extraction_failure` after two consecutive
+affected runs of the same revision. A delivery-only run breaks the sequence.
+These indicators never change admission or retry policy.
+
 ## Allocate work and drain
 
 Example service settings for a small installation with a separate research pool
@@ -182,6 +281,8 @@ private evidence. The operations summary omits free-form response bodies,
 header values, paths, selectors and failure details.
 
 ## Maintain history
+
+See [offline audit, backups and recovery](PRODUCTION.md#offline-audit-and-backup).
 
 Keep the SQLite database and its journal, private profile snapshots, research
 directory, delivery spool and evidence stores together. Back up a quiescent

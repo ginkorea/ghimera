@@ -1,0 +1,230 @@
+# Native Linux deployment and qualification
+
+**Status — supervised evaluation.** The native Unix socket service can collect
+without Python. Research requires its own reviewed recipe, authenticated HTTP
+listener, model bindings and service directory. Use [the operations guide](OPERATIONS.md)
+for admission, site review, profile activation, recovery and receipt inspection.
+Keep triggers off unless each template and scope has independent authorization.
+
+## Build and stage
+
+Use the [development packages](FINISHING.md) for the target Linux distribution.
+Build on the intended architecture and compatible libc. On a small ARM64 host
+set `CMAKE_BUILD_PARALLEL_LEVEL=1`. On a development host the following produces
+a local package with the system curl transport. See [native builds](../native/BUILD.md)
+for the optional curl transport and the separate Pi cross-build procedure.
+
+```sh
+cmake -S native -B gate-work/core -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+cmake --build gate-work/core --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
+scripts/package-native.sh gate-work/core gate-work/staged
+python3 scripts/verify_install.py gate-work/staged
+```
+
+Use a new destination for each build. Staging supplies a checksum manifest,
+a normalized tar archive and the MiniZip and optional curl libraries found
+by the build. The binary still needs the target OS runtime libraries. Record
+the archive digest independently and verify its origin before extraction.
+The package script executes only a trusted local build. Verification uses
+Python on the qualification host. The staged process runs without Python,
+a worker or library path overrides. It starts idle with no approved decisions,
+checks two service configurations, replays a bounded mission and tests restore.
+
+For an emulated x86-64 compatibility check on Fedora 45 ARM64, use
+`native/tools/build-x86_64.sh gate-work/check-x86` with a new work directory.
+Install Clang, CMake, Ninja, rpmkeys, rpm2cpio, cpio and the DNF download
+command first. Supply a second argument pointing to a saved `packages`
+directory for offline rebuilds. Keep the signed RPM set and verify its
+checksum manifest independently. This procedure extracts a separate sysroot,
+runs selected tests under QEMU user emulation and exercises the service,
+scheduled recovery and restoration. Measure throughput on physical hardware.
+
+## Install on a dedicated host
+
+Keep the selected package and configuration writable only by the administrator.
+Use a dedicated unprivileged `ghimera` system user and group without login.
+Example for a **fresh installation** on a host with systemd, after authenticating
+the package and creating that account. Choose a unique build directory.
+
+```sh
+base=/opt/ghimera
+build="$base/build-001"
+install -d -m 0755 "$base" "$build"
+tar -xzf gate-work/staged.tar.gz -C "$build" --no-same-owner
+(cd "$build" && sha256sum --check SHA256SUMS)
+ln -s "$build" "$base/current"
+install -d -o root -g ghimera -m 0750 /etc/ghimera /etc/ghimera/specs
+install -o root -g ghimera -m 0640 "$build/deploy/service.toml" "$build/deploy/decisions.toml" /etc/ghimera/
+install -m 0644 "$build/deploy/ghimera.service" /etc/systemd/system/
+systemd-analyze verify /etc/systemd/system/ghimera.service
+systemctl daemon-reload
+systemctl start ghimera
+sudo -u ghimera "$base/current/bin/ghimera-native" profiles api /run/ghimera/api.sock /v1/operations
+```
+
+Verify an empty active list, worker state, resource ceilings and disk headroom.
+The example accepts only `web_news`, grants no hosts, listens on a private Unix
+socket and starts no watches. Add reviewed source decisions and recipes to
+`/etc/ghimera`. Check populated specs with the same binary, decisions,
+allowlist, worker options and service file before activating them.
+
+```sh
+sudo -u ghimera /opt/ghimera/current/bin/ghimera-native preflight \
+  --specs /etc/ghimera/specs --decisions /etc/ghimera/decisions.toml \
+  --service /etc/ghimera/service.toml --allow-sources web_news
+```
+
+The small-host example provides two active jobs, 16 queued collection runs,
+one active job per configured host, a 512 MiB state volume floor and a 45 second
+grace period. Both profiles reserve headroom for 4,096 state inodes and 1,024
+temporary inodes at admission on filesystems with fixed inode capacity. The unit sets a 512 MiB cgroup memory limit, 150% CPU quota,
+128 tasks, a 64 MiB temporary filesystem and a 90 second stop timeout. Tune
+these after measuring the whole service including its children. Use
+`deploy/server.toml` for a larger collection pool and a matching systemd
+override for CPU, memory and temporary storage. Check actual cgroup enforcement
+on each target. A memory limit can terminate a job. Leave room for recovery.
+
+`systemctl stop ghimera` requests graceful shutdown. Check `journalctl -u ghimera`
+and the operations endpoint after restart. Enable boot startup only after local
+qualification. Keep sensitive service output and reports private. A systemd
+restart does not retry a held mission automatically with the supplied policy.
+
+### Optional integrations
+
+The socket-only profile rejects HTTP and research listener settings. For
+research use the HTTP service configuration in [the example](../examples/native-service.toml)
+with protected credentials and an explicit research section. Review the
+sandbox, helper paths, child permissions and budgets before enabling workers.
+A document reader can use local PDFium, Tesseract and trained data without the
+Python worker. Use `--worker "/opt/ghimera/venv/bin/python -m ghimera.native_worker --only detect_language"`
+for a Python language fallback. Repeat `--only` for additional operations.
+The worker rejects missing or inconsistent bindings and filters both the
+handshake and requests. Omitting the option preserves the previous handshake.
+Never store secret values in command lines, recipes or the service unit.
+
+The base package excludes ONNX. For [document inference](NATIVE.md#optional-native-inference)
+and [native reranking](OFFLINE_RERANKING.md#native-cpu-reranking), qualify a
+separate `-DGHN_ONNX=ON` build. Provision compatible platform libraries and
+pinned model exports separately. Verify the complete runtime dependency chain
+in the isolated helper, including its memory limits. Run both the lightweight
+and enabled test suites. Existing Python policies keep their original backend.
+
+## Storage and recovery
+
+| Owner and location | Recovery and retention rule |
+| --- | --- |
+| Collector state root and SQLite sidecars | Preserve the complete tree, including versions, admission keys, trigger ledger, counters, outbox, checkpoints, live limits and active catalog. Never truncate it to clear a backlog. |
+| Standing output under `state/out` and private mission evidence under `state/missions` | Keep raw originals, batches, manifests, relationship data and receipts together. Archive using verified snapshots. |
+| Research service, journals, delivery queues, retained corpus and model evidence | Place below state where practical. Quiesce and back up each independently configured external location in the same maintenance window. |
+| Reviewed configuration, decisions and protected credentials | Manage independently. Keep historical revisions and current revocations. Verify current authority separately at cutover. |
+| Runtime socket, temporary worker files and caches | Keep outside state. Let systemd remove its own runtime directory after stop. Never treat unknown checkpoints or delivery spools as caches. |
+
+Use [receipt compaction](OPERATIONS.md#maintain-history) with an explicit
+keep count, preview and cursor. It preserves identities. There is no age-based
+deletion of evidence or authorization records. Use filesystem quotas and
+capacity monitoring for archive growth. The disk floor checks the state
+filesystem at admission. It cannot reserve future writes or space on another volume.
+
+### Offline audit and backup
+
+Drain first. Check active work, outstanding delivery reservations and held
+operations. Stop **all** writers, including standalone helpers or delivery
+commands. The collector lease excludes the native collector. It cannot
+coordinate external writers. Run maintenance as the state owner. Use trusted
+private directories on a filesystem supporting atomic no-replace directory
+rename. The example assumes a private backup mount and a new destination.
+
+```sh
+umask 077
+bin=/opt/ghimera/current/bin/ghimera-native
+state=/var/lib/ghimera
+snap=/backup/ghimera/snapshot-001
+"$bin" maintenance audit "$state" > /backup/ghimera/audit-001.json
+"$bin" maintenance backup "$state" "$snap"
+"$bin" maintenance backup "$state" "$snap" --apply > /backup/ghimera/snapshot-001.json
+```
+
+Store the returned SHA-256 separately in a trusted location. Backup and restore
+default to previews. Every file and relative name enters the digest. Special
+files and symbolic links are refused. Audit checks SQLite integrity, selected
+ledger links, archived receipts, local feed batches and digest-named gzip
+originals. Review `external_batches` separately. For a growth forecast pass
+the previous audit report from the same root as a final argument. The estimate
+uses logical byte growth and current free space. A flat or shrinking sample
+returns a null time estimate. It cannot predict other writers or workload changes.
+
+```sh
+"$bin" maintenance verify "$snap" "$digest"
+dest=/var/lib/ghimera-restored
+"$bin" maintenance restore "$snap" "$dest" "$digest" --current "$state"
+```
+
+Restore into a **new** directory. Inspect the preview and its `review.checks`
+before separately recording the `review_digest`. With `--current` Ghimera
+locks and compares the entire quiescent tree with the verified snapshot.
+A difference, even a changed checkpoint, yields `current_state_diverged`
+and withholds the digest. Preserve the newer state and reconcile it.
+When recovering from complete loss of the original tree, omit `--current`
+on both calls. That path cannot check for later writes. Keep all destinations
+fenced until you have independent records of subsequent admissions, deliveries,
+unknown outcomes and authorization changes including revocations.
+
+After reconciling **all** checks and fencing the old writer, use the reviewed
+digest with the same arguments. The review digest binds the snapshot, destination
+and optional current tree. It does not grant authority. A bare `--apply` fails.
+
+```sh
+"$bin" maintenance restore "$snap" "$dest" "$digest" --current "$state" \
+  --reconciled "$review_digest" --apply
+```
+
+Inspect the offline copy in isolation. Absolute store references retain their
+original paths. Keep the old instance disabled. For cutover, mount the restored
+state at the original paths, recheck external stores, repeat the audit and
+verify current decisions. Never start two writers from the same snapshot.
+A stale backup alone cannot establish whether a destination already accepted
+a delivery. Hold uncertain outcomes for independent receipt reconciliation.
+
+### Upgrade and roll back
+
+1. Verify the candidate on matching hardware. Run `scripts/verify_install.py STAGE --previous /absolute/path/to/old/ghimera-native` with both builds' required libraries available.
+2. Drain and quiesce the service. Take and verify a snapshot. Preserve existing configuration, unit, decisions and previous binary.
+3. Stage the new package alongside the old one. Run preflight against actual reviewed inputs. Switch `current` using a temporary symlink and atomic rename on the same filesystem. Keep the service fenced until state and approval checks pass.
+4. Inspect revision, holds, backlog, evidence, effective limits and authorization. Resume only eligible work. Inspect any unknown external result before retrying it.
+5. For rollback, stop again. Revert the binary and reviewed configuration only when the old build understands the current state. For incompatible changes follow the offline restoration procedure. A snapshot rollback needs explicit reconciliation of later activity. The automated rehearsal exercises synthetic state with no irreversible external effects.
+
+## Qualification
+
+Use `scripts/qualify.sh PREVIOUS_BUILD` from a configured development
+environment with the [fixture dependencies](FINISHING.md). Both previous
+executables are required. It runs the suites, checks inventory references
+against passing tests, builds a separate runtime, stages it twice, verifies
+the unit and installation, rehearses upgrade and rollback, measures performance,
+exercises repeated restarts and runs ASan, UBSan and leak detection.
+Reports go under `gate-work/qualification.*`. The storage and endurance
+checks require Linux with bubblewrap, user namespaces and `/usr/bin/python3`
+3.11 or newer. Each endurance trial uses an isolated 4 GiB temporary filesystem.
+Budget RAM and swap accordingly. The burst runs at least 60,000 missions and
+the mixed workload runs for one hour by default. Exercise one independently
+with `scripts/stress-native.sh STAGE burst` or `scripts/stress-native.sh STAGE mixed`.
+Use `GHIMERA_ENDURANCE_SECONDS` for shorter local checks. For longer hardware
+exercises, place `TMPDIR` on a **dedicated** test volume with ample inodes
+and run `python scripts/endurance.py STAGE/bin/ghimera-native --mixed --seconds 86400 --restart 300`.
+Size it from measured growth with headroom for evidence and journals.
+Check `df -i` as well as `df -h`. Exhausting a shared temporary filesystem
+can affect unrelated services.
+Set `GHIMERA_CLANG_CHECKS=1` to include the focused Clang analyzer and
+ThreadSanitizer checks or run `scripts/check-native-analysis.sh` separately.
+Use `GHIMERA_SANITIZER_JOBS=1` on a memory-constrained build host. Set `GHIMERA_SANITIZER_SHARDS=4` for four parallel test processes on larger hosts. The release
+helper runs under the real sandbox memory ceiling because ASan shadow mappings
+exceed it. The parent and in-process implementations remain instrumented.
+
+Run separately on x86-64 Linux, ARM64 Linux and each intended physical Pi model.
+Record OS, compiler, CPU, storage medium and filesystem, RAM, cooling, throttling,
+service limits and worker selection. Repeat with the actual cgroup and systemd
+unit on a disposable host. Observe RSS, child memory, disk writes, temperature,
+queue age, restart counts and delivery backlog. Exercise bounded filesystem
+space, unclean power loss, recovery and restore under isolated synthetic load.
+Require passing checks, no unexplained growth, no lost or repeated receipts,
+stable throughput and acceptable storage wear before approving a target.
+The current measurements are in [the qualification report](MILESTONE-5.md).

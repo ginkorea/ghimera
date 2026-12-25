@@ -272,7 +272,10 @@ Use `scripts/verify.sh bench` on the same host and build settings before and aft
 
 The inventory below is the source of `gate-work/build/capabilities.json`. Run
 `python3 scripts/capabilities.py` to export it separately. The check verifies the original 192
-IDs, paths and named native cases. Inspect the assertions before relying on a mapping for coverage.
+IDs, paths and named native cases. The full native workflow also verifies that mapped cases
+passed. See the [qualification procedure](docs/PRODUCTION.md#qualification) for the packaged
+service, endurance tests, recovery, regression budgets and sanitizers. The
+[Milestone 5 assessment](docs/MILESTONE-5.md) describes remaining target-specific checks.
 
 ## The 192 capabilities
 

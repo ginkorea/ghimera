@@ -2,6 +2,17 @@
 
 ## 0.6.0 (in preparation)
 
+- The native collector validates browser evidence against the capture, recognizes
+  all 75 configured language candidates and supports optional, pinned CPU ONNX
+  inference for documents and local reranking. Existing Python model settings
+  retain their original behavior.
+- Operators can review [resource limits and alerts](docs/OPERATIONS.md#shared-admission-and-live-limits),
+  change admission limits live and run offline evidence audits and verified
+  backups. Restore requires explicit reconciliation before use.
+- The [Linux package and rehearsal tools](docs/PRODUCTION.md) support a native-only
+  service. The optional Python worker can restrict its published operations
+  with repeated `--only` flags.
+
 - A deployment gives its own names for formats, folders and a few words in one file, `--names FILE` ([NAMES.md](docs/NAMES.md)).
   Without it the collector uses its own: `ghimera.external-item/2`, `external/`.
 - Sources full of posts by private persons (`bluesky`, `reddit`, `youtube`) are written to a live store only with

@@ -3,8 +3,8 @@
 The plan for the redesign, and the list of all 192 capabilities, are in [NEXT-STEPS.md](../NEXT-STEPS.md).
 
 ghimera is one project in two languages. The C++ collector is in `native/`, the Python library in `src/ghimera/`. Of the
-192 things the Python version can do, 180 are in C++. Python does the other twelve, so nothing is missing from the two
-together. The aim is to have all of them in C++.
+192 capabilities, 188 are native including optional builds, two are partial, one is Python-only
+and one needs a native model backend. See [Linux deployment and qualification](PRODUCTION.md).
 
 ## Build and test the C++
 
@@ -53,25 +53,23 @@ One real fault was found this way and is mended here, in both versions: a resear
 refusing never ended (`src/ghimera/research.py`, `native/src/research.cpp`). Such rounds now count as rounds without
 new evidence. Before that, `test_intent_research.py` and `test_research_reuse.py` ran for ever.
 
-## What is left to bring into C++
+## Native coverage and remaining dependencies
 
-| Ability | State | Where it belongs |
+| Capability | Native support | Deployment choice |
 | --- | --- | --- |
-| Find the parts of a PDF page with a layout model | Python only | a `ModelRunner` over ONNX Runtime for `native/src/page_models.hpp`, connected in `documents.cpp`; everything around the model is written and tested with a stand-in |
-| Rebuild tables from a PDF page | Python only | the same `ModelRunner`; the TableFormer model exists for PyTorch only and first has to be exported to ONNX in three parts |
-| Read scanned pages with RapidOCR | Python only | the same `ModelRunner` |
-| Tesseract's modes `layout_regions` and `pdf_aware_layout_regions` | missing | `native/src/ocr.cpp`, after the layout model |
-| Re-rank passages with a local model (three abilities) | refused by name | a `PairModel` in `native/src/rerank.cpp` (`make_reranker`): ONNX Runtime and a C++ tokenizer. A PyTorch model has to be exported to ONNX |
-| Hold a research result's pages and graph to the browser records | missing | `native/src/browser_records.cpp` and `research_check.cpp` |
-| Tell short Indonesian from Malay | stays open | `native/src/language.cpp` |
-| 40 more candidate languages (35 of 75 are in) | missing | `native/src/language.cpp` and its tables |
-| The Python helper itself | needed for the rows above | `src/ghimera/native_worker.py`; retain for compatibility as native support expands |
-| FlareSolverr and Byparr gateways ([CHALLENGES.md](CHALLENGES.md)) | Python only; the C++ collector is not connected to them | `src/ghimera/challenges.py`, `challenge_config.py`, `challenge_types.py` |
+| B28–B31, PDF layout, tables, RapidOCR and Tesseract | Native | Use [pinned ONNX graphs](NATIVE.md#optional-native-inference) for layout and neural models. Whole-page Tesseract runs without ONNX. The standard Python pipeline keeps its existing settings. |
+| C41, local ONNX ranking | Partial | Use the [native WordPiece contract](OFFLINE_RERANKING.md#native-cpu-reranking) for compatible exports. Retain the Python tokenizer for existing Python model policies. |
+| C42, direct PyTorch files | Needs a library | Use the Python implementation for these artifacts. The default build avoids a mandatory tensor runtime. |
+| C43, ranking budgets and recovery | Native | Journaled local scoring is available with the optional CPU runtime. |
+| D20, worker operations | Partial | Select individual Python integrations with repeated `--only` arguments. Native deployments can omit the worker. |
+| A15, optional challenge gateways | Python only | Existing Python integration remains separate. |
 
-The model files (about 171 MB for the layout model, 384 MB with the tables) are not in the repository. `[page_models]`
-and `[reranking]` name them with their digests.
+Supply approved models, manifests and digests independently. The checked-in synthetic
+fixtures exercise inference and recovery. Qualify the chosen weights before using them.
+The native detector accepts all 75 candidate language codes. Short similar-language
+texts still need evaluation, including Indonesian and Malay.
 
-## Not tried yet
+## Deployment tests
 
-Only the general forum reader has been tried on live sites. Most tests use synthetic sites.
-The native suite has also run on ARM64 Linux. Sustained device qualification remains open.
+See [Milestone 5](MILESTONE-5.md) for measured ARM64 Linux results and x86-64
+emulation. Run [the hardware procedure](PRODUCTION.md#qualification) on each target.
