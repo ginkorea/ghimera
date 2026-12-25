@@ -557,7 +557,7 @@ private:
     bool pressure() const { return settings.resources && settings.resources->pressure(); }
     bool full() { return pressure() || (settings.max_queued && state.workload_counts().queued >= settings.max_queued); }
     Demand demand(const Value& collection);
-    std::string blocked(const Value& collection);
+    std::string blocked(const Value& collection, bool waiting = false);
     Value operations(const Request& req, const std::vector<std::string>& path);
     void require_recipe_admission(const Spec& spec, bool mission) const;
     Value resolve_mission_site(const Value& config, const Value& body);
@@ -1745,7 +1745,10 @@ Demand Control::demand(const Value& collection) {
         *fetch("revision:" + id, collection.str("revision")).find("spec");
     Demand result{collection.str("mode"), value.str("record_source"), collection.str("profile", id), {}};
     for (const auto& site : value.find("sites")->as_array()) {
-        if (const auto* refs = site.find("references"); refs && flag(*refs, "outside")) {
+        const auto* seeds = site.find("seeds");
+        const bool open = seeds && std::any_of(seeds->as_array().begin(), seeds->as_array().end(),
+                                               [](const auto& seed) { return flag(seed, "open_web"); });
+        if (const auto* refs = site.find("references"); open || (refs && flag(*refs, "outside"))) {
             result.hosts.clear();
             break;
         }
@@ -1754,9 +1757,9 @@ Demand Control::demand(const Value& collection) {
     return result;
 }
 
-std::string Control::blocked(const Value& collection) {
+std::string Control::blocked(const Value& collection, bool waiting) {
     if (settings.resources) {
-        const auto reason = settings.resources->check(demand(collection));
+        const auto reason = settings.resources->check(demand(collection), waiting);
         if (!reason.empty()) return reason;
     }
     if (!settings.max_active_collections && !settings.max_active_per_source && !settings.max_active_per_profile) return {};
@@ -2288,7 +2291,7 @@ void Control::tick(bool stopping) {
                 collection.set("completion_reason", "deadline");
                 put("collections", id, collection);
             }
-            if (record.is_null() || !blocked(collection).empty()) continue;
+            if (record.is_null() || !blocked(collection, true).empty()) continue;
             const auto deadline = time_field(collection, "deadline");
             // Only settle work that never started. An interrupted running capture may have saved a receipt.
             if (const auto* capture = record.find("capture"); capture && record.str("state") == "queued" &&

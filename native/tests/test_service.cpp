@@ -332,3 +332,21 @@ TEST(resource_reservations_leave_both_schedulers_room_and_release_on_exit) {
     second.reset();
     CHECK(fourth && !gate.acquire(question) && gate.acquire(mission));
 }
+
+TEST(waiting_schedulers_alternate_when_a_single_slot_is_contended) {
+    ghn::Resources gate(ghn::json::parse(R"({"max_active":1})"));
+    gate.start(".", {});
+    const ghn::Demand mission{"mission", "web", "one", {"one.test"}};
+    const ghn::Demand question{"research", "web", "two", {}};
+    auto current = gate.acquire(mission);
+    for (int i = 0; i < 100; ++i) {
+        CHECK(current && !gate.acquire(question));
+        current.reset();
+        CHECK_EQ(gate.check(mission), "scheduler_turn");
+        current = gate.acquire(question);
+        CHECK(current && gate.check(mission, true) == "global_capacity");
+        current.reset();
+        CHECK(!gate.acquire(question));
+        current = gate.acquire(mission);
+    }
+}

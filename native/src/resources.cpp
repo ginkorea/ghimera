@@ -72,7 +72,7 @@ double Resources::priority(bool standing) const {
     return standing ? limits_.integer("standing_priority_seconds") : 0;
 }
 
-std::string Resources::reason(const Demand& d) {
+std::string Resources::capacity(const Demand& d) {
     if (directory_.empty()) return "starting";
     const auto minimum = limits_.integer("min_free_bytes");
     if (minimum && available(directory_) < minimum) return "storage_pressure";
@@ -103,16 +103,33 @@ std::string Resources::reason(const Demand& d) {
     return {};
 }
 
-std::string Resources::check(const Demand& d) {
+// Give the other scheduler first refusal of the next shared slot. Expire
+// cancelled requests, and never wait on a pool that cannot use the slot.
+std::string Resources::reason(const Demand& d, bool waiting) {
+    const int pool = d.workload == "research";
+    auto why = capacity(d);
+    const auto now = Clock::now();
+    const auto& other = waiting_[1 - pool];
+    if (why.empty() && last_ == pool && other && other->until > now && capacity(other->demand).empty())
+        why = "scheduler_turn";
+    if (waiting && (why == "global_capacity" || why == "host_capacity" || why == "source_capacity" ||
+                    why == "profile_capacity" || why == "scheduler_turn"))
+        waiting_[pool] = Waiting{d, now + std::chrono::seconds(2)};
+    return why;
+}
+
+std::string Resources::check(const Demand& d, bool waiting) {
     std::lock_guard lock(mutex_);
-    return reason(d);
+    return reason(d, waiting);
 }
 
 Permit Resources::acquire(Demand d) {
     std::lock_guard lock(mutex_);
-    auto why = reason(d);
+    auto why = reason(d, true);
     if (d.workload == "research") research_wait_ = why;
     if (!why.empty()) return {};
+    last_ = d.workload == "research";
+    waiting_[last_].reset();
     auto ticket = std::make_shared<const Demand>(std::move(d));
     active_.push_back(ticket);
     return ticket;
@@ -127,7 +144,7 @@ Value Resources::status() {
     const auto free = available(directory_);
     report.set("available_bytes", free);
     report.set("storage_pressure", free < limits_.integer("min_free_bytes"));
-    report.set("research_wait", research_wait_);
+    report.set("research_wait", waiting_[1] && waiting_[1]->until > Clock::now() ? research_wait_ : "");
     report.set("active", static_cast<int>(std::count_if(active_.begin(), active_.end(), [](const auto& w) { return !w.expired(); })));
     return report;
 }
