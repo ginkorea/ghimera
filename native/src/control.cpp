@@ -29,6 +29,7 @@
 #include <mutex>
 #include <optional>
 #include <utility>
+#include <thread>
 
 #include "publisher.hpp"
 #include "runner.hpp"
@@ -227,6 +228,7 @@ struct Work {
     std::shared_ptr<std::atomic<bool>> cancel;
     std::shared_ptr<std::atomic<bool>> stopped_for_restart;
     std::future<Value> result;
+    std::jthread worker;
     bool put_off = false;  // a mission told to stop where it is, to go on later under the same run
 };
 
@@ -505,12 +507,14 @@ public:
           allowed(allowed),
           watch_request_allowed(watch_request_allowed), acquire(acquire), settings(settings), policy(settings.policy_sha256()),
           extra_missions(settings.max_active_jobs > 1 ? static_cast<size_t>(settings.max_active_jobs) : 0) {
+        if (completed.fd < 0) throw std::runtime_error("cannot open the completion queue");
         draining = state.control_get("operations", "draining").has_value();
         if (settings.runs) settings.runs->drain(draining);
         load_catalog();
         settle_interrupted();
     }
 
+    Fd completed{::eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)};
     std::pair<int, Value> dispatch(const Request& req);
     void tick(bool stopping);
     bool working() const {
@@ -1936,7 +1940,7 @@ void Control::run(Value collection, Value record, std::optional<Work>& slot) {
         std::make_shared<std::atomic<bool>>(false) : nullptr;
     // Capture the binding on the controller thread. Reload may replace rules during acquisition.
     auto source_rules = delivery_only ? Value{} : profiles::arm(rules, collection, run_id);
-    auto future = std::async(std::launch::async, [this, spec = std::move(spec), id, run_id,
+    std::packaged_task<Value()> task([this, spec = std::move(spec), id, run_id,
                                                   source_rules = std::move(source_rules),
                                                   collection = std::move(collection), mission, cancel, delivery_only,
                                                   stopped_for_restart, capture_deadline, watch_request_max_items, lead_refusal,
@@ -1988,9 +1992,16 @@ void Control::run(Value collection, Value record, std::optional<Work>& slot) {
             receipt.set("acquisition_deadline_reached", true);
         return receipt;
     });
+    auto future = task.get_future();
+    // Publish the result before waking the controller. Only the controller commits
+    // receipts and schedules more work. The worker joins before the eventfd closes.
+    std::jthread worker([task = std::move(task), fd = completed.fd]() mutable {
+        task();
+        while (::eventfd_write(fd, 1) < 0 && errno == EINTR) {}
+    });
     slot.emplace(Work{run_id, id, std::move(watch_id), std::move(source), allows_parallel_http, standing,
                       ordinary_http, shares_outlet_queue, std::move(ptt_scope), cancel, stopped_for_restart,
-                      std::move(future)});
+                      std::move(future), std::move(worker)});
 }
 
 void Control::finish(std::optional<Work>& slot) {
@@ -2410,8 +2421,12 @@ void serve_control(State& state, const std::string& socket_path, const std::stri
             ::poll(nullptr, 0, 100);
             continue;
         }
-        pollfd fds[2]{{listener.fd.fd, POLLIN, 0}, {mailbox.wake.fd, POLLIN, 0}};
-        if (::poll(fds, 2, control.working() ? 100 : 1000) <= 0) continue;
+        pollfd fds[]{{listener.fd.fd, POLLIN, 0}, {mailbox.wake.fd, POLLIN, 0}, {control.completed.fd, POLLIN, 0}};
+        if (::poll(fds, std::size(fds), control.working() ? 100 : 1000) <= 0) continue;
+        if (fds[2].revents) {
+            eventfd_t count{};
+            while (::eventfd_read(control.completed.fd, &count) < 0 && errno == EINTR) {}
+        }
         if (fds[1].revents) mailbox.serve([&](const ApiRequest& request) {
             return answer([&] {
                 const bool get = request.method == "GET";
