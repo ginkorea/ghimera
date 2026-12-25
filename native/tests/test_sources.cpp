@@ -459,6 +459,9 @@ TEST(a_research_run_reads_through_the_persons_browser_and_asks_them_at_a_login) 
     auto policy = browser_fakes::asks(browser_fakes::person(), 1, 0.3);
     policy.set("origins", Array{browser_fakes::origin("https://example.org", {"/"})});
     d.recipe.set("human_browser", policy);
+    auto settings = *ghn::json::parse(ghn::read_file(std::string(GHN_FIXTURES) + "/research_golden.json")).find("runs")->as_array().at(1).find("recipe")->find("graph");
+    settings.set("sink_path", d.dir + "/graph");
+    d.recipe.set("graph", settings);
     CHECK_EQ(d.run(d.job()), 2);
     CHECK(holds(d.complaint, "needs [human_assistance]"));
     auto job = d.job();
@@ -486,6 +489,22 @@ TEST(a_research_run_reads_through_the_persons_browser_and_asks_them_at_a_login) 
     for (const auto& row : result.find("harvest")->find("ledger")->as_array()) moves += ghn::record::given(row, "browser_action"), reads += row.str("route") == "human_browser_dom";
     CHECK_EQ(moves, 2);
     CHECK_EQ(reads, 2);
+    auto stripped = result;
+    for (auto& doc : stripped.find("harvest")->find("documents")->as_array()) doc.set("human_browser", {});
+    CHECK_THROWS(check_result(stripped));
+    auto altered = result;
+    auto* graph = altered.find("harvest")->find("graph");
+    CHECK(graph && graph->is_object());
+    if (graph && graph->is_object()) {
+        bool changed = false;
+        for (auto& node : graph->find("nodes")->as_array())
+            if (ghn::record::given(node, "human_browser")) {
+                node.find("human_browser")->set("capture_id", "another");
+                changed = true;
+            }
+        CHECK(changed);
+        CHECK_THROWS(check_result(altered));
+    }
     CHECK_EQ(result.find("harvest")->find("receipt")->integer("fetches"), moves + result.integer("search_calls"));
     CHECK(d.sound());
     CHECK(!d.changed([](Value& one) { if (ghn::record::given(one, "browser_action")) one.set("browser_action", {}); }).empty());

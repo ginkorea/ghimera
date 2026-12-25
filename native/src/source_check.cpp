@@ -1,6 +1,7 @@
 #include "source_check.hpp"
 
 #include <algorithm>
+#include <map>
 #include <set>
 #include <stdexcept>
 
@@ -60,7 +61,7 @@ struct SourceCheck {
     void page(const KeptPage& p) const {
         const auto* extracted = p.about.find("extracted");
         const auto *human = part(p.about, "human_browser"), *own = part(p.about, "local_input"), *rendered = part(p.about, "rendered"), *use = part(p.about, "source_session"), *refresh = part(p.about, "source_refresh");
-        for (const char* key : {"human_browser", "local_input", "rendered", "source_refresh"})
+        for (const char* key : {"local_input", "rendered", "source_refresh"})
             if (const auto* one = part(p.about, key)) holds(told(key, *one), "how a page was come by is not in the log");
         const bool plain = !part(p.about, "transport") && !rendered && !use && !refresh;
         if (human) {
@@ -99,12 +100,35 @@ struct SourceCheck {
 
 }  // namespace
 
-void check_sources(const Value& config, const StepRows& rows, const std::vector<std::shared_ptr<const KeptPage>>& pages) {
+void check_sources(const Value& config, const StepRows& rows, const std::vector<std::shared_ptr<const KeptPage>>& pages, const Value* graph) {
     const auto* sessions = config.find("source_sessions");
     const SourceCheck check{config, rows, sessions && sessions->is_array() ? read_sessions(*sessions) : std::vector<Value>{}};
     for (size_t i = 0; i < rows.size(); ++i) check.row(i);
     browser::check_rows(config, rows);
-    for (const auto& page : pages) check.page(*page);
+    // Bind both directions. A matching URL and digest cannot silently turn
+    // an attended capture into an ordinary fetch by dropping its metadata.
+    std::map<std::string, const Value*> captures;
+    std::set<std::pair<std::string, std::string>> observed;
+    for (const auto* row : rows) if (const auto* proof = part(*row, "human_browser")) {
+        captures.emplace(proof->str("capture_id"), proof);
+        observed.emplace(proof->str("final_url"), browser::capture_digest(*proof));
+    }
+    const auto verify = [&](const Value& document, const std::string& url, const std::string& digest) {
+        if (const auto* proof = part(document, "human_browser")) {
+            const auto found = captures.find(proof->str("capture_id"));
+            holds(found != captures.end() && *found->second == *proof && proof->str("final_url") == url &&
+                  browser::capture_digest(*proof) == digest, "browser evidence does not match its capture");
+        } else holds(observed.empty() || !observed.contains({url, digest}), "browser capture provenance is missing");
+    };
+    for (const auto& page : pages) {
+        verify(page->about, page->url, page->sha256);
+        check.page(*page);
+    }
+    // Retained nodes are verified against the original run by Check::retained.
+    if (graph && given(*graph, "nodes"))
+        for (const auto& node : graph->find("nodes")->as_array())
+            if (!given(node, "retained_source"))
+                verify(node, node.str("source_url"), node.str("content_sha256"));
 }
 
 }  // namespace ghn::ai

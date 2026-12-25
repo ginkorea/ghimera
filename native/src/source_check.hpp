@@ -10,6 +10,6 @@
 namespace ghn::ai {
 
 // `config`: the run's whole recipe. Throws std::exception naming what does not hold.
-void check_sources(const json::Value& config, const StepRows& rows, const std::vector<std::shared_ptr<const KeptPage>>& pages);
+void check_sources(const json::Value& config, const StepRows& rows, const std::vector<std::shared_ptr<const KeptPage>>& pages, const json::Value* graph);
 
 }  // namespace ghn::ai

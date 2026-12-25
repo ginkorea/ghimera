@@ -59,7 +59,7 @@ public:
         }
         calls();
         pages();
-        try { ai::check_sources(config_, log_, sources_); } catch (const JournalError&) { throw; } catch (const std::exception& e) { holds(false, e.what()); }
+        try { ai::check_sources(config_, log_, sources_, part(harvest_, "graph")); } catch (const JournalError&) { throw; } catch (const std::exception& e) { holds(false, e.what()); }
         counts();
         references();
         scores();

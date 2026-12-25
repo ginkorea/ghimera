@@ -13,6 +13,7 @@
 #include <sstream>
 
 #include "chars.hpp"
+#include "browser_records.hpp"
 #include "model_config.hpp"
 #include "strict.hpp"
 #include "util.hpp"
@@ -662,7 +663,7 @@ const std::map<std::string, void (*)(const Value&, const Need&)>& checks() {
                 need(str(r, "source_url") == url && str(r, "source_sha256") == bytes && !has(v, "local_input") && !has(v, "human_browser"),
                      "refreshed graph documents require their exact reuse representation");
             if (const auto& b = at(v, "human_browser"); !b.is_null())
-                need(page && str(b, "final_url") == url && str(b, "captured_sha256") == bytes && !has(v, "transport") && !has(v, "local_input"),
+                need(page && str(b, "final_url") == url && browser::capture_digest(b) == bytes && !has(v, "transport") && !has(v, "local_input"),
                      "browser graph evidence belongs to its captured document");
             if (const auto& f = at(v, "local_input"); !f.is_null())
                 need(page && str(f, "source_id") == url && str(f, "sha256") == bytes && !has(v, "transport"), "local graph evidence belongs to its original document version");

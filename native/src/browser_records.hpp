@@ -38,6 +38,9 @@ std::string redirect_target(const std::string& url, const std::vector<std::pair<
 void check_render(const json::Value& render, const json::Value* policy = nullptr, int max_redirects = -1);
 // A page, download or shown document from a person's browser, under the settings it was read with.
 void check_capture(const json::Value& evidence, const json::Value& policy);
+inline std::string capture_digest(const json::Value& proof) {
+    return proof.str(proof.str("acquisition") == "browser_dom" ? "dom_sha256" : "file_sha256");
+}
 void check_capture_body(const std::string& body, const json::Value& evidence);
 void check_tor_proof(const json::Value& tor);  // the probe's own record
 // The command line a browser must have been started with to go through Tor and nowhere else.
