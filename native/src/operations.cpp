@@ -1,0 +1,129 @@
+#include "operations.hpp"
+
+#include <algorithm>
+#include <set>
+#include <sys/resource.h>
+
+#include "record_json.hpp"
+#include "record_shapes.hpp"
+
+namespace ghn::ops {
+using ai::fields;
+using json::Value;
+
+Value resources() {
+    rusage r{};
+    if (::getrusage(RUSAGE_SELF, &r)) return {};
+    auto seconds = [](timeval t) { return t.tv_sec + t.tv_usec / 1e6; };
+    return fields({{"peak_rss_kib", static_cast<long long>(r.ru_maxrss)}, {"user_seconds", seconds(r.ru_utime)},
+        {"system_seconds", seconds(r.ru_stime)}, {"blocks_read", static_cast<long long>(r.ru_inblock)},
+        {"blocks_written", static_cast<long long>(r.ru_oublock)}});
+}
+
+void restore(Value& run) {
+    if (!run.has("receipt_gzip")) return;
+    const auto bytes = gunzip(record::unpack(run.str("receipt_gzip")));
+    if (sha256_hex(bytes) != run.str("receipt_sha256")) throw std::runtime_error("invalid archived receipt");
+    run.set("receipt", json::parse(bytes));
+    run.erase("worker_calls");
+    run.erase("receipt_gzip");
+    run.erase("receipt_sha256");
+}
+
+// Keep the row, its identity and the entire receipt. No change to indexes, evidence,
+// reservations, retry keys, trigger decisions or active checkpoints.
+Value compact(State& db, const Value& collection, const std::string& after, long long keep, bool apply) {
+    const auto kind = "runs:" + collection.str("id");
+    const auto until = collection.integer("run_count") - keep;
+    auto out = fields({{"apply", apply}, {"eligible", 0}, {"bytes_saved", 0}});
+    long long bytes = 0;
+    for (const auto& [id, raw] : db.control_list(kind, after, 26)) {
+        if (bytes > 4 * 1024 * 1024 || out.integer("scanned") == 25) {
+            out.set("next", out.str("last"));
+            break;
+        }
+        bytes += raw.size();
+        out.set("last", id);
+        out.set("scanned", out.integer("scanned") + 1);
+        if (id == collection.str("active_run") || std::stoll(id) > until) continue;
+        auto run = json::parse(raw);
+        if (!run.has("receipt") || run.str("state") != "completed" || run.has("capture")) continue;
+        const auto receipt = json::dump(*run.find("receipt"));
+        if (const auto* calls = run.find("receipt")->find("worker_calls")) { auto copy = *calls; run.set("worker_calls", std::move(copy)); }
+        run.erase("receipt");
+        run.set("receipt_gzip", record::pack(gzip_deterministic(receipt)));
+        run.set("receipt_sha256", sha256_hex(receipt));
+        const auto packed = json::dump(run);
+        if (packed.size() >= raw.size()) continue;
+        restore(run);
+        if (json::dump(*run.find("receipt")) != receipt) throw std::runtime_error("receipt did not round trip");
+        if (apply) db.control_set(kind, id, packed);
+        out.set("bytes_saved", out.integer("bytes_saved") + static_cast<long long>(raw.size() - packed.size()));
+        out.set("eligible", out.integer("eligible") + 1);
+    }
+    return out;
+}
+
+Value inspect(State& db, const Value& collection) {
+    auto out = Value::object();
+    const auto id = collection.str("id");
+    for (auto key : {"id", "state", "mode", "revision", "profile", "profile_revision", "active_run", "run_count",
+                     "next_run_at", "deadline", "recovery_hold", "completion_reason", "authorization"})
+        if (const auto* v = collection.find(key)) out.set(key, *v);
+    if (const auto* trigger = collection.find("trigger")) out.set("event_id", trigger->str("event_id"));
+    auto seconds = [](const Value& v, const char* field) {
+        const auto* n = v.find(field);
+        return n && n->is_number() ? n->as_number() : 0.0;
+    };
+    const double now = now_seconds();
+    if (const auto deadline = seconds(collection, "deadline"); deadline > 0)
+        out.set("seconds_left", std::max(0.0, deadline - (seconds(collection, "put_off_at") > 0 ? seconds(collection, "put_off_at") : now)));
+    if (const auto budget = collection.integer("max_requests"); budget > 0) {
+        const auto used = std::stoll(db.control_get("mission_requests", id).value_or("0"));
+        out.set("requests_used", used);
+        out.set("requests_left", std::max(0LL, budget - used));
+    }
+    out.set("checkpoint", db.control_get(collection.str("mode") == "standing" ?
+        "standing-acquisition-checkpoint" : "mission-acquisition-checkpoint", id).has_value());
+    if (!collection.integer("run_count")) return out;
+    const auto n = std::to_string(collection.integer("run_count"));
+    const auto raw = db.control_get("runs:" + id, std::string(16 - n.size(), '0') + n);
+    if (!raw) { out.set("issue", "missing_run"); return out; }
+    auto run = json::parse(*raw);
+    restore(run);
+    out.set("last_run", run.str("id"));
+    out.set("phase", run.str("state"));
+    const double start = seconds(run, "started_at"), end = seconds(run, "finished_at");
+    const double elapsed = (end ? end : now) - start;
+    if (start && elapsed > 0) out.set("elapsed_seconds", elapsed);
+    if (!start) out.set("queued_seconds", std::max(0.0, now - seconds(run, "queued_at")));
+    const auto* receipt = run.find("receipt");
+    if (!receipt || !receipt->is_object()) return out;
+    const auto items = receipt->integer("items_new") + receipt->integer("items_changed");
+    out.set("items", items);
+    if (start && elapsed > 0) out.set("items_per_second", items / elapsed);
+    if (const auto* sites = receipt->find("sites"); sites && sites->is_object()) {
+        auto summary = Value::object();
+        for (const auto& [site, counts] : sites->members()) {
+            auto counters = Value::object();
+            for (const auto& [key, count] : counts.members()) if (count.is_number()) counters.set(key, count);
+            summary.set(site, counters);
+        }
+        out.set("sites", summary);
+    }
+    auto issues = Value::object();
+    if (const auto* refusals = receipt->find("refusals"); refusals && refusals->is_array())
+        for (const auto& refusal : refusals->as_array()) {
+            static const std::set<std::string> safe{"extraction_failed", "locator_drift", "content_type_unwanted",
+                "fetch_failed", "robots_disallowed", "site_failed", "out_of_scope", "bound_exceeded",
+                "acquisition_stopped", "login_wall", "paywall", "challenge_not_solved", "port_not_allowed"};
+            const auto reason = refusal.str("reason");
+            const auto key = safe.contains(reason) ? reason : "other";
+            issues.set(key, issues.integer(key) + 1);
+        }
+    if (issues.has("extraction_failed") || issues.has("locator_drift"))
+        out.set("remedy", "Check the response type and test the site selectors against saved pages.");
+    out.set("refusals", issues);
+    return out;
+}
+}  // namespace ghn::ops

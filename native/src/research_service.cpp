@@ -550,6 +550,7 @@ Value RunService::enqueue(const Value& request, const Recipe& recipe, const std:
         need(held.str("policy_sha256") == policy && request_of(run_id) == request, "profile admission key conflict");
         return held;
     }
+    need(!draining_, "the service is draining");
     need(static_cast<long long>(jobs_.size()) < config_.integer("max_jobs"), "research.max_jobs jobs are kept already");
     static const std::map<std::string, const char*> forms{{"", "1"}, {"1", "2"}, {"3", "2"}, {"2", "3"}, {"4", "5"}, {"5", "6"}, {"6", "7"}, {"7", "8"}};
     const auto form = recovery_form(config_);
@@ -734,6 +735,11 @@ ApiReply RunService::route(const std::string& method, const std::vector<std::str
     }
     if (what == "cancel") return reply(200, cancel(run_id, lock));
     return trouble(404, "unknown_route");
+}
+
+void RunService::drain(bool enabled) {
+    const Lock lock(mu_);
+    draining_ = enabled;
 }
 
 Value RunService::health() const {

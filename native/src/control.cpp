@@ -1,4 +1,5 @@
 #include "control.hpp"
+#include "operations.hpp"
 
 #include "research_service.hpp"
 #include "triggers.hpp"
@@ -504,6 +505,8 @@ public:
           allowed(allowed),
           watch_request_allowed(watch_request_allowed), acquire(acquire), settings(settings), policy(settings.policy_sha256()),
           extra_missions(settings.max_active_jobs > 1 ? static_cast<size_t>(settings.max_active_jobs) : 0) {
+        draining = state.control_get("operations", "draining").has_value();
+        if (settings.runs) settings.runs->drain(draining);
         load_catalog();
         settle_interrupted();
     }
@@ -520,7 +523,9 @@ private:
     Value fetch(const std::string& kind, const std::string& id) {
         auto held = state.control_get(kind, id);
         if (!held) throw BadRequest(404, "unknown_resource");
-        return json::parse(*held);
+        auto value = json::parse(*held);
+        if (kind.starts_with("runs:")) ops::restore(value);
+        return value;
     }
     void put(const std::string& kind, const std::string& id, const Value& value) {
         state.control_set(kind, id, json::dump(value));
@@ -539,7 +544,10 @@ private:
     std::pair<int, Value> profile_request(const Request& req, const std::vector<std::string>& p);
     profiles::Catalog catalog;
     Value rules = Value::object(), research_policies = Value::object();
-    bool pending_events = false;
+    bool pending_events = false, draining = false;
+    bool full() { return settings.max_queued && state.workload_counts().queued >= settings.max_queued; }
+    std::string blocked(const Value& collection);
+    Value operations(const Request& req, const std::vector<std::string>& path);
     void require_recipe_admission(const Spec& spec, bool mission) const;
     Value resolve_mission_site(const Value& config, const Value& body);
     Value metrics();
@@ -600,6 +608,8 @@ Value Control::list(const std::string& kind, const std::string& after) {
         if (const auto* receipt = value.find("receipt"))
             if (const auto* calls = receipt->find("worker_calls")) value.set("worker_calls", *calls);
         value.erase("receipt");
+        value.erase("receipt_gzip");
+        value.erase("receipt_sha256");
         rows.push(std::move(value));
         last = found[i].first;
     }
@@ -1112,6 +1122,8 @@ Value Control::queue(Value& collection, double now, const Value& leads, const st
     auto id = collection.str("id");
     auto existing = collection.str("active_run");
     if (!existing.empty()) return fetch("runs:" + id, existing);
+    if (draining && !delivery_only) throw BadRequest(409, "service_draining");
+    if (full()) throw BadRequest(409, "queue_full");
     const auto number = collection.integer("run_count") + 1;
     const std::string ordinal = std::to_string(number);
     const auto run_id = std::string(16 - ordinal.size(), '0') + ordinal;
@@ -1119,7 +1131,8 @@ Value Control::queue(Value& collection, double now, const Value& leads, const st
     record.set("id", run_id);
     record.set("state", "queued");
     record.set("queued_at", now);
-    if (collection.has("revision")) record.set("revision", collection.str("revision"));
+    for (auto key : {"revision", "profile_revision", "authorization", "trigger"})
+        if (const auto* value = collection.find(key)) record.set(key, *value);
     if (scheduled) record.set("scheduled_at", *scheduled);
     if (delivery_only) record.set("delivery_only", true);
     if (!capture.is_null()) record.set("capture", capture);
@@ -1146,6 +1159,7 @@ Value Control::start(const Value& body) {
 
 Value Control::activate(const Value& body, const Value& config, const Spec& spec, const std::string& id, const Value& promotion) {
     const auto config_id = field(body, "configuration_id"), revision = field(body, "revision");
+    if (draining) throw BadRequest(409, "service_draining");
     bool standing = config.str("mode") == "standing";
     if (config.has("profile") && state.control_get("catalog", "active") &&
         (!catalog.plans.contains(config.str("profile")) ||
@@ -1198,6 +1212,7 @@ Value Control::activate(const Value& body, const Value& config, const Spec& spec
     collection.set("configuration_id", config_id);
     collection.set("revision", revision);
     collection.set("spec_sha256", spec.digest);
+    collection.set("record_source", spec.record_source);
     collection.set("mode", config.str("mode"));
     collection.set("state", standing ? "active" : deferred ? "awaiting_round" : "queued");
     collection.set("created_at", now);
@@ -1282,6 +1297,7 @@ Value Control::start_watch_request(const Value& body) {
     command.set("idempotency_key", request.id);
     return replay("watch-request", command, [&] {
         admit_mission();
+        if (draining) throw BadRequest(409, "service_draining");
         const auto now = now_seconds();
         const auto id = watch_request_collection(request.id);
         Value collection = Value::object();
@@ -1696,6 +1712,76 @@ Value Control::acknowledge_capture(const std::string& collection, const std::str
     return result;
 }
 
+std::string Control::blocked(const Value& collection) {
+    if (!settings.max_active_collections && !settings.max_active_per_source && !settings.max_active_per_profile) return {};
+    const auto identity = [](const Value& value) { return value.str("profile", value.str("configuration_id")); };
+    const auto profile = identity(collection);
+    auto source = collection.str("record_source");
+    if (settings.max_active_per_source && source.empty() && collection.has("configuration_id")) {
+        const auto config = fetch("revision:" + collection.str("configuration_id"), collection.str("revision"));
+        source = config.find("spec")->str("record_source");
+    }
+    int total = 0, same_source = 0, same_profile = 0;
+    for (auto* slot : slots()) if (*slot) {
+        ++total;
+        if (source.empty() || (*slot)->source == source) ++same_source;
+        if (settings.max_active_per_profile && !profile.empty() && profile == identity(fetch("collections", (*slot)->collection)))
+            ++same_profile;
+    }
+    if (settings.max_active_collections && total >= settings.max_active_collections) return "collection_capacity";
+    if (settings.max_active_per_source && same_source >= settings.max_active_per_source) return "source_capacity";
+    if (settings.max_active_per_profile && same_profile >= settings.max_active_per_profile) return "profile_capacity";
+    return {};
+}
+
+Value Control::operations(const Request& req, const std::vector<std::string>& path) {
+    const bool get = req.method == "GET";
+    if (!get && path.size() == 4 && (path[3] == "drain" || path[3] == "resume")) {
+        fields(req.body, {});
+        const bool stop = path[3] == "drain";
+        if (stop) state.control_set("operations", "draining", "1");
+        else state.control_erase("operations", "draining");
+        if (settings.runs) settings.runs->drain(stop);
+        draining = stop;
+        return ai::fields({{"draining", stop}});
+    }
+    if (get && path.size() == 3) {
+        auto active = Value::array();
+        for (auto* slot : slots()) if (*slot)
+            active.push(ai::fields({{"collection", (*slot)->collection}, {"run", (*slot)->id}, {"source", (*slot)->source}}));
+        auto report = ai::fields({{"schema", "ghimera.operations/1"}, {"draining", draining}, {"active", active},
+            {"worker", capabilities.str("worker_state", "unconfigured")}, {"resources", ops::resources()},
+            {"metrics", metrics()}, {"missions", health()}, {"catalog", catalog_request(req, "")},
+            {"limits", ai::fields({{"max_queued", settings.max_queued}, {"max_active_collections", settings.max_active_collections},
+                {"max_active_per_profile", settings.max_active_per_profile}, {"max_active_per_source", settings.max_active_per_source}})}});
+        if (settings.runs) report.set("research", settings.runs->health());
+        return report;
+    }
+    if (get && path.size() == 4) {
+        const auto collection = fetch("collections", path[3]);
+        auto result = ops::inspect(state, collection);
+        if (result.str("phase") == "queued") {
+            auto why = blocked(collection);
+            if (why.empty() && awaiting_worker(collection)) why = "worker_recovering";
+            result.set("waiting_for", why.empty() ? "scheduler" : why);
+        }
+        return result;
+    }
+    if (!get && path.size() == 5 && path[4] == "compact") {
+        fields(req.body, {"keep", "apply", "after"});
+        const auto* count = req.body.find("keep");
+        if (!count || !count->is_int() || count->as_int() < 1) throw BadRequest(400, "keep_at_least_one_run");
+        const auto collection = fetch("collections", path[3]);
+        if (collection.str("mode") != "standing") throw BadRequest(409, "standing_history_only");
+        Value result;
+        state.transaction([&] {
+            result = ops::compact(state, collection, req.body.str("after"), count->as_int(), flag(req.body, "apply"));
+        });
+        return result;
+    }
+    throw BadRequest(404, "unknown_route");
+}
+
 std::pair<int, Value> Control::dispatch(const Request& req) {
     auto p = split(req.path, '/');
     bool get = req.method == "GET";
@@ -1704,6 +1790,7 @@ std::pair<int, Value> Control::dispatch(const Request& req) {
     if (p.size() < 3 || !p[0].empty() || p[1] != "v1") throw BadRequest(404, "unknown_route");
     for (size_t i = 2; i < p.size(); ++i)
         if (!segment(p[i])) throw BadRequest(404, "unknown_route");
+    if (p[2] == "operations") return {200, operations(req, p)};
     if (p[2] == "catalog" && p.size() <= 4) {
         if (get && p.size() == 4 && p[3] == "history") return {200, list("catalog-history", req.after)};
         return {200, catalog_request(req, p.size() == 4 ? p[3] : "")};
@@ -1759,6 +1846,7 @@ std::pair<int, Value> Control::dispatch(const Request& req) {
 }
 
 void Control::run(Value collection, Value record, std::optional<Work>& slot) {
+    if (!blocked(collection).empty()) return;  // another slot may have started in this tick
     const auto id = collection.str("id");
     const auto run_id = record.str("id");
     const auto watch_request_max_items = static_cast<int>(collection.integer("max_items"));
@@ -2039,7 +2127,7 @@ void Control::tick(bool stopping) {
     if (stopping && checkpoint_standing_on_stop) stop_standing.store(true);
     for (auto* slot : slots()) finish(*slot);
     if (stopping) return;
-    if (pending_events) process_events();
+    if (pending_events && !draining && !full()) process_events();
     const auto now = now_seconds();
     const bool overlap_sources = flag(capabilities, "parallel_standing_sources");
     const bool parallel_sources = work && work->standing && overlap_sources;
@@ -2100,7 +2188,7 @@ void Control::tick(bool stopping) {
             }
             const auto scheduled = time_field(collection, "next_run_at");
             // Retrying delivery never acquires the sources due on this timer.
-            if (status == "active" && scheduled <= now && !flag(record, "delivery_only") &&
+            if (!draining && status == "active" && scheduled <= now && !flag(record, "delivery_only") && !full() &&
                 !awaiting_worker(collection)) {
                 auto config = fetch("revision:" + collection.str("configuration_id"), collection.str("revision"));
                 auto spec = spec_from_value(*config.find("spec"));
@@ -2115,7 +2203,7 @@ void Control::tick(bool stopping) {
                 collection.set("completion_reason", "deadline");
                 put("collections", id, collection);
             }
-            if (record.is_null()) continue;
+            if (record.is_null() || !blocked(collection).empty()) continue;
             const auto deadline = time_field(collection, "deadline");
             // Only settle work that never started. An interrupted running capture may have saved a receipt.
             if (const auto* capture = record.find("capture"); capture && record.str("state") == "queued" &&

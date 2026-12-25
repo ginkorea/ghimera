@@ -24,6 +24,11 @@ ServiceSettings read_service_settings(const json::Value& raw) {
         s.max_jobs = jobs.integer("max_jobs", 1000, 1, 1'000'000);
         s.max_active_jobs = static_cast<int>(jobs.integer("max_active_jobs", 1, 1, 16));
         s.shutdown_grace_seconds = jobs.flt("shutdown_grace_seconds", 30, 0, true, 86400);
+        if (jobs.get("max_queued")) s.max_queued = jobs.integer("max_queued", 0, 1, 1000000);
+        for (auto [name, value] : {std::pair{"max_active_collections", &s.max_active_collections},
+                                  {"max_active_per_source", &s.max_active_per_source},
+                                  {"max_active_per_profile", &s.max_active_per_profile}})
+            if (jobs.get(name)) *value = jobs.integer(name, 0, 1, 64);
         jobs.finish();
         if (s.max_active_jobs > s.max_jobs) strict::refuse("service.jobs.max_active_jobs", "is above max_jobs");
         m.put("jobs", jobs.out());

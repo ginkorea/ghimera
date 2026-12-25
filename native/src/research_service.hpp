@@ -42,6 +42,7 @@ public:
     Value submit_profile(const profiles::Plan& plan, const std::string& key, const std::string& approved = {});
     Value inspect(const std::string& id) const;
     bool contains_origin(const std::string& id, const std::string& origin) const;
+    void drain(bool enabled);
     Value health() const;
     Value manifest() const;
     void closing();  // takes no more work; what runs may finish
@@ -96,7 +97,7 @@ private:
     std::condition_variable_any changed_;
     std::map<std::string, Job> jobs_;
     std::deque<std::string> waiting_;
-    bool closing_ = false, cut_off_ = false;
+    bool draining_ = false, closing_ = false, cut_off_ = false;
     std::vector<std::thread> workers_;
 };
 

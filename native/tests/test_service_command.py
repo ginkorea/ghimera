@@ -225,6 +225,33 @@ def test_a_mission_pauses_where_it_is_and_goes_on_under_the_same_run(binary):
             assert "put_off_at" not in f.reach(stopped, "cancelled")
 
 
+def test_operations_enforce_limits_drain_and_recover(binary):
+    with fixture(binary) as f:
+        f.settings("[jobs]\nmax_active_jobs = 3\nmax_active_per_source = 1\nmax_queued = 1\n")
+        with f.running():
+            one = f.mission("one")
+            f.began("one")
+            ops = f.http("GET", "/v1/operations")
+            assert ops["active"][0]["collection"] == one["id"] and ops["resources"]["peak_rss_kib"] > 0
+            two = f.mission("two")
+            assert f.http("GET", "/v1/operations/" + two["id"])["waiting_for"] == "source_capacity"
+            assert f.mission("three", status=409) == {"error": "queue_full"}
+            assert f.http("POST", "/v1/operations/drain", {})["draining"]
+            f.free("one")
+            f.began("two")
+            f.free("two")
+            f.reach(two, "completed")
+            state = f.http("GET", "/v1/operations/" + one["id"])
+            assert state["requests_used"] > 0 and state["requests_left"] < 50 and state["items"] == 2, state
+            assert "one.test" not in str(state)
+        with f.running():
+            assert f.http("GET", "/v1/operations")["draining"]
+            assert f.mission("three", status=409) == {"error": "service_draining"}
+            assert not f.http("POST", "/v1/operations/resume", {})["draining"]
+            f.free("three")
+            f.reach(f.mission("three"), "completed")
+
+
 def test_missions_run_side_by_side_up_to_the_limit(binary):
     with fixture(binary) as f:
         f.settings("[jobs]\nmax_jobs = 3\nmax_active_jobs = 2\nshutdown_grace_seconds = 0.2\n")
@@ -502,6 +529,16 @@ def test_catalog_activation_preserves_running_work(binary):
             current = wait_until(lambda: request(f.sock, uri), lambda row: "active_run" not in row)
             assert current["profile_revision"] == revision["profiles"]["monitor"]["revision"]
             assert request(f.sock, uri + "/runs")["items"][0]["revision"] == watch["revision"]
+            run = uri + "/runs/0000000000000001"
+            before = request(f.sock, run)
+            request(f.sock, uri + "/actions", {"action": "run_now", "idempotency_key": "second"}, 202)
+            wait_until(lambda: request(f.sock, uri), lambda row: "active_run" not in row)
+            compact = "operations/" + watch["id"] + "/compact"
+            estimate = request(f.sock, compact, {"keep": 1})
+            assert estimate["eligible"] == 1 and estimate["bytes_saved"] > 0, estimate
+            assert request(f.sock, compact, {"keep": 1, "apply": True})["bytes_saved"] == estimate["bytes_saved"]
+            assert request(f.sock, compact, {"keep": 1})["eligible"] == 0
+            assert request(f.sock, run) == before
             path.write_text('{"unreadable": "private_value"}')
             assert "private_value" not in str(request(f.sock, "catalog/preview", {}, 400))
             assert request(f.sock, "catalog")["drift"]
