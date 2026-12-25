@@ -316,7 +316,11 @@ TEST(profile_research_admission_is_bounded_and_replayable_after_restart) {
     auto wider = plan;
     wider.limits.set("max_questions", 10);
     CHECK_THROWS(p.service->preview(wider));
-    CHECK_EQ(p.service->preview(plan).size(), 64U);
+    wider = plan;
+    wider.research.find("request")->set("seeds", json::Array{"https://example.org:8080/start"});
+    CHECK_THROWS(p.service->preview(wider));
+    const auto fingerprint = p.service->preview(plan);
+    CHECK_EQ(fingerprint.size(), 64U);
     const auto job = p.service->submit_profile(plan, "event");
     const auto id = job.str("run_id");
     const auto snapshot = json::parse(read_file(p.dir + "/service/" + id + ".profile"));
@@ -330,6 +334,9 @@ TEST(profile_research_admission_is_bounded_and_replayable_after_restart) {
     p.open();
     CHECK_EQ(p.service->submit_profile(plan, "event").str("phase"), "completed");
     CHECK_EQ(p.legs.load(), legs);
+    const auto decisions = p.dir + "/decisions.toml";
+    write_file_atomic(decisions, read_file(decisions) + "# revised policy\n");
+    CHECK_THROWS(p.service->submit_profile(plan, "new-event", fingerprint));
     plan.research.find("request")->set("intent", "Another question");
     CHECK_THROWS(p.service->submit_profile(plan, "event"));
     p.ResearchDesk::table("research").set("source_policy", "configured_only");

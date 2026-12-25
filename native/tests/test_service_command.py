@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 from pathlib import Path
 
 from test_control import request, wait_until
@@ -463,18 +464,29 @@ def profile_demo(f, server, base):
             print(json.dumps({"url": base + path, "status": 200, "body": name,
                               "headers": {"content-type": mime}}), file=responses)
     with (f.root / "decisions.toml").open("a") as decisions:
-        decisions.write('[[decision]]\nid="test"\nsources=["web_news"]\nhosts=["localhost.localdomain", "one.test"]\ndecision="collect"\nrobots="obey"\n')
+        decisions.write('[[decision]]\nid="test"\nsources=["web_news"]\nhosts=["localhost.localdomain", "one.test", "two.test"]\ndecision="collect"\nrobots="obey"\n')
     folder = f.root / "recipes/profiles"
     folder.mkdir(parents=True)
     source = Path(__file__).parents[2] / "examples/profiles.toml"
-    catalog = (source.read_text().replace("https://example.org/start", base + "/start")
-               .replace('"example.org"', '"localhost.localdomain"').replace("*/15 * * * *", "0 0 29 2 *")
-               .replace("bulletins.example.org/news", "one.test/held-one")
-               .replace('hosts = ["bulletins.example.org"]', 'hosts = ["one.test"]\nrender_html = true')
-               .replace('body = ["main"]', 'body = ["article"]'))
-    catalog += '\n[profiles.promoted]\nmode="standing"\nsites=["bulletins"]\nrecord_source="web_news"\nschedule="0 0 29 2 *"\n'
-    file = folder / "catalog.toml"
-    file.write_text(catalog)
+    catalog = tomllib.loads(source.read_text())
+    sites = catalog["sites"]
+    sites["port"].update(hosts=["localhost.localdomain"], seeds=[{"kind": "item", "url": base + "/start"}])
+    sites["bulletins"] = {"hosts": ["one.test"], "render_html": True, "extraction": {"body": ["article"]},
+                          "seeds": [{"kind": "item", "url": "https://one.test/held-one"}]}
+    sites["other"] = {"hosts": ["two.test"], "seeds": [{"kind": "item", "url": "https://two.test/plain"}]}
+    plans = catalog["profiles"]
+    plans["monitor"].update(schedule="0 0 29 2 *", sites=["port", "other"])
+    plans["promoted"] = dict(plans["monitor"], sites=["bulletins"])
+    for reason in ("unapproved", "expired", "out_of_scope"):
+        plans[reason] = dict(plans["collect"], sites=["other"], overrides={})
+        rule = dict(catalog["triggers"]["collect"])
+        if reason == "expired":
+            rule["expires_at"] = 1
+        if reason == "out_of_scope":
+            rule["site"] = "other"
+        catalog["triggers"][reason] = rule
+    file = folder / "catalog.json"
+    file.write_text(json.dumps(catalog))
     options = ("--specs", str(folder.parent), "--allow-sources", "outlet_fetch,web_news",
                "--test-server", address, "--test-server", f"[::1]:{server.server_port}")
 
@@ -495,11 +507,14 @@ def profile_demo(f, server, base):
         initial = preview()
         for target, rule in initial["triggers"].items():
             assert rule["refusal"] == "disabled"
-            catalog = catalog.replace(f"[triggers.{target}]", f'[triggers.{target}]\nenabled=true\napproval="{rule["required_approval"]}"')
-    file.write_text(catalog)
+            catalog["triggers"][target]["enabled"] = True
+            if target != "unapproved":
+                catalog["triggers"][target]["approval"] = rule["required_approval"]
+    file.write_text(json.dumps(catalog))
     with f.running(*options, kill=True):
         active = preview()
-        assert all(not rule["refusal"] for rule in active["triggers"].values()), active
+        assert {name: rule["refusal"] for name, rule in active["triggers"].items() if rule["refusal"]} == {
+            "unapproved": "unapproved", "expired": "expired"}
         assert len(request(f.sock, "sites/port")["profiles"]) == 3
         start = {"revision": active["profiles"]["monitor"]["revision"], "idempotency_key": "go", "run_now": True}
         request(f.sock, "profiles/monitor/start", dict(start, revision="stale"), 409)
@@ -508,11 +523,17 @@ def profile_demo(f, server, base):
         finished(watch)
         assert not request(f.sock, "events")["items"]
         page.write_text(changed)
-        f.act(watch, "run_now")
+        queued = f.act(watch, "run_now")
         finished(watch)
-        events = wait_until(lambda: request(f.sock, "events")["items"],
-                            lambda rows: len(rows) == 2 and all(row["state"] != "pending" for row in rows))
-        assert len({row["observation"] for row in events}) == 1
+        assert f.act(watch, "run_now") == queued
+        decisions = wait_until(lambda: request(f.sock, "events")["items"],
+                               lambda rows: len(rows) == 5 and all(row["state"] != "pending" for row in rows))
+        assert len({row["observation"] for row in decisions}) == 1
+        refused = [row for row in decisions if row["state"] == "refused"]
+        assert {row["refusal"] for row in refused} == {"unapproved", "expired", "out_of_scope"}
+        assert all("job_id" not in row for row in refused)
+        events = [row for row in decisions if row["state"] == "launched"]
+        assert len(events) == 2
         for row in events:
             assert row["version"] == 2 and row["state"] == "launched", row
             policy = request(f.sock, "events/" + row["id"])["policy"]
@@ -532,7 +553,7 @@ def profile_demo(f, server, base):
     with f.running(*options):
         mission = f.reach({"id": bounded}, "completed")
         assert mission["recovery_attempts"] == 1 and mission["run_count"] == 1
-        assert request(f.sock, "events")["items"] == events
+        assert request(f.sock, "events")["items"] == decisions
         assert f.http("GET", "/runs/" + research) == study
         rows = [json.loads(line) for path in (f.root / "state/missions" / bounded).rglob("*.items.jsonl.gz")
                 for line in gzip.decompress(path.read_bytes()).splitlines()]
@@ -557,6 +578,19 @@ def profile_demo(f, server, base):
         assert request(f.sock, route + "/pause", token)["refusal"] == "paused"
         assert not request(f.sock, route + "/resume", token)["refusal"]
 
+        for name in ("collect", "investigate"):
+            body = {"revision": active["profiles"][name]["revision"], "idempotency_key": "manual"}
+            start = [f.binary, "profiles", "api", str(f.sock), f"/v1/profiles/{name}/start", json.dumps(body)]
+            job = json.loads(subprocess.check_output(start))
+            assert json.loads(subprocess.check_output(start)) == job
+            identifier = job["id"] if name == "collect" else job["run_id"]
+            admission = request(f.sock, "profile-runs/" + identifier)
+            assert admission["authorization"] == "operator" and identifier != jobs[name]
+            if name == "collect":
+                f.reach(job, "completed")
+            else:
+                wait_until(lambda: f.http("GET", "/runs/" + identifier), lambda result: result["phase"] == "completed")
+        assert request(f.sock, "events")["items"] == decisions
 
 
 def test_research_questions_run_as_processes_of_their_own(binary):

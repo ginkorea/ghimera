@@ -820,7 +820,7 @@ void Control::process_events() {
         if (rules.find(target)->str("policy_sha256") != current) throw profiles::Denied("policy_changed");
         try {
             if (plan.mode == "research") {
-                settings.runs->submit_profile(plan, event.str("key"));
+                settings.runs->submit_profile(plan, event.str("key"), research_policies.str(target));
             } else {
                 auto config = register_plan(target, plan);
                 config.set("trigger", ai::fields({{"event_id", event.str("id")}, {"authorization", event.str("authorization")}}));
@@ -901,7 +901,7 @@ std::pair<int, Value> Control::profile_request(const Request& req, const std::ve
         admission.set("key", key);
         Value result;
         if (plan.mode == "research") {
-            try { result = settings.runs->submit_profile(plan, key); }
+            try { result = settings.runs->submit_profile(plan, key, research_policies.str(p[3])); }
             catch (const std::invalid_argument&) { throw BadRequest(409, "research_admission_refused"); }
             admission.set("research_sha256", research_policies.str(p[3]));
         } else {

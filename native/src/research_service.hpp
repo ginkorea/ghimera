@@ -39,7 +39,7 @@ public:
     static Recipe read_base(const Value& command);
     static std::pair<Recipe, Value> derive(const profiles::Plan& plan, const Recipe& recipe, const std::string& source, long long max_input);
     std::string preview(const profiles::Plan& plan) const;
-    Value submit_profile(const profiles::Plan& plan, const std::string& key);
+    Value submit_profile(const profiles::Plan& plan, const std::string& key, const std::string& approved = {});
     Value inspect(const std::string& id) const;
     bool contains_origin(const std::string& id, const std::string& origin) const;
     Value health() const;
@@ -68,11 +68,12 @@ private:
     bool unchanged(const Value& record) const;
     Value request_of(const std::string& run_id) const;
     Value submit(const std::string& body);
-    Value enqueue(const Value& request, const Recipe& recipe, const std::string& key);
+    Value enqueue(const Value& request, const Recipe& recipe, const std::string& key, const std::string& approved = {});
     Recipe effective(const Value& job) const;
     std::string binding(const std::string& snapshot, const std::string& request) const;
     std::string snapshot_path(const std::string& id) const { return directory_ + "/" + id + ".profile"; }
     std::string source_;
+    std::vector<std::string> decisions_;
     Value cancel(const std::string& run_id, std::unique_lock<std::recursive_mutex>& lock);
     Value recover(const std::string& run_id, const Value& selector);
     Value unknown_call(const std::string& run_id, const std::string& body, bool decide);

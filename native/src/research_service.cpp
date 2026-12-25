@@ -23,6 +23,7 @@
 #include "record_shapes.hpp"
 #include "research.hpp"
 #include "research_check.hpp"
+#include "research_records.hpp"
 #include "result_archive.hpp"
 #include "store_command.hpp"
 #include "util.hpp"
@@ -154,6 +155,7 @@ Recipe RunService::read_base(const Value& command) {
 
 RunService::RunService(const Value& table, JobOptions options, Executor run, ServiceWire* services) : run_(std::move(run)), services_(services) {
     source_ = options.source;
+    decisions_ = options.decisions;
     config_ = [&] {
         try { return record::read("CollectionServiceConfig", table); }
         catch (const record::RecordError& e) { refuse("research", e.what()); }
@@ -454,7 +456,17 @@ Value RunService::submit(const std::string& body) {
 }
 
 std::string RunService::binding(const std::string& snapshot, const std::string& request) const {
-    return sha256_hex("profile/1:" + policy_ + ai::content_digest_of(recipe_->raw) + sha256_hex(snapshot) + sha256_hex(request));
+    // The command reads these files again in each child, including on recovery.
+    // A change of access must invalidate both the reviewed plan and any queued continuation.
+    auto access = sha256_hex(source_);
+    try {
+        for (const auto& path : decisions_) access += sha256_hex(read_file(path));
+        const auto& command = *config_.find("command");
+        if (given(command, "bindings_path")) access += sha256_hex(bounded_file(command.str("bindings_path"), most_input_));
+    } catch (const std::exception&) {
+        throw Conflict("research access settings unavailable");
+    }
+    return sha256_hex("profile/1:" + policy_ + access + ai::content_digest_of(recipe_->raw) + sha256_hex(snapshot) + sha256_hex(request));
 }
 
 Recipe RunService::effective(const Value& job) const {
@@ -490,6 +502,9 @@ std::pair<Recipe, Value> RunService::derive(const profiles::Plan& plan, const Re
     need(static_cast<long long>(json::dump(raw).size()) <= max_input, "derived recipe exceeds max_input_bytes");
     auto derived = Recipe::read(raw);
     auto request = read_request(derived, *plan.research.find("request"));
+    SourcePolicy scope(derived.research());
+    for (const auto& seed : request.find("seeds")->as_array())
+        need(scope.accept(seed.as_string()), "research seed outside the approved hosts or ports");
     need(static_cast<long long>(record::text(request).size()) <= max_input, "question exceeds max_input_bytes");
     return {std::move(derived), std::move(request)};
 }
@@ -514,13 +529,13 @@ bool RunService::contains_origin(const std::string& id, const std::string& origi
     return false;
 }
 
-Value RunService::submit_profile(const profiles::Plan& plan, const std::string& key) {
+Value RunService::submit_profile(const profiles::Plan& plan, const std::string& key, const std::string& approved) {
     need(!key.empty(), "missing profile admission key");
     auto [recipe, request] = derive(plan, *recipe_, source_, most_input_);
-    return enqueue(request, recipe, key);
+    return enqueue(request, recipe, key, approved);
 }
 
-Value RunService::enqueue(const Value& request, const Recipe& recipe, const std::string& key) {
+Value RunService::enqueue(const Value& request, const Recipe& recipe, const std::string& key, const std::string& approved) {
     need(!request.has("local_documents"), "a caller of the service names no files of this machine");
     const auto text = record::text(request);
     need(static_cast<long long>(text.size()) <= most_input_, "the question is over command.max_input_bytes");
@@ -529,6 +544,7 @@ Value RunService::enqueue(const Value& request, const Recipe& recipe, const std:
     const auto run_id = key.empty() ? new_id() : sha256_hex("research:" + key).substr(0, 32);
     const auto snapshot = key.empty() ? "" : json::dump(recipe.raw);
     const auto policy = key.empty() ? policy_ : binding(snapshot, text);
+    need(approved.empty() || approved == policy, "research access changed since review");
     if (!key.empty() && jobs_.contains(run_id)) {
         const auto& held = jobs_.at(run_id).record;
         need(held.str("policy_sha256") == policy && request_of(run_id) == request, "profile admission key conflict");

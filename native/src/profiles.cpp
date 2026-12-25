@@ -253,8 +253,12 @@ Value command(const std::vector<std::string>& args) {
     }
     if (args.size() >= 3 && args.size() <= 4 && args[0] == "api") {
         if (!args[2].starts_with("/v1/") && !args[2].starts_with("/runs")) refuse("profiles api", "expected /v1/... or /runs");
+        const auto query = args[2].find('?');
+        const auto path = args[2].substr(0, query);
+        if (args.size() == 4 && path == "/runs") refuse("profiles api", "start a named research profile with an idempotency key");
         const auto reply = RunningApi(args[1], args[1].starts_with("http://") ? "GHIMERA_API_TOKEN" : "")
-            .ask(args.size() == 4 ? "POST" : "GET", args[2], args.size() == 4 ? json::parse(args[3]) : Value{});
+            .ask(args.size() == 4 ? "POST" : "GET", path, args.size() == 4 ? json::parse(args[3]) : Value{},
+                 query == std::string::npos ? "" : args[2].substr(query + 1));
         if (reply.status < 200 || reply.status >= 300) refuse("profiles api", json::dump(reply.body));
         return reply.body;
     }
