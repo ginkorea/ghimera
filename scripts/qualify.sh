@@ -37,6 +37,10 @@ systemd-analyze verify "$work/ghimera.service"
 cmake -S native -B "$work/san" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DGHN_SANITIZE=ON \
     -DCMAKE_CXX_FLAGS_DEBUG="-O0 -g1" -DGHN_SEALED_TEST_BINARY="$build/ghn_tests"
 cmake --build "$work/san" --parallel "${GHIMERA_SANITIZER_JOBS:-1}"
+# This test resumes Python-created journals. The corresponding stand-alone case
+# has no work until the Python driver supplies GHN_PYTHON_RUNS.
+ASAN_OPTIONS=detect_leaks=1 ctest --test-dir "$work/san" -R '^ghn_records_python$' \
+    --no-tests=error --output-on-failure | tee "$work/san-records.log"
 shards=${GHIMERA_SANITIZER_SHARDS:-1}
 [[ "$shards" =~ ^[1-9][0-9]*$ && "$shards" -le 8 ]]
 pids=()

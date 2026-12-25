@@ -963,7 +963,8 @@ TEST(logs_begun_in_python_are_continued) {
         }
         if (log->config().find("scoring") && log->config().find("scoring")->has("run_encoding_recovery")) {
             const auto scope = json::parse(read_file(dir + "/../scope.json"));
-            const auto& scoring = *log->config().find("scoring");
+            // Reopening below destroys the first journal and its configuration.
+            const auto scoring = *log->config().find("scoring");
             FakeEncoder passages(*scoring.find("encoder")), queries(*scoring.find("query_encoder"));
             passages.usage = queries.usage = json::parse("{\"prompt_tokens\":1,\"total_tokens\":1,\"completion_tokens\":0}");
             ai::RunSpend spend;
