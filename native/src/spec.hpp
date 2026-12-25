@@ -413,6 +413,13 @@ struct PublisherRunLimits {
     int max_discovery_requests, max_articles;
 };
 
+// How a source is treated beyond what its config says. The names stand here and nowhere else.
+struct SourceRules {
+    bool links_from_text = true;     // addresses written in a text are links too
+    bool public_paths_only = false;  // a row must point to one of the site's public paths
+    bool api_replay_only = false;    // its API is read from recorded answers, never asked
+};
+
 struct Spec {
     std::string schema, watch_id, title, record_source, schedule, schedule_timezone = "UTC";
     std::vector<Site> sites;
@@ -428,6 +435,7 @@ struct Spec {
     int naver_max_items = 0;
     std::optional<SamePage> duplicates;
 
+    SourceRules rules() const;
     bool wants_ptt_origin_evidence() const;
 
     json::Value canonical_value;  // the defaulted model dump

@@ -1315,6 +1315,13 @@ std::string canonical_bytes(const json::Value& canonical) {
     return json::dump(canonical, o);
 }
 
+SourceRules Spec::rules() const {
+    SourceRules rules;
+    if (record_source == "ptt") rules.links_from_text = false;
+    if (record_source == "discord") rules.public_paths_only = rules.api_replay_only = true;
+    return rules;
+}
+
 bool Spec::wants_ptt_origin_evidence() const {
     return record_source == "ptt" && std::any_of(sites.begin(), sites.end(), [](const Site& site) {
         return site.conversation && site.conversation->retain_origin_evidence;

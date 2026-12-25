@@ -38,6 +38,8 @@ struct RecordsPolicy;
 class Searcher;
 class Worker;
 class ForumAdapter;
+class Visit;
+struct Got;
 struct Conversation;
 struct EventRecord;
 struct PublisherCommentPage;
@@ -140,11 +142,11 @@ public:
                           const std::vector<std::pair<std::string, std::string>>& validators);
 
 private:
+    friend class Visit;
     struct Run;
     struct GroundedPage;
     struct RenderedPage;
     using RobotsEntry = RobotsCache::Entry;
-    struct Got;
     struct YoutubeVideoBatch;
     static std::pair<std::string, std::string> robots_record(const Site& site, const Got& got);
     void site(Run& run, const Site& site);
@@ -226,7 +228,6 @@ private:
                         const EventRecord* event = nullptr, const IndexLink* index = nullptr,
                         const GroundedPage* grounding = nullptr, const std::function<void()>& commit = {},
                         bool publisher_link_refresh = false, const std::function<bool()>& reserve_delivery = {});
-    void emit_records(Run& run, const Site& site, const Seed& seed);
     void emit_ranked_chart(Run& run, const Site& site, const Seed& seed);
     void read_discord_pages(Run& run, const Site& site);
     std::optional<std::string> emit_discord_messages(Run& run, const Site& site, const std::string& key,
@@ -243,7 +244,6 @@ private:
     void emit_naver_comments(Run& run, const Site& site);
     void schedule_naver_comments(const Run& run, const Site& site, const std::string& article,
                                  const NaverLead& lead, const json::Value& community);
-    void emit_api(Run& run, const Site& site, const Seed& seed, int& emitted, int& pages);
     void emit_jetstream(Run& run, const Site& site, const Seed& seed);
     void emit_telegram(Run& run, const Site& site, const Seed& seed);
     void emit_youtube_atom(Run& run, const Site& site, const Seed& seed, int& emitted, int& video_batches);

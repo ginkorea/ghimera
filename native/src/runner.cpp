@@ -39,6 +39,7 @@
 #include "publisher.hpp"
 #include "publisher_state.hpp"
 #include "ranking.hpp"
+#include "reader.hpp"
 #include "reading.hpp"
 #include "record_json.hpp"
 #include "schedule.hpp"
@@ -64,8 +65,6 @@ namespace {
 
 constexpr double kRobotsRetry = 300.0;  // an unreachable or throttled robots.txt is asked again soon
 
-using Headers = std::vector<std::pair<std::string, std::string>>;
-
 class ApiQuotaUnavailable : public std::exception {};
 
 // A wall seen on a rendered page. The host is already held and the refusal recorded.
@@ -73,21 +72,6 @@ class BlockedPage : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
 };
-
-struct ApiCredential {
-    std::string secret;
-    Headers headers;
-};
-
-std::optional<ApiCredential> api_credential(const ApiRecipe& api) {
-    ApiCredential credential;
-    if (api.credential_env.empty()) return credential;
-    auto secret = read_api_secret(api.credential_env);
-    if (!secret) return std::nullopt;
-    credential.secret = std::move(*secret);
-    credential.headers.emplace_back(api.credential_header, api.credential_prefix + credential.secret);
-    return credential;
-}
 
 // Python Ghimera's rule, plus how Japanese, Korean and Chinese pages say it.
 bool asks_for_javascript(const std::string& body) {
@@ -146,6 +130,36 @@ std::string grounding_trigger(const Site& site, std::span<const json::Value> ref
 
 }  // namespace
 
+std::optional<ApiCredential> api_credential(const ApiRecipe& api) {
+    ApiCredential credential;
+    if (api.credential_env.empty()) return credential;
+    auto secret = read_api_secret(api.credential_env);
+    if (!secret) return std::nullopt;
+    credential.secret = std::move(*secret);
+    credential.headers.emplace_back(api.credential_header, api.credential_prefix + credential.secret);
+    return credential;
+}
+
+json::Value event_fields(const EventRecord& event) {
+    auto fields = json::Value::object();
+    if (event.start) fields.set("start", event.start->iso);
+    if (event.end) fields.set("end", event.end->iso);
+    if (!event.organiser.empty()) fields.set("organiser", event.organiser);
+    return fields;
+}
+
+std::string observed_content_digest(const std::string& title, const std::string& published, const std::string& body,
+                                    const json::Value& links, const json::Value& event) {
+    auto digest = content_digest(title, published, body);
+    if (links.size()) digest = sha256_hex(digest + "\n" + json::dump(links));
+    if (event.size()) digest = sha256_hex(digest + "\n" + canonical_bytes(event));
+    return digest;
+}
+
+bool direct_response(const Response& response, const std::string& requested_url) {
+    return response.final_url == requested_url && response.hops.empty();
+}
+
 bool seed_kind_native(const std::string& kind) {
     return kind == "list" || kind == "feed" || kind == "sitemap" || kind == "item" || kind == "records" || kind == "index" ||
            kind == "api" || kind == "youtube_atom" || kind == "jetstream" || kind == "telegram" ||
@@ -173,22 +187,6 @@ std::string content_digest(const std::string& title, const std::string& publishe
 }
 
 namespace {
-json::Value event_fields(const EventRecord& event) {
-    auto fields = json::Value::object();
-    if (event.start) fields.set("start", event.start->iso);
-    if (event.end) fields.set("end", event.end->iso);
-    if (!event.organiser.empty()) fields.set("organiser", event.organiser);
-    return fields;
-}
-
-std::string observed_content_digest(const std::string& title, const std::string& published, const std::string& body,
-                                    const json::Value& links, const json::Value& event) {
-    auto digest = content_digest(title, published, body);
-    if (links.size()) digest = sha256_hex(digest + "\n" + json::dump(links));
-    if (event.size()) digest = sha256_hex(digest + "\n" + canonical_bytes(event));
-    return digest;
-}
-
 std::string page_item_key(const Spec& spec, const Site& site, const std::string& listed) {
     const auto url = spec.duplicates ? without_tracking(listed, *spec.duplicates) : listed;
     return spec.publisher_articles ? publisher_item_key(site, url) : item_key(site, url);
@@ -196,10 +194,6 @@ std::string page_item_key(const Spec& spec, const Site& site, const std::string&
 
 std::string publication_discovery_scope(const Spec& spec) {
     return (spec.publisher_articles ? "publisher_discovery:" : "watch_discovery_date:") + spec.watch_id;
-}
-
-bool direct_response(const Response& response, const std::string& requested_url) {
-    return response.final_url == requested_url && response.hops.empty();
 }
 
 std::string http_validator_binding(const std::string& url, const std::string& etag,
@@ -307,15 +301,6 @@ struct RobotsCache::Entry {
     std::string status;  // read | absent | refused | wait
     std::string note;    // why it is not "read", when there is something to say
     double read_at = 0;
-};
-
-struct Runner::Got {
-    bool ok = false;
-    Response response;
-    std::shared_ptr<RobotsEntry> robots;
-    Gate gate;
-    bool overridden = false;  // a robots rule was passed under the recorded decision
-    bool declared_ua = false;
 };
 
 // How robots rules were treated, and why: the item's provenance label and its reason.
@@ -1002,7 +987,7 @@ void Runner::note_validators(const Run& run, const Site& site, const std::string
     } else if (state_.control_get(scope, key)) state_.control_erase(scope, key);
 }
 
-Runner::Got Runner::get(Run& run, const Site& site, const std::string& url, const Headers& asked, bool cited,
+Got Runner::get(Run& run, const Site& site, const std::string& url, const Headers& asked, bool cited,
                         std::FILE* output, long long media_cap, ResponseBodySink* body_sink,
                         const std::function<bool(const std::string&)>& redirect_scope, bool index_archive, bool item) {
     const bool versions = options_.versions && !output && !body_sink && !site.attended_browser && options_.versions->wants(url);
@@ -1032,7 +1017,7 @@ Runner::Got Runner::get(Run& run, const Site& site, const std::string& url, cons
     return got;
 }
 
-Runner::Got Runner::get_through(Run& run, const Site& site, const std::string& url, const Headers& asked, bool cited,
+Got Runner::get_through(Run& run, const Site& site, const std::string& url, const Headers& asked, bool cited,
                                 std::FILE* output, long long media_cap, ResponseBodySink* body_sink,
                                 const std::function<bool(const std::string&)>& redirect_scope, bool index_archive, bool item) {
     const auto validator = [](const auto& header) { return header.first == "If-None-Match" || header.first == "If-Modified-Since"; };
@@ -1106,7 +1091,7 @@ Runner::Got Runner::get_through(Run& run, const Site& site, const std::string& u
     return got;
 }
 
-Runner::Got Runner::get_origin(Run& run, const Site& site, const std::string& url, const Headers& headers, bool cited,
+Got Runner::get_origin(Run& run, const Site& site, const std::string& url, const Headers& headers, bool cited,
                                std::FILE* output, long long media_cap, ResponseBodySink* body_sink,
                                const std::function<double()>& resource_time, bool item) {
     Got got;
@@ -2607,11 +2592,13 @@ void Runner::site(Run& run, const Site& site) {
             state_.transaction([&] { for (const auto& checkpoint : checkpoints) checkpoint(); });
         if (index_first) state_.set_index_first(spec.watch_id, site.site_id, !*index_first);
     }
-    int api_items = 0, api_pages = 0;
+    Visit visit(*this, run, site);
+    std::map<std::string, std::unique_ptr<SiteReader>> readers;
     for (const auto& seed : site.seeds) {
         if (options_.cancelled && options_.cancelled()) break;
-        if (seed.kind == "records") emit_records(run, site, seed);
-        else if (seed.kind == "api") emit_api(run, site, seed, api_items, api_pages);
+        auto& reader = readers.try_emplace(seed.kind, nullptr).first->second;
+        if (!reader) reader = make_reader(seed.kind);
+        if (reader) reader->read(visit, seed);
         else if (seed.kind == "jetstream") emit_jetstream(run, site, seed);
         else if (seed.kind == "telegram") emit_telegram(run, site, seed);
         else if (seed.kind == "youtube_atom") {
@@ -4898,110 +4885,6 @@ void Runner::emit_ranked_chart(Run& run, const Site& site, const Seed& seed) {
     run.count(site, "ranked_charts_read");
 }
 
-void Runner::emit_records(Run& run, const Site& site, const Seed& seed) {
-    const auto& mapping = *seed.records;
-    const auto& zone = mapping.date_zone.empty() ? site.extraction.timezone : mapping.date_zone;
-    const auto& lang = site.extraction.language;
-    const auto page_key = "records " + run.spec.watch_id + " " + site.site_id + " " + seed.url;
-    const auto projection_scope = "records_projection";
-    // Older completions did not include exact event times in the observed item digest.
-    const auto projection_revision = "event-fields/1:" + run.spec.digest;
-    const auto projection = state_.control_get(projection_scope, page_key);
-    const auto saved = state_.page(page_key);
-    const auto* held = saved && projection == projection_revision ? &*saved : nullptr;
-    Headers headers;
-    if (held && held->response_url == seed.url) {
-        if (!held->etag.empty()) headers.emplace_back("If-None-Match", held->etag);
-        if (!held->last_modified.empty()) headers.emplace_back("If-Modified-Since", held->last_modified);
-    }
-    auto got = get(run, site, seed.url, headers);
-    if (!got.ok) return;
-    const auto& response = got.response;
-    {
-        std::lock_guard<std::mutex> g(run.mu);
-        ++run.list_pages;
-    }
-    run.count(site, "list_pages");
-    const bool direct = direct_response(response, seed.url);
-    if (response.status == 304) {
-        if (!direct || headers.empty() || response.truncated)
-            run.refuse(seed.url, "list_unavailable", "HTTP 304 without a completed projection for the effective URL");
-        else run.count(site, "list_not_modified");
-        return;
-    }
-    if (response.status != 200 || response.truncated) {
-        run.refuse(seed.url, "list_unavailable", response.truncated ? "records document exceeded the byte limit" :
-                   "HTTP " + std::to_string(response.status));
-        return;
-    }
-    RawBody raw{sha256_hex(response.body), response.content_type(), response.body, run.spec.record_source};
-    auto save_projection = [&] {
-        state_.transaction([&] {
-            state_.save_page(page_key, direct ? response.header("etag") : "",
-                             direct ? response.header("last-modified") : "", raw.sha256, pacer_.now(),
-                             response.final_url);
-            state_.control_set(projection_scope, page_key, projection_revision);
-        });
-    };
-    if (held && held->body_sha256 == raw.sha256 && held->response_url == response.final_url) {
-        save_projection();
-        run.count(site, "list_unchanged");
-        return;
-    }
-    json::Array rows;
-    try { rows = records_of(response.body, mapping); }
-    catch (const std::invalid_argument& error) { run.refuse(seed.url, "list_unreadable", error.what()); return; }
-
-    // A partially delivered replacement can change rows even if the server later restores
-    // the previous document. Clear both markers before writing rows so rollback also rereads it.
-    if (saved || projection) state_.transaction([&] {
-        state_.save_page(page_key, "", "", "", pacer_.now());
-        state_.control_erase(projection_scope, page_key);
-    });
-    int emitted = 0;
-    bool caught_up = true;
-    size_t index = 0;
-    for (const auto& row : rows) {
-        if (options_.cancelled && options_.cancelled()) { caught_up = false; break; }
-        const auto row_url = seed.url + "#" + std::to_string(index++);
-        if (record_missing(row, mapping)) { run.count(site, "records_skipped"); continue; }
-        EventRecord event;
-        try { event = read_record(row, mapping, zone, seed.url); }
-        catch (const std::invalid_argument& error) { run.refuse(row_url, "record_unreadable", error.what()); continue; }
-        {
-            std::lock_guard<std::mutex> g(run.mu);
-            ++run.candidates;
-        }
-        const auto key = site.site_id + ":" + event.key;
-        auto known = state_.item(run.spec.watch_id, key);
-        if (emitted >= site.max_items_per_run) {
-            const auto published = event.published ? event.published->iso : "";
-            std::vector<std::string> authored;
-            if (run.spec.record_source != "ptt") append_http_links(authored, plain_http_links(event.body), 200);
-            json::Value links = json::Value::array();
-            for (const auto& link : authored) links.push(link);
-            if (!known || known->url != event.url ||
-                known->content_sha256 != observed_content_digest(event.title, published, event.body, links,
-                                                                 event_fields(event))) {
-                run.count(site, "deferred");
-                caught_up = false;
-            }
-            continue;
-        }
-        Extracted ex{event.title, event.published, event.organiser, event.body,
-                     lang.empty() ? "und" : lang, lang.empty() ? "undetermined" : "declared", {}, {}, "records"};
-        if (emit_extracted(run, site, key, known, false, event.url, "", got, std::move(ex), raw, "utf-8", &event)) {
-            ++emitted;
-            if (options_.on_items && options_.stage_items && emitted % 2000 == 0) flush(run);
-        }
-    }
-    if (caught_up && !(options_.cancelled && options_.cancelled())) save_projection();
-    if (emitted && !options_.stage_items) {
-        std::lock_guard<std::mutex> g(run.mu);
-        run.raw.push_back(std::move(raw));
-    }
-}
-
 void Runner::emit_telegram(Run& run, const Site& site, const Seed& seed) {
     const auto& recipe = *seed.telegram;
     const auto& spec = run.spec;
@@ -5374,184 +5257,6 @@ void Runner::emit_jetstream(Run& run, const Site& site, const Seed& seed) {
         return;
     }
     if (dirty) persist();
-}
-
-void Runner::emit_api(Run& run, const Site& site, const Seed& seed, int& emitted, int& pages) {
-    const auto& api = *seed.api;
-    const auto& mapping = *seed.records;
-    const auto& spec = run.spec;
-    const bool discord = spec.record_source == "discord";
-    if (discord && !dynamic_cast<ReplayTransport*>(&transport_)) {
-        run.refuse(seed.url, "discord_structured_replay_only");
-        return;
-    }
-    const auto& zone = mapping.date_zone.empty() ? site.extraction.timezone : mapping.date_zone;
-    const auto& lang = site.extraction.language;
-    Got got;
-    got.gate = decisions_.gate(spec.record_source, url_host(seed.url), site.terms_decision);
-    if (!got.gate.ok) {
-        run.refuse(seed.url, got.gate.code, got.gate.detail);
-        return;
-    }
-    if (!got.gate.api_terms) {
-        run.refuse(seed.url, "api_terms_required", "the endpoint requires an API terms decision");
-        return;
-    }
-    const auto credential = api_credential(api);
-    if (!credential) {
-        run.refuse(seed.url, "api_credential_unavailable");
-        return;
-    }
-    const auto checkpoint = sha256_hex(spec.watch_id + "\n" + spec.digest + "\n" + site.site_id + "\n" + seed.url);
-    const auto saved = state_.control_get("api_progress", checkpoint);
-    auto progress = saved ? json::parse(*saved) : json::Value::object();
-    if (!progress.has("seen")) progress.set("seen", json::Value::array());
-    std::set<std::string> seen;
-    for (const auto& token : progress.find("seen")->as_array()) seen.insert(token.as_string());
-    auto persist = [&] {
-        state_.transaction([&] {
-            state_.control_set("api_progress", checkpoint, json::dump(progress));
-            state_.control_erase("api_committed_row", checkpoint);
-        });
-    };
-    auto stopped = [&] { return options_.cancelled && options_.cancelled(); };
-    while (pages < site.max_pages_per_run && emitted < site.max_items_per_run && !stopped()) {
-        const auto cursor = progress.str("cursor");
-        Response& response = got.response;
-        if (!progress.has("body")) {
-            const auto url = api_url(seed, cursor);
-            // The request remains on the configured HTTPS endpoint. Headers are never sent on a redirect.
-            if (!paced(run, site, url, credential->headers, response, false, got.gate, true, nullptr, nullptr, 0, &seed))
-                return;
-            if (!cursor.empty() && api_cursor_expired(api, response.status, response.body)) {
-                progress = json::Value::object();
-                persist();
-                run.refuse(seed.url, "api_cursor_reset", "the provider expired the cursor");
-                return;
-            }
-            if (response.status != 200 || response.truncated) {
-                run.refuse(seed.url, "api_page_unavailable",
-                           response.truncated ? "response exceeded the byte limit" : "HTTP " + std::to_string(response.status));
-                return;
-            }
-            if (!credential->secret.empty() && response.body.find(credential->secret) != std::string::npos) {
-                run.refuse(seed.url, "api_response_refused", "response reflected its credential");
-                return;
-            }
-            if (utf8_sanitize(response.body) != response.body) {
-                run.refuse(seed.url, "api_page_unreadable", "response is not UTF-8");
-                return;
-            }
-            response.headers.clear();
-            response.headers["content-type"] = "application/json";
-        } else {
-            response = {};
-            response.status = 200;
-            response.body = progress.str("body");
-            response.headers["content-type"] = progress.str("type");
-        }
-        response.url = response.final_url = seed.url;
-        json::Array rows;
-        std::string next;
-        try {
-            const auto document = json::parse(starts_with(response.body, "\xEF\xBB\xBF")
-                                                  ? response.body.substr(3) : response.body);
-            rows = records_in(document, mapping);
-            if (!api.cursor_path.empty()) {
-                const auto tokens = record_fields(document, api.cursor_path, false);
-                if (!tokens.empty() && !tokens.front()->is_null()) {
-                    if (!tokens.front()->is_string() || tokens.front()->as_string().size() > 2048)
-                        throw std::invalid_argument("invalid API cursor");
-                    next = tokens.front()->as_string();
-                }
-            }
-        } catch (const std::exception&) {
-            run.refuse(seed.url, "api_page_unreadable", "JSON rows or cursor do not match the recipe");
-            return;
-        }
-        const RawBody raw{sha256_hex(response.body), response.content_type(), response.body, spec.record_source};
-        // Bind the compact checkpoint before staging rows. A legacy writer may advance
-        // the page without updating the binding, so the cursor and body must still match.
-        const auto row_binding = sha256_hex(cursor + "\n" + raw.sha256);
-        if (!progress.has("body") || progress.str("row_binding") != row_binding) {
-            progress.set("body", response.body);
-            progress.set("type", raw.content_type);
-            progress.set("row_binding", row_binding);
-            persist();
-        }
-        ++pages;
-        run.count(site, "api_pages");
-        {
-            std::lock_guard<std::mutex> guard(run.mu);
-            ++run.list_pages;
-        }
-        auto row_offset = progress.integer("row");
-        if (const auto committed = state_.control_get("api_committed_row", checkpoint))
-            row_offset = std::max(row_offset, json::parse(*committed).as_int());
-        if (row_offset < 0 || static_cast<size_t>(row_offset) > rows.size()) {
-            run.refuse(seed.url, "api_page_unreadable", "invalid saved row checkpoint");
-            return;
-        }
-        auto offset = static_cast<size_t>(row_offset);
-        for (; offset < rows.size() && emitted < site.max_items_per_run && !stopped(); ++offset) {
-            const auto& row = rows[offset];
-            if (record_missing(row, mapping)) continue;
-            EventRecord event;
-            try { event = read_record(row, mapping, zone, seed.url); }
-            catch (const std::invalid_argument&) {
-                run.refuse(seed.url, "record_unreadable", "API row does not match the mapping");
-                continue;
-            }
-            if (discord && !site.allows_discord_public_url(event.url)) {
-                run.refuse(seed.url, "discord_public_page_out_of_scope");
-                continue;
-            }
-            {
-                std::lock_guard<std::mutex> guard(run.mu);
-                ++run.candidates;
-            }
-            const auto key = site.site_id + ":" + event.key;
-            const auto known = state_.item(spec.watch_id, key);
-            if (known && starts_with(known->content_sha256, "withdrawn:")) {
-                std::lock_guard<std::mutex> guard(run.mu);
-                ++run.unchanged;
-                continue;
-            }
-            Extracted extracted{event.title, event.published, event.organiser, event.body,
-                                lang.empty() ? "und" : lang, lang.empty() ? "undetermined" : "declared",
-                                std::move(event.links), {}, "api"};
-            auto advance = [&] { state_.control_set("api_committed_row", checkpoint, std::to_string(offset + 1)); };
-            if (emit_extracted(run, site, key, known, false, event.url, "", got, std::move(extracted), raw,
-                               "utf-8", &event, nullptr, nullptr, advance)) {
-                ++emitted;
-                if (options_.on_items && options_.stage_items && emitted % 2000 == 0) flush(run);
-            }
-        }
-        if (offset < rows.size()) {
-            progress.set("row", offset);
-            persist();
-            run.count(site, "api_pending_rows", static_cast<int>(rows.size() - offset));
-            return;
-        }
-        const auto next_key = next.empty() ? "" : sha256_hex(next);
-        if (!next.empty() && (next == cursor || seen.count(next_key) || seen.size() >= 10000)) {
-            run.refuse(seed.url, "api_cursor_exhausted", "cursor repeated or exceeded the traversal limit");
-            next.clear();
-        }
-        progress.erase("body");
-        progress.erase("type");
-        progress.erase("row");
-        progress.erase("row_binding");
-        if (next.empty()) {
-            progress = json::Value::object();
-            persist();
-            return;
-        }
-        progress.set("cursor", next);
-        progress.find("seen")->push(next_key);
-        seen.insert(next_key);
-        persist();
-    }
 }
 
 struct Runner::YoutubeVideoBatch {
@@ -6812,6 +6517,58 @@ void Runner::emit_conversation(Run& run, const Site& site, const ForumAdapter& f
 }
 
 // ── a run ──
+
+// ── what a reader may do ──
+
+Visit::Visit(Runner& runner, RunState& run, const Site& at)
+    : spec(run.spec), site(at), state(runner.state_), runner_(runner), run_(run) {}
+
+double Visit::now() const { return runner_.pacer_.now(); }
+bool Visit::stopped() const { return runner_.options_.cancelled && runner_.options_.cancelled(); }
+bool Visit::replaying() const { return dynamic_cast<ReplayTransport*>(&runner_.transport_); }
+Gate Visit::gate(const std::string& url) const {
+    return runner_.decisions_.gate(spec.record_source, url_host(url), site.terms_decision);
+}
+
+void Visit::refuse(const std::string& url, const std::string& reason, const std::string& detail) { run_.refuse(url, reason, detail); }
+void Visit::count(const std::string& what, int n) { run_.count(site, what, n); }
+
+void Visit::candidate() {
+    std::lock_guard<std::mutex> lock(run_.mu);
+    ++run_.candidates;
+}
+
+void Visit::list_page() {
+    std::lock_guard<std::mutex> lock(run_.mu);
+    ++run_.list_pages;
+}
+
+void Visit::unchanged() {
+    std::lock_guard<std::mutex> lock(run_.mu);
+    ++run_.unchanged;
+}
+
+Got Visit::get(const std::string& url, const Headers& headers) { return runner_.get(run_, site, url, headers); }
+
+bool Visit::ask(const Seed& seed, const std::string& url, const Headers& headers, Got& got) {
+    return runner_.paced(run_, site, url, headers, got.response, false, got.gate, true, nullptr, nullptr, 0, &seed);
+}
+
+bool Visit::keep(const std::string& key, const std::optional<SeenItem>& known, const std::string& url, const Got& got,
+                 Extracted content, const RawBody& raw, const EventRecord& event, const std::function<void()>& commit) {
+    return runner_.emit_extracted(run_, site, key, known, false, url, "", got, std::move(content), raw, "utf-8", &event,
+                                  nullptr, nullptr, commit);
+}
+
+void Visit::flush_after(int kept) {
+    if (runner_.options_.on_items && runner_.options_.stage_items && kept % 2000 == 0) runner_.flush(run_);
+}
+
+void Visit::keep_raw(RawBody raw) {
+    if (runner_.options_.stage_items) return;
+    std::lock_guard<std::mutex> lock(run_.mu);
+    run_.raw.push_back(std::move(raw));
+}
 
 void Runner::tally(Run& run, const std::vector<json::Value>& items) {
     for (const auto& it : items) {
