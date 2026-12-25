@@ -51,6 +51,14 @@ revision footprint is cached. Every admission still checks current limits.
 The 80% throughput floor is a coarse regression signal. Differences between
 experiments show why small speedups should be treated as provisional.
 
+The combined workflow at `523dc37` repeated the 72-mission trials with
+a one-second idle interval and the staged runtime. Default medians at one
+slot went from 717.9 to 731.9 items/s and at three from 1,018.7 to 981.5
+items/s. The three-slot p95 went from 2.372 to 2.444 ms. Parent CPU medians
+were unchanged at 0.21 and 0.19 seconds respectively. Both widths passed
+the 80% gate. Compare pairs within a run. The absolute rates vary across
+runs on this host.
+
 ### Larger queue and persistent storage
 
 With 192 missions per trial and CPU affinity 4–11, an 11-pair run during

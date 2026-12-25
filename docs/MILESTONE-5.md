@@ -96,11 +96,15 @@ GCC 16.2.1 and Clang 23.1.8. Native integration drivers exercised real
 processes, loopback services and private Unix sockets.
 
 - Milestone 4 passed 496 core tests. The updated lightweight build passed
-  503 native tests and six CTest suites in 170.89 seconds. The ONNX build
+  503 native tests and six CTest suites in 170.47 seconds. The ONNX build
   passed 508 native tests and the same six suites in 174.84 seconds.
   Neither CTest run reported a skipped fixture.
-- The Python gate passed 2,194 tests in 1,391.92 seconds, the offline
-  lock check, Ruff, formatting and strict mypy over 247 source files.
+- The Python gate passed 2,194 tests in 1,391.92 seconds. A combined
+  run under umask 077 found two tests that unintentionally created private
+  directories for shared-directory refusal scenarios. Both fixtures now
+  explicitly set the intended 0755 mode. The unchanged assertions passed
+  under both masks. The full rerun passed 2,194 tests in 1,253.10 seconds,
+  the offline lock check, Ruff, formatting and strict mypy over 247 files.
 - AddressSanitizer exposed an out-of-bounds JPEG fixture read and an
   expired scoring configuration reference in the journal replay fixture.
   Both were corrected. All 503 cases passed with ASan, UBSan and leak
@@ -139,6 +143,30 @@ processes, loopback services and private Unix sockets.
   backup, restore and scheduled recovery. Emulation supplies compatibility
   evidence only.
 
+### Reproducing the qualification
+
+The combined workflow used `523dc37` with the older Milestone 4 binaries in
+a separate directory. The same source tree produced two identical 5,917,877
+byte archives under masks 022 and 077. The locally observed archive SHA-256
+was `0196eabcd047dfd2ad8a2dd12b8943e353be5e77ab7a15f5e5b5c4d02654bce6`.
+This digest identifies a local test artifact. Authenticate installation
+packages independently. No release was published.
+
+```sh
+export CTEST_PARALLEL_LEVEL=5 CMAKE_BUILD_PARALLEL_LEVEL=5
+export GHIMERA_SANITIZER_JOBS=1 GHIMERA_SANITIZER_SHARDS=4
+GHIMERA_ENDURANCE_SECONDS=90 scripts/qualify.sh PREVIOUS_BUILD
+scripts/check-native-analysis.sh
+```
+
+The workflow ran a five-minute burst and a 90-second mixed smoke test.
+Longer isolated runs used `scripts/stress-native.sh STAGE mixed` separately.
+During the combined workflow a three-job sanitizer build produced a
+truncated assembler input. Rebuilding the remaining targets in the same
+directory with the default single compiler process succeeded. All four
+shards passed and the workflow recorded a local pass for the same commit. See [setup and target checks](PRODUCTION.md#qualification)
+for the fixture and runtime requirements.
+
 ### Performance
 
 The [paired measurements](NATIVE-BENCHMARKS.md#milestone-5) compare against
@@ -168,6 +196,10 @@ interrupted work during acquisition, processing and delivery.
 | Staged mixed | 900.45 | 13,008 | 174 | 10 | 5 | 66.47 | 40,964 | 16 |
 | Scheduled recovery build | 600.85 | 8,706 | 117 | 10 | 5 | 43.37 | 38,008 | 16 |
 | Isolated burst | 300.15 | 75,552 | 0 | 4 | 2 | 302.14 | 37,448 | 16 |
+| Isolated mixed before writer consolidation | 3,600.27 | 51,942 | 694 | 12 | 6 | 283.85 | 42,812 | 16 |
+| Isolated mixed with final writer | 3,000.62 | 43,428 | 577 | 10 | 5 | 230.68 | 41,068 | 16 |
+| Final package burst | 300.17 | 80,334 | 0 | 4 | 2 | 334.62 | 39,096 | 16 |
+| Final package mixed smoke | 90.42 | 1,314 | 18 | 0 | 0 | 6.91 | 40,880 | 15 |
 
 The first hour attempt on shared temporary storage failed with a pending
 delivery after the 2,703-second checkpoint (42,504 missions). The receipt
@@ -187,6 +219,16 @@ evidence remained present. The audits therefore report zero retained local
 batch receipts and one external standing output. Separate restoration
 tests validate retained batches and their identities. Evidence grows even
 when controller memory stays bounded.
+
+The final package burst verified 160,668 originals in 359,910,722
+logical bytes and recorded zero pending deliveries and events.
+The isolated one-hour mixed run verified 103,884 originals in 233,989,302
+logical bytes. The final writer's 50-minute trial verified 86,856 originals
+in 195,671,328 logical bytes. Both finished with SQLite integrity OK,
+no pending deliveries, no pending events and no unfinished checkpoints.
+Each test volume started with a separate 4 GiB limit. The hour trial retained
+3,242,637 free inodes at the last sample. Hour-long observations with
+periodic restarts cannot prove leak-free multi-day operation without restarts.
 
 ## Readiness and outstanding work
 
