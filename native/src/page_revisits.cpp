@@ -31,7 +31,7 @@ void PageRevisits::discover(std::vector<State::PublisherLead>& candidates) {
     const auto& spec = visit_.spec;
     const auto& site = visit_.site;
     if (std::all_of(site.seeds.begin(), site.seeds.end(),
-                                [](const auto& seed) { return seed.kind == "records"; })) return;
+                    [](const auto& seed) { return seed.kind == "records"; })) return;
     int deferred = 0;
     std::optional<PublisherScope> scope;
     if (spec.publisher_articles) scope.emplace(site);

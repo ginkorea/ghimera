@@ -83,6 +83,23 @@ def bench():
         yield Bench(root)
 
 
+def test_check_and_try_explain_ability_failures_before_acquisition():
+    with bench() as b:
+        for names, reason in [
+            ('"comments"', "comment mapping"),
+            ('"pictures"', "media.capture"),
+            ('"revisit"', "revisit_after_seconds"),
+            ('"other"', "unknown ability"),
+            ('"pictures", "pictures"', "duplicate ability"),
+        ]:
+            path = b.watch("invalid", schema=2, extra=f"abilities = [{names}]")
+            for command in ("check", "try"):
+                done = subprocess.run([BINARY, command, path], capture_output=True, text=True, timeout=10)
+                message = done.stdout + done.stderr
+                assert done.returncode and "invalid.site.abilities" in message and reason in message, message
+        assert not (b.root / "state").exists()
+
+
 def test_check_says_the_next_run_and_what_cannot_be_delivered():
     with bench() as b:
         known, other = b.watch("known"), b.watch("other", source="island_news")

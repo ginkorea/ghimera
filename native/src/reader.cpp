@@ -49,9 +49,17 @@ constexpr ReaderKind illustrated[] = {pages, forum, rows};
 constexpr ReaderKind discussions[] = {pages, rows};
 constexpr AbilityRule abilities[] = {
     {Ability::revisit, "revisit", discover_revisits, articles,
-     [](const Site& s) { return !s.revisit_after_seconds.empty(); }, "set revisit_after_seconds"},
+     [](const Site& s) { return !s.revisit_after_seconds.empty(); }, "set revisit_after_seconds",
+     [](const Seed&, const Reader& reader) -> const char* {
+         return reader.route == Route::site ? "needs individually addressable pages or threads" : nullptr;
+     }},
     {Ability::pictures, "pictures", capture_pictures, illustrated,
-     [](const Site& s) { return s.media.capture; }, "set media.capture = true"},
+     [](const Site& s) { return s.media.capture; }, "set media.capture = true",
+     [](const Seed& seed, const Reader& reader) -> const char* {
+         if (reader.kind != ReaderKind::rows) return nullptr;
+         if (!seed.records) return "needs a page, a forum with post items or mapped records";
+         return seed.records->links_path.empty() ? "on rows needs records.links_path pointing to an array of media URLs" : nullptr;
+     }},
     {Ability::comments, "comments", collect_comments, discussions,
      [](const Site& s) {
          return s.publisher_comments.has_value() || (s.naver && s.naver->comments) ||
@@ -85,9 +93,10 @@ std::span<const AbilityRule> ability_registry() { return abilities; }
 AbilityPlan plan_abilities(const Site& s, const std::vector<std::string>* selected) {
     std::set<std::string> pending;
     const auto fail = [&](const std::string& reason) { throw SpecError(s.site_id + ".abilities: " + reason); };
-    if (selected)
+    if (selected) {
         for (const auto& name : *selected)
             if (!pending.insert(name).second) fail("duplicate ability '" + name + "'");
+    }
     for (const auto& name : pending)
         if (std::none_of(std::begin(abilities), std::end(abilities), [&](const auto& a) { return name == a.name; }))
             fail("unknown ability '" + name + "'");
@@ -99,20 +108,22 @@ AbilityPlan plan_abilities(const Site& s, const std::vector<std::string>* select
                 if (configured) fail(std::string("settings for unlisted ability '") + rule.name + "'");
                 continue;
             }
+            const char* reason = s.conversation ? "does not fit forum. Replies are already collected as posts" :
+                                                  "does not fit these seeds";
             const bool fits = std::any_of(s.seeds.begin(), s.seeds.end(), [&](const Seed& seed) {
                 const auto* reader = reader_for(seed.kind);
                 if (!reader) return false;
-                if (rule.id == Ability::revisit && reader->route == Route::site) return false;
-                if (rule.id == Ability::pictures && reader->kind == ReaderKind::rows)
-                    return seed.records && !seed.records->links_path.empty();
                 const auto type = s.conversation ? ReaderKind::forum : reader->kind;
-                return std::find(rule.readers.begin(), rule.readers.end(), type) != rule.readers.end();
+                if (std::find(rule.readers.begin(), rule.readers.end(), type) == rule.readers.end()) return false;
+                if (rule.missing_input) {
+                    if (const auto* missing = rule.missing_input(seed, *reader)) {
+                        reason = missing;
+                        return false;
+                    }
+                }
+                return true;
             });
-            if (!fits && rule.id == Ability::pictures && std::any_of(s.seeds.begin(), s.seeds.end(),
-                [](const Seed& seed) { return seed.records.has_value(); }))
-                fail("'pictures' on rows needs records.links_path pointing to an array of media URLs");
-            if (!fits) fail(std::string("'") + rule.name + "' does not fit " +
-                (s.conversation ? "forum. Replies are already collected as posts" : "these seeds"));
+            if (!fits) fail(std::string("'") + rule.name + "' " + reason);
             if (!configured) fail(std::string("'") + rule.name + "' requires settings. Please " + rule.requires_setting);
         }
         if (configured) result.ordered.push_back(&rule);

@@ -40,7 +40,7 @@ struct RelatedItems {
     const RawBody& raw;
     const std::string& charset;
     const std::string& key;
-    const std::string& identity;
+    const std::optional<SeenItem>& known;
     const std::string* rendered;
     const EventRecord* event;
     int* room;

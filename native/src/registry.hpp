@@ -8,6 +8,7 @@
 
 namespace ghn {
 struct Site;
+struct Seed;
 class SiteReader;
 
 enum class ReaderKind { pages, forum, rows, stream, channel };
@@ -40,6 +41,8 @@ struct AbilityRule {
     std::span<const ReaderKind> readers;
     bool (*configured)(const Site&);
     const char* requires_setting;
+    // A format may need a particular input, e.g. a link array on a row.
+    const char* (*missing_input)(const Seed&, const Reader&) = nullptr;
 };
 
 // Returns the active stages in engine order. Older recipes infer the selection.

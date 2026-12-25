@@ -14,7 +14,8 @@ namespace ghn {
 
 void collect_comments(RelatedItems& page) {
     if (!page.room || !page.site.publisher_comments) return;
-    Comments(page.engine).inline_page(page.run, page.site, page.got, page.raw, page.charset, page.key, page.identity,
+    const auto identity = page.known ? page.known->item_id : item_identity(page.run.spec, page.key);
+    Comments(page.engine).inline_page(page.run, page.site, page.got, page.raw, page.charset, page.key, identity,
                                       page.rendered, page.event, *page.room);
 }
 

@@ -2040,7 +2040,7 @@ void Runner::site(Run& run, const Site& site) {
         } ending{run.log.get(), fetch_url, ""};
         if (!got.ok) { complete = false; continue; }
         // Forum reads are unconditional. An incomplete response must leave the saved prefix and revisit due.
-        if (got.response.status == 304 && known && !forum && !publisher_link_refresh && !discord_refresh && !discovery_refresh &&
+        if (got.response.status == 304 && known && !forum && !continuing_comments && !publisher_link_refresh && !discord_refresh && !discovery_refresh &&
             ((!plain_articles && !spec.publisher_articles && !spec.rules().public_paths_only) ||
              (!headers.empty() && !got.response.truncated && direct_response(got.response, fetch_url)))) {
             state_.touch_item(spec.watch_id, key, pacer_.now(), revisit);
@@ -2050,7 +2050,7 @@ void Runner::site(Run& run, const Site& site) {
             continue;
         }
         if (got.response.status != 200 ||
-            ((forum || spec.publisher_articles || spec.rules().public_paths_only || index || watch_lead ||
+            ((forum || spec.publisher_articles || site.publisher_comments || spec.rules().public_paths_only || index || watch_lead ||
               discovery_refresh || plain_link_refresh) &&
              got.response.truncated)) {
             if (got.response.status == 404 || got.response.status == 410) {
@@ -2283,8 +2283,7 @@ void Runner::emit_page(Run& run, const Site& site, const std::string& key, const
         const bool kept = emit_extracted(run, site, key, known, revisit, url, link_text, got, std::move(ex), raw, charset,
                                          event ? &*event : nullptr, index, grounding, checkpoint);
         if (kept || (known && known->version > 0)) {
-            const auto identity = known ? known->item_id : item_identity(run.spec, key);
-            apply_abilities(site, RelatedItems{*this, run, site, got, raw, charset, key, identity,
+            apply_abilities(site, RelatedItems{*this, run, site, got, raw, charset, key, known,
                 rendered_body ? &*rendered_body : nullptr, event ? &*event : nullptr,
                 inline_comments ? publisher_comments_room : nullptr});
         }
