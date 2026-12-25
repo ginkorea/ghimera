@@ -1,0 +1,63 @@
+# Synthetic policy for rank.onnx and a seven-token vocabulary.
+schema = "ghimera.offline-reranking/3"
+runtime = "native_onnx_wordpiece/1"
+model_id = "fixture"
+revision = "1"
+score_semantics = "single_relevance_logit"
+input_recipe = "query_document_pair/1"
+device = "cpu"
+model_directory = "/opt/ghimera/ranking"
+work_directory = "/var/lib/ghimera/rank-worker"
+bubblewrap = "/usr/bin/bwrap"
+max_artifact_bytes = 4096
+max_memory_mb = 1024
+cpu_threads = 1
+interop_threads = 1
+max_workers = 1
+batch_size = 2
+max_pairs = 32
+max_pair_tokens = 256
+max_input_chars = 16384
+max_request_bytes = 1048576
+max_response_bytes = 65536
+timeout_seconds = 10
+max_passages_per_document = 2
+max_source_documents = 8
+
+[[artifacts]]
+path = "rank.onnx"
+sha256 = "49c5b2c053640cdf09989a0187353dbea33c90ee31cb623eeb0660585d094e81"
+role = "model"
+
+[[artifacts]]
+path = "vocab.txt"
+sha256 = "a413bb90947bc7b01433dbef122a63413781c49a4506d5469b6f6a72485722ca"
+role = "tokenizer"
+
+[onnx]
+schema = "ghimera.native-onnx/1"
+onnxruntime_version = "1.26.0"
+model_file = "rank.onnx"
+tokenizer_file = "vocab.txt"
+provider = "CPUExecutionProvider"
+input_bindings = [
+  {name="mask", source="attention_mask"},
+  {name="segment", source="type_ids"},
+  {name="ids", source="ids"}
+]
+input_dtype = "int64"
+logit_output = "logits"
+output_dtype = "float32"
+axes = "dynamic_batch_and_sequence"
+padding = "longest"
+pad_id = 0
+pad_type_id = 0
+pad_token = "[PAD]"
+padding_direction = "left"
+execution_mode = "sequential"
+graph_optimization = "basic"
+enable_cpu_mem_arena = false
+enable_mem_pattern = false
+log_severity = 4
+max_graph_depth = 64
+max_graph_messages = 1024

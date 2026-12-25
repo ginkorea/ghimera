@@ -1,0 +1,29 @@
+:ù
+
+ids
+maskincluded"Mul
+!
+included
+segmentpassage"Mul
+"
+passagevalues"Cast*	
+to†
+(
+valueslogits"	ReduceSum*
+axes@†rankZ 
+ids
+
+batch
+lengthZ!
+mask
+
+batch
+lengthZ$
+segment
+
+batch
+lengthb
+logits
+
+batch
+B

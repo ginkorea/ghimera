@@ -6,6 +6,7 @@
 #include <mutex>
 
 #include "rx.hpp"
+#include "rerank.hpp"
 #include "spec.hpp"
 #include "util.hpp"
 #include "worker.hpp"
@@ -64,6 +65,10 @@ json::Value read_type(const json::Value& type, const json::Value& raw, const std
 
 json::Value read_model(const std::string& name, const json::Value& raw, const std::string& where) {
     if (!raw.is_object()) refuse(where + " is not a record");
+    if (name == "OfflineRerankingConfig" && raw.str("schema") == "ghimera.offline-reranking/3") {
+        try { return corpus::read_rerank_policy(raw, where).record; }
+        catch (const std::invalid_argument& e) { refuse(e.what()); }
+    }
     const auto& shape = shape_named(name);
     const auto& fields = shape.find("fields")->as_array();
     auto out = json::Value::object();

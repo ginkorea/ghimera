@@ -37,7 +37,7 @@ add_library(ghn_core STATIC
   src/reader_policy.cpp src/forum_reader.cpp src/item_evidence.cpp
   src/alerts_reader.cpp src/naver_reader.cpp src/messages_reader.cpp src/ranking_reader.cpp src/channel_reader.cpp src/stream_reader.cpp src/video_reader.cpp
   src/comments.cpp src/article_comments.cpp src/thread_comments.cpp src/video_comments.cpp src/rows_reader.cpp src/try.cpp src/golive.cpp src/running_api.cpp src/profiles.cpp src/triggers.cpp src/maintenance.cpp src/operations.cpp src/control.cpp src/worker.cpp src/service.cpp src/search.cpp src/standing.cpp src/decision_book.cpp src/watch_files.cpp src/listing.cpp src/tor.cpp src/nfkc.cpp src/reading.cpp src/sealed.cpp src/pages.cpp src/page_collector.cpp src/language.cpp src/copies.cpp src/pictures.cpp
-  src/retrieval.cpp src/rerank.cpp src/corpus_records.cpp src/corpus.cpp src/rerank_run.cpp src/recall.cpp src/store_command.cpp
+  src/retrieval.cpp src/rerank.cpp src/local_rerank.cpp src/corpus_records.cpp src/corpus.cpp src/rerank_run.cpp src/recall.cpp src/store_command.cpp
   src/private_store.cpp src/record_shapes.cpp src/run_journal.cpp src/model_log.cpp src/search_history.cpp src/source_work.cpp src/source_versions.cpp src/run_log.cpp src/records_command.cpp
   src/delivery.cpp src/delivery_sinks.cpp src/delivery_worker.cpp src/delivery_command.cpp src/private_api.cpp src/credentials.cpp src/refusals.cpp src/service_settings.cpp src/resources.cpp
   src/graph_records.cpp src/graph.cpp src/graph_jobs.cpp src/graph_semantics.cpp src/graph_identity.cpp src/graph_planning.cpp src/graph_command.cpp
@@ -50,7 +50,7 @@ target_include_directories(ghn_core PUBLIC src)
 target_link_libraries(ghn_core PUBLIC PkgConfig::LIBXML2 PkgConfig::SQLITE3 PkgConfig::PCRE2 PkgConfig::ZLIB
   PkgConfig::OPENSSL PkgConfig::MINIZIP Threads::Threads ${CMAKE_DL_LIBS})
 
-option(GHN_ONNX "Enable pinned CPU ONNX models in the sealed PDF reader" OFF)
+option(GHN_ONNX "Enable pinned CPU ONNX models in sealed PDF and reranking workers" OFF)
 if(GHN_ONNX)
   find_path(GHN_ONNX_HEADERS onnxruntime_cxx_api.h PATH_SUFFIXES onnxruntime REQUIRED)
   find_library(GHN_ONNX_LIBRARY NAMES onnxruntime REQUIRED)
@@ -59,8 +59,8 @@ if(GHN_ONNX)
   pkg_check_modules(PROTOBUF REQUIRED IMPORTED_TARGET protobuf)
   target_sources(ghn_core PRIVATE src/onnx_guard.cpp)
   set_property(SOURCE src/onnx_guard.cpp APPEND PROPERTY COMPILE_OPTIONS "-isystem${GHN_ONNX_PROTO_HEADERS}")
-  set_property(SOURCE src/page_inference.cpp APPEND PROPERTY COMPILE_DEFINITIONS GHN_ONNX)
-  set_property(SOURCE src/page_inference.cpp APPEND PROPERTY COMPILE_OPTIONS "-isystem${GHN_ONNX_HEADERS}")
+  set_property(SOURCE src/page_inference.cpp src/local_rerank.cpp APPEND PROPERTY COMPILE_DEFINITIONS GHN_ONNX)
+  set_property(SOURCE src/page_inference.cpp src/local_rerank.cpp APPEND PROPERTY COMPILE_OPTIONS "-isystem${GHN_ONNX_HEADERS}")
   target_link_libraries(ghn_core PRIVATE "${GHN_ONNX_LIBRARY}" "${GHN_ONNX_PROTO_LIBRARY}" PkgConfig::PROTOBUF)
 endif()
 if(GHN_IMPERSONATE)
@@ -93,6 +93,7 @@ add_executable(ghn_tests tests/test_main.cpp tests/test_core.cpp tests/test_prof
 target_link_libraries(ghn_tests PRIVATE ghn_core)
 if(GHN_ONNX)
   target_sources(ghn_tests PRIVATE tests/test_page_inference.cpp)
+  set_property(SOURCE tests/test_store.cpp APPEND PROPERTY COMPILE_DEFINITIONS GHN_ONNX)
 endif()
 if(GHN_SANITIZE)
   set(GHN_SEALED_TEST_BINARY "" CACHE FILEPATH "Unsanitized test helper for address-limited subprocesses")

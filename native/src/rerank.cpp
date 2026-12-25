@@ -1,4 +1,5 @@
 #include "rerank.hpp"
+#include "local_rerank.hpp"
 
 #include <sys/stat.h>
 
@@ -23,14 +24,20 @@ bool artifact_path(const std::string& path) {
     return kinds.count(std::filesystem::path(path).extension().string());
 }
 
-json::Value read_onnx(const json::Value& raw, const std::string& where, std::string& model, std::string& tokenizer) {
+json::Value read_onnx(const json::Value& raw, const std::string& where, std::string& model, std::string& tokenizer, bool native) {
     Fields m(raw, where);
-    m.one_of("schema", {"ghimera.onnx-reranking-runtime/1"});
-    for (const auto* key : {"onnx_version", "onnxruntime_version", "tokenizers_version", "numpy_version"}) m.filled(key);
+    if (native) {
+        m.one_of("schema", {"ghimera.native-onnx/1"});
+        m.filled("onnxruntime_version");
+    } else {
+        m.one_of("schema", {"ghimera.onnx-reranking-runtime/1"});
+        for (const auto* key : {"onnx_version", "onnxruntime_version", "tokenizers_version", "numpy_version"}) m.filled(key);
+    }
     model = m.text("model_file");
     tokenizer = m.text("tokenizer_file");
     if (!artifact_path(model) || !ends_with(model, ".onnx")) refuse(where + ".model_file", "is a .onnx file in model_directory");
-    if (!artifact_path(tokenizer) || !ends_with(tokenizer, ".json")) refuse(where + ".tokenizer_file", "is a .json file in model_directory");
+    if (!artifact_path(tokenizer) || !ends_with(tokenizer, native ? ".txt" : ".json"))
+        refuse(where + ".tokenizer_file", native ? "is a WordPiece vocabulary .txt in model_directory" : "is a .json file in model_directory");
     m.one_of("provider", {"CPUExecutionProvider"});
     auto bindings = json::Value::array();
     std::set<std::string> names, sources;
@@ -59,7 +66,7 @@ json::Value read_onnx(const json::Value& raw, const std::string& where, std::str
     m.one_of("graph_optimization", {"disabled", "basic", "extended", "all"});
     m.flag("enable_cpu_mem_arena");
     m.flag("enable_mem_pattern");
-    m.count("log_severity", 0, 4);
+    m.count("log_severity", native ? 4 : 0, 4);
     m.count("max_graph_depth");
     m.count("max_graph_messages");
     m.finish();
@@ -77,9 +84,10 @@ const json::Value& field(const json::Value& record, const char* key) {
 RerankPolicy read_rerank_policy(const json::Value& raw, const std::string& where) {
     Fields m(raw, where);
     RerankPolicy p;
-    const bool onnx = m.one_of("schema", {"ghimera.offline-reranking/1", "ghimera.offline-reranking/2"}) == "ghimera.offline-reranking/2";
-    p.runtime = m.one_of("runtime", {kTransformers, kOnnx});
-    if (onnx != (p.runtime == kOnnx)) refuse(where + ".runtime", "is " + std::string(onnx ? kOnnx : kTransformers) + " with this schema");
+    const auto schema = m.one_of("schema", {"ghimera.offline-reranking/1", "ghimera.offline-reranking/2", "ghimera.offline-reranking/3"});
+    const bool native = schema == "ghimera.offline-reranking/3";
+    const bool onnx = native || schema == "ghimera.offline-reranking/2";
+    p.runtime = m.one_of("runtime", {native ? kNativeRank : onnx ? kOnnx : kTransformers});
     p.model_id = m.filled("model_id");
     p.revision = m.filled("revision");
     m.one_of("score_semantics", {"single_relevance_logit"});
@@ -103,7 +111,10 @@ RerankPolicy read_rerank_policy(const json::Value& raw, const std::string& where
     const auto held = [&](const std::string& role) { return std::any_of(roles.begin(), roles.end(), [&](const auto& r) { return r.second == role; }); };
     if (!held("model") || !held("tokenizer")) refuse(where + ".artifacts", "lists the files of a model and of its tokenizer");
     p.max_artifact_bytes = m.count("max_artifact_bytes");
-    m.absolute_path("worker_python");
+    if (native) {
+        m.absolute_path("bubblewrap");
+        m.count("max_memory_mb", 128, 65536);
+    } else m.absolute_path("worker_python");
     const auto work = m.absolute_path("work_directory");
     if (starts_with(work + "/", p.model_directory + "/") || starts_with(p.model_directory + "/", work + "/"))
         refuse(where + ".work_directory", "and model_directory lie apart");
@@ -111,24 +122,34 @@ RerankPolicy read_rerank_policy(const json::Value& raw, const std::string& where
         m.filled("torch_version");
         m.filled("transformers_version");
     }
-    for (const auto* key : {"cpu_threads", "interop_threads"}) m.count(key);
+    if (native) {
+        m.count("cpu_threads", 1, 256);
+        m.count("interop_threads", 1, 1);
+    } else {
+        for (const auto* key : {"cpu_threads", "interop_threads"}) m.count(key);
+    }
     p.batch_size = m.count("batch_size");
-    m.count("max_workers");
+    m.count("max_workers", 1, native ? 1 : 1LL << 62);
     p.max_pairs = m.count("max_pairs");
     p.max_pair_tokens = m.count("max_pair_tokens");
     p.max_input_chars = m.count("max_input_chars");
     p.max_request_bytes = m.count("max_request_bytes");
     p.max_response_bytes = m.count("max_response_bytes");
-    m.count("max_diagnostic_bytes");
+    if (native) {
+        if (p.max_pair_tokens > 65536 || p.max_pairs > 65536 || p.batch_size > 1024 ||
+            p.max_request_bytes > (32 << 20) || p.max_response_bytes > (32 << 20))
+            refuse(where, "native limits are at most 65536 tokens, 65536 pairs, 1024 per batch and 32 MiB per message");
+    } else m.count("max_diagnostic_bytes");
     p.timeout_seconds = m.above_zero("timeout_seconds");
-    m.above_zero("cleanup_timeout_seconds");
+    if (!native) m.above_zero("cleanup_timeout_seconds");
+    else if (p.timeout_seconds > 86400) refuse(where + ".timeout_seconds", "is at most 86400");
     p.max_passages_per_document = m.count("max_passages_per_document");
     p.max_source_documents = m.count("max_source_documents");
     if (std::max({p.batch_size, p.max_passages_per_document, p.max_source_documents}) > p.max_pairs)
         refuse(where + ".max_pairs", "is at least batch_size, max_passages_per_document and max_source_documents");
     if (onnx) {
         std::string model, tokenizer;
-        m.put("onnx", read_onnx(m.need("onnx"), where + ".onnx", model, tokenizer));
+        m.put("onnx", read_onnx(m.need("onnx"), where + ".onnx", model, tokenizer, native));
         if (roles != std::map<std::string, std::string>{{model, "model"}, {tokenizer, "tokenizer"}})
             refuse(where + ".artifacts", "lists onnx.model_file and onnx.tokenizer_file and nothing else");
     } else {
@@ -264,10 +285,11 @@ json::Value score_pairs(const RerankRequest& request, PairModel& model) {
 }
 
 std::unique_ptr<PassageReranker> make_reranker(const RerankPolicy& policy) {
+    if (policy.runtime == kNativeRank) return local_reranker(policy);
     throw CorpusError(policy.runtime == kOnnx
-        ? "reranking.runtime onnx_sequence_classification/1 needs ONNX Runtime and a tokenizer library, and this build has neither"
+        ? "reranking.runtime onnx_sequence_classification/1 needs ONNX Runtime and its exact Python tokenizer integration. Native exports require explicit approval under schema /3"
         : "reranking.runtime transformers_sequence_classification/1 needs PyTorch and Transformers, which have no C++ form here; "
-          "a model exported to ONNX would use onnx_sequence_classification/1, once this build has ONNX Runtime");
+          "a compatible ONNX export may use the native WordPiece policy");
 }
 
 }  // namespace ghn::corpus

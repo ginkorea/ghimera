@@ -86,6 +86,7 @@
 #include "decision_book.hpp"
 #include "delivery.hpp"
 #include "document_helper.hpp"
+#include "local_rerank.hpp"
 #include "documents.hpp"
 #include "fetch.hpp"
 #include "copies.hpp"
@@ -2016,6 +2017,7 @@ int main(int argc, char** argv) {
             emit(v);
             return 0;
         }
+        if (cmd == "rank-helper") return corpus::rank_helper({argv + 2, argv + argc});
         if (cmd == "page-reader") return page_reader_child(std::vector<std::string>(argv + 2, argv + argc));
         if (cmd == "document-helper") return docs::document_helper(std::vector<std::string>(argv + 2, argv + argc));
         if (cmd == "maintenance") {

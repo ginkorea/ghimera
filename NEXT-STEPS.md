@@ -22,7 +22,7 @@ More rules:
 | Part | Where | State |
 |---|---|---|
 | Python library and commands | `src/ghimera/`, 246 files | complete: all 192 capabilities |
-| C++ collector | `native/`, about 70,000 lines | 187 of the 192, 1 partly, 1 Python only, 3 need additional libraries |
+| C++ collector | `native/`, about 70,000 lines | 188 of the 192, 2 partly, 1 Python only, 1 needs additional libraries |
 | Tests | `tests/` (Python), `native/tests/` (C++, and Python scripts that drive it) | see [verification](#verification) |
 | Docs | `docs/`; for the C++ start with [NATIVE.md](docs/NATIVE.md) | |
 
@@ -278,7 +278,7 @@ IDs, paths and named native cases. Inspect the assertions before relying on a ma
 
 "C++ file" is under `native/src/`, "Python file" under `src/ghimera/`. A C++ test is named by its file in `native/tests/` and its `TEST` name; a Python test by its file in `tests/`. The files are the main ones, not every one. The tests were matched to the capabilities by name and by what they import, so read a test before you rely on it.
 
-**C++** includes optional native builds. B28–B31 use the [pinned PDF integration](docs/NATIVE.md#optional-native-inference) for model-based modes. **Partly** covers a mixed implementation. **Python only** means the native collector has no equivalent. **Needs a library** covers a native interface with a missing execution backend.
+**C++** includes optional native builds. B28–B31 use the [pinned PDF integration](docs/NATIVE.md#optional-native-inference) for model-based modes. C41 supports the [native WordPiece profile](docs/OFFLINE_RERANKING.md#native-cpu-reranking) only. **Partly** covers a mixed or restricted implementation. **Python only** means the native collector has no equivalent. **Needs a library** covers a native interface with a missing execution backend.
 
 ### A. Reaching and finding pages
 
@@ -434,9 +434,9 @@ IDs, paths and named native cases. Inspect the assertions before relying on a ma
 | C38 | Keep collected pages, their passages and vectors in a store that survives between runs, without paying twice for a vector | C++ | corpus.cpp, corpus_records.cpp | test_store.cpp: `pages_are_kept_here_byte_for_byte_as_python_keeps_them`; test_store.cpp: `what_was_paid_for_before_a_failure_is_not_paid_for_again` | corpus.py, corpus_storage.py, corpus_types.py, corpus_config.py | test_evidence_corpus.py, test_pdf_transcription_corpus.py |
 | C39 | Find stored passages by meaning | C++ | retrieval.cpp, corpus.cpp | test_store.cpp: `a_store_made_in_python_gives_the_same_answers_here` | corpus_index.py, corpus.py | test_command_corpus.py, test_evidence_corpus.py |
 | C40 | Find stored passages by words in any script, and merge that ranking with the meaning ranking | C++ | retrieval.cpp, corpus.cpp | test_store.cpp: `words_are_split_for_search_as_in_python` | retrieval.py, corpus.py | test_hybrid_retrieval.py, test_command_corpus.py |
-| C41 | Re-rank passages with a local relevance model (ONNX) | Needs a library | rerank.cpp | test_store.cpp: `a_store_that_re_ranks_says_which_library_it_lacks_and_spends_nothing` | onnx_reranking.py, reranking_worker.py, offline_reranking.py, reranking_types.py | test_onnx_reranking.py, test_offline_reranking.py |
+| C41 | Re-rank passages with a local relevance model (ONNX) | Partly | rerank.cpp, local_rerank.cpp | test_store.cpp: `a_store_that_re_ranks_says_which_library_it_lacks_and_spends_nothing` | onnx_reranking.py, reranking_worker.py, offline_reranking.py, reranking_types.py | test_onnx_reranking.py, test_offline_reranking.py |
 | C42 | Re-rank passages with a local relevance model (PyTorch files) | Needs a library | rerank.cpp | test_store.cpp: `a_store_that_re_ranks_says_which_library_it_lacks_and_spends_nothing` | reranking_worker.py, offline_reranking.py, reranking_config.py | test_offline_reranking.py, test_onnx_reranking.py |
-| C43 | Tie each re-ranking to the run's log and limits, and never repeat one with an unknown outcome | Needs a library | rerank_run.cpp | test_store.cpp: `a_re_ranking_is_in_the_runs_log_before_the_model_is_asked` | research_reranking.py, research_reranking_types.py | test_research_reranking.py, test_run_spend.py |
+| C43 | Tie each re-ranking to the run's log and limits, and never repeat one with an unknown outcome | C++ | rerank_run.cpp, local_rerank.cpp | test_store.cpp: `a_re_ranking_is_in_the_runs_log_before_the_model_is_asked` | research_reranking.py, research_reranking_types.py | test_research_reranking.py, test_run_spend.py |
 | C44 | Answer from pages kept in earlier runs before looking for new ones | C++ | recall.cpp | test_store.cpp: `a_question_is_answered_from_whole_kept_pages_of_unknown_age` | research_reuse.py, research_reuse_config.py, research.py, retained_graph.py | test_research_reuse.py, test_research_reranking.py |
 | C45 | Use the store as a search service that suggests pages to fetch again | C++ | recall.cpp, search.cpp | test_store.cpp: `kept_pages_are_suggested_as_the_python_store_search_does` | corpus_search.py, corpus_search_config.py, corpus_search_wire.py | test_corpus_search.py, test_hybrid_retrieval.py |
 

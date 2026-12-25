@@ -30,7 +30,9 @@ case "$mode" in
     native|release)
         export CTEST_PARALLEL_LEVEL=${CTEST_PARALLEL_LEVEL:-3}
         ctest --test-dir "$build" --no-tests=error --output-on-failure
-        "$python" scripts/capabilities.py --test-log "$build/Testing/Temporary/LastTest.log" > "$build/capabilities.json"
+        inventory=(--test-log "$build/Testing/Temporary/LastTest.log")
+        if grep -qx 'GHN_ONNX:BOOL=ON' "$build/CMakeCache.txt"; then inventory+=(--onnx); fi
+        "$python" scripts/capabilities.py "${inventory[@]}" > "$build/capabilities.json"
         if [[ "$mode" == release ]]; then
             if grep -F "skipped:" "$build/Testing/Temporary/LastTest.log"; then
                 echo "Install the missing native test dependencies before release." >&2

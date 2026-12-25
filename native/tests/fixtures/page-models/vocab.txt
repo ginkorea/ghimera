@@ -1,0 +1,7 @@
+[PAD]
+[UNK]
+[CLS]
+[SEP]
+port
+##s
+ship

@@ -12,6 +12,7 @@
 #include <iterator>
 
 #include "document_helper.hpp"
+#include "local_rerank.hpp"
 #include "pages.hpp"
 #include "testing.hpp"
 
@@ -56,6 +57,7 @@ ghn::json::Value look_around(const std::string& op) {
 
 int main(int argc, char** argv) {
     // The reader of documents starts the program it is part of as its locked-down child.
+    if (argc > 1 && std::string(argv[1]) == "rank-helper") return ghn::corpus::rank_helper({argv + 2, argv + argc});
     if (argc > 1 && std::string(argv[1]) == "document-helper") return ghn::docs::document_helper({argv + 2, argv + argc}, look_around);
     // The locked-down page reader starts this same program again.
     if (argc > 1 && std::string(argv[1]) == "page-reader") return ghn::page_reader_child({argv + 2, argv + argc});

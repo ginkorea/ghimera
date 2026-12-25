@@ -174,3 +174,36 @@ with ONNX 1.20.1, ORT 1.23.2, tokenizers 0.23.2 and NumPy 2.4.6: untrained tiny
 graph inference/complete pair lengths, real-protobuf external-data refusal, and
 changed-artifact refusal after prior successful admission. These are tensor and
 lifecycle guarantees, not trained ranking or multilingual quality acceptance.
+
+## Native CPU reranking
+
+The [optional CPU build](NATIVE.md#optional-native-inference) supports an
+explicit native policy. Use the complete
+[synthetic TOML example](../native/tests/fixtures/page-models/ranking.toml)
+as the `reranking` table of a new `ghimera.corpus/2` configuration. The
+example describes a tiny graph that sums passage token IDs. Its output is
+only meaningful as a test. Copy just `rank.onnx` and `vocab.txt` into a
+private model directory. Give the helper its own empty work directory.
+Use the installed ONNX Runtime version and verify both file digests. For
+real deployments, independently qualify an appropriate cross-encoder and
+its matching vocabulary. Approve the new config digest before use.
+
+- `ghimera.offline-reranking/3` selects `native_onnx_wordpiece/1` on CPU.
+  Existing /1 and /2 policies retain their Python semantics and cannot be
+  silently upgraded. Direct PyTorch weights and arbitrary tokenizer JSON
+  still require the corresponding Python runtimes.
+- The vocabulary uses line numbers starting at zero. The input recipe
+  applies Unicode NFKC and case folding, separates whitespace, ASCII
+  punctuation and Han characters, then uses longest-match WordPiece with
+  `##` continuations. Unsegmentable words and words over 100 code points
+  use `[UNK]`. The layout is `[CLS] query [SEP] passage [SEP]`. Both
+  separators count against the limit. Over-budget pairs are refused whole.
+- Declare dynamic int64 inputs for IDs and attention masks, plus segment
+  IDs when required. Bindings use names. The output is a single float32
+  logit per pair. Shape, runtime, graph limits, vocabulary and file checks
+  precede query encoding. CPU inference runs in a private bubblewrap worker
+  with bounded address space, processor time, thread count and wall time.
+  The native policy supports one worker per exclusive work directory.
+- Run reservations and result acknowledgments use the existing journal.
+  Explicit replay checks the original request and acknowledgment. An
+  unknown outcome stays held. There is no implicit Python fallback.

@@ -111,3 +111,14 @@ tensor(g.input, "image", [1, 3, 48, "width"])
 init(g, "letters", [1, 2, 4], [0, 1, 0, 0, 0, 0, 1, 0])
 tensor(g.output, "letters", [1, 2, 4])
 save(g, "read")
+
+# Dynamic pair classification. Only unmasked passage tokens contribute.
+g = model()
+for source in ("ids", "mask", "segment"):
+    tensor(g.input, source, ["batch", "length"], INT)
+node(g, "Mul", "ids mask", "included")
+node(g, "Mul", "included segment", "passage")
+node(g, "Cast", "passage", "values", to=FLOAT)
+node(g, "ReduceSum", "values", "logits", axes=[1])
+tensor(g.output, "logits", ["batch", 1])
+save(g, "rank")

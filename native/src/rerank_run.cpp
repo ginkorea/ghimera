@@ -23,16 +23,6 @@ const Value& need(const Value& record, const char* key) {
 std::string wire_of(const Value& reservation) { return port_input({reservation}); }
 std::string work_of(const std::string& channel, const std::string& operation) { return channel + " " + operation; }
 
-RerankRequest request_of(const Value& record) {
-    std::vector<RerankCandidate> candidates;
-    for (const auto& c : need(record, "candidates").as_array())
-        candidates.push_back({c.integer("passage_id"), c.str("document_id"), c.str("passage_sha256"), c.str("text"), c.str("language"), need(c, "cosine").as_number()});
-    auto request = rerank_request(read_rerank_policy(need(record, "policy"), "reranking"), record.str("corpus_id"), record.str("config_sha256"),
-                                  record.integer("generation"), record.str("query"), std::move(candidates));
-    if (request.sha256 != record_digest(record)) throw CorpusError("a re-ranking in the run's log has changed");
-    return request;
-}
-
 Value model_of(const RerankPolicy& policy) {
     return object({{"model_id", policy.model_id}, {"revision", policy.revision}, {"location", "self_hosted"}});
 }
@@ -57,6 +47,16 @@ bool returned(const ai::StepRows& rows, long long sequence) {
 }
 
 }  // namespace
+
+RerankRequest read_rerank_request(const Value& record) {
+    std::vector<RerankCandidate> candidates;
+    for (const auto& c : need(record, "candidates").as_array())
+        candidates.push_back({c.integer("passage_id"), c.str("document_id"), c.str("passage_sha256"), c.str("text"), c.str("language"), need(c, "cosine").as_number()});
+    auto request = rerank_request(read_rerank_policy(need(record, "policy"), "reranking"), record.str("corpus_id"), record.str("config_sha256"),
+                                  record.integer("generation"), record.str("query"), std::move(candidates));
+    if (request.sha256 != record_digest(record)) throw CorpusError("a re-ranking in the run's log has changed");
+    return request;
+}
 
 ResearchReranking read_research_reranking(const Value& raw, const std::string& where) {
     Fields m(raw, where);
@@ -90,7 +90,7 @@ RunReranking::Use RunReranking::use() const {
         const auto* held = part(*rows[i], "rerank_reservation");
         if (!held) continue;
         const auto& corpus = need(*held, "corpus");
-        const auto request = request_of(need(*held, "request"));
+        const auto request = read_rerank_request(need(*held, "request"));
         const auto config = read_corpus_config(corpus);
         const auto& retrieval = need(*held, "retrieval");
         const auto& intent = need(*rows[i], "model_intent");

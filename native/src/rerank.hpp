@@ -1,5 +1,5 @@
 // Putting found passages in a better order with a local relevance model, whose files a person declares.
-// The model itself stays behind PairModel: this build holds no library that can run one.
+// The optional CPU engine implements PairModel in a private helper.
 #pragma once
 #include <memory>
 #include <optional>
@@ -42,6 +42,7 @@ struct RerankRequest {
     std::string sha256;
     long long input_chars = 0;
 };
+RerankRequest read_rerank_request(const json::Value& record);
 RerankRequest rerank_request(const RerankPolicy& policy, const std::string& corpus_id, const std::string& config_sha256,
                              long long generation, const std::string& query, std::vector<RerankCandidate> candidates);
 

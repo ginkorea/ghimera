@@ -13,6 +13,10 @@
 #include <sstream>
 
 #include "fake_service.hpp"
+#ifdef GHN_ONNX
+#include "page_inference.hpp"
+#include "spec.hpp"
+#endif
 #include "recall.hpp"
 #include "record_shapes.hpp"
 #include "search_history.hpp"
@@ -938,3 +942,65 @@ TEST(a_person_makes_fills_searches_and_checks_a_store) {
     write_file_atomic(file, json::dump(keyed));
     CHECK(says(failure([&] { store_command({"add", file, home + "/run.json"}, out); }), "credential for http"));
 }
+
+#ifdef GHN_ONNX
+TEST(onnx_ranker_checks_the_declared_pairs_and_replays_without_the_files) {
+    const auto root = scratch(), files = root + "/model", work = root + "/worker";
+    const auto fixture_root = std::string(GHN_FIXTURES) + "/page-models/";
+    make_dirs(files);
+    for (const auto* name : {"rank.onnx", "vocab.txt"})
+        std::filesystem::copy_file(fixture_root + name, files + "/" + name);
+    auto raw = toml_to_json(read_file(fixture_root + "ranking.toml"));
+    raw.set("work_directory", work);
+    raw.set("model_directory", files);
+    raw.find("onnx")->set("onnxruntime_version", docs::inference_version());
+    const auto policy = read_rerank_policy(raw, "reranking");
+    CHECK(record::read("OfflineRerankingConfig", policy.record) == policy.record);
+    const auto candidates = std::vector<RerankCandidate>{{1, "a", sha256_hex("PORTS"), "PORTS", "en", 1},
+                                                        {2, "b", sha256_hex("ship"), "ship", "en", 1}};
+    {
+        auto model = make_reranker(policy);
+        model->prepare();
+        const auto ask_ranker = [&](const std::string& query) {
+            return model->score(rerank_request(policy, "c", sha256_hex("config"), 1, query, candidates));
+        };
+        const auto scores = ask_ranker("PORT");
+        const auto& rows = scores.find("scores")->as_array();
+        CHECK_EQ(rows.at(0).integer("pair_tokens"), 6);
+        CHECK_EQ(rows.at(1).integer("pair_tokens"), 5);
+        CHECK_EQ(rows.at(0).find("logit")->as_number(), 12.0);
+        CHECK_EQ(rows.at(1).find("logit")->as_number(), 9.0);
+        CHECK_THROWS(ask_ranker(std::string(270, '!')));
+        CHECK(ask_ranker("PORT") == scores);
+    }
+    auto wrong = raw;
+    wrong.find("onnx")->set("onnxruntime_version", "unapproved");
+    CHECK_THROWS(make_reranker(read_rerank_policy(wrong, "policy"))->prepare());
+    const auto config = read_corpus_config(settings(root + "/store", {{"schema", "ghimera.corpus/2"}, {"reranking", raw}}));
+    Corpus corpus(config, true);
+    Digests encoder(config.encoder), queries(config.query_encoder);
+    corpus.append(fixture_json("harvest.json.gz"), encoder);
+    const auto retrieval = hybrid(4, 4);
+    const auto budget = read_research_reranking(*fixture_json("reranked.json.gz").find("policy"), "p");
+    Log log;
+    ModelLog models(log, kModelWork);
+    RunReranking run(budget, {{corpus.id(), config.identity(), config.query_encoder.record, retrieval.record}}, models, log);
+    auto search = [&](std::optional<long long> replay) {
+        auto question = ask("ports", 2, retrieval);
+        const auto invoker = run.decide({"discovery", "request", replay});
+        question.invoker = invoker.get();
+        return corpus.search(question, queries);
+    };
+    const auto first = search({});
+    CHECK_EQ(first.find("reranking_run")->integer("ack_sequence"), 1);
+    const auto calls = queries.asked.size();
+    write_file_atomic(files + "/vocab.txt", "tampered");
+    CHECK_THROWS(make_reranker(policy)->prepare());
+    const auto again = search(0);
+    CHECK_EQ(again.find("reranking_run")->integer("replay_sequence"), 2);
+    CHECK_EQ(run.use().calls, 1);
+    CHECK_EQ(queries.asked.size(), calls);
+    CHECK(*first.find("reranking") == *again.find("reranking"));
+    CHECK(run.unanswered().empty());
+}
+#endif

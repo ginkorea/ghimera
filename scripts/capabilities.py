@@ -51,6 +51,8 @@ ONNX_CASES = {
     "B29": "onnx_layout_and_table_inference_survive_the_document_sandbox",
     "B30": "onnx_rapidocr_detects_synthetic_ink_and_respects_pdf_text",
     "B31": "onnx_region_modes_select_tesseract_boxes",
+    "C41": "onnx_ranker_checks_the_declared_pairs_and_replays_without_the_files",
+    "C43": "onnx_ranker_checks_the_declared_pairs_and_replays_without_the_files",
 }
 
 
@@ -76,12 +78,13 @@ def inventory():
             "python_tests": files("tests", pytest),
         }
     for key, case in ONNX_CASES.items():
-        rows[key]["onnx_tests"] = native_tests(f"test_page_inference.cpp: `{case}`")
+        source = "test_store" if key.startswith("C") else "test_page_inference"
+        rows[key]["onnx_tests"] = native_tests(f"{source}.cpp: `{case}`")
     # A status downgrade must be reviewed separately from a documentation edit.
     expected = {
         "Python only": {"A15"},
-        "Partly": {"D20"},
-        "Needs a library": {"C41", "C42", "C43"},
+        "Partly": {"C41", "D20"},
+        "Needs a library": {"C42"},
     }
     for status, keys in expected.items():
         actual = {key for key, row in rows.items() if row["status"] == status}
