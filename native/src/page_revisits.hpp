@@ -18,8 +18,8 @@ class PageRevisits {
     int retry_seconds_ = 0;
 
 public:
-    PageRevisits(Visit&, bool forum);
-    void discover(std::vector<State::PublisherLead>& candidates, bool enabled);
+    PageRevisits(Visit&, bool forum, const std::vector<State::PublisherLead>&);
+    void discover(std::vector<State::PublisherLead>& candidates);
     bool fresh_discovery(const std::string& url) const;
     bool due(const SeenItem& item, double now) const;
     bool held(const std::string& key) const;

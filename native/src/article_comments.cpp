@@ -1,3 +1,4 @@
+#include "ability_context.hpp"
 #include "comments.hpp"
 
 #include <algorithm>
@@ -10,6 +11,12 @@
 #include "run_context.hpp"
 
 namespace ghn {
+
+void collect_comments(RelatedItems& page) {
+    if (!page.room || !page.site.publisher_comments) return;
+    Comments(page.engine).inline_page(page.run, page.site, page.got, page.raw, page.charset, page.key, page.identity,
+                                      page.rendered, page.event, *page.room);
+}
 
 static void checkpoint_publisher_comment_budget(State& state, const std::string& scope, const std::string& site,
                                                 const std::string& run_id, int used) {

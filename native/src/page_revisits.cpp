@@ -1,3 +1,4 @@
+#include "ability_context.hpp"
 #include "page_revisits.hpp"
 
 #include <algorithm>
@@ -7,25 +8,29 @@
 
 namespace ghn {
 
+void discover_revisits(Discovery& context) {
+    context.revisits.discover(context.candidates);
+}
+
 std::string page_item_key(const Spec& spec, const Site& site, const std::string& listed) {
     const auto url = spec.duplicates ? without_tracking(listed, *spec.duplicates) : listed;
     return spec.publisher_articles ? publisher_item_key(site, url) : item_key(site, url);
 }
 
-PageRevisits::PageRevisits(Visit& visit, bool forum)
+PageRevisits::PageRevisits(Visit& visit, bool forum, const std::vector<State::PublisherLead>& candidates)
     : visit_(visit), schedule_(visit.site.revisit_after_seconds) {
+    if (!visit.site.revisit_after_seconds.empty() || visit.spec.publisher_articles)
+        for (const auto& c : candidates) listed_.insert(std::get<0>(c));
     if (forum && visit.spec.record_source == "ptt" && !visit.site.revisit_after_seconds.empty()) {
         retry_scope_ = "ptt_revisit_retry:" + visit.spec.watch_id;
         retry_seconds_ = visit.site.revisit_after_seconds.front();
     }
 }
 
-void PageRevisits::discover(std::vector<State::PublisherLead>& candidates, bool enabled) {
+void PageRevisits::discover(std::vector<State::PublisherLead>& candidates) {
     const auto& spec = visit_.spec;
     const auto& site = visit_.site;
-    if (!enabled && !spec.publisher_articles) return;
-    for (const auto& c : candidates) listed_.insert(std::get<0>(c));
-    if (!enabled || std::all_of(site.seeds.begin(), site.seeds.end(),
+    if (std::all_of(site.seeds.begin(), site.seeds.end(),
                                 [](const auto& seed) { return seed.kind == "records"; })) return;
     int deferred = 0;
     std::optional<PublisherScope> scope;

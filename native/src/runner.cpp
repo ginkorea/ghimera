@@ -36,7 +36,7 @@
 #include "page_collector.hpp"
 #include "revisit.hpp"
 #include "page_revisits.hpp"
-#include "picture_ability.hpp"
+#include "ability_context.hpp"
 #include "run_context.hpp"
 #include "publisher.hpp"
 #include "publisher_state.hpp"
@@ -769,6 +769,8 @@ Got Runner::get(Run& run, const Site& site, const std::string& url, const Header
         run.refuse(url, "original_not_kept", e.what());
         return {};
     }
+    Visit visit(*this, run, site);
+    apply_abilities(site, BeforeRequest{visit, url, headers});
     // A page in a person's own browser is that person's, and a streamed or stored file has its own place.
     const bool kept = run.log && !output && !body_sink && !site.attended_browser && run.log->begin_page(site.site_id, url, site.content_types, item);
     auto got = get_through(run, site, url, headers, cited, output, media_cap, body_sink, redirect_scope, index_archive, item);
@@ -782,6 +784,7 @@ Got Runner::get(Run& run, const Site& site, const std::string& url, const Header
             return {};
         }
     }
+    if (got.ok) apply_abilities(site, Received{visit, got.response});
     return got;
 }
 
@@ -1826,7 +1829,6 @@ void Runner::site(Run& run, const Site& site) {
     if (const auto why = pages_->unsupported(site); !why.empty()) { run.refuse(site.seeds.front().url, "sealed_pages_unsupported", why); return; }
     Visit visit(*this, run, site);
     if (visit.read_site()) return;
-    const auto abilities = plan_abilities(site);
     const auto described = pages_->sealed() && site.conversation ? pages_->forum(run.spec, site) : site.thread ? recipe_forum(site) : nullptr;
     const auto* forum = described ? described.get() :
         site.conversation ? &forum_adapter(site.conversation->dialect) : nullptr;
@@ -1914,8 +1916,8 @@ void Runner::site(Run& run, const Site& site) {
         cands = std::move(merged);
     }
     const auto pending_comments = Comments(*this).resume(visit, cands);
-    PageRevisits revisits(visit, forum != nullptr);
-    revisits.discover(cands, abilities.has(Ability::revisit));
+    PageRevisits revisits(visit, forum != nullptr, cands);
+    apply_abilities(site, Discovery{visit, cands, revisits});
     std::map<std::string, ForumGrowth> grown;
     std::set<std::string> unfinished;  // long threads whose later pages are still to read
     const auto listed_count = static_cast<std::ptrdiff_t>(cands.size());
@@ -2400,9 +2402,12 @@ void Runner::emit_page(Run& run, const Site& site, const std::string& key, const
         }
         const bool kept = emit_extracted(run, site, key, known, revisit, url, link_text, got, std::move(ex), raw, charset,
                                          event ? &*event : nullptr, index, grounding, checkpoint);
-        if (inline_comments && (kept || (known && known->version > 0)))
-            comments.inline_page(run, site, got, raw, charset, key, known ? known->item_id : item_identity(run.spec, key),
-                                 rendered_body ? &*rendered_body : nullptr, event ? &*event : nullptr, *publisher_comments_room);
+        if (kept || (known && known->version > 0)) {
+            const auto identity = known ? known->item_id : item_identity(run.spec, key);
+            apply_abilities(site, RelatedItems{*this, run, site, got, raw, charset, key, identity,
+                rendered_body ? &*rendered_body : nullptr, event ? &*event : nullptr,
+                inline_comments ? publisher_comments_room : nullptr});
+        }
         return;
     }
     EventRecord event;
@@ -2677,7 +2682,8 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
     else if (event && !event->item_id.empty()) identity = event->item_id;
     else identity = item_identity(spec, key);
     auto pictures_read = json::Value::array();
-    auto refs = PictureAbility(*this).capture_refs(run, site, identity, digest, published_at, ex.media, ex.language, &pictures_read);
+    auto refs = json::Value::array();
+    apply_abilities(site, ReadItem{*this, run, site, identity, digest, published_at, ex.media, ex.language, refs, &pictures_read});
     const bool captured = refs.size() > 0;
     auto version_digest = captured ? sha256_hex(digest + "\n" + canonical_bytes(refs)) : digest;
     if (withdrawn) version_digest = "withdrawn:" + version_digest;
@@ -3220,7 +3226,8 @@ void Runner::emit_conversation(Run& run, const Site& site, const ForumAdapter& f
         if (recipe.post_items == "new" && !p.media.empty()) {
             const auto post_id = identity + (c.platform != "ptt" ? ".p" + p.key :
                                                                        (p.key == "0" ? ".p0" : "." + p.key));
-            auto refs = PictureAbility(*this).capture_refs(run, site, post_id, base_digest, p.posted_at, p.media);
+            auto refs = json::Value::array();
+            apply_abilities(site, ReadItem{*this, run, site, post_id, base_digest, p.posted_at, p.media, {}, refs, nullptr});
             if (refs.size()) {
                 for (const auto& ref : refs.as_array()) {
                     const auto outcome = ref.str("outcome");

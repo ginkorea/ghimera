@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <set>
 
+#include "ability_context.hpp"
 #include "registry.hpp"
 #include "rows_reader.hpp"
 #include "source_readers.hpp"
@@ -47,11 +48,11 @@ constexpr ReaderKind articles[] = {pages, forum};
 constexpr ReaderKind illustrated[] = {pages, forum, rows};
 constexpr ReaderKind discussions[] = {pages, rows};
 constexpr AbilityRule abilities[] = {
-    {Ability::revisit, "revisit", Stage::discover, articles,
+    {Ability::revisit, "revisit", discover_revisits, articles,
      [](const Site& s) { return !s.revisit_after_seconds.empty(); }, "set revisit_after_seconds"},
-    {Ability::pictures, "pictures", Stage::read, illustrated,
+    {Ability::pictures, "pictures", capture_pictures, illustrated,
      [](const Site& s) { return s.media.capture; }, "set media.capture = true"},
-    {Ability::comments, "comments", Stage::related, discussions,
+    {Ability::comments, "comments", collect_comments, discussions,
      [](const Site& s) {
          return s.publisher_comments.has_value() || (s.naver && s.naver->comments) ||
              std::any_of(s.seeds.begin(), s.seeds.end(), [](const Seed& seed) {
@@ -60,7 +61,7 @@ constexpr AbilityRule abilities[] = {
      }, "configure a comment mapping for the reader"},
 };
 static_assert(std::is_sorted(std::begin(abilities), std::end(abilities),
-    [](const auto& a, const auto& b) { return a.stage < b.stage; }));
+    [](const auto& a, const auto& b) { return a.stage() < b.stage(); }));
 }  // namespace
 
 const Reader* reader_for(std::string_view seed) {

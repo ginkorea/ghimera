@@ -1,3 +1,4 @@
+#include "ability_context.hpp"
 #include "picture_ability.hpp"
 
 #include "documents.hpp"
@@ -8,6 +9,12 @@
 #include "run_context.hpp"
 
 namespace ghn {
+
+void capture_pictures(ReadItem& item) {
+    if (!item.positions.empty())
+        item.refs = PictureAbility(item.engine).capture_refs(item.run, item.site, item.identity, item.digest,
+            item.published, item.positions, item.language, item.readings);
+}
 
 json::Value PictureAbility::capture_refs(Run& run, const Site& site, const std::string& item, const std::string& digest,
                                  const std::string& published_at, const std::vector<MediaPosition>& positions,
