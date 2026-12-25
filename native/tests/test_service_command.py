@@ -225,6 +225,50 @@ def test_a_mission_pauses_where_it_is_and_goes_on_under_the_same_run(binary):
             assert "put_off_at" not in f.reach(stopped, "cancelled")
 
 
+def test_offline_maintenance_preserves_admission_and_delivery(binary):
+    with fixture(binary) as f:
+        f.settings()
+        state = f.root / "state"
+        snapshot = f.root / "backup"
+        restored = f.root / "restored"
+
+        def maintain(*args, ok=True):
+            result = subprocess.run([binary, "maintenance", *args], capture_output=True)
+            assert (result.returncode == 0) == ok, (args, result.stderr, result.stdout)
+            return json.loads(result.stdout) if ok else None
+
+        with f.running():
+            f.free("one")
+            mission = f.mission("one")
+            f.reach(mission, "completed")
+            receipt = f.items(mission)
+            maintain("backup", state, snapshot, "--apply", ok=False)
+            assert not snapshot.exists()
+        assert maintain("audit", state)["database"] == "ok"
+        assert not maintain("backup", state, snapshot)["applied"] and not snapshot.exists()
+        backup = maintain("backup", state, snapshot, "--apply")
+        digest = backup["sha256"]
+        assert maintain("verify", snapshot, digest)["files"] == backup["files"]
+        maintain("restore", snapshot, restored, "0" * 64, "--apply", ok=False)
+        assert not restored.exists()
+        maintain("restore", snapshot, restored, digest, "--apply")
+        maintain("restore", snapshot, restored, digest, "--apply", ok=False)
+        state.rename(f.root / "original")
+        restored.rename(state)
+        with f.running():
+            assert f.mission("one") == mission
+            assert f.items(mission) == receipt
+        (snapshot / "extra").write_text("changed")
+        maintain("verify", snapshot, digest, ok=False)
+        (state / "link").symlink_to(f.root)
+        maintain("backup", state, restored, "--apply", ok=False)
+        assert not restored.exists()
+        (state / "link").unlink()
+        with sqlite3.connect(state / "watch-state.sqlite3") as db:
+            db.execute("INSERT INTO native_control VALUES ('trigger-pending','missing','1')")
+        maintain("audit", state, ok=False)
+
+
 def test_operations_enforce_limits_drain_and_recover(binary):
     with fixture(binary) as f:
         f.settings("[jobs]\nmax_active_jobs = 3\nmax_active_per_source = 1\nmax_queued = 1\n")

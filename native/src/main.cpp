@@ -106,6 +106,8 @@
 #include "first_alert_state.hpp"
 #include "golive.hpp"
 #include "profiles.hpp"
+#include "collector_lease.hpp"
+#include "maintenance.hpp"
 #include "triggers.hpp"
 #include "graph_command.hpp"
 #include "movement.hpp"
@@ -358,19 +360,6 @@ json::Value rss_line() {
     r.set("cpu_system_s", static_cast<double>(ru.ru_stime.tv_sec) + ru.ru_stime.tv_usec / 1e6);
     return r;
 }
-
-class CollectorLease {
-public:
-    ~CollectorLease() { if (fd_ >= 0) ::close(fd_); }
-    void acquire(const std::string& directory, bool create) {
-        State::prepare_directory(directory, create);
-        fd_ = ::open((directory + "/native-writer.lock").c_str(), O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_RDWR, 0600);
-        if (fd_ < 0 || ::flock(fd_, LOCK_EX | LOCK_NB) < 0)
-            throw std::runtime_error("native writer already active or state lock unavailable");
-    }
-private:
-    int fd_ = -1;
-};
 
 int cmd_youtube_handoff(int argc, char** argv, bool exporting) {
     std::string directory, writer, output;
@@ -2013,7 +2002,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (argc < 2) {
-        std::cerr << "usage: ghimera-native profiles|check|try|golive|question|research|preflight|run|serve|request|api|delivery|document|selectors|copies|refusals|store|run-log|originals|source-versions|model-calls|probe|graph|import-youtube-state|export-youtube-state"
+        std::cerr << "usage: ghimera-native maintenance|profiles|check|try|golive|question|research|preflight|run|serve|request|api|delivery|document|selectors|copies|refusals|store|run-log|originals|source-versions|model-calls|probe|graph|import-youtube-state|export-youtube-state"
                      "|import-bluesky-state|export-bluesky-state|import-telegram-state|export-telegram-state|version ...\n";
         return 2;
     }
@@ -2029,6 +2018,13 @@ int main(int argc, char** argv) {
         }
         if (cmd == "page-reader") return page_reader_child(std::vector<std::string>(argv + 2, argv + argc));
         if (cmd == "document-helper") return docs::document_helper(std::vector<std::string>(argv + 2, argv + argc));
+        if (cmd == "maintenance") {
+            try { emit(ops::maintenance({argv + 2, argv + argc})); }
+            catch (const std::filesystem::filesystem_error&) {
+                throw std::runtime_error("maintenance filesystem operation failed, check permissions and free space");
+            }
+            return 0;
+        }
         if (cmd == "profiles") { emit(profiles::command(std::vector<std::string>(argv + 2, argv + argc))); return 0; }
         if (cmd == "check") return cmd_check(std::vector<std::string>(argv + 2, argv + argc));
         if (cmd == "preflight") return cmd_preflight(parse(argc, argv, 2, true));
