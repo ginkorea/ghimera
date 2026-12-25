@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Cross-check the lightweight x86-64 build from ARM64 Fedora. No system install.
+# Usage: build-x86_64.sh EMPTY_WORK_DIRECTORY [FEDORA_45_RPM_CACHE]
+set -euo pipefail
+src=$(realpath "$(dirname "$0")/..")
+work=$(realpath -m "${1:?provide an empty build directory}")
+cache=$(realpath -m "${2:-$work/packages}")
+mkdir -p "$work"
+mkdir "$work/tools" "$work/sysroot"
+cd "$work"
+if [[ ! -f "$cache/SHA256SUMS" ]]; then
+    [[ $# -eq 1 ]] || { echo "supply the signed RPM sets and SHA256SUMS" >&2; exit 1; }
+    mkdir -p "$cache"/{tools,devel}
+    dnf --repo=fedora --releasever=45 download --destdir="$cache/tools" binutils-x86_64-linux-gnu qemu-user-static-x86
+    dnf --repo=fedora --releasever=45 --forcearch=x86_64 --setopt=cachedir="$work/dnf" download \
+        --destdir="$cache/devel" --arch=x86_64 \
+        brotli-devel bzip2-libs cyrus-sasl-lib gcc glibc glibc-devel kernel-headers keyutils-libs \
+        krb5-devel krb5-libs libbrotli libcap libcbor libcom_err libcurl libcurl-devel libevent \
+        libfido2 libgcc libgcrypt libgpg-error libidn2 libidn2-devel libnghttp2 libnghttp2-devel \
+        libnghttp3 libnghttp3-devel libpsl libpsl-devel libselinux libssh libssh-devel libstdc++ \
+        libstdc++-devel libunistring libxcrypt libxml2 libxml2-devel libzstd libzstd-devel lz4-libs \
+        minizip-ng-compat minizip-ng-compat-devel ngtcp2 ngtcp2-crypto-ossl ngtcp2-crypto-ossl-devel \
+        ngtcp2-devel openldap openssl-devel openssl-libs pcre2 pcre2-devel sqlite-devel sqlite-libs \
+        systemd-libs xz-libs zlib-ng-compat zlib-ng-compat-devel
+    (cd "$cache" && sha256sum tools/*.rpm devel/*.rpm > SHA256SUMS)
+fi
+(cd "$cache" && sha256sum tools/*.rpm devel/*.rpm | cmp - SHA256SUMS)
+extract_packages() (
+    cd "$1"
+    shift
+    for package; do
+        rpmkeys --checksig "$package"
+        rpm2cpio "$package" | cpio --quiet -idmu --no-absolute-filenames
+    done
+)
+extract_packages tools "$cache"/tools/*.rpm
+extract_packages sysroot "$cache"/devel/*.rpm
+# Mirror Fedora's merged /usr and supply the development linker name.
+if [[ -d sysroot/lib64 && ! -L sysroot/lib64 ]]; then
+    mv sysroot/lib64 gcc-runtime
+    cp -an gcc-runtime/. sysroot/usr/lib64/
+fi
+[[ -L sysroot/lib64 ]] || ln -s usr/lib64 sysroot/lib64
+[[ -e sysroot/usr/lib64/libstdc++.so ]] || ln -s libstdc++.so.6 sysroot/usr/lib64/libstdc++.so
+export GHN_SYSROOT="$work/sysroot" GHN_CROSS_BINUTILS="$work/tools/usr/bin"
+unset LD_LIBRARY_PATH
+cmake -S "$src" -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_TOOLCHAIN_FILE="$src/cmake-x86_64-toolchain.cmake"
+cmake --build build --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
+emulate=("$GHN_CROSS_BINUTILS/qemu-x86_64-static" -L "$GHN_SYSROOT")
+"${emulate[@]}" build/ghimera-native version
+for group in all_candidate profile_catalog profile_trigger resource_reservations waiting_schedulers \
+    the_parts_a_layout a_table_s_tags a_map_of_the_text; do
+    "${emulate[@]}" build/ghn_tests "$group"
+done
