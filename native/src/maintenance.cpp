@@ -171,7 +171,7 @@ struct Inventory {
             }
             require(fs::is_regular_file(type), "stop all writers and remove sockets, special files and links from the snapshot root");
             const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-            require(fd >= 0, "cannot read snapshot file");
+            if (fd < 0) throw std::runtime_error("cannot read snapshot file");
             File file(::fdopen(fd, "rb"), std::fclose);
             if (!file) ::close(fd);
             struct stat st{};
