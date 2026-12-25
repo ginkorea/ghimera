@@ -34,6 +34,7 @@ add_library(ghn_core STATIC
   src/json.cpp src/names.cpp src/util.cpp src/rx.cpp src/url.cpp src/schedule.cpp src/spec.cpp src/dates.cpp
   src/html.cpp src/publisher.cpp src/publisher_state.cpp src/sitemap.cpp src/index.cpp src/records.cpp src/api.cpp src/bluesky.cpp src/bluesky_state.cpp src/youtube.cpp src/youtube_import.cpp src/telegram.cpp src/naver.cpp src/naver_comments.cpp src/naver_import.cpp src/first_alert.cpp src/first_alert_state.cpp src/state.cpp src/policy.cpp src/fetch.cpp src/pace.cpp src/forum.cpp src/item.cpp
   src/sink.cpp src/media.cpp src/movement.cpp src/pageviews.cpp src/ranking.cpp src/sse.cpp src/runner.cpp src/reader.cpp src/picture_ability.cpp src/page_revisits.cpp
+  src/forum_reader.cpp src/item_evidence.cpp
   src/alerts_reader.cpp src/naver_reader.cpp src/messages_reader.cpp src/ranking_reader.cpp src/channel_reader.cpp src/stream_reader.cpp src/video_reader.cpp
   src/comments.cpp src/article_comments.cpp src/thread_comments.cpp src/video_comments.cpp src/rows_reader.cpp src/try.cpp src/golive.cpp src/running_api.cpp src/control.cpp src/worker.cpp src/service.cpp src/search.cpp src/standing.cpp src/decision_book.cpp src/watch_files.cpp src/listing.cpp src/tor.cpp src/nfkc.cpp src/reading.cpp src/sealed.cpp src/pages.cpp src/page_collector.cpp src/language.cpp src/copies.cpp src/pictures.cpp
   src/retrieval.cpp src/rerank.cpp src/corpus_records.cpp src/corpus.cpp src/rerank_run.cpp src/recall.cpp src/store_command.cpp

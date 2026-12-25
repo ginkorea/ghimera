@@ -181,14 +181,9 @@ private:
     void note_api_relations(Run& run, const Site& site, const std::string& page, const Listing& listing);
     void emit_listing(Run& run, const Site& site, const Seed& seed, const std::string& url, const Got& got, const Listing& listing);
     // Reads a thread's further pages into `conversation`; see runner.cpp.
-    struct ThreadPages;
     Response attended_page(Run& run, Worker& worker, const std::string& url, double timeout,
                            const std::function<bool()>& cancelled);
     Response own_browser_page(Run& run, const Site& site, const std::string& url);
-    ThreadPages read_thread_pages(Run& run, const Site& site, const ForumAdapter& forum, const std::string& key,
-                                  const std::set<std::string>& stored, const std::string& url, const std::string& body,
-                                  const std::string& page, Conversation& conversation);
-    std::string page_html(Run& run, const Site& site, const Response& response, std::string* charset, json::Value* render);
     void note_selectors(Run& run, const Site& site, const std::string& url, const Extracted& read);
     void name_copy(Run& run, const CopyMatch& copy, const std::string& url);
     void queue_linked(Run& run, const Site& site, const std::string& key, const std::string& url,
@@ -230,9 +225,6 @@ private:
                    const std::string& url, const std::string& link_text, const Response& response, const Got& got,
                    const IndexLink* index = nullptr, const GroundedPage* grounding = nullptr,
                    const std::string& date_hint = {}, bool publisher_link_refresh = false, int* publisher_comments_room = nullptr);
-    void emit_conversation(Run& run, const Site& site, const ForumAdapter& forum, const std::string& key,
-                           const std::optional<SeenItem>& known, bool revisit, const std::string& url,
-                           const Response& response, const Got& got, const IndexLink* index, int withheld_through = 0);
     struct ForumGrowth {
         std::string key, url;
         int listed = 0;
