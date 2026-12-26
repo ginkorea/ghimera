@@ -9,6 +9,8 @@
 
 #include "api.hpp"
 #include "fetch.hpp"
+#include "gateway.hpp"
+#include "fake_service.hpp"
 #include "index.hpp"
 #include "item.hpp"
 #include "pace.hpp"
@@ -2518,4 +2520,85 @@ TEST(revisit_distinguishes_late_items_from_completed_comment_scans) {
     CHECK_EQ(schedule.after_scan(100, 130).value(), 160);
     CHECK(!schedule.after_scan(100, 160));
     CHECK(!Revisit({}).after_scan(100, 100));
+}
+
+TEST(local_gateway_status_respects_scope_limits_and_human_verification) {
+    FakeWire wire;
+    wire.answer = [](const FakeWire::Call& call) {
+        CHECK_EQ(call.policy.endpoint,std::string("http://127.0.0.1:8191/"));
+        CHECK_EQ(call.request.method,std::string("GET"));
+        CHECK(call.request.body.empty() && call.request.query.empty() && call.request.headers.empty());
+        return FakeWire::json(R"({"msg":"FlareSolverr is ready!","version":"v3.5.2","secret":"never logged"})");
+    };
+    const auto examples = kFix + "/../../../examples/";
+    auto config = gateway_settings(examples + "challenges.toml");
+    GatewayStatus gateway(config,wire);
+    CHECK(gateway.covers("https://publisher.example/approved"));
+    CHECK(!gateway.covers("https://other.publisher.example/"));
+    CHECK(!gateway.covers("https://user@publisher.example/"));
+    CHECK(!gateway.covers("http://publisher.example/"));
+    for (const auto* endpoint : {"http://127.0.0.1:8191/v1?x", "http://remote.test:8191/v1",
+            "http://127.0.0.1:8191@other.test:8191/v1","http://127.0.0.1:8191/other"}) {
+        auto bad = config;
+        bad.set("endpoint",endpoint);
+        CHECK_THROWS(GatewayStatus(bad,wire));
+    }
+    std::atomic<int> count{0};
+    CHECK_EQ(gateway.probe(count,[]{return true;}).str("status"),std::string("cancelled"));
+    CHECK(wire.calls.empty());
+    Harness h;
+    h.decisions.load_toml(R"(schema = "ghimera.decisions/1"
+[[decision]]
+id = "approved"
+sources = ["outlet_fetch"]
+hosts = ["publisher.example"]
+decision = "collect"
+robots = "obey"
+)");
+    const auto spec = load_spec_toml(R"(schema = "ghimera.watch/2"
+watch_id = "gateway"
+title = "Synthetic verification"
+record_source = "outlet_fetch"
+schedule = "0 * * * *"
+[[sites]]
+site_id = "source"
+hosts = ["publisher.example"]
+seeds = [{url = "https://publisher.example/report",kind = "item"}]
+)");
+    const std::string path = "https://publisher.example/report";
+    h.net.page("https://publisher.example/robots.txt","User-agent: *\nAllow: /\n","text/plain");
+    h.net.page(path,"<div class=\"cf-turnstile\"></div>","text/html",403);
+    RunnerOptions options;
+    options.egress = "test-node";
+    options.robots = h.robots;
+    options.gateway = &gateway;
+    Runner runner(h.net,h.state,h.pacer,h.decisions,options);
+    const auto result = runner.run(spec,"verify");
+    CHECK(result.items.empty() && result.receipt.has("gateway_checks"));
+    const auto& check = result.receipt.find("gateway_checks")->as_array().at(0);
+    CHECK_EQ(check.str("status"),std::string("ready"));
+    CHECK_EQ(check.str("action"),std::string("held_for_operator"));
+    CHECK(json::dump(result.receipt).find("never logged") == std::string::npos);
+    CHECK_EQ(h.net.count(path),1);
+    CHECK_EQ(wire.calls.size(),1u);
+    CHECK(runner.run(spec,"still-held").items.empty());
+    CHECK_EQ(h.net.count(path),1);
+    CHECK_EQ(wire.calls.size(),1u);
+    for (const auto* name : {"challenges-byparr.toml","challenges-byparr-modern.toml"}) {
+        auto other = gateway_settings(examples + name);
+        GatewayStatus byparr(other,wire);
+        count = 0;
+        wire.answer = [&](const FakeWire::Call&) {
+            return FakeWire::json("{\"msg\":\"Byparr is ready!\",\"version\":\"" + other.str("provider_version") + "\"}");
+        };
+        CHECK_EQ(byparr.probe(count).str("status"),std::string("ready"));
+        wire.answer = [](const FakeWire::Call&) { return FakeWire::json(R"({"msg":"Byparr is ready!","version":"other"})"); };
+        CHECK_EQ(byparr.probe(count).str("status"),std::string("version_mismatch"));
+        CHECK_EQ(byparr.probe(count).str("status"),std::string("attempt_limit"));
+    }
+    count = 0;
+    wire.answer = [](const FakeWire::Call&) { return FakeWire::json("sensitive",302); };
+    CHECK_EQ(gateway.probe(count).str("status"),std::string("unavailable"));
+    wire.answer = [](const FakeWire::Call&) -> ServiceResponse { throw ServiceError("sensitive"); };
+    CHECK_EQ(gateway.probe(count).str("status"),std::string("unavailable"));
 }

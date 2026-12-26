@@ -89,6 +89,8 @@ struct Runner::Run {
     std::map<std::string, std::map<std::string, int>> sites;
     json::Value ranked_charts = json::Value::object();
     std::map<std::string, WorkerCalls> worker_calls;
+    std::atomic<int> gateway_attempts{0};
+    json::Array gateway_checks;
     std::map<std::pair<std::string, std::string>, JetstreamPreflight> jetstream_preflights;
     std::map<std::string, int> overridden;
     std::map<std::string, int> conversations;  // posts read, conversations, post items

@@ -44,6 +44,7 @@
 //          --delivery-queue FILE (instead of --out or --s3-bucket: put finished files in the durable queue FILE names)
 //          --credentials FILE (chimera.command-credentials/1: which environment variable holds each service's secret)
 //          --detect-languages (tell the language of a text here where no recipe names it; the worker is asked only about the rest)
+//          --gateway-status FILE (loopback provider diagnostics only, preserves the block)
 //          --native-only (refuse an external --worker or --worker-pool)
 //          --worker-pool FILE (ghimera.worker-pool/1: several locked-down helper processes instead of one)
 //          --source-versions FILE ([source_refresh]: keep every version of the addresses it names; source-versions lists them)
@@ -79,6 +80,7 @@
 #include "api.hpp"
 #include "assistance.hpp"
 #include "attended.hpp"
+#include "gateway.hpp"
 #include "bluesky.hpp"
 #include "bluesky_state.hpp"
 #include "control.hpp"
@@ -148,7 +150,7 @@ struct Options {
     std::string state, out, s3_bucket, s3_region, s3_endpoint, prefix = names().prefix, egress, specs_dir;
     std::string person_ruling, worker, record, replay, socket, media_admissions, tor_proxy, search, store, records;
     std::string preflight_state, run_id, requests_dir, watch_out;
-    std::string service, delivery_queue, credentials, worker_pool, sealed_pages, source_versions, browser, attended_browser, documents;
+    std::string service, delivery_queue, credentials, worker_pool, sealed_pages, source_versions, browser, attended_browser, documents, gateway;
     std::vector<std::string> decisions, specs, allow_sources, watch_request_sources;
     std::map<std::string, std::string> source_prefixes;
     int max_requests = 6;
@@ -289,6 +291,7 @@ Options parse(int argc, char** argv, int start, bool preflight = false) {
         else if (a == "--source-versions") o.source_versions = next();
         else if (a == "--browser") o.browser = next();
         else if (a == "--attended-browser") o.attended_browser = next();
+        else if (a == "--gateway-status") o.gateway = next();
         else if (a == "--documents") o.documents = next();
         else if (a == "--media-admissions") o.media_admissions = next();
         else if (a == "--mission-media-admissions") o.mission_media_admissions = true;
@@ -640,6 +643,7 @@ struct Core {
     std::optional<RecordsPolicy> records;
     std::unique_ptr<SealedBrowser> browser;
     std::unique_ptr<AttendedBrowser> attended;
+    std::unique_ptr<GatewayStatus> gateway;
     std::unique_ptr<docs::Documents> documents;
     std::mutex delivery_map_lock;
     std::map<std::string, std::mutex> delivery_locks, watch_locks;
@@ -694,6 +698,8 @@ struct Core {
             if (attended->policy().has("pagination") && records->journal.max_record_bytes < 2 * attended->policy().integer("max_dom_bytes"))
                 throw std::runtime_error("journal.max_record_bytes must be at least twice human_browser.max_dom_bytes: the log keeps the page a click was made on");
         }
+        if (!opt.gateway.empty() && opt.replay.empty())
+            gateway = std::make_unique<GatewayStatus>(gateway_settings(opt.gateway),services);
         if (!opt.documents.empty()) documents = docs::load_documents(opt.documents);
         if (!opt.worker.empty()) start_worker(py_split(opt.worker), recover_worker);
     }
@@ -842,6 +848,7 @@ struct Core {
         ro.search = search.get();
         ro.browser = browser.get();
         ro.attended = attended.get();
+        ro.gateway = gateway.get();
         ro.records = records ? &*records : nullptr;
         ro.telegram_worker = opt.replay.empty();
         ro.ais_worker = opt.replay.empty();
@@ -1689,6 +1696,10 @@ int cmd_preflight(const Options& o) {
     }
     auto result = json::Value::object();
     result.set("schema", "ghimera.collection-preflight/1");
+    if (!o.gateway.empty()) {
+        CurlServiceWire wire;
+        result.set("gateway",GatewayStatus(gateway_settings(o.gateway),wire).describe());
+    }
     if (!catalog.plans.empty()) {
         auto preview = catalog.preview();
         std::optional<research::Recipe> base;
@@ -1787,6 +1798,7 @@ json::Value options_in_force(const Options& o) {
     file("sealed_pages", o.sealed_pages);
     file("source_versions", o.source_versions);
     file("documents", o.documents);
+    file("gateway_status", o.gateway);
     file("search", o.search);
     file("browser", o.browser);
     file("attended_browser", o.attended_browser);
@@ -2025,7 +2037,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (argc < 2) {
-        std::cerr << "usage: ghimera-native maintenance|profiles|check|try|golive|question|research|preflight|run|serve|request|api|delivery|document|selectors|copies|refusals|store|run-log|originals|source-versions|model-calls|probe|graph|import-youtube-state|export-youtube-state"
+        std::cerr << "usage: ghimera-native maintenance|profiles|check|try|golive|question|research|preflight|run|serve|request|api|delivery|gateway-status|document|selectors|copies|refusals|store|run-log|originals|source-versions|model-calls|probe|graph|import-youtube-state|export-youtube-state"
                      "|import-bluesky-state|export-bluesky-state|import-telegram-state|export-telegram-state|version ...\n";
         return 2;
     }
@@ -2088,6 +2100,17 @@ int main(int argc, char** argv) {
             signal(SIGTERM, on_signal);
             signal(SIGINT, on_signal);
             return delivery_command(std::vector<std::string>(argv + 2, argv + argc), g_stop, std::cout);
+        }
+        if (cmd == "gateway-status") {
+            if (argc != 4) throw std::invalid_argument("usage: ghimera-native gateway-status FILE ORIGIN");
+            CurlServiceWire wire;
+            GatewayStatus gateway(gateway_settings(argv[2]),wire);
+            if (!gateway.covers(argv[3]) || public_http_origin(argv[3]) != argv[3])
+                throw std::invalid_argument("gateway-status requires a configured exact origin");
+            std::atomic<int> attempts{0};
+            const auto result = gateway.probe(attempts);
+            emit(result);
+            return result.str("status") == "ready" ? 0 : 1;
         }
         if (cmd == "document") return docs::document_command(std::vector<std::string>(argv + 2, argv + argc), std::cout);
         if (cmd == "refusals") {

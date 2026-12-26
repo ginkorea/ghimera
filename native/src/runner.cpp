@@ -1,3 +1,4 @@
+#include "gateway.hpp"
 #include "registry.hpp"
 #include "runner.hpp"
 
@@ -653,6 +654,22 @@ bool Runner::paced(Run& run, const Site& site, const std::string& url, const Hea
             pacer_.blocked(host, pace, why, st);
             run.put(host, "blocked", why);
             run.refuse(report_url, "blocked", why + " (HTTP " + std::to_string(st) + "); recorded, not bypassed");
+            if (options_.gateway && barrier == "challenge_not_solved" && gate.ok &&
+                !robots_txt && !api_seed && !attended && !original && !output && !body_sink &&
+                !site.via_tor && site.session_headers.empty() && req.credentials.empty() &&
+                (st == 200 || st == 403 || st == 503) && response.final_url == url &&
+                options_.gateway->covers(url)) {
+                const auto left = req.request_time ? req.request_time() : 5.;
+                auto note = options_.gateway->probe(run.gateway_attempts,cancelled,left > 0 ? left : -1.);
+                if (note.has("attempt")) {
+                    note.set("site_id",site.site_id);
+                    note.set("response_sha256",sha256_hex(response.body));
+                    note.set("reason",barrier);
+                    note.set("action","held_for_operator");
+                    std::lock_guard lock(run.mu);
+                    run.gateway_checks.push_back(std::move(note));
+                }
+            }
             if (!original) return false;
         }
         if (st >= 500 && attempt < pace.max_retries) {
@@ -3132,6 +3149,7 @@ RunResult Runner::run(const Spec& spec, const std::string& run_id) {
         worker_calls.set(op, std::move(counters));
     }
     r.set("worker_calls", std::move(worker_calls));
+    if (!run.gateway_checks.empty()) r.set("gateway_checks",std::move(run.gateway_checks));
     if (options_.search)
         if (auto searches = options_.search->receipt(state_, run.search_use, pacer_.now()); searches.size()) r.set("searches", std::move(searches));
     json::Value hosts = json::Value::array();

@@ -3460,6 +3460,40 @@ def test_ptt_origin_spool(binary, incumbent=None):
         assert standing["ptt-protected"]["protected_destination_required"]
 
 
+def test_gateway_status(binary, incumbent=None):
+    calls = []
+
+    class Status(BaseHTTPRequestHandler):
+        def do_GET(self):
+            calls.append((self.path, self.headers.get("Authorization"), self.headers.get("Cookie")))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"version":"v3.5.2","msg":"FlareSolverr is ready!","private":"hidden"}')
+
+        def log_message(self, *args):
+            pass
+
+    with tempfile.TemporaryDirectory() as folder, ThreadingHTTPServer(("127.0.0.1", 0), Status) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            settings = Path(folder) / "policy.toml"
+            example = Path(__file__).resolve().parents[2] / "examples/challenges.toml"
+            settings.write_text(example.read_text().replace(":8191/", f":{server.server_port}/"))
+            command = [binary, "gateway-status", str(settings)]
+            for origin, code in (("https://other.example", 1), ("https://publisher.example", 0)):
+                result = subprocess.run([*command, origin], text=True, capture_output=True, timeout=8)
+                assert result.returncode == code, result
+                assert "hidden" not in result.stdout + result.stderr
+                if not code:
+                    assert json.loads(result.stdout)["status"] == "ready"
+            assert calls == [("/", None, None)]
+        finally:
+            server.shutdown()
+            thread.join()
+
+
 def test_deployment_preflight(binary, incumbent=None):
     with tempfile.TemporaryDirectory(prefix="ghn-") as temporary:
         root = Path(temporary)
@@ -8854,6 +8888,7 @@ if __name__ == "__main__":
     test_publisher_feed_headline_corrections_survive_article_304(*sys.argv[1:])
     test_plain_feed_publication_dates_survive_revisits(*sys.argv[1:])
     test_ptt_origin_spool(*sys.argv[1:])
+    test_gateway_status(*sys.argv[1:])
     test_deployment_preflight(*sys.argv[1:])
     test_first_alert_syndication_links(*sys.argv[1:])
     test_source_prefix_change_preserves_the_pending_destination(*sys.argv[1:])

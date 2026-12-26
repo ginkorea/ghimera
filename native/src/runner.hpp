@@ -28,6 +28,7 @@ class Documents;
 namespace ghn {
 
 class AttendedBrowser;
+class GatewayStatus;
 class BrowserLog;
 class MovementMemory;
 struct MovementAlert;
@@ -67,6 +68,7 @@ struct RunnerOptions {
     std::string tor_proxy;     // socks5h://127.0.0.1:PORT, for sites with route = "tor"
     Worker* worker = nullptr;  // optional Python capabilities
     SealedBrowser* browser = nullptr;     // --browser: scripts run here; without it a worker's browser does
+    const GatewayStatus* gateway = nullptr;  // read-only loopback status on a challenge
     AttendedBrowser* attended = nullptr;  // --attended-browser: a person's browser; without it a worker's
     docs::Documents* documents = nullptr;  // --documents: PDF and Word files read without Python
     const Searcher* search = nullptr;  // --search; without it a search goes to the worker
