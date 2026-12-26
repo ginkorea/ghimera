@@ -6,6 +6,8 @@
 #include "page_inference.hpp"
 #include "onnx_guard.hpp"
 #include "testing.hpp"
+#include "run_tools.hpp"
+#include "record_shapes.hpp"
 
 using namespace ghn;
 using namespace ghn::docs;
@@ -101,4 +103,39 @@ TEST(onnx_region_modes_select_tesseract_boxes) {
     const auto scan = pdf({"60 620 8 50 re f 88 620 8 50 re f 60 641 36 8 re f 110 620 8 50 re f 102 620 24 7 re f 102 663 24 7 re f"});
     const auto out = docs.read({"https://example.org/scan.pdf", "application/pdf", scan});
     CHECK(!out.str("text").empty());
+}
+
+TEST(native_research_runs_only_the_approved_standard_document_pipeline) {
+    if (skipped(kBwrap, "bubblewrap") || skipped(kPdfium, "PDFium")) return;
+    const auto file = temp_dir() + "/document.toml";
+    const auto config = "schema = \"ghimera.native-documents/1\"\nbubblewrap = \"" + kBwrap +
+        "\"\nwork_directory = \"" + temp_dir() + "/helpers\"\npdfium_library = \"" + kPdfium + "\"\n" + layout("Text");
+    write_file_atomic(file,config);
+    const Documents approved(toml_to_json(config));
+    auto recipe = json::Value::object();
+    auto& policy = recipe.set("document_extraction",json::Value::object());
+    policy.set("schema","ghimera.native-document-extraction/1");
+    policy.set("reader_sha256",approved.digest());
+    policy.set("max_input_bytes",approved.settings().max_input_bytes);
+    policy.set("languages",json::Array{"en","es"});
+    CurlServiceWire wire;
+    ai::RunTools::Given given;
+    given.documents = file;
+    ai::RunTools tools(recipe,given,wire,{});
+    const auto body = pdf({at(45,610,"The port and the ships in the harbour")});
+    const auto output = tools.documents->read({"https://example.org/port.pdf", "application/pdf", body});
+    ai::KeptPage page;
+    ai::take_document(page,output,"und",&*tools.rules);
+    CHECK_EQ(page.parse.str("pipeline"),std::string("standard"));
+    CHECK_EQ(page.parse.str("source_sha256"),sha256_hex(body));
+    CHECK_EQ(page.parse.str("config_digest"),record::digest(record::read("DocumentExtractionConfig",policy)));
+    CHECK(!page.parse.find("artifact_manifest_digest")->is_null());
+    CHECK(page.text.find("port") != std::string::npos);
+    policy.set("max_input_bytes",approved.settings().max_input_bytes+1);
+    CHECK_THROWS(ai::RunTools(recipe,given,wire,{}));
+    policy.set("max_input_bytes",approved.settings().max_input_bytes);
+    policy.set("reader_sha256",sha256_hex("different"));
+    CHECK_THROWS(ai::RunTools(recipe,given,wire,{}));
+    policy.set("worker_python","forbidden");
+    CHECK_THROWS(record::read("DocumentExtractionConfig",policy));
 }

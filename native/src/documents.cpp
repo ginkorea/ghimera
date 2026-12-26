@@ -241,6 +241,7 @@ json::Value Documents::read(const Source& source, const std::function<bool()>& c
     if (source.body.empty() || static_cast<long long>(source.body.size()) > settings_.max_input_bytes) throw DocumentError("the document is empty or over max_input_bytes");
     const auto media = resolve_media(source.content_type, source.body, settings_.media);
     const bool docx = media.type == kDocxType;
+    files_.check();  // a cache hit also requires the approved libraries and models
     const auto sha = sha256_hex(source.body), name = sha + "\n" + source.content_type + "\n" + source.url;
     {
         std::lock_guard lock(remembering_);

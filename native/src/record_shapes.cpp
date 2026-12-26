@@ -28,6 +28,17 @@ const json::Value& shape_named(const std::string& name) {
             R"(["comments",{"t":"dict","of":"any"},{},1])"));
         out.at("LocatorProfile").find("fields")->push(json::parse(
             R"(["native_reader",{"t":"dict","of":"any"},{},1])"));
+        out.emplace("NativeDocumentExtraction", json::parse(R"({"extra":"forbid","fields":[
+            ["schema",{"t":"lit","of":["ghimera.native-document-extraction/1"]}],
+            ["reader_sha256",{"t":"str","pattern":"^[a-f0-9]{64}$"}],
+            ["max_input_bytes",{"t":"int","gt":0}],
+            ["media",{"t":"null","of":"@DocumentMediaConfig"},null,1],
+            ["languages",{"t":"list","of":{"t":"str","pattern":"^[a-z]{2}$"},"min_length":2}],
+            ["language_min_chars",{"t":"int","gt":0},20],
+            ["language_max_chars",{"t":"int","gt":0},3000],
+            ["language_min_confidence",{"t":"float","ge":0,"le":1},0.9],
+            ["language_min_margin",{"t":"float","ge":0,"le":1},0.5]
+        ]})"));
         out.emplace("NativeRow", json::parse(R"({"extra":"forbid","fields":[
             ["id","str"],["text","str"],["source_sha256","str"],["parents",{"t":"list","of":"str"},[]],
             ["url","str",""]
@@ -65,6 +76,8 @@ json::Value read_type(const json::Value& type, const json::Value& raw, const std
 
 json::Value read_model(const std::string& name, const json::Value& raw, const std::string& where) {
     if (!raw.is_object()) refuse(where + " is not a record");
+    if (name == "DocumentExtractionConfig" && raw.str("schema") == "ghimera.native-document-extraction/1")
+        return read_model("NativeDocumentExtraction", raw, where);
     if (name == "OfflineRerankingConfig" && raw.str("schema") == "ghimera.offline-reranking/3") {
         try { return corpus::read_rerank_policy(raw, where).record; }
         catch (const std::invalid_argument& e) { refuse(e.what()); }

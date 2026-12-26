@@ -403,6 +403,23 @@ TEST(a_watch_reads_pdf_and_word_files_without_python) {
     const auto plain = run("plain", "seeds = [{ url = \"https://site.test/a.pdf\", kind = \"item\" }]\n");
     CHECK_EQ(plain.items.size(), 1u);
     CHECK_EQ(plain.items.at(0).str("text"), std::string("Port report\nCapacity grew to 42."));
+    decisions.load_toml("schema = \"ghimera.decisions/1\"\n[[decision]]\nid = \"publisher\"\nsources = [\"web_news\"]\nhosts = [\"site.test\"]\ndecision = \"collect\"\nrobots = \"obey\"\n");
+    const auto publisher = load_spec_toml(R"(schema = "ghimera.watch/2"
+watch_id = "pdf-publisher"
+title = "Reports"
+record_source = "web_news"
+schedule = "0 1 * * *"
+publisher_articles = true
+[[sites]]
+site_id = "news"
+hosts = ["site.test"]
+seeds = [{url = "https://site.test/a.pdf", kind = "item"}]
+[sites.extraction]
+min_body_chars = 10
+)");
+    const auto published = Runner(net, state, pacer, decisions, options).run(publisher, "publisher-report");
+    CHECK_EQ(published.items.size(), 1u);
+    CHECK_EQ(published.items.at(0).str("text"), plain.items.at(0).str("text"));
 }
 
 TEST(a_known_pdf_is_checked_against_what_it_must_hold) {

@@ -44,6 +44,7 @@
 //          --delivery-queue FILE (instead of --out or --s3-bucket: put finished files in the durable queue FILE names)
 //          --credentials FILE (chimera.command-credentials/1: which environment variable holds each service's secret)
 //          --detect-languages (tell the language of a text here where no recipe names it; the worker is asked only about the rest)
+//          --native-only (refuse an external --worker or --worker-pool)
 //          --worker-pool FILE (ghimera.worker-pool/1: several locked-down helper processes instead of one)
 //          --source-versions FILE ([source_refresh]: keep every version of the addresses it names; source-versions lists them)
 //          --sealed-pages FILE (ghimera.sealed-pages/1: parse pages in a locked-down child with no network)
@@ -154,7 +155,7 @@ struct Options {
     double requests_per_second = 0;
     std::vector<std::string> test_servers;
     int daily_cap = 20000, workers = 4, youtube_comment_daily_cap = 50000;
-    bool raw_store = false, once = false, requests_under_decision = false, reload_decisions = false, detect_languages = false;
+    bool native_only = false, raw_store = false, once = false, requests_under_decision = false, reload_decisions = false, detect_languages = false;
     bool parallel_standing = false, parallel_standing_sources = false;
     bool parallel_ptt_standing = false;
     bool checkpoint_standing_on_stop = false;
@@ -269,6 +270,7 @@ Options parse(int argc, char** argv, int start, bool preflight = false) {
             o.ptt_origin_spool = mode == "private-spool";
         }
         else if (a == "--person-ruling") o.person_ruling = next();
+        else if (a == "--native-only") o.native_only = true;
         else if (a == "--worker") o.worker = next();
         else if (a == "--tor-proxy") {
             o.tor_proxy = next();
@@ -313,6 +315,8 @@ Options parse(int argc, char** argv, int start, bool preflight = false) {
         throw std::invalid_argument("--ptt-origin-evidence private-spool requires local --out");
     if (!o.delivery_queue.empty() && (!o.out.empty() || !o.s3_bucket.empty()))
         throw std::invalid_argument("--delivery-queue takes the place of --out and --s3-bucket");
+    if (o.native_only && (!o.worker.empty() || !o.worker_pool.empty()))
+        throw std::invalid_argument("--native-only excludes --worker and --worker-pool");
     if (!o.worker_pool.empty() && o.worker.empty()) throw std::invalid_argument("--worker-pool is for the processes of --worker");
     if (!o.credentials.empty()) {
         bind_credentials(load_credentials(o.credentials));
@@ -1392,7 +1396,15 @@ json::Value collection_capabilities(const Options& o, bool text_streams, const W
     capabilities.set("publisher_refresh", o.reload_decisions);
     capabilities.set("publisher_refresh_preview", o.reload_decisions);
     capabilities.set("publisher_extraction_refresh", o.reload_decisions);
-    capabilities.set("publisher_pdf", worker && worker->supports("publisher_pdf"));
+    capabilities.set("publisher_pdf", (documents && documents->reads_pdf()) || (worker && worker->supports("publisher_pdf")));
+    auto native = json::Value::array();
+    if (o.detect_languages) native.push("detect_language");
+    if (documents) native.push("read_document");
+    if (documents && documents->reads_pdf()) native.push("pdf_text");
+    if (!o.search.empty() && o.replay.empty()) native.push("ground_search");
+    if (!o.browser.empty() && o.replay.empty()) native.push("render");
+    if (!o.attended_browser.empty() && o.replay.empty()) native.push("attended_page");
+    capabilities.set("native_operations", std::move(native));
     json::Value ops = json::Value::array();
     if (worker) for (const auto& op : worker->ops()) ops.push(op);
     capabilities.set("worker_operations", ops);
@@ -1726,6 +1738,7 @@ int cmd_preflight(const Options& o) {
     result.set("watch_requests", std::move(inbox));
     result.set("ok", ready);
     result.set("worker", worker_status);
+    result.set("native_operations", *capabilities.find("native_operations"));
     result.set("search", std::move(search_status));
     result.set("recipes", std::move(checks));
     result.set("standing_spool_prefix", o.local_spool() ? json::Value(o.prefix) : json::Value());
@@ -1769,6 +1782,7 @@ json::Value options_in_force(const Options& o) {
     text("worker", o.worker.empty() ? "" : py_split(o.worker).front());
     file("delivery_queue", o.delivery_queue);
     file("credentials", o.credentials);
+    if (o.native_only) v.set("native_only", true);
     file("worker_pool", o.worker_pool);
     file("sealed_pages", o.sealed_pages);
     file("source_versions", o.source_versions);

@@ -18,9 +18,12 @@ const json::Value* table(const json::Value& recipe, const char* name) {
 
 DocumentRules document_rules(const json::Value& raw) {
     const auto policy = record::read("DocumentExtractionConfig", raw);
-    if ((policy.str("schema") == "chimera.document-extraction/2") != record::given(policy, "media")) refuse("document_extraction.media", "goes with chimera.document-extraction/2, and that form with it");
-    if (policy.str("pdf_pipeline") != "native" || policy.find("do_ocr")->as_bool() || policy.find("do_table_structure")->as_bool())
-        refuse("document_extraction.pdf_pipeline", "is \"native\", without do_ocr and do_table_structure: the layout, table and OCR models of \"standard\" run in the Python worker. Scanned pages are read with [pdf_transcription]");
+    if (!policy.has("reader_sha256")) {
+        if ((policy.str("schema") == "chimera.document-extraction/2") != record::given(policy, "media"))
+            refuse("document_extraction.media", "requires chimera.document-extraction/2 and vice versa");
+        if (policy.str("pdf_pipeline") != "native" || policy.find("do_ocr")->as_bool() || policy.find("do_table_structure")->as_bool())
+            refuse("document_extraction.pdf_pipeline", "approve ghimera.native-document-extraction/1 with a pinned --documents reader for layout, tables and OCR");
+    }
     LanguageRules languages;
     languages.languages = texts_of(*policy.find("languages"));
     const auto& known = known_languages();
@@ -38,6 +41,17 @@ DocumentRules document_rules(const json::Value& raw) {
 }  // namespace
 
 json::Value document_settings(const json::Value& machine, const json::Value& recipe) {
+    if (recipe.has("reader_sha256")) {
+        const auto settings = docs::read_document_settings(machine);
+        if (content_digest_of(settings.record) != recipe.str("reader_sha256"))
+            refuse("document_extraction.reader_sha256", "differs from the approved --documents policy");
+        if (settings.max_input_bytes != recipe.integer("max_input_bytes") ||
+            !record::same(recipe.find("media"), settings.record.find("media")))
+            refuse("document_extraction", "max_input_bytes and media must match the pinned reader");
+        if ((!settings.pdfium.empty() || !settings.tesseract.empty()) && settings.files.empty())
+            refuse("documents.files", "pin the engine libraries and language data used by this research reader");
+        return machine;
+    }
     auto out = machine;
     // Text in a page's pictures is the business of [pdf_transcription] and [visuals], as in the recipe's own words.
     out.erase("ocr");
@@ -58,6 +72,8 @@ RunTools::RunTools(const json::Value& recipe, const Given& given, ServiceWire& w
     if (const auto* raw = table(recipe, "source_refresh")) versions = std::make_unique<SourceVersions>(*raw, given.now);
     const auto* extraction = table(recipe, "document_extraction");
     if (extraction) rules = document_rules(*extraction);
+    if (extraction && extraction->has("reader_sha256") && given.documents.empty())
+        refuse("document_extraction", "requires the approved --documents FILE");
     if (!given.documents.empty()) {
         const auto machine = toml_to_json(read_file(given.documents));
         documents = std::make_unique<docs::Documents>(extraction ? document_settings(machine, record::read("DocumentExtractionConfig", *extraction)) : machine);

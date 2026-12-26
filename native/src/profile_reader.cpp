@@ -40,7 +40,10 @@ void install_reader(RunnerPages::Settings& settings, const json::Value& profile,
     if (!policy) strict::refuse(id, "requires a research policy");
     if (!reader.document_config_sha256.empty()) {
         const auto* doc = recipe.find("document_extraction");
-        if (!doc || !doc->is_object() || record::digest(record::read("DocumentExtractionConfig", *doc)) != reader.document_config_sha256)
+        if (!doc || !doc->is_object()) strict::refuse(id, "requires document_extraction");
+        const auto policy_record = record::read("DocumentExtractionConfig", *doc);
+        if (record::digest(policy_record) != reader.document_config_sha256 &&
+            policy_record.str("reader_sha256") != reader.document_config_sha256)
             strict::refuse(id, "document_config_sha256 must match the approved document_extraction policy");
     }
     if (reader.media.pictures && reader.media.pictures->reading)

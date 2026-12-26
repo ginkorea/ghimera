@@ -3526,6 +3526,11 @@ for line in sys.stdin:
                 return report
             return {row["recipe"]: row for row in report["recipes"]}
 
+        native = preflight("--native-only", "--detect-languages", recipes / "ordinary.toml", status=0, inspect=True)
+        assert native["native_operations"] == ["detect_language"] and native["worker"] == "unconfigured"
+        refused = subprocess.run([binary, "preflight", *options, "--native-only", *worker_args,
+                                  str(recipes / "ordinary.toml")], capture_output=True, text=True, timeout=10)
+        assert refused.returncode and "--native-only excludes" in json.loads(refused.stdout)["detail"], refused
         checked = preflight("--specs", recipes, status=1)
         assert checked["ordinary"]["ok"] and checked["ordinary"]["seed_refusals"] == []
         assert checked["rendered"]["standing_refusal"] == "recipe_requires_browser_worker"

@@ -2084,18 +2084,22 @@ void Runner::emit_page(Run& run, const Site& site, const std::string& key, const
         if (!own && (!worker || !worker->supports("read_document"))) throw std::runtime_error("offline document worker is unavailable");
         if (response.truncated || response.body.size() > 32 * 1024 * 1024)
             throw std::runtime_error("document exceeds worker input limit");
-        auto args = json::Value::object();
-        args.set("body_b64", base64_encode(response.body));
-        args.set("source_sha256", raw.sha256);
-        args.set("url", response.url);
-        args.set("final_url", response.final_url);
-        args.set("status", response.status);
         auto content_type = response.header("content-type");
         if (content_type.empty()) content_type = "application/octet-stream";
-        args.set("content_type", content_type);
-        args.set("config_digest", site.document_config_sha256);
-        const auto result = own ? options_.documents->read({response.final_url, content_type, response.body}, options_.cancelled)
-                                : run.call_worker(*worker, "read_document", std::move(args), 0, options_.cancelled);
+        json::Value result;
+        if (own) {
+            result = options_.documents->read({response.final_url, content_type, response.body}, options_.cancelled);
+        } else {
+            auto args = json::Value::object();
+            args.set("body_b64", base64_encode(response.body));
+            args.set("source_sha256", raw.sha256);
+            args.set("url", response.url);
+            args.set("final_url", response.final_url);
+            args.set("status", response.status);
+            args.set("content_type", content_type);
+            args.set("config_digest", site.document_config_sha256);
+            result = run.call_worker(*worker, "read_document", std::move(args), 0, options_.cancelled);
+        }
         const auto* evidence = result.find("document_parse");
         auto text = result.str("text");
         auto title = result.str("title");
@@ -2239,11 +2243,16 @@ void Runner::emit_page(Run& run, const Site& site, const std::string& key, const
         article.published = publisher_date(published);
     } else if (publisher_pdf(response.body, response.content_type())) {
         Worker* worker = options_.worker;
-        if (!worker || !worker->supports("publisher_pdf")) throw std::runtime_error("publisher PDF reader is unavailable");
-        if (response.body.size() > 32 * 1024 * 1024) throw std::runtime_error("publisher PDF exceeds worker input limit");
-        auto args = json::Value::object();
-        args.set("body_b64", base64_encode(response.body));
-        auto result = run.call_worker(*worker, "publisher_pdf", std::move(args), 0, options_.cancelled);
+        if (response.truncated || response.body.size() > 32 * 1024 * 1024)
+            throw std::runtime_error("publisher PDF exceeds worker input limit");
+        json::Value result;
+        if (worker && worker->supports("publisher_pdf")) {
+            auto args = json::Value::object();
+            args.set("body_b64", base64_encode(response.body));
+            result = run.call_worker(*worker, "publisher_pdf", std::move(args), 0, options_.cancelled);
+        } else if (options_.documents && options_.documents->reads_pdf()) {
+            result = options_.documents->pdf_text(response.body, options_.cancelled);
+        } else throw std::runtime_error("publisher PDF requires --documents with PDFium or a publisher_pdf worker");
         article.body = result.str("text");
         if (run.spec.rules().links_from_text) append_worker_links(article, result);
         article.title = result.str("title", title);
