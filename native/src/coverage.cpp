@@ -1,0 +1,234 @@
+#include "coverage.hpp"
+
+#include <algorithm>
+#include <set>
+
+#include "record_json.hpp"
+#include "record_shapes.hpp"
+#include "url.hpp"
+#include "util.hpp"
+
+namespace ghn {
+namespace {
+using ai::fields;
+using json::Value;
+
+constexpr size_t max_rows = 256;
+constexpr size_t max_related = 8;
+
+std::string key_of(const std::string& url) {
+    return sha256_hex(url_defrag(url));
+}
+
+bool flag(const Value& value, const char* key) {
+    const auto* field = value.find(key);
+    return field && field->is_bool() && field->as_bool();
+}
+
+// Only machine codes cross this boundary. In particular, never copy refusal details.
+std::string code_of(const std::string& code) {
+    if (code.empty() || code.size() > 64 ||
+        code.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") != std::string::npos)
+        return "unclassified";
+    return code;
+}
+
+std::string category(const std::string& code) {
+    if (code == "content_type_unwanted" || code == "binary_document" || code.starts_with("unsupported"))
+        return "unsupported";
+    if (code == "robots_wait" || code.ends_with("_deferred")) return "deferred";
+    if (code.ends_with("_limit") || code == "seeds_skipped" || code == "bound_exceeded" || code == "budget_exhausted") return "budget";
+    if (code == "cancelled" || code == "interrupted") return "interrupted";
+    if (code.starts_with("terms_") || code.starts_with("robots_") || code.ends_with("_excluded") || code.ends_with("_refused") ||
+        code.ends_with("out_of_scope") || code == "port_not_allowed" || code == "blocked" ||
+        code == "challenge_not_solved") return "policy";
+    return "failed";
+}
+}  // namespace
+
+Value* Coverage::entry(const std::string& key) {
+    if (auto found = rows_.find(key); found != rows_.end()) return &found->second;
+    if (rows_.size() == max_rows) {
+        truncated_ = true;
+        return nullptr;
+    }
+    return &rows_.emplace(key, fields({{"candidate_sha256", key}})).first->second;
+}
+
+void Coverage::append(Value& row, const char* key, const Value& value) {
+    if (!row.has(key)) row.set(key, Value::array());
+    auto& values = row.find(key)->as_array();
+    if (std::ranges::find(values, value) != values.end()) return;
+    if (values.size() < max_related) values.push_back(value);
+    else truncated_ = true;
+}
+
+void Coverage::lead(const std::string& url, const std::string& parent, const std::string& digest) {
+    if (url.empty()) return;
+    const auto key = key_of(url);
+    std::lock_guard lock(mutex_);
+    if (auto* row = entry(key)) {
+        row->set("discovered", true);
+        append(*row, "parents", fields({{"candidate_sha256", key_of(parent)}, {"source_sha256", digest}}));
+    }
+}
+
+void Coverage::mark(const std::string& url, const std::string& stage) {
+    if (url.empty()) return;
+    const auto key = key_of(url);
+    std::lock_guard lock(mutex_);
+    if (auto* row = entry(key)) row->set(stage, true);
+}
+
+void Coverage::refuse(const std::string& url, const std::string& code) {
+    const auto key = key_of(url);
+    std::lock_guard lock(mutex_);
+    if (auto* row = entry(key)) {
+        const auto reason = code_of(code);
+        append(*row, "reasons", fields({{"category", category(reason)}, {"code", reason}}));
+    }
+}
+
+void Coverage::extracted(const std::string& url, const std::string& digest, const std::string& identity,
+                         long long version, bool verified) {
+    const auto key = key_of(url);
+    std::lock_guard lock(mutex_);
+    if (auto* row = entry(key)) {
+        row->set("extracted", true);
+        append(*row, "records", fields({{"identity_sha256", sha256_hex(identity)}, {"version", version},
+                                       {"source_sha256", digest}, {"verified", verified}}));
+    }
+}
+
+void Coverage::merge(const Value& report) {
+    std::lock_guard lock(mutex_);
+    truncated_ |= flag(report, "truncated");
+    for (const auto& source : report.find("candidates")->as_array())
+        if (auto* row = entry(source.str("candidate_sha256"))) {
+            for (const auto& [key, field] : source.members()) {
+                if (field.is_array()) {
+                    for (const auto& value : field.as_array()) append(*row, key.c_str(), value);
+                } else if (field.is_bool() && field.as_bool()) row->set(key, true);
+            }
+        }
+}
+
+Value Coverage::report(bool interrupted) const {
+    std::lock_guard lock(mutex_);
+    auto candidates = Value::array(), counts = Value::object();
+    for (const auto& [_, source] : rows_) {
+        auto row = source;
+        const auto* parents = row.find("parents");
+        if (parents && parents->size() > 1) row.set("multiple_origins", true);
+        for (const auto& [name, field] : row.members())
+            if (field.is_bool() && field.as_bool()) counts.set(name, counts.integer(name) + 1);
+        std::string outcome = "unresolved";
+        if (row.has("extracted")) outcome = "extracted";
+        else if (row.has("unchanged")) outcome = "unchanged";
+        else if (row.has("known")) outcome = "known";
+        else if (row.has("duplicate")) outcome = "duplicate";
+        else if (row.has("reasons")) outcome = row.find("reasons")->as_array().back().str("category");
+        else if (row.has("parsed")) outcome = "parsed";
+        else if (interrupted) outcome = "interrupted";
+        row.set("outcome", outcome);
+        candidates.push(std::move(row));
+    }
+    return fields({{"schema", "ghimera.coverage/1"}, {"eligible_total", {}}, {"truncated", truncated_},
+                   {"interrupted", interrupted}, {"stages", counts}, {"candidates", candidates}});
+}
+
+void merge_coverage(Value& current, const Value& earlier) {
+    if (!earlier.has("coverage")) return;
+    Coverage log;
+    log.merge(*earlier.find("coverage"));
+    const auto* later = current.find("coverage");
+    if (later) log.merge(*later);
+    current.set("coverage", log.report(!later || flag(*later, "interrupted")));
+}
+
+std::string record_proof(const std::string& identity_digest, long long version, const std::string& source_digest) {
+    return sha256_hex(json::dump(json::Array{identity_digest, version, source_digest}));
+}
+
+Value collection_coverage(const Value& run) {
+    const auto* receipt = run.find("receipt");
+    auto out = receipt && receipt->has("coverage") ? *receipt->find("coverage") : Coverage{}.report();
+    out.set("state", code_of(run.str("state")));
+    out.set("checkpoint", flag(run, "checkpoint"));
+    out.set("observed", receipt && receipt->has("coverage"));
+    if (!receipt) return out;
+    out.set("spec_sha256", receipt->str("spec_sha256"));
+    if (const auto* feed = receipt->find("feed")) {
+        std::map<std::string, std::string> delivered;
+        auto verified = Value::array();
+        if (const auto* batches = feed->find("batches"))
+            for (const auto& batch : batches->as_array()) {
+                if (const auto* proofs = batch.find("verified_records"))
+                    for (const auto& proof : proofs->as_array()) {
+                        if (delivered.size() == max_rows) out.set("truncated", true);
+                        else delivered.emplace(proof.as_array().at(0).as_string(), proof.as_array().at(1).as_string());
+                    }
+                if (const auto* objects = batch.find("keys"))
+                    for (const auto& object : objects->as_array()) {
+                        if (verified.size() == max_rows) out.set("truncated", true);
+                        else verified.push(object.str("sha256"));
+                    }
+            }
+        for (auto& row : out.find("candidates")->as_array())
+            if (auto* records = row.find("records"))
+                for (auto& record : records->as_array()) {
+                    const auto proof = record_proof(record.str("identity_sha256"), record.integer("version"),
+                                                    record.str("source_sha256"));
+                    if (const auto it = delivered.find(proof); it != delivered.end()) {
+                        record.set("verified", true);
+                        record.set("batch_sha256", it->second);
+                    }
+                }
+        out.set("delivery", fields({{"written", feed->integer("written")}, {"pending", flag(*feed, "delivery_pending")},
+                                    {"verified_batches", verified}}));
+    }
+    return out;
+}
+
+Value research_coverage(const Value& result, bool queued) {
+    const auto* harvest = result.find("harvest");
+    if (!harvest || !harvest->has("documents") || !harvest->has("ledger"))
+        throw std::invalid_argument("missing research evidence");
+    Coverage log;
+    std::string stop;
+    for (const auto& step : harvest->find("ledger")->as_array()) {
+        const auto event = step.str("event"), url = step.str("url");
+        if (event == "stop") stop = code_of(step.str("reason"));
+        if (url.empty()) continue;
+        if (event == "discovery") log.mark(url, "discovered");
+        if (event == "fetch") {
+            log.mark(url, "admitted");
+            if (step.integer("status") == 200) log.mark(url, "acquired");
+        }
+        if (event == "retained_source") log.mark(url, "retained");
+        if (!step.str("refusal").empty()) {
+            auto code = step.str("refusal");
+            const auto detail = step.str("detail");
+            for (const auto* original : {"robots_wait", "robots_disallowed", "terms_refused", "terms_undecided",
+                                         "redirect_out_of_scope", "blocked", "binary_document", "port_not_allowed"})
+                if (detail == original || detail.starts_with(std::string(original) + ": ")) code = original;
+            log.refuse(url, code);
+        }
+    }
+    for (const auto& doc : harvest->find("documents")->as_array()) {
+        const auto url = doc.str("url"), digest = doc.str("sha256");
+        if (sha256_hex(record::unpack(doc.str("raw"))) != digest)
+            throw std::invalid_argument("source digest mismatch");
+        log.extracted(url, digest, url, 1, true);
+        for (const auto& link : doc.find("extracted")->find("links")->as_array())
+            log.lead(link.str("url"), url, digest);
+        for (const auto& duplicate : doc.find("duplicate_urls")->as_array())
+            log.mark(duplicate.as_string(), "duplicate");
+    }
+    auto report = log.report();
+    report.set("stop", stop);
+    report.set("delivery", queued ? "queued" : "unknown");
+    return report;
+}
+
+}  // namespace ghn

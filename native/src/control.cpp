@@ -1,3 +1,4 @@
+#include "coverage.hpp"
 #include "control.hpp"
 #include "operations.hpp"
 
@@ -322,6 +323,7 @@ void add_report_counts(Value& current, const Value& earlier) {
 }
 
 void merge_standing_report(Value& current, const Value& earlier) {
+    merge_coverage(current, earlier);
     current.set("started_at", earlier.str("started_at"));
     current.set("newest_published_at", std::max(earlier.str("newest_published_at"),
                                                current.str("newest_published_at")));
@@ -1923,6 +1925,21 @@ std::pair<int, Value> Control::dispatch(const Request& req) {
         if (p.size() == 4 && get) return {200, collection};
         if (p.size() == 5 && p[4] == "runs" && get) return {200, list("runs:" + p[3], req.after)};
         if (p.size() == 6 && p[4] == "runs" && get) return {200, fetch("runs:" + p[3], p[5])};
+        if (p.size() == 7 && p[4] == "runs" && p[6] == "coverage" && get) {
+            auto run = fetch("runs:" + p[3], p[5]);
+            if (!run.has("receipt")) {
+                const auto* kind = collection.str("mode") == "mission" ?
+                    "mission-acquisition-checkpoint" : "standing-acquisition-checkpoint";
+                if (const auto saved = state.control_get(kind, p[3])) {
+                    const auto checkpoint = json::parse(*saved);
+                    if (checkpoint.str("run_id") == p[5] && checkpoint.has("receipt")) {
+                        run.set("receipt", *checkpoint.find("receipt"));
+                        run.set("checkpoint", true);
+                    }
+                }
+            }
+            return {200, collection_coverage(run)};
+        }
         if (p.size() == 7 && p[4] == "runs" && p[6] == "observed" && !get)
             return {200, acknowledge_capture(p[3], p[5], req.body)};
         if (p.size() == 5 && p[4] == "capture-revalidation" && !get) {

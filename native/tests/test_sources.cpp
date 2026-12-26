@@ -7,6 +7,7 @@
 
 #include "browser_fakes.hpp"
 #include "credentials.hpp"
+#include "coverage.hpp"
 #include "made_documents.hpp"
 #include "ocr.hpp"
 #include "pace.hpp"
@@ -1030,6 +1031,30 @@ TEST(harbour_originals_across_profiles) {
         "intent":"Collect every harbour bureau report on new ports","languages":["en"],
         "limits":{"max_questions":3,"max_queries_per_round":3,"max_pages_per_round":12}})"));
     const auto plans = ghn::profiles::compile(draft).plans;
+    const auto verify = [&](const Value& report) {
+        const auto& rows = report.find("candidates")->as_array();
+        CHECK(report.find("eligible_total")->is_null());
+        CHECK(!report.find("truncated")->as_bool());
+        CHECK(json::dump(report).find("example.org") == std::string::npos);
+        for (const auto& [url, digest] : inventory) {
+            const auto key = sha256_hex(url);
+            const auto row = std::ranges::find_if(rows, [&](const auto& r) { return r.str("candidate_sha256") == key; });
+            CHECK(row != rows.end());
+            if (row == rows.end()) continue;
+            CHECK_EQ(row->str("outcome"), "extracted");
+            CHECK_EQ(row->find("records")->size(), 1U);
+            CHECK_EQ(row->find("records")->as_array().front().str("source_sha256"), digest);
+            CHECK(row->has("parents"));
+            if (!row->has("parents")) continue;
+            CHECK_EQ(row->find("parents")->size(), url == root + "quay" ? 2U : 1U);
+            if (url == root + "quay") {
+                std::map<std::string, std::string> parents{{sha256_hex(home), sha256_hex(landing.body)},
+                    {sha256_hex(root + "news.xml"), sha256_hex(d.answers.at(root + "news.xml").body)}};
+                for (const auto& parent : row->find("parents")->as_array())
+                    CHECK_EQ(parents.at(parent.str("candidate_sha256")), parent.str("source_sha256"));
+            }
+        }
+    };
     const auto& study = plans.at("study");
     for (auto id : {"monitor", "collect"}) {
         const auto& plan = plans.at(id);
@@ -1043,6 +1068,7 @@ TEST(harbour_originals_across_profiles) {
         if (plan.mode == "mission") run.options.page_namespace = "private";
         Runner runner(run, run.state, run.pacer, run.decisions, run.options);
         const auto result = runner.run(plan.spec, id);
+        verify(*result.receipt.find("coverage"));
         auto missing = inventory;
         for (const auto& item : result.items) {
             CHECK_EQ(item.find("watch")->str("body_sha256"), inventory.at(item.str("url")));
@@ -1072,6 +1098,7 @@ TEST(harbour_originals_across_profiles) {
     const auto result = d.sealed().result;
     CHECK(d.sound());
     CHECK_EQ(result.find("harvest")->find("documents")->size(), 10U);
+    verify(research_coverage(result, false));
     for (const auto& [url, digest] : inventory) {
         CHECK_EQ(document(result, url).str("sha256"), digest);
         CHECK_EQ(std::count(d.asked.begin(), d.asked.end(), url), 1);

@@ -530,7 +530,8 @@ int try_command(const std::vector<std::string>& arguments, std::ostream& out, st
             }
         }
         for (const auto& refusal : result.receipt.find("refusals")->as_array()) errors.push_back(refusal.str("reason"));
-        out << json::dump(ai::fields({{"schema", "ghimera.site-preview/1"}, {"items", rows}, {"links", links}, {"refusals", errors}})) << "\n";
+        out << json::dump(ai::fields({{"schema", "ghimera.site-preview/1"}, {"items", rows}, {"links", links}, {"refusals", errors},
+                                      {"coverage", *result.receipt.find("coverage")}})) << "\n";
         return rows.empty() ? 1 : 0;
     }
     out << spec.title << "\n" << (saved ? "Read from saved pages." : "Read from the live site.") << " Nothing was stored or sent.\n";

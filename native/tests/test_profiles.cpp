@@ -1,4 +1,5 @@
 #include "profiles.hpp"
+#include "coverage.hpp"
 #include "registry.hpp"
 #include <set>
 #include "triggers.hpp"
@@ -194,4 +195,32 @@ TEST(profile_catalog_examples_cover_every_registered_reader_and_ability) {
     rules.find("profiles")->find("investigate")->set("enabled", false);
     rules.find("triggers")->find("investigate")->set("enabled", true);
     CHECK_THROWS(profiles::compile(rules));
+}
+
+TEST(coverage_bounds_redaction_and_checkpoint_merge) {
+    const std::string url = "https://reader:secret@site.test/article?token=private";
+    Coverage first, next;
+    first.lead(url, "https://site.test/first", sha256_hex("first"));
+    first.refuse(url, "item_limit");
+    first.refuse(url, "error: secret");
+    next.lead(url, "https://site.test/second", sha256_hex("second"));
+    next.mark(url, "acquired");
+    next.extracted(url, sha256_hex("body"), "private", 1);
+    auto receipt = fields({{"coverage", next.report()}});
+    const auto previous = fields({{"coverage", first.report(true)}});
+    merge_coverage(receipt, previous);
+    merge_coverage(receipt, previous);
+    const auto& report = *receipt.find("coverage");
+    CHECK_EQ(report.find("candidates")->size(), 1U);
+    const auto& row = report.find("candidates")->as_array().front();
+    CHECK_EQ(row.find("parents")->size(), 2U);
+    CHECK_EQ(row.find("reasons")->size(), 2U);
+    CHECK_EQ(row.find("reasons")->as_array().front().str("category"), "budget");
+    CHECK_EQ(row.str("outcome"), "extracted");
+    for (auto token : {"private", "secret", "reader", "site.test"})
+        CHECK(json::dump(report).find(token) == std::string::npos);
+    for (int i = 0; i < 1000; ++i) first.mark(url + std::to_string(i), "discovered");
+    const auto capped = first.report(true);
+    CHECK(capped.find("truncated")->as_bool());
+    CHECK_EQ(capped.find("candidates")->size(), 256U);
 }

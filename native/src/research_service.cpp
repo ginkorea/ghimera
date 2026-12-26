@@ -1,3 +1,4 @@
+#include "coverage.hpp"
 #include "research_service.hpp"
 
 #include <fcntl.h>
@@ -753,6 +754,23 @@ ApiReply RunService::route(const std::string& method, const std::vector<std::str
     if (post && what == "reconcile-model") return reply(200, unknown_call(run_id, body, true));
     Lock lock(mu_);
     if (get && what.empty()) return reply(200, at(run_id).record);
+    if (get && what == "coverage") {
+        const auto job = at(run_id).record;
+        lock.unlock();
+        if (!given(job, "archive")) {
+            auto report = Coverage{}.report(job.str("failure") == "interrupted");
+            report.set("state", job.str("phase"));
+            report.set("observed", false);
+            report.set("checkpoint", given(job, "checkpoint"));
+            return {200, json::dump(report)};
+        }
+        const auto held = read_archive(output(run_id), most_result_);
+        need(held.receipt == *job.find("archive"), "research archive receipt mismatch");
+        auto report = research_coverage(held.result, given(job, "delivery_id"));
+        report.set("observed", true);
+        report.set("state", job.str("phase"));
+        return {200, json::dump(report)};
+    }
     if (get && what == "model-attempts") {
         need(unchanged(at(run_id).record), "the run was taken in with another recipe");
         auto out = Value::array();

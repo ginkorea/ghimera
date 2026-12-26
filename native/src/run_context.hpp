@@ -4,6 +4,7 @@
 #include <set>
 
 #include "copies.hpp"
+#include "coverage.hpp"
 #include "run_log.hpp"
 #include "runner.hpp"
 #include "search.hpp"
@@ -77,6 +78,7 @@ struct Runner::Run {
         }
     };
 
+    Coverage coverage;
     const Spec& spec;
     std::string run_id, egress;
     std::mutex mu;
@@ -146,6 +148,7 @@ struct Runner::Run {
         r.set("host", url_host(url));
         r.set("reason", reason);
         r.set("detail", py_prefix(detail, 300));
+        coverage.refuse(url, reason);
         if (log) log->refused(url, reason, detail);
         std::lock_guard<std::mutex> g(mu);
         refusals.push_back(r);

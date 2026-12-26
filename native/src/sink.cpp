@@ -1,4 +1,5 @@
 #include "sink.hpp"
+#include "coverage.hpp"
 #include "bluesky.hpp"
 
 #include <curl/curl.h>
@@ -653,6 +654,7 @@ json::Value FeedSink::write_batch(const std::string& source, std::vector<json::V
     int room = std::max(0, cap - used);
     size_t keep = outbox ? unique.size() : std::min<size_t>(static_cast<size_t>(room), unique.size());
     json::Value keys = json::Value::array();
+    auto verified = json::Value::array();
     std::set<std::string> evidence_origins;
     const size_t chunk = outbox ? keep : static_cast<size_t>(config_.batch_max_items);
     for (size_t start = 0; start < keep; start += chunk) {
@@ -661,6 +663,14 @@ json::Value FeedSink::write_batch(const std::string& source, std::vector<json::V
         batch.reserve(end - start);
         for (size_t k = start; k < end; ++k) batch.push_back(std::move(items[unique[k]]));
         keys.push(put_batch(source, batch, day_path));
+        for (const auto& item : batch) {
+            if (verified.size() >= 256) break;
+            if (const auto* watch = item.find("watch")) {
+                const auto proof = record_proof(sha256_hex(item.str("item_id")), item.integer("version"),
+                                                watch->str("body_sha256"));
+                verified.push(json::Array{proof, keys.as_array().back().str("sha256")});
+            }
+        }
         if (config_.mission_evidence) {
             for (const auto& item : batch) {
                 const auto origin = public_http_origin(item.str("url"));
@@ -692,6 +702,7 @@ json::Value FeedSink::write_batch(const std::string& source, std::vector<json::V
     receipt.set("store", store_.describe());
     receipt.set("day", day);
     receipt.set("keys", keys);
+    if (verified.size()) receipt.set("verified_records", std::move(verified));
     if (config_.mission_evidence) receipt.set("evidence_origins", json::Array(evidence_origins.begin(), evidence_origins.end()));
     receipt.set("items_in", static_cast<long long>(items.size()));
     receipt.set("written", static_cast<long long>(keep));

@@ -754,6 +754,7 @@ Got Runner::get(Run& run, const Site& site, const std::string& url, const Header
     // A page in a person's own browser is that person's, and a streamed or stored file has its own place.
     const bool kept = run.log && !output && !body_sink && !site.attended_browser && run.log->begin_page(site.site_id, url, site.content_types, item);
     auto got = get_through(run, site, url, headers, cited, output, media_cap, body_sink, redirect_scope, index_archive, item);
+    if (got.ok && got.response.status == 200 && !got.response.truncated) run.coverage.mark(url, "acquired");
     if (kept && got.ok) run.log->keep_page(url, got.response);
     else if (kept) run.log->end_page(url);
     if (got.ok && versions) {
@@ -894,7 +895,9 @@ Got Runner::get_origin(Run& run, const Site& site, const std::string& url, const
     const auto* redirect_rules = got.robots && honor_robots && !got.gate.robots_override
                                      ? &got.robots->rules : nullptr;
     got.declared_ua = policy.declared_agent;
+    run.coverage.mark(url, "admitted");
     if (auto held = item && run.log ? run.log->saved(url) : std::nullopt) {
+        run.coverage.mark(url, "retained");
         got.response = std::move(*held);
         for (const auto& header : site.session_headers)
             if (std::find(header.hosts.begin(), header.hosts.end(), host) != header.hosts.end() &&
@@ -1208,7 +1211,10 @@ std::vector<std::tuple<std::string, std::string, std::string>> Runner::candidate
             if (bind_discovery_validators && (headers.empty() || !direct_response(response, q.url))) {
                 if (q.backfill) complete = false;
                 run.refuse(q.url, "list_unavailable", "HTTP 304 without a validator for the effective URL");
-            } else run.count(site, "list_not_modified");
+            } else {
+                run.coverage.mark(q.url, "unchanged");
+                run.count(site, "list_not_modified");
+            }
             continue;
         }
         if (response.status != 200 || ((bind_discovery_validators || durable_discovery) && response.truncated)) {
@@ -1217,7 +1223,7 @@ std::vector<std::tuple<std::string, std::string, std::string>> Runner::candidate
                        "HTTP " + std::to_string(response.status));
             continue;
         }
-        std::string body_sha;
+        std::string body_sha, original;
         bool unchanged;
         std::vector<std::tuple<std::string, std::string, std::string>> links;
         std::optional<Listing> listing;
@@ -1225,6 +1231,7 @@ std::vector<std::tuple<std::string, std::string, std::string>> Runner::candidate
             auto rendered = render_html && renders(site, response)
                                 ? render_page(run, site, response).html : std::string{};
             body_sha = sha256_hex(rendered.empty() ? response.body : rendered);
+            original = rendered.empty() ? body_sha : sha256_hex(response.body);
             unchanged = held && held->body_sha256 == body_sha && !q.backfill && !leads_on &&
                         (!bind_discovery_validators || held->response_url == response.final_url);
             if (!unchanged) {
@@ -1248,9 +1255,11 @@ std::vector<std::tuple<std::string, std::string, std::string>> Runner::candidate
             state_.save_page(url, etag, modified, body_sha, pacer_.now(), response_url);
         });
         if (unchanged) {
+            run.coverage.mark(q.url, "unchanged");
             run.count(site, "list_unchanged");
             continue;
         }
+        run.coverage.mark(q.url, "parsed");
         std::vector<std::string> page_next;
         if (listing && seed.kind == "json") note_api_relations(run, site, q.url, *listing);
         std::vector<std::pair<double, std::string>> sections;
@@ -1258,7 +1267,12 @@ std::vector<std::tuple<std::string, std::string, std::string>> Runner::candidate
         for (const auto& [link, text, date_text] : links) {
             const auto [target, section, article, next] = navigation.classify(
                 seed, response.final_url, link, text, spec.publisher_articles, durable_discovery);
-            if (target.empty()) continue;
+            if (target.empty()) {
+                run.coverage.refuse(link, "out_of_scope");
+                continue;
+            }
+            run.coverage.lead(target, q.url, original);
+            if (!article && !next && !(section && leads_on)) run.coverage.refuse(target, "navigation_excluded");
             if (leads_on && section && !visited.count(target)) {
                 const auto read = state_.control_get(section_scope, sha256_hex(site.site_id + "\n" + target));
                 sections.emplace_back(read ? std::stod(*read) : 0.0, target);
@@ -1270,6 +1284,7 @@ std::vector<std::tuple<std::string, std::string, std::string>> Runner::candidate
                 if (inserted) {
                     found.emplace_back(target, text, std::move(date));
                 } else {
+                    run.coverage.mark(target, "duplicate");
                     auto& lead = found[position->second];
                     auto& [prior_url, prior_title, prior_date] = lead;
                     if (spec.publisher_articles && prior_title.empty()) prior_title = text;
@@ -1332,6 +1347,7 @@ std::vector<std::tuple<std::string, std::string, std::string>> Runner::candidate
             }
         }
     }
+    for (const auto& url : waiting) run.coverage.refuse(url, "page_limit");
     if (!waiting.empty() && !spec.publisher_limits)
         run.refuse(waiting.front(), "seeds_skipped", std::to_string(waiting.size()) + " of " + std::to_string(seed_count) +
                    " seeds were not read; raise max_pages_per_run");
@@ -1352,7 +1368,11 @@ bool Runner::keep_first_new(Run& run, const Site& site, std::vector<State::Publi
     for (size_t i = from; i < found.size(); ++i) {
         const auto& url = std::get<0>(found[i]);
         places.erase(url);
-        if (!known.count(keys[i - from]) && room-- <= 0) { ++left; continue; }
+        if (!known.count(keys[i - from]) && room-- <= 0) {
+            run.coverage.refuse(url, "link_limit");
+            ++left;
+            continue;
+        }
         places.emplace(url, from + kept.size());
         kept.push_back(std::move(found[i]));
     }
@@ -1495,10 +1515,19 @@ int Runner::discover_publisher_sitemaps(Run& run, const Site& site, const std::v
             work->validator_binding = http_validator_binding(work->url, work->etag, work->last_modified, work->children);
             seen.clear();
             std::vector<State::PublisherLead> articles;
+            run.coverage.mark(work->url, response.status == 304 ? "unchanged" : "parsed");
+            const auto digest = response.status == 200 ? sha256_hex(response.body) : "";
             for (const auto& [link, published] : map.articles) {
                 auto url = spec.publisher_articles ? publisher_url(link) : url_defrag(link);
-                if (!admitted(url) || py_len(url) > 1024 || !wanted(url) || (!include.empty() && !matches(include, url)) ||
-                    !seen.insert(url).second) continue;
+                run.coverage.lead(url, work->url, digest);
+                if (!admitted(url) || py_len(url) > 1024 || !wanted(url) || (!include.empty() && !matches(include, url))) {
+                    run.coverage.refuse(url, "navigation_excluded");
+                    continue;
+                }
+                if (!seen.insert(url).second) {
+                    run.coverage.mark(url, "duplicate");
+                    continue;
+                }
                 articles.emplace_back(std::move(url), "", publisher_date(published) ? published : "");
             }
             if (!spec.publisher_articles) {
@@ -1879,7 +1908,11 @@ void Runner::site(Run& run, const Site& site) {
         };
         std::string url = forum ? forum->thread_url(raw_url) : raw_url;
         std::string key = page_item_key(spec, site, url);
-        if (!done_keys.insert(key).second) continue;  // the same thread listed twice (l50 and full URL)
+        run.coverage.mark(raw_url, "discovered");
+        if (!done_keys.insert(key).second) {
+            run.coverage.mark(raw_url, "duplicate");
+            continue;
+        }
         auto known = options_.afresh ? std::nullopt : state_.item(spec.watch_id, key);
         const bool document_refresh = known && !site.document_config_sha256.empty() &&
             state_.control_get("document_policy:" + spec.watch_id, key) != site.document_config_sha256;
@@ -1917,6 +1950,7 @@ void Runner::site(Run& run, const Site& site) {
             if (!revisit && !discovery_refresh && growth == grown.end() && !unfinished.count(key)) {
                 finish_lead();
                 std::lock_guard<std::mutex> g(run.mu);
+                run.coverage.mark(raw_url, "known");
                 run.skipped_known += 1;
                 continue;
             }
@@ -1930,6 +1964,7 @@ void Runner::site(Run& run, const Site& site) {
             (site.discord_messages ? discord_messages_emitted >= site.max_items_per_run :
                                     !reserve_request_item(run.run_id, key))) {
             complete = false;
+            run.coverage.refuse(raw_url, "item_limit");
             run.count(site, "deferred");
             continue;
         }
@@ -1988,6 +2023,7 @@ void Runner::site(Run& run, const Site& site) {
             state_.touch_item(spec.watch_id, key, pacer_.now(), revisit);
             finish_lead();
             std::lock_guard<std::mutex> g(run.mu);
+            run.coverage.mark(raw_url, "unchanged");
             run.unchanged += 1;
             continue;
         }
@@ -2569,6 +2605,7 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
         };
         if (commit || discord_summary || !site.document_config_sha256.empty()) state_.transaction(unchanged);
         else unchanged();
+        run.coverage.mark(url, "unchanged");
         std::lock_guard<std::mutex> g(run.mu);
         run.unchanged += 1;
         return false;
@@ -2580,6 +2617,7 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
             state_.save_item(state_watch, key, identity, state_url, etag, modified, version_digest, 0, now, true, revisit);
             checkpoint();
         });
+        run.coverage.refuse(url, "selection_excluded");
         run.count(site, "not_kept");
         return false;
     }
@@ -2806,6 +2844,8 @@ void Visit::keep_raw(RawBody raw) {
 
 void Runner::tally(Run& run, const std::vector<json::Value>& items) {
     for (const auto& it : items) {
+        if (const auto* watch = it.find("watch"))
+            run.coverage.extracted(it.str("url"), watch->str("body_sha256"), it.str("item_id"), it.integer("version"));
         if (it.has("context")) continue;  // post items are counted apart (native.post_items)
         const json::Value* w = it.find("watch");
         if (!w) continue;
@@ -3177,7 +3217,8 @@ RunResult Runner::run(const Spec& spec, const std::string& run_id) {
         run.log->kept(run.items);
         r.set("run_log", run.log->finish(cancelled(), pacer_.now() - started));
     }
-    result.receipt = r;
+    r.set("coverage", run.coverage.report(cancelled()));
+    result.receipt = std::move(r);
     result.items = std::move(run.items);
     result.raw = std::move(run.raw);
     return result;

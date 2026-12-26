@@ -88,6 +88,10 @@ TEST(a_question_sent_to_the_service_is_run_round_by_round_and_its_result_sealed)
     p.open();
     const auto id = p.submit();
     const auto job = p.reach(id, "completed");
+    const auto report = p.ask("GET", "/runs/" + id + "/coverage");
+    CHECK_EQ(report.str("schema"), "ghimera.coverage/1");
+    CHECK(report.find("stages")->integer("extracted") > 0);
+    CHECK(ghn::json::dump(report).find("example.org") == std::string::npos);
     CHECK_EQ(job.find("archive")->str("status"), "answered");
     CHECK_EQ(job.find("checkpoint")->integer("completed_rounds"), 2);
     CHECK_EQ(p.legs.load(), 3);  // two rounds, and the answer
