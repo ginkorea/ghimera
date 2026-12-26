@@ -50,8 +50,7 @@ PageNumber query_page_number(const std::string& url, const std::string& paramete
         const auto digits = std::string_view(field).substr(separator + 1);
         if (digits.empty() || digits.find_first_not_of("0123456789") != digits.npos) return {{}, false};
         long long parsed = 0;
-        if (std::from_chars(digits.data(), digits.data() + digits.size(), parsed).ec != std::errc{})
-            return {{}, false};
+        if (std::from_chars(digits.data(), digits.data() + digits.size(), parsed).ec != std::errc{}) return {{}, false};
         number.value = parsed;
     }
     return number;
@@ -82,9 +81,9 @@ std::string next_page(const std::string& current, const std::vector<std::string>
     return best ? best->second : "";
 }
 
-std::vector<std::tuple<std::string, std::string, std::string>> Runner::candidates(
-    Run& run, const Site& site, std::vector<std::function<void()>>& checkpoints, bool& complete, int page_limit,
-    bool durable_discovery, std::optional<bool> index_first, const ForumAdapter* forum) {
+std::vector<std::tuple<std::string, std::string, std::string>>
+Runner::candidates(Run& run, const Site& site, std::vector<std::function<void()>>& checkpoints, bool& complete,
+                   int page_limit, bool durable_discovery, std::optional<bool> index_first, const ForumAdapter* forum) {
     const Spec& spec = run.spec;
     const PageCollector collector(spec, site, *pages_);
     const PageNavigation navigation(site);
@@ -100,7 +99,8 @@ std::vector<std::tuple<std::string, std::string, std::string>> Runner::candidate
     };
     std::vector<Q> queue;
     for (const auto& seed : site.seeds)
-        if (const auto* reader = reader_for(seed.kind); reader && reader->route == Route::listing &&
+        if (const auto* reader = reader_for(seed.kind);
+            reader && reader->route == Route::listing &&
             !(spec.publisher_articles && spec.publisher_limits && seed.kind == "item"))
             queue.push_back({&seed, spec.publisher_articles ? publisher_url(seed.url) : seed.url, false});
     if (index_first)
@@ -115,14 +115,18 @@ std::vector<std::tuple<std::string, std::string, std::string>> Runner::candidate
     if (backfill_left) cursor = state_.cursor(spec.watch_id, site.site_id);
     if (cursor && !cursor->empty()) {
         for (const auto& seed : site.seeds)
-            if (seed.kind == "list" || seed.kind == "json") { queue.push_back({&seed, *cursor, true}); break; }
+            if (seed.kind == "list" || seed.kind == "json") {
+                queue.push_back({&seed, *cursor, true});
+                break;
+            }
     }
     const auto seed_scope = "publisher_seed_next:" + spec.watch_id;
     if (spec.publisher_articles && spec.publisher_limits) {
         // A query-paginated archive shares the publisher budget with its listing heads.
         const auto count = query_pagination ? queue.size() : seed_count;
         const auto end = queue.begin() + count;
-        for (size_t i = 0; i < count; ++i) queue[i].next_seed = queue[(i + 1) % count].url;
+        for (size_t i = 0; i < count; ++i)
+            queue[i].next_seed = queue[(i + 1) % count].url;
         if (auto next = state_.control_get(seed_scope, site.site_id)) {
             auto first = std::find_if(queue.begin(), end, [&](const Q& q) { return q.url == *next; });
             std::rotate(queue.begin(), first, end);
@@ -133,7 +137,8 @@ std::vector<std::tuple<std::string, std::string, std::string>> Runner::candidate
         for (auto& [url, title, date] : search_leads(run, site, seed)) {
             if (!found_urls.emplace(url, found.size()).second) continue;
             found.emplace_back(std::move(url), std::move(title), std::move(date));
-            if (durable_discovery) state_.queue_watch_leads(spec.watch_id, site.site_id, {&found.back(), 1}, pacer_.now());
+            if (durable_discovery)
+                state_.queue_watch_leads(spec.watch_id, site.site_id, {&found.back(), 1}, pacer_.now());
         }
     }
     const auto section_scope = "explore_read:" + spec.watch_id;
@@ -165,7 +170,8 @@ std::vector<std::tuple<std::string, std::string, std::string>> Runner::candidate
             auto url = spec.publisher_articles ? publisher_url(q.url) : q.url;
             if (!url.empty() && found_urls.emplace(url, found.size()).second) {
                 found.emplace_back(std::move(url), "", "");
-                if (durable_discovery) state_.queue_watch_leads(spec.watch_id, site.site_id, {&found.back(), 1}, pacer_.now());
+                if (durable_discovery)
+                    state_.queue_watch_leads(spec.watch_id, site.site_id, {&found.back(), 1}, pacer_.now());
             }
             continue;
         }
@@ -181,8 +187,9 @@ std::vector<std::tuple<std::string, std::string, std::string>> Runner::candidate
         if (durable_discovery) {
             page_key = "watch discovery " + spec.watch_id + " " + site.site_id + " " + q.url;
         } else if (bind_discovery_validators || !site.document_config_sha256.empty()) {
-            const auto prefix = spec.publisher_articles ? "publisher:" :
-                spec.rules().public_paths_only ? "discord:" : "document:";
+            const auto prefix = spec.publisher_articles          ? "publisher:"
+                                : spec.rules().public_paths_only ? "discord:"
+                                                                 : "document:";
             const auto kind = bind_discovery_validators ? " discovery " : " ";
             page_key = prefix + spec.watch_id + ":" + site.site_id + kind + q.url;
         }
@@ -190,9 +197,12 @@ std::vector<std::tuple<std::string, std::string, std::string>> Runner::candidate
         Headers headers;
         const bool render_html = site.render_html && seed.kind == "list";
         // A page that leads to sections is always read in full: they may have changed though it has not.
-        const bool leads_on = !site.explore.empty() && (seed.kind == "list" || seed.kind == "json") && q.depth < site.explore_depth;
-        if (q.depth) state_.control_set(section_scope, sha256_hex(site.site_id + "\n" + q.url), std::to_string(pacer_.now()));
-        if (held && !q.backfill && !render_html && !leads_on && (!bind_discovery_validators || held->response_url == q.url)) {
+        const bool leads_on =
+            !site.explore.empty() && (seed.kind == "list" || seed.kind == "json") && q.depth < site.explore_depth;
+        if (q.depth)
+            state_.control_set(section_scope, sha256_hex(site.site_id + "\n" + q.url), std::to_string(pacer_.now()));
+        if (held && !q.backfill && !render_html && !leads_on &&
+            (!bind_discovery_validators || held->response_url == q.url)) {
             if (!held->etag.empty()) headers.emplace_back("If-None-Match", held->etag);
             if (!held->last_modified.empty()) headers.emplace_back("If-Modified-Since", held->last_modified);
         }
@@ -208,7 +218,10 @@ std::vector<std::tuple<std::string, std::string, std::string>> Runner::candidate
             }
         }
         Got got = get(run, site, q.url, headers);
-        if (!got.ok) { if (q.backfill) complete = false; continue; }
+        if (!got.ok) {
+            if (q.backfill) complete = false;
+            continue;
+        }
         const Response& response = got.response;
         {
             std::lock_guard<std::mutex> g(run.mu);
@@ -227,8 +240,9 @@ std::vector<std::tuple<std::string, std::string, std::string>> Runner::candidate
         }
         if (response.status != 200 || ((bind_discovery_validators || durable_discovery) && response.truncated)) {
             if (q.backfill) complete = false;
-            run.refuse(q.url, "list_unavailable", response.truncated ? "discovery document exceeded the response limit" :
-                       "HTTP " + std::to_string(response.status));
+            run.refuse(q.url, "list_unavailable",
+                       response.truncated ? "discovery document exceeded the response limit"
+                                          : "HTTP " + std::to_string(response.status));
             continue;
         }
         std::string body_sha, original;
@@ -236,8 +250,8 @@ std::vector<std::tuple<std::string, std::string, std::string>> Runner::candidate
         std::vector<std::tuple<std::string, std::string, std::string>> links;
         std::optional<Listing> listing;
         try {
-            auto rendered = render_html && renders(site, response)
-                                ? render_page(run, site, response).html : std::string{};
+            auto rendered =
+                render_html && renders(site, response) ? render_page(run, site, response).html : std::string{};
             body_sha = sha256_hex(rendered.empty() ? response.body : rendered);
             original = rendered.empty() ? body_sha : sha256_hex(response.body);
             unchanged = held && held->body_sha256 == body_sha && !q.backfill && !leads_on &&
@@ -281,8 +295,8 @@ std::vector<std::tuple<std::string, std::string, std::string>> Runner::candidate
         std::vector<std::pair<double, std::string>> sections;
         const auto page_start = found.size();
         for (const auto& [link, text, date_text] : links) {
-            const auto [target, section, article, next] = navigation.classify(
-                seed, response.final_url, link, text, spec.publisher_articles, durable_discovery);
+            const auto [target, section, article, next] =
+                navigation.classify(seed, response.final_url, link, text, spec.publisher_articles, durable_discovery);
             if (target.empty()) {
                 run.coverage.refuse(link, "out_of_scope");
                 continue;
@@ -315,8 +329,10 @@ std::vector<std::tuple<std::string, std::string, std::string>> Runner::candidate
             }
         }
         // Sections not read for longest go first, so a page limit still reaches all of them over time.
-        std::stable_sort(sections.begin(), sections.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-        for (const auto& [_, target] : sections) queue.push_back({q.seed, target, false, {}, q.depth + 1});
+        std::stable_sort(sections.begin(), sections.end(),
+                         [](const auto& a, const auto& b) { return a.first < b.first; });
+        for (const auto& [_, target] : sections)
+            queue.push_back({q.seed, target, false, {}, q.depth + 1});
         if (site.max_links_per_page && keep_first_new(run, site, found, found_urls, page_start, forum)) {
             // The rest are still on this page: forget that it was read, so the next run takes them.
             checkpoints.push_back([this, url = page_key] { state_.save_page(url, "", "", "", pacer_.now()); });
@@ -349,24 +365,29 @@ std::vector<std::tuple<std::string, std::string, std::string>> Runner::candidate
         std::string following = next_page(page_url, page_next, site.paginate_order, site.paginate_query_parameter);
         if (listing && seed.kind == "json")
             for (const auto& entry : listing->entries)
-                if (entry.relation == "pagination" && following.empty() && link_admitted(site, entry.url)) following = entry.url;
+                if (entry.relation == "pagination" && following.empty() && link_admitted(site, entry.url))
+                    following = entry.url;
         if (visited.count(following)) following.clear();
         if (q.backfill) {
-            checkpoints.push_back([this, &spec, &site, following] { state_.set_cursor(spec.watch_id, site.site_id, following); });
+            checkpoints.push_back(
+                [this, &spec, &site, following] { state_.set_cursor(spec.watch_id, site.site_id, following); });
             if (!following.empty()) queue.push_back({q.seed, following, true});
         } else if (!new_leads.empty() && unseen == new_leads.size() && !following.empty()) {
             queue.push_back({q.seed, following, false});  // every link here is new: catch up
             paged.insert(following);
             if (site.backfill_pages_per_run && !cursor) {
-                checkpoints.push_back([this, &spec, &site, following] { state_.set_cursor(spec.watch_id, site.site_id, following); });
+                checkpoints.push_back(
+                    [this, &spec, &site, following] { state_.set_cursor(spec.watch_id, site.site_id, following); });
                 cursor = following;
             }
         }
     }
-    for (const auto& url : waiting) run.coverage.refuse(url, "page_limit");
+    for (const auto& url : waiting)
+        run.coverage.refuse(url, "page_limit");
     if (!waiting.empty() && !spec.publisher_limits)
-        run.refuse(waiting.front(), "seeds_skipped", std::to_string(waiting.size()) + " of " + std::to_string(seed_count) +
-                   " seeds were not read; raise max_pages_per_run");
+        run.refuse(waiting.front(), "seeds_skipped",
+                   std::to_string(waiting.size()) + " of " + std::to_string(seed_count) +
+                       " seeds were not read; raise max_pages_per_run");
     return found;
 }
 
@@ -420,11 +441,13 @@ void Runner::note_api_relations(Run& run, const Site& site, const std::string& p
             state_.control_set(scope, key, json::dump(held));
         }
     });
-    for (const auto& [relation, count] : counted) run.count(site, "api_" + relation, count);
+    for (const auto& [relation, count] : counted)
+        run.count(site, "api_" + relation, count);
 }
 
 // The list itself as an item: its summaries stay even when a page behind it can't be read.
-void Runner::emit_listing(Run& run, const Site& site, const Seed& seed, const std::string& url, const Got& got, const Listing& listing) {
+void Runner::emit_listing(Run& run, const Site& site, const Seed& seed, const std::string& url, const Got& got,
+                          const Listing& listing) {
     const auto& response = got.response;
     if (response.truncated) throw std::runtime_error("the list exceeded the response limit");
     RawBody raw{sha256_hex(response.body), response.content_type(), response.body, run.spec.record_source};
@@ -443,20 +466,24 @@ void Runner::emit_listing(Run& run, const Site& site, const Seed& seed, const st
     event.revision = sha256_hex(canonical_bytes(*event.provider.find("listing")));
     // Not the key a page has, so a revisit never reads the list as an article.
     const auto key = site.site_id + ":listing:" + url;
-    if (emit_extracted(run, site, key, state_.item(run.spec.watch_id, key), false, url, "", got, std::move(content), raw, "",
-                       &event) && !options_.stage_items) {
+    if (emit_extracted(run, site, key, state_.item(run.spec.watch_id, key), false, url, "", got, std::move(content),
+                       raw, "", &event) &&
+        !options_.stage_items) {
         std::lock_guard<std::mutex> lock(run.mu);
         run.raw.push_back(std::move(raw));
     }
 }
 
-int Runner::discover_publisher_sitemaps(Run& run, const Site& site, const std::vector<std::string>& roots, int page_limit) {
+int Runner::discover_publisher_sitemaps(Run& run, const Site& site, const std::vector<std::string>& roots,
+                                        int page_limit) {
     if (roots.empty() || !page_limit) return 0;
     const auto& spec = run.spec;
     const auto pass = state_.begin_publisher_sitemaps(spec.watch_id, site.site_id, roots);
     std::vector<Regex> include, exclude;
-    for (const auto& pattern : site.follow) include.emplace_back(pattern);
-    for (const auto& pattern : site.stop) exclude.emplace_back(pattern);
+    for (const auto& pattern : site.follow)
+        include.emplace_back(pattern);
+    for (const auto& pattern : site.stop)
+        exclude.emplace_back(pattern);
     auto matches = [](const std::vector<Regex>& rules, const std::string& url) {
         return std::any_of(rules.begin(), rules.end(), [&](const Regex& rule) { return rule.search(url).has_value(); });
     };
@@ -464,11 +491,13 @@ int Runner::discover_publisher_sitemaps(Run& run, const Site& site, const std::v
         return !url.empty() && site.allows(public_http_host(url)) && !matches(exclude, url);
     };
     std::vector<std::string> terms;
-    for (const auto& term : site.terms) terms.push_back(ascii_lower(term));
+    for (const auto& term : site.terms)
+        terms.push_back(ascii_lower(term));
     auto wanted = [&](const std::string& url) {
         if (terms.empty()) return true;
         const auto haystack = ascii_lower(url);
-        return std::any_of(terms.begin(), terms.end(), [&](const auto& term) { return haystack.find(term) != std::string::npos; });
+        return std::any_of(terms.begin(), terms.end(),
+                           [&](const auto& term) { return haystack.find(term) != std::string::npos; });
     };
     int attempted = 0;
     while (attempted < page_limit && !(options_.cancelled && options_.cancelled())) {
@@ -482,7 +511,8 @@ int Runner::discover_publisher_sitemaps(Run& run, const Site& site, const std::v
             continue;
         }
         Headers headers;
-        if (work->validator_binding == http_validator_binding(work->url, work->etag, work->last_modified, work->children)) {
+        if (work->validator_binding ==
+            http_validator_binding(work->url, work->etag, work->last_modified, work->children)) {
             if (!work->etag.empty()) headers.emplace_back("If-None-Match", work->etag);
             if (!work->last_modified.empty()) headers.emplace_back("If-Modified-Since", work->last_modified);
         }
@@ -497,8 +527,9 @@ int Runner::discover_publisher_sitemaps(Run& run, const Site& site, const std::v
         const auto& response = got.response;
         run.count(site, "sitemap_pages");
         if ((response.status != 200 && response.status != 304) || response.truncated) {
-            run.refuse(work->url, "sitemap_unavailable", response.truncated ? "sitemap exceeded the response limit" :
-                       "HTTP " + std::to_string(response.status));
+            run.refuse(work->url, "sitemap_unavailable",
+                       response.truncated ? "sitemap exceeded the response limit"
+                                          : "HTTP " + std::to_string(response.status));
             retry();
             continue;
         }
@@ -508,12 +539,13 @@ int Runner::discover_publisher_sitemaps(Run& run, const Site& site, const std::v
                 if (work->children.empty() || headers.empty() || !direct_response(response, work->url))
                     throw std::runtime_error("sitemap returned 304 without a validator for the effective URL");
                 const auto cached = json::parse(work->children);
-                for (const auto& child : cached.as_array()) map.children.push_back(child.as_string());
+                for (const auto& child : cached.as_array())
+                    map.children.push_back(child.as_string());
                 run.count(site, "sitemap_not_modified");
             } else {
                 constexpr long long max_xml = 8 * 1024 * 1024;
                 map = pages_->sitemap(response.body, response.final_url, std::min(max_xml, spec.max_body_bytes),
-                                   State::publisher_frontier_limit);
+                                      State::publisher_frontier_limit);
                 const bool use_validators = direct_response(response, work->url);
                 work->etag = use_validators ? response.header("etag") : "";
                 work->last_modified = use_validators ? response.header("last-modified") : "";
@@ -529,7 +561,8 @@ int Runner::discover_publisher_sitemaps(Run& run, const Site& site, const std::v
                 }
             }
             work->children = json::dump(cached);
-            work->validator_binding = http_validator_binding(work->url, work->etag, work->last_modified, work->children);
+            work->validator_binding =
+                http_validator_binding(work->url, work->etag, work->last_modified, work->children);
             seen.clear();
             std::vector<State::PublisherLead> articles;
             run.coverage.mark(work->url, response.status == 304 ? "unchanged" : "parsed");
@@ -537,7 +570,8 @@ int Runner::discover_publisher_sitemaps(Run& run, const Site& site, const std::v
             for (const auto& [link, published] : map.articles) {
                 auto url = spec.publisher_articles ? publisher_url(link) : url_defrag(link);
                 run.coverage.lead(url, work->url, digest);
-                if (!admitted(url) || py_len(url) > 1024 || !wanted(url) || (!include.empty() && !matches(include, url))) {
+                if (!admitted(url) || py_len(url) > 1024 || !wanted(url) ||
+                    (!include.empty() && !matches(include, url))) {
                     run.coverage.refuse(url, "navigation_excluded");
                     continue;
                 }
@@ -583,7 +617,9 @@ void Runner::discover_index(Run& run, const Site& site, const Seed& seed) {
             if (!held || held->body_sha256 != body_sha) {
                 std::vector<IndexWindow> files;
                 try {
-                    files = index_files(decode_body(response.body, response.header("content-type"), nullptr, site.extraction.default_encoding), seed);
+                    files = index_files(decode_body(response.body, response.header("content-type"), nullptr,
+                                                    site.extraction.default_encoding),
+                                        seed);
                 } catch (const std::exception& error) {
                     run.refuse(seed.url, "list_unreadable", error.what());
                     return;
@@ -596,12 +632,14 @@ void Runner::discover_index(Run& run, const Site& site, const Seed& seed) {
             } else {
                 run.count(site, "list_unchanged");
             }
-            state_.save_page(page_key, response.header("etag"), response.header("last-modified"), body_sha, pacer_.now());
+            state_.save_page(page_key, response.header("etag"), response.header("last-modified"), body_sha,
+                             pacer_.now());
         } else if (response.status == 304) {
             run.count(site, "list_not_modified");
         } else {
-            run.refuse(seed.url, "list_unavailable", response.truncated ? "index pointer exceeded the byte limit" :
-                       "HTTP " + std::to_string(response.status));
+            run.refuse(seed.url, "list_unavailable",
+                       response.truncated ? "index pointer exceeded the byte limit"
+                                          : "HTTP " + std::to_string(response.status));
         }
     }
 }
@@ -626,21 +664,25 @@ void Runner::read_indexes(Run& run, const Site& site, const ForumAdapter* forum)
     });
     const auto compile = [](const std::vector<std::string>& patterns) {
         std::vector<Regex> result;
-        for (const auto& pattern : patterns) result.emplace_back(pattern);
+        for (const auto& pattern : patterns)
+            result.emplace_back(pattern);
         return result;
     };
     const auto follow = compile(site.follow), stop = compile(site.stop);
     const auto matches = [](const auto& patterns, const std::string& url) {
-        return std::any_of(patterns.begin(), patterns.end(), [&](const auto& pattern) { return pattern.search(url).has_value(); });
+        return std::any_of(patterns.begin(), patterns.end(),
+                           [&](const auto& pattern) { return pattern.search(url).has_value(); });
     };
     std::vector<std::string> terms;
     terms.reserve(site.terms.size());
-    for (const auto& term : site.terms) terms.push_back(ascii_lower(term));
+    for (const auto& term : site.terms)
+        terms.push_back(ascii_lower(term));
     const auto admitted = [&](const std::string& url) {
         if (!site.allows(url_host(url)) || matches(stop, url) || !matches(follow, url)) return false;
         if (terms.empty()) return true;
         const auto lower = ascii_lower(url);
-        return std::any_of(terms.begin(), terms.end(), [&](const auto& term) { return lower.find(term) != std::string::npos; });
+        return std::any_of(terms.begin(), terms.end(),
+                           [&](const auto& term) { return lower.find(term) != std::string::npos; });
     };
     for (const auto& [pending, source] : files) {
         const auto& file = pending.url;
@@ -661,8 +703,9 @@ void Runner::read_indexes(Run& run, const Site& site, const ForumAdapter* forum)
             continue;
         }
         if (response.status != 200 || response.truncated) {
-            run.refuse(file, "index_unavailable", response.truncated ? "index file exceeded the byte limit" :
-                       "HTTP " + std::to_string(response.status));
+            run.refuse(file, "index_unavailable",
+                       response.truncated ? "index file exceeded the byte limit"
+                                          : "HTTP " + std::to_string(response.status));
             continue;
         }
         std::optional<std::vector<std::string>> decoded;
@@ -689,7 +732,8 @@ void Runner::read_indexes(Run& run, const Site& site, const ForumAdapter* forum)
             if (stopped()) return;
             const auto count = std::min(lookup_batch, urls.size() - offset);
             keys.clear();
-            for (size_t i = 0; i < count; ++i) keys.push_back(source_key(urls[offset + i]));
+            for (size_t i = 0; i < count; ++i)
+                keys.push_back(source_key(urls[offset + i]));
             const auto known = state_.known_keys(watch, keys);
             for (size_t i = 0; i < count; ++i) {
                 if (known.count(keys[i]) || !queued.insert(std::move(keys[i])).second) continue;
@@ -700,8 +744,9 @@ void Runner::read_indexes(Run& run, const Site& site, const ForumAdapter* forum)
         }
         urls.erase(selected, urls.end());
         if (stopped()) break;
-        if (!state_.finish_index_file(watch, site.site_id, seed.url, file,
-                                      sha256_hex(response.body), urls, now, stopped)) break;
+        if (!state_.finish_index_file(watch, site.site_id, seed.url, file, sha256_hex(response.body), urls, now,
+                                      stopped))
+            break;
         run.count(site, "index_files_read");
     }
 }
@@ -733,9 +778,13 @@ void Runner::discover_publisher_site(Run& run, const Site& site) {
     }
     auto cands = candidates(run, site, checkpoints, complete, page_limit);
     const bool saved = state_.queue_publisher_leads(spec.watch_id, site.site_id, cands);
-    if (!saved) run.refuse(site.seeds.front().url, "publisher_frontier_full", "draining the saved article frontier");
+    if (!saved)
+        run.refuse(site.seeds.front().url, "publisher_frontier_full", "draining the saved article frontier");
     else if (complete && !(options_.cancelled && options_.cancelled()))
-        state_.transaction([&] { for (const auto& checkpoint : checkpoints) checkpoint(); });
+        state_.transaction([&] {
+            for (const auto& checkpoint : checkpoints)
+                checkpoint();
+        });
     if (!next_turn.empty() && !(options_.cancelled && options_.cancelled()))
         state_.control_set(turn_scope, site.site_id, next_turn);
 }

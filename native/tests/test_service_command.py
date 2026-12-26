@@ -1,6 +1,5 @@
 """The api command with --service, and the delivery command, as programs. Loopback and made-up pages only."""
 
-import base64
 import concurrent.futures
 import contextlib
 import gzip

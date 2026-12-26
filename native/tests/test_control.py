@@ -1,7 +1,6 @@
 """Local acquisition API test using only synthetic replay traffic."""
 
 import contextlib
-from datetime import datetime, timedelta, timezone
 import errno
 import fcntl
 import gzip
@@ -16,19 +15,20 @@ import tempfile
 import threading
 import time
 import zipfile
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-
-from control_fixtures import UnixConnection as UnixConnection, press_office, request, service, wait_until
 from control_discovery import (
     test_overlapping_publisher_routes_settle_one_article_version,
+    test_plain_feed_frontier_survives_a_rolling_feed,
+    test_plain_feed_publication_dates_survive_revisits,
     test_publisher_discovery_rechecks_an_unchanged_feed_at_a_new_url,
     test_publisher_feed_headline_corrections_survive_article_304,
-    test_plain_feed_publication_dates_survive_revisits,
-    test_plain_feed_frontier_survives_a_rolling_feed,
 )
+from control_fixtures import UnixConnection as UnixConnection
+from control_fixtures import press_office, request, service, wait_until
 
 
 def test_lease_precedes_sqlite(binary):
