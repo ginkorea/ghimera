@@ -28,6 +28,14 @@ ReaderPolicy::ReaderPolicy(const Spec& spec, const Site& site)
       declared_agent(public_paths || wikimedia_watch(site) || (site.first_alert && site.first_alert->movement)),
       record_response(!site.first_alert), robots_limit(wikimedia_watch(site) ? 512 * 1024 : 0) {}
 
+// Discovery and acquisition must apply the same source-specific limits to a recorded decision.
+void ReaderPolicy::constrain(Gate& gate, const Site& site, const RunnerOptions& options, bool attachment) const {
+    if (public_paths || !options.allow_robots_override || site.render_html || options.response_only)
+        gate.robots_override = false;
+    if (public_paths || ranked || options.watch_request_max_items > 0 || attachment || site.render_html || options.response_only)
+        gate.api_terms = false;
+}
+
 bool ReaderPolicy::allows(Visit& visit, const std::string& url) const {
     const auto& site = visit.site;
     if (public_paths) {

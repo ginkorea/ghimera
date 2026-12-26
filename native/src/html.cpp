@@ -398,6 +398,8 @@ std::string iconv_name(std::string name) {
     return name;
 }
 
+}  // namespace
+
 std::string html_base_url(const HtmlDoc& doc, const std::string& url) {
     for (auto* element : doc.iter({"base"})) {
         const auto href = attr(element, "href");
@@ -405,8 +407,6 @@ std::string html_base_url(const HtmlDoc& doc, const std::string& url) {
     }
     return url;
 }
-
-}  // namespace
 
 std::string css_to_xpath(const std::string& css) {
     CssParser p{css};

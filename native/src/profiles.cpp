@@ -361,6 +361,19 @@ Value read(const std::string& path) {
         ? json::parse(input) : toml_to_json(input);
 }
 
+Value starter(const std::string& id, const std::string& url, const std::string& kind, const std::string& source) {
+    if (!is_authored_http_url(url)) refuse("profiles init", "enter a credential-free HTTP or HTTPS seed");
+    if (kind != "item" && kind != "list" && kind != "feed" && kind != "sitemap")
+        refuse("profiles init", "for custom mappings start from a reader example or migrate an existing watch");
+    const auto host = url_host(url);
+    auto site = fields({{"hosts", json::Array{host}}, {"seeds", json::Array{fields({{"url", url}, {"kind", kind}})}}});
+    if (kind != "item") site.set("follow", json::Array{R"(^https?://)"});
+    auto watch = fields({{"mode", "standing"}, {"sites", json::Array{id}}, {"record_source", source}, {"schedule", "0 * * * *"}});
+    auto draft = fields({{"schema", "ghimera.profiles/1"}, {"sites", fields({{id, site}})}, {"profiles", fields({{"monitor", watch}})}});
+    compile(draft);
+    return draft;
+}
+
 Value command(const std::vector<std::string>& args) {
     if (!args.empty() && args[0] == "init") {
         if (args.size() > 5) refuse("profiles init", "use [NAME URL [KIND [RECORD_SOURCE]]]");
@@ -375,16 +388,7 @@ Value command(const std::vector<std::string>& args) {
         const auto id = ask(1, "Site name"), url = ask(2, "Seed URL");
         const auto kind = ask(3, "Reader [item], list, feed or sitemap", "item");
         const auto source = ask(4, "Record source [web_news]", "web_news");
-        if (!is_authored_http_url(url)) refuse("profiles init", "enter a credential-free HTTP or HTTPS seed");
-        if (kind != "item" && kind != "list" && kind != "feed" && kind != "sitemap")
-            refuse("profiles init", "for custom mappings start from a reader example or migrate an existing watch");
-        const auto host = url_host(url);
-        auto site = fields({{"hosts", json::Array{host}}, {"seeds", json::Array{fields({{"url", url}, {"kind", kind}})}}});
-        if (kind != "item") site.set("follow", json::Array{R"(^https?://)"});
-        auto watch = fields({{"mode", "standing"}, {"sites", json::Array{id}}, {"record_source", source}, {"schedule", "0 * * * *"}});
-        auto draft = fields({{"schema", "ghimera.profiles/1"}, {"sites", fields({{id, site}})}, {"profiles", fields({{"monitor", watch}})}});
-        compile(draft);
-        return draft;
+        return starter(id, url, kind, source);
     }
     if (args.size() == 2) {
         if (args[0] == "migrate") return migrate(read(args[1]));

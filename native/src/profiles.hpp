@@ -27,5 +27,6 @@ bool compatible(const Spec& before, const Spec& after);
 Catalog installed(const std::string& specs_directory);
 Value migrate(const Value& watch);
 Value read(const std::string& path);
+Value starter(const std::string& id, const std::string& url, const std::string& kind, const std::string& source);
 Value command(const std::vector<std::string>& args);
 }  // namespace ghn::profiles

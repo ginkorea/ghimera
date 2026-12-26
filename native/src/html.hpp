@@ -75,6 +75,8 @@ std::string attr(xmlNode* node, const char* name);
 std::string tag_of(xmlNode* node);
 std::optional<std::string> match_author(const Regex& pattern, const std::string& text);
 
+std::string html_base_url(const HtmlDoc& doc, const std::string& url);
+
 // Every anchor's absolute URL (fragment dropped) and text, in page order, once each.
 enum class AnchorFragments { remove, preserve };
 std::vector<std::pair<std::string, std::string>> anchors(const HtmlDoc& doc, const std::string& base_url,

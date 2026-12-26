@@ -874,8 +874,7 @@ Got Runner::get_origin(Run& run, const Site& site, const std::string& url, const
         run.refuse(url, got.gate.code, got.gate.detail);
         return got;
     }
-    if (policy.public_paths || !options_.allow_robots_override || site.render_html || options_.response_only) got.gate.robots_override = false;
-    if (policy.public_paths || policy.ranked || watch_request || output || site.render_html || options_.response_only) got.gate.api_terms = false;
+    policy.constrain(got.gate, site, options_, output != nullptr);
     if (!got.gate.api_terms) {
         RobotsEntry rules = robots_for(run, site, url, got.gate, public_scope, resource_time);
         got.robots = std::make_shared<RobotsEntry>(rules);
