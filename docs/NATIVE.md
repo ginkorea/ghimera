@@ -491,8 +491,32 @@ have no pretrained weights. The program never fetches assets. Model loading
 occurs inside the worker memory and time limits. Every graph is checked for
 external tensors and the evidence includes the runtime version and manifest
 digest. Qualify the chosen exports on representative synthetic documents
-before use. Research policies that require the Python standard pipeline
-retain their existing restrictions.
+before use. For the native research binding, see the next section.
+
+### Pinning a research document reader
+
+Run `ghimera-native document policy --documents FILE` on the target.
+Use its `document_config_sha256` and its effective `settings.max_input_bytes`
+in the research recipe. The example below shows the field names. Replace
+the all-zero digest with the actual result.
+
+```toml
+[document_extraction]
+schema = "ghimera.native-document-extraction/1"
+reader_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+max_input_bytes = 16777216
+languages = ["en", "es"]
+```
+
+The native policy pins the entire reader including its limits, files,
+reading order, OCR, tables and layout. If the reader declares media rules,
+include the same `[document_extraction.media]` table. Pin all engine files
+in the reader. Supply the same `--documents FILE` to the service. A site
+can reference the reader digest across all three modes. The research
+record keeps the recipe digest, which covers the reader digest, plus the
+source, layout, artifact manifest and parser revision. A changed reader
+requires fresh approval. Existing Python standard-pipeline policies keep
+their original meaning. They cannot silently select native models.
 
 ## What matches the Python core, and how it is held there
 

@@ -4,6 +4,42 @@ These configured integrations shipped on the ghimera 0.4.0 line after the
 immutable 0.3.0 artifacts. Release status is distinct from acceptance against
 representative production CAPTCHA sites, which remains open.
 
+## Native provider diagnostics
+
+The C++ integration is **partial**. By default it makes no gateway calls.
+Use a dedicated file with a reviewed `[challenges]` section. For one local
+status check against the configured provider, run the following command
+with an exact authorized origin.
+
+```sh
+ghimera-native gateway-status gateway.toml https://publisher.example
+```
+
+The provider must have an explicit numeric loopback HTTP endpoint ending in
+`/v1`. The diagnostic sends a read-only GET to the local service root. It
+sends no source address, credential or cookie. Readiness requires a JSON
+provider readiness message and matching version. A provider without this
+status format remains unverified. There is no redirect, provider fallback
+or status-based authorization. The test providers are synthetic.
+
+On a collection service, opt in with `--gateway-status FILE`. Preflight
+validates the configuration offline. For eligible challenged responses
+the collector retains the original refusal, holds the host, checks the
+local provider and records a bounded `gateway_checks` entry in the run
+receipt. The entry gives the policy and response digests, provider,
+version, attempt, site, status, reason and operator action. The gateway
+response body is discarded. The check respects the attempt ceiling,
+remaining request time and a five-second maximum. Replay, redirected,
+session-bound, Tor, attended browser and API requests are excluded.
+Native diagnostics accept canonical standard-port origins and refuse
+automated verification settings.
+
+An operator can inspect the refusal and use the independently approved
+attended-browser procedure if applicable. Native diagnostics never release
+a hold, submit challenges, obtain or replay clearance cookies, or initiate
+another source request. Existing Python integration settings and behavior
+are unchanged. The remaining sections describe that Python integration.
+
 ## Integration status and activation
 
 Use the existing Patchright renderer for ordinary JavaScript pages. Select one

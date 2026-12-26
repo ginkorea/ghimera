@@ -11,8 +11,8 @@ silently fall back to an external LLM.
 
 **Release 0.6.0.** In preparation: there is no tag or wheel yet. ghimera comes in two parts that share their formats: the Python
 library and commands, and `ghimera-native`, a C++20 collector for scheduled standing
-watches, bounded missions and research questions. The C++ collector implements 188 of the
-192 listed capabilities, including optional ONNX builds. See [remaining gaps](docs/FINISHING.md) and the
+watches, bounded missions and research questions. The native collector implements 191 of the
+192 listed capabilities with optional inference libraries. A15 retains Python gateway recovery. See [remaining gaps](docs/FINISHING.md) and the
 [Linux installation and qualification guide](docs/PRODUCTION.md). Both are in this repository. See the
 [changelog](CHANGELOG.md).
 

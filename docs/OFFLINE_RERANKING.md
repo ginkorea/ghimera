@@ -188,10 +188,9 @@ Use the installed ONNX Runtime version and verify both file digests. For
 real deployments, independently qualify an appropriate cross-encoder and
 its matching vocabulary. Approve the new config digest before use.
 
-- `ghimera.offline-reranking/3` selects `native_onnx_wordpiece/1` on CPU.
-  Existing /1 and /2 policies retain their Python semantics and cannot be
-  silently upgraded. Direct PyTorch weights and arbitrary tokenizer JSON
-  still require the corresponding Python runtimes.
+- The original CPU runtime is `native_onnx_wordpiece/1` in
+  `ghimera.offline-reranking/3`. Existing /1 and /2 policies retain their
+  Python semantics and journal identities.
 - The vocabulary uses line numbers starting at zero. The input recipe
   applies Unicode NFKC and case folding, separates whitespace, ASCII
   punctuation and Han characters, then uses longest-match WordPiece with
@@ -207,3 +206,70 @@ its matching vocabulary. Approve the new config digest before use.
 - Run reservations and result acknowledgments use the existing journal.
   Explicit replay checks the original request and acknowledgment. An
   unknown outcome stays held. There is no implicit Python fallback.
+
+### Serialized tokenizers and direct classifiers
+
+Build on the target architecture with Cargo and a C++20 toolchain.
+The default build excludes both optional dependencies. Enable either
+option separately or combine them as follows.
+
+```sh
+cmake -S native -B build-models -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DGHN_TOKENIZERS=ON -DGHN_ONNX=ON
+cmake --build build-models --parallel 2
+GHIMERA_NATIVE_BUILD=$PWD/build-models scripts/verify.sh native
+python scripts/verify_native_models.py build-models/ghimera-native --onnx-version 1.26.0
+```
+
+Supply the installed ONNX Runtime version for that last test. Omit
+`--onnx-version` on a Tokenizers-only build. The verification driver runs
+synthetic policy migration, model preparation and tamper checks with no
+Python on the collector's PATH. Test-only fixture regeneration uses
+`scripts/generate_classifier_fixtures.py`. The native worker loads the
+resulting files directly.
+
+| Runtime under /3 | Build | Artifact contract |
+| --- | --- | --- |
+| `native_onnx_wordpiece/1` | ONNX | One standalone graph and the explicit text vocabulary above |
+| `native_onnx_tokenizers/1` | ONNX and Tokenizers | The same named inputs and single logit, with a tokenizer JSON file |
+| `native_safetensors/1` | Tokenizers | Direct BERT, RoBERTa or XLM-R sequence classifier, config, weights and tokenizer JSON |
+
+The two JSON paths use the native Hugging Face Tokenizers library 0.23.2
+through a small Rust static adapter. The Cargo lock file pins transitive
+dependencies. Pair normalization, pre-tokenization, added tokens and
+post-processing come from the serialized configuration. BPE dropout is
+refused. The worker disables implicit truncation and padding. ONNX
+batches use the declared padding direction, IDs and attention masks.
+The direct classifier processes complete unpadded pairs individually.
+
+The C++ CPU classifier loads `config.json` and declared PyTorch safetensors
+shards by tensor name. It accepts FP32, FP16 and BF16 weights, absolute
+positions, GELU, ReLU or SiLU activation and a single output logit.
+It evaluates in float32 with double accumulation for normalization.
+The model must have exactly the expected tensor names and dimensions.
+Pickle, remote model code, custom layers and unrelated architectures are
+unsupported. The native path performs no conversion. Existing Python
+policies remain available for other supported Transformers models.
+Provision enough memory for input bytes, decoded weights, activations
+and the worker. CPU and wall limits still apply to large attention windows.
+
+### Preview and approve a policy change
+
+Use a standalone legacy policy file or a corpus configuration. Set the
+worker memory budget explicitly. Run one of the following commands.
+
+```sh
+ghimera-native store native-policy old-onnx.toml --bubblewrap /usr/bin/bwrap \
+  --memory-mb 2048 > candidate-onnx.toml
+ghimera-native store native-policy old-transformers.toml --bubblewrap /usr/bin/bwrap \
+  --memory-mb 4096 --tokenizer tokenizer.json --pad-id 0 --pad-token '[PAD]' > candidate-weights.toml
+ghimera-native store check-ranker candidate-weights.toml
+```
+
+Review the emitted `[reranking]` table before use. Verify the tokenizer's
+actual pad token, segment IDs and post-processing. For ONNX, preserve
+the exact installed and approved runtime version. The tool copies the
+manifest, revision and ranking limits, restricts concurrency to one worker
+and one interop thread and sets fatal-only ONNX logging. It leaves the
+input, corpus and old journal untouched. Use a newly approved corpus
+identity. Never copy an acknowledgment across policy identities.

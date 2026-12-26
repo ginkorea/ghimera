@@ -109,7 +109,32 @@ pinned model exports separately. Verify the complete runtime dependency chain
 in the isolated helper, including its memory limits. Run both the lightweight
 and enabled test suites. Existing Python policies keep their original backend.
 
+For ONNX tokenizer JSON, add `-DGHN_TOKENIZERS=ON`. The same option alone
+enables direct safetensors scoring without ONNX. Cargo builds the pinned
+Tokenizers static library on the build host. The service requires neither
+Cargo nor a Python interpreter for this path. Install the reviewed model
+files separately and use `ghimera-native store check-ranker FILE` under
+the intended service account before approval. This command prepares the
+model within the configured worker limits. It can create the private work
+directory and never opens the corpus. The package script expects compatible
+ONNX shared libraries on the target when that option is selected.
+
+Use `--native-only` on preflight and collection commands to reject external
+worker flags. See [native operation selection](WORKER-PROTOCOL.md#native-operation-selection)
+for the exact boundary of this check.
+
 ## Storage and recovery
+
+New watch databases use 2 KiB SQLite pages. Existing databases keep their
+original page size. No vacuum or rewrite is required. Schema installation
+and compatible upgrades run in one transaction. Keep the database and WAL
+sidecars together, use the verified backup procedure, and account for
+temporary WAL and checkpoint space separately from retained evidence.
+The controller benchmark now reports startup write bytes, write calls,
+bytes submitted to write operations and WAL size in addition to throughput.
+Linux process counters include activity beyond the database. Measure
+physical media wear on the intended hardware.
+
 
 | Owner and location | Recovery and retention rule |
 | --- | --- |

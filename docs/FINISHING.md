@@ -3,8 +3,7 @@
 The plan for the redesign, and the list of all 192 capabilities, are in [NEXT-STEPS.md](../NEXT-STEPS.md).
 
 ghimera is one project in two languages. The C++ collector is in `native/`, the Python library in `src/ghimera/`. Of the
-192 capabilities, 188 are native including optional builds, two are partial, one is Python-only
-and one needs a native model backend. See [Linux deployment and qualification](PRODUCTION.md).
+192 capabilities, 191 have a native implementation including optional builds. A15 remains partial. See [Linux deployment and qualification](PRODUCTION.md).
 
 ## Build and test the C++
 
@@ -58,11 +57,11 @@ new evidence. Before that, `test_intent_research.py` and `test_research_reuse.py
 | Capability | Native support | Deployment choice |
 | --- | --- | --- |
 | B28–B31, PDF layout, tables, RapidOCR and Tesseract | Native | Use [pinned ONNX graphs](NATIVE.md#optional-native-inference) for layout and neural models. Whole-page Tesseract runs without ONNX. The standard Python pipeline keeps its existing settings. |
-| C41, local ONNX ranking | Partial | Use the [native WordPiece contract](OFFLINE_RERANKING.md#native-cpu-reranking) for compatible exports. Retain the Python tokenizer for existing Python model policies. |
-| C42, direct PyTorch files | Needs a library | Use the Python implementation for these artifacts. The default build avoids a mandatory tensor runtime. |
+| C41, local ONNX ranking | Native | Use [WordPiece or serialized Tokenizers](OFFLINE_RERANKING.md#native-cpu-reranking) with approved CPU graphs. |
+| C42, direct PyTorch files | Native | Load BERT, RoBERTa and XLM-R single-logit safetensors with the optional Tokenizers build. Other Transformers architectures still need Python. |
 | C43, ranking budgets and recovery | Native | Journaled local scoring is available with the optional CPU runtime. |
-| D20, worker operations | Partial | Select individual Python integrations with repeated `--only` arguments. Native deployments can omit the worker. |
-| A15, optional challenge gateways | Python only | Existing Python integration remains separate. |
+| D20, worker operations | Native | All six built-in operations have native paths. See [worker selection](WORKER-PROTOCOL.md#native-operation-selection). |
+| A15, optional challenge gateways | Partial | [Read-only native diagnostics](CHALLENGES.md#native-provider-diagnostics) preserve the block. Existing gateway recovery remains Python. |
 
 Supply approved models, manifests and digests independently. The checked-in synthetic
 fixtures exercise inference and recovery. Qualify the chosen weights before using them.

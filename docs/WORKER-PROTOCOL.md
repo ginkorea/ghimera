@@ -45,6 +45,35 @@ writes one JSON object per line to its stdin; the worker writes one answer per l
 | `aisstream_window` | installed AISStream adapter | compressed WebSocket acquisition, connection authorization, and coordinate-free native delivery |
 | `plan` | the mission planner | the Python broker submits leads to the acquisition API |
 
+## Native operation selection
+
+The six operations built into `ghimera.native_worker` have direct native
+implementations. The core calls the selected reader or service directly.
+The optional worker protocol and its `hello` message remain unchanged.
+
+| Built-in operation | Native selection |
+| --- | --- |
+| `pdf_text` | `--documents FILE` with PDFium. Also reads plain publisher PDFs when no publisher plugin is selected. |
+| `read_document` | `--documents FILE` with a matching site digest or [research binding](NATIVE.md#pinning-a-research-document-reader) |
+| `detect_language` | `--detect-languages` or the site's language rules |
+| `ground_search` | `--search FILE` with an approved service or corpus |
+| `render` | `--browser FILE` with the native isolated DevTools binding |
+| `attended_page` | `--attended-browser FILE` with the authorized human browser binding |
+
+Preflight and the control API's capabilities response expose
+`native_operations` separately from `worker_operations`. Site-specific
+rules can still restrict an operation. Use `--native-only` to reject
+`--worker` and `--worker-pool` before launching a plugin. This guard covers
+the external worker connection. Inspect separately configured research
+commands, model services and delivery programs independently.
+
+The published worker accepts injected protocols. Deployments supply
+`telegram_poll` and `aisstream_window` separately. They are outside the
+six built-ins and unavailable with the external worker disabled. Native
+model scoring uses a separate sealed helper. See
+[local ranking](OFFLINE_RERANKING.md#native-cpu-reranking).
+The optional Python worker still accepts repeated `--only` selectors.
+
 ## Offline document conversion
 
 Start the existing Python worker with `--document-config /path/to/private-config.toml`
