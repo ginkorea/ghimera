@@ -1017,3 +1017,128 @@ TEST(try_explains_a_config_that_cannot_run) {
     const auto other = tried(kBoard, {{"https://site.test/new/", "<a href='/topics/1/'>x</a>"}}, {"--site", "nobody"});
     CHECK(says(other, "There is no site nobody"));
 }
+
+namespace {
+struct DiscoveryTrial {
+    const std::string root = "https://harbour.example.test", dir = temp_dir();
+    std::vector<std::string> files;
+    void page(const std::string& path, const std::string& body) {
+        const auto file = dir + "/" + std::to_string(files.size()) + (path == "/robots.txt" ? ".txt" : ".html");
+        write_file_atomic(file, body);
+        files.insert(files.end(), {"--page", root + path + "=" + file});
+    }
+    Tried run(std::vector<std::string> args) const {
+        args.insert(args.end(), files.begin(), files.end());
+        std::ostringstream out;
+        const int status = try_command(args, out);
+        return {status, out.str()};
+    }
+    Tried discover(const std::string& decision = "") const {
+        std::vector<std::string> args{"--discover", "harbour", root + "/"};
+        if (!decision.empty()) {
+            write_file_atomic(dir + "/decisions.toml", decision);
+            args.insert(args.end(), {"--decisions", dir + "/decisions.toml"});
+        }
+        return run(args);
+    }
+};
+}
+
+TEST(try_discovery_extracts_unique_articles_from_one_page_three_feeds_and_a_sitemap) {
+    DiscoveryTrial h;
+    h.page("/", R"(<html><head><base href="/syndication/"><title>Harbour</title>
+        <link rel="alternate" type="application/rss+xml" href="news.xml">
+        <link rel="ALTERNATE" type="application/atom+xml; charset=utf-8" href="updates.xml">
+        <link rel="alternate" type="application/feed+json" href="news.json">
+        <link rel="alternate" type="application/rss+xml" href="/syndication/news.xml">
+        <link rel="alternate" type="application/rss+xml" href="https://other.example.test/external">
+        <link rel="alternate" type="application/rss+xml" href="http://harbour.example.test/insecure">
+        <link rel="alternate" type="application/rss+xml" href="/feed?token=private">
+        <link rel="alternate" type="application/rss+xml" href="https://user:secret@harbour.example.test/feed">
+        </head><body><a href="/quay">The quay</a></body></html>)");
+    h.page("/robots.txt", "User-agent: *\nAllow: /\nsItemAP: https://harbour.example.test/map.xml # seasonal\n"
+                          "Sitemap: https://other.example.test/wrong.xml\n");
+    const auto draft = h.discover();
+    CHECK_EQ(draft.code, 0);
+    CHECK_EQ(draft.said, h.discover().said);
+    const auto catalog = json::parse(draft.said);
+    CHECK(!catalog.find("profiles")->find("monitor")->find("enabled")->as_bool());
+    const auto& site = *catalog.find("sites")->find("harbour");
+    CHECK_EQ(site.find("seeds")->size(), size_t(5));
+    CHECK_EQ(site.integer("max_pages_per_run"), 8);
+    for (const auto* leak : {"private", "secret", "insecure", "other.example.test"}) CHECK(!says(draft, leak));
+    h.page("/syndication/news.xml", R"(<rss><channel><item><link>https://harbour.example.test/bridge</link></item>
+        <item><link>https://harbour.example.test/quay</link></item></channel></rss>)");
+    h.page("/syndication/updates.xml", R"(<feed xmlns="http://www.w3.org/2005/Atom"><entry>
+        <link href="https://harbour.example.test/rail"/></entry></feed>)");
+    h.page("/syndication/news.json", R"({"version":"https://jsonfeed.org/version/1.1","items":[{"url":"/ferry"}]})");
+    h.page("/map.xml", R"(<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+        <url><loc>https://harbour.example.test/dock</loc></url></urlset>)");
+    std::set<std::string> wanted;
+    for (std::string name : {"quay", "bridge", "rail", "ferry", "dock"}) {
+        wanted.insert(h.root + "/" + name);
+        h.page("/" + name, "<title>Harbour " + name + "</title><article>The " + name +
+               " opens tomorrow morning after a year of construction. Visitors are welcome.</article>");
+    }
+    write_file_atomic(h.dir + "/catalog.json", draft.said);
+    const auto preview = h.run({h.dir + "/catalog.json", "--profile", "monitor", "--json", "--items", "10", "--pages", "8"});
+    CHECK_EQ(preview.code, 0);
+    const auto data = json::parse(preview.said);
+    CHECK_EQ(data.find("refusals")->size(), size_t(0));
+    for (const auto& item : data.find("items")->as_array()) {
+        CHECK_EQ(wanted.erase(item.str("url")), size_t(1));
+        CHECK(item.str("text").find("opens tomorrow") != std::string::npos);
+    }
+    CHECK(wanted.empty());
+}
+
+TEST(try_discovery_inherits_recorded_rude_mode_and_preserves_explicit_denials) {
+    const std::string decision = R"(schema = "ghimera.decisions/1"
+[robots]
+mode = "recorded_override"
+decision_id = "synthetic-owner"
+decided_by = "owner"
+reason = "Synthetic fixture"
+rulings = ["synthetic"]
+[[decision]]
+id = "trial"
+hosts = ["harbour.example.test"]
+sources = ["web_news"]
+decision = "collect"
+)";
+    const auto obey = decision + "robots = \"obey\"\n";
+    DiscoveryTrial h;
+    h.page("/", R"(<link rel="sitemap" href="/map.xml"><title>News</title><a href="/a">A</a>)");
+    h.page("/robots.txt", "User-agent: *\nDisallow: /map.xml\n");
+    const auto standard = h.discover(decision);
+    CHECK_EQ(standard.code, 0);
+    CHECK(says(standard, "/map.xml"));
+    CHECK(!says(standard, "synthetic-owner") && !says(standard, "override"));
+    CHECK(!says(h.discover(obey), "/map.xml"));
+    CHECK(!says(h.discover(), "/map.xml"));
+    CHECK(says(h.discover(changed(decision, "collect", "refuse")), "terms_refused"));
+    CHECK(says(h.discover(changed(decision, "web_news", "another")), "terms_undecided"));
+    DiscoveryTrial closed;
+    closed.page("/", "<title>Harbour</title><article>Port report</article>");
+    closed.page("/robots.txt", "User-agent: *\nDisallow: /\n");
+    CHECK_EQ(closed.discover(decision).code, 0);
+    CHECK(says(closed.discover(obey), "robots_disallowed"));
+    for (const auto* wall : {"<div class='cf-turnstile'></div>", "<form>Sign in to continue<input type='password'></form>",
+                            "<p>Subscribe to continue reading</p>"}) {
+        DiscoveryTrial held;
+        held.page("/", wall);
+        CHECK(says(held.discover(decision), "blocked"));
+    }
+    DiscoveryTrial dynamic;
+    dynamic.page("/", "<a href='/report?edition=morning'>Report</a>");
+    const auto listing = dynamic.discover();
+    CHECK(says(listing, R"("kind":"list")"));
+    CHECK(!says(listing, "edition"));
+    DiscoveryTrial article;
+    article.page("/", "<meta property='og:type' content='article'><article>Report<a href='/more'>More</a></article>");
+    CHECK(says(article.discover(), R"("kind":"item")"));
+    DiscoveryTrial live;
+    CHECK_EQ(live.discover().code, 2);
+    CHECK_THROWS(live.run({"--discover", "harbour", live.root + "/?secret=1"}));
+    CHECK_THROWS(live.run({"--discover", "harbour", "https://user:pw@harbour.example.test/"}));
+}

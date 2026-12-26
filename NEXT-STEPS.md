@@ -17,6 +17,20 @@ More rules:
 - No real site configuration goes in: no real boards, schedules, approvals or sample pages. Examples use made-up sites such as `example.test`. Docs may name well-known sites as examples of when to use a type.
 - No new code for one particular site, unless the format can't be read any other way.
 
+## Collection coverage
+
+Prioritize the number of distinct, usable items collected from eligible
+sources. Measure omissions against known fixtures, including articles
+that appear only in feeds, sitemaps or older listings. Preserve decisions,
+evidence and deduplication as coverage grows. Standing discovery uses
+rude mode by default under the recorded owner decision. Explicit source
+exceptions still apply.
+
+[Discover a site from one page](docs/OPERATIONS.md#discover-a-site-from-one-page)
+creates a disabled catalog for review. The native regression fixture checks
+five distinct articles across HTML, RSS, Atom, JSON Feed and a sitemap,
+including one article shared by two inputs.
+
 ## What is here
 
 | Part | Where | State |
@@ -298,7 +312,7 @@ service, endurance tests, recovery, regression budgets and sanitizers. The
 | A9 | Set how many requests and jobs run at once, and an overall rate | C++ | pace.cpp | test_fetching.cpp: `a_host_can_be_asked_for_several_pages_at_once`; test_fetching.cpp: `an_overall_rate_spaces_requests_to_different_hosts` | politeness.py, loop.py | test_browsing_cadence.py, test_http_fetch.py |
 | A10 | Slow down when a site says so, and obey its Retry-After | C++ | pace.cpp | test_fetching.cpp: `a_throttled_host_backs_off_by_the_chosen_factor`; test_runner.cpp: `a_throttle_cools_the_host_and_the_run_moves_on` | politeness.py, cadence_config.py | test_browsing_cadence.py, test_http_fetch.py |
 | A11 | Obey the delay a site asks for in robots.txt | C++ | runner.cpp, policy.cpp | test_reach.cpp: `the_sites_crawl_delay_is_obeyed_when_asked_for` | politeness.py | test_browsing_cadence.py, test_http_fetch.py |
-| A12 | Follow robots.txt, or read past it under a recorded decision | C++ | policy.cpp | test_core.cpp: `robots_longest_match_allow_wins_and_content_signal`; test_core.cpp: `decisions_gate_every_fetch` | politeness.py | test_browsing_cadence.py, test_http_fetch.py |
+| A12 | Follow robots.txt, or read past it under a recorded decision | C++ | policy.cpp, reader_policy.cpp | test_core.cpp: `robots_longest_match_allow_wins_and_content_signal`; test_core.cpp: `decisions_gate_every_fetch`; test_reach.cpp: `try_discovery_inherits_recorded_rude_mode_and_preserves_explicit_denials` | politeness.py | test_browsing_cadence.py, test_http_fetch.py |
 | A13 | Recognise a login, paywall or human-check page and leave the site alone | C++ | html.cpp, runner.cpp | test_runner.cpp: `a_block_is_recorded_and_held_never_bypassed` | http.py | test_http_fetch.py, test_browser_downloads.py |
 | A14 | Recognise such a page when it appears only after scripts have run | C++ | runner.cpp, sealed_browser.cpp | test_fetching.cpp: `a_login_that_appears_after_rendering_is_a_block_not_an_article` | fetch.py | test_fetch_route_conformance.py, test_http_fetch.py |
 | A15 | FlareSolverr and Byparr challenge gateways | Partly | gateway.cpp, runner.cpp | test_runner.cpp: `local_gateway_status_respects_scope_limits_and_human_verification` | challenges.py, challenge_config.py, challenge_types.py, http.py | test_challenges.py, test_http_fetch.py |
@@ -330,7 +344,7 @@ service, endurance tests, recovery, regression budgets and sanitizers. The
 | A41 | Follow links from page to page, to a set depth | C++ | runner.cpp | test_reach.cpp: `sections_are_explored_to_a_depth_and_take_turns` | loop.py, session_state.py | test_browser_downloads.py, test_browser_guarded_collection.py |
 | A42 | Read the most promising links first, by likeness to the question or the model's advice | C++ | collect.cpp, scoring.cpp | test_question.cpp: `a_question_is_followed_through_a_site_within_its_rules` | loop.py | test_browser_downloads.py, test_browser_guarded_collection.py |
 | A43 | Stop when new pages stop adding anything, or the goal is met | C++ | collect.cpp | test_question.cpp: `rounds_that_bring_nothing_new_end_a_question` | loop.py | test_browser_downloads.py, test_browser_guarded_collection.py |
-| A44 | Find pages from RSS, Atom, sitemaps and JSON feeds | C++ | html.cpp, sitemap.cpp, listing.cpp | test_core.cpp: `html_selectors_text_barriers_and_feeds`; test_reach.cpp: `an_ordinary_site_can_start_from_its_sitemap` | source_feeds.py, source_feed_config.py, source_feed_parse.py, source_feed_types.py | test_source_feeds.py, test_source_api.py |
+| A44 | Find pages from RSS, Atom, sitemaps and JSON feeds | C++ | html.cpp, sitemap.cpp, listing.cpp, site_discovery.cpp | test_core.cpp: `html_selectors_text_barriers_and_feeds`; test_reach.cpp: `an_ordinary_site_can_start_from_its_sitemap`; test_reach.cpp: `try_discovery_extracts_unique_articles_from_one_page_three_feeds_and_a_sitemap` | source_feeds.py, source_feed_config.py, source_feed_parse.py, source_feed_types.py | test_source_feeds.py, test_source_api.py |
 | A45 | Keep the feed itself as a document, and follow its attached files | C++ | listing.cpp, runner.cpp | test_fetching.cpp: `a_feed_can_be_kept_and_its_files_followed` | source_feeds.py, source_feed_parse.py, source_feed_types.py | test_source_feeds.py, test_source_api.py |
 | A46 | Find pages through a site's JSON API, including who cites whom | C++ | listing.cpp | test_fetching.cpp: `an_api_names_pages_by_id_says_who_cites_whom_and_where_it_goes_on` | source_api.py | test_source_api.py |
 | A47 | Ask again only if a page changed | C++ | runner.cpp | test_fetching.cpp: `validators_end_with_their_age_their_session_and_no_store` | fetch.py, source_refresh.py, source_refresh_types.py, source_refresh_config.py | test_fetch_route_conformance.py, test_http_fetch.py |

@@ -20,8 +20,11 @@
 #include "pace.hpp"
 #include "policy.hpp"
 #include "profiles.hpp"
+#include "reader_policy.hpp"
 #include "record_json.hpp"
 #include "runner.hpp"
+#include "robots_entry.hpp"
+#include "site_discovery.hpp"
 #include "rx.hpp"
 #include "search.hpp"
 #include "spec.hpp"
@@ -39,6 +42,9 @@ namespace {
 
 const char* kUsage =
     "ghimera-native try FILE [options]\n"
+    "ghimera-native try --discover NAME URL [--record-source SOURCE] [--page URL=FILE | --replay DIR | --decisions FILE]\n"
+    "  --discover         propose a disabled catalog from HTML, declared feeds and sitemaps\n"
+    "  --record-source ID match the discovery URL to the recorded source decision (web_news)\n"
     "  Reads a few pages and prints what the config would collect. Stores and sends nothing.\n\n"
     "  --page URL=FILE    use a page you saved, for this address (repeat it; no network is used)\n"
     "  --replay DIR       use pages saved earlier with --save\n"
@@ -46,6 +52,7 @@ const char* kUsage =
     "  --profile NAME     try the sites selected by a catalog profile against saved responses\n"
     "  --json             structured content preview for saved responses\n"
     "  --site ID          only this site of the file\n"
+    "  --pages N          listing and discovery pages per site for saved previews (3, within recipe limits)\n"
     "  --items N          pages or threads to read for each site (3)\n"
     "  --save DIR         keep the pages read, to try again without the network\n"
     "  --worker \"CMD\"     the Python worker, for JavaScript pages, search, PDFs and languages\n"
@@ -320,8 +327,10 @@ int try_command(const std::vector<std::string>& arguments, std::ostream& out, st
     std::vector<std::string> decision_files, test_servers;
     std::vector<std::pair<std::string, std::string>> pages;
     int items = 3;
+    std::optional<int> page_limit;
     bool detect_languages = false, structured = false;
-    std::string profile;
+    std::string profile, discovery_id, landing, record_source;
+    json::Value draft;
     for (size_t i = 0; i < arguments.size(); ++i) {
         const auto& a = arguments[i];
         const auto next = [&]() -> const std::string& {
@@ -339,9 +348,22 @@ int try_command(const std::vector<std::string>& arguments, std::ostream& out, st
         else if (a == "--replay") replay = next();
         else if (a == "--save") save = next();
         else if (a == "--decisions") decision_files.push_back(next());
+        else if (a == "--discover") {
+            if (!discovery_id.empty()) throw SpecError("use --discover once");
+            discovery_id = next();
+            landing = next();
+            if (discovery_id.empty()) throw SpecError("--discover needs a site name");
+        }
+        else if (a == "--record-source") record_source = next();
         else if (a == "--profile") profile = next();
         else if (a == "--json") structured = true;
         else if (a == "--site") only = next();
+        else if (a == "--pages") {
+            const auto& number = next();
+            if (!Regex(R"(\A[0-9]{1,3}\z)").search(number) || std::stoi(number) < 1 || std::stoi(number) > 200)
+                throw SpecError("--pages is a number from 1 to 200");
+            page_limit = std::stoi(number);
+        }
         else if (a == "--items") items = std::clamp(std::stoi(next()), 1, 50);
         else if (a == "--worker") worker_command = next();
         else if (a == "--detect-languages") detect_languages = true;
@@ -356,10 +378,29 @@ int try_command(const std::vector<std::string>& arguments, std::ostream& out, st
         else if (file.empty()) file = a;
         else throw std::runtime_error("try reads one file at a time");
     }
-    if (file.empty()) { out << kUsage; return 2; }
+    const bool discover = !discovery_id.empty();
+    if (discover) {
+        if (!file.empty() || !profile.empty() || !only.empty() || structured || trials || !worker_command.empty() ||
+            !browser_file.empty() || !attended_file.empty() || !documents_file.empty() || !search_file.empty() ||
+            !store_file.empty() || !tor.empty() || !save.empty() || detect_languages)
+            throw SpecError("--discover takes one public landing page, with --page, --replay or --decisions");
+        if (public_http_origin(landing).empty() || !is_authored_http_url(landing) || landing.find_first_of("?#") != std::string::npos)
+            throw SpecError("--discover requires a public HTTP(S) URL on a standard port without a query, credentials or fragment");
+        landing = canonical_url(landing);
+        draft = profiles::starter(discovery_id, landing, "item", record_source.empty() ? "web_news" : record_source);
+        draft.find("sites")->find(discovery_id)->set("robots", ai::fields({{"crawl_delay", true}}));
+    } else if (!record_source.empty()) throw SpecError("--record-source goes with --discover");
+    else if (file.empty()) { out << kUsage; return 2; }
     Spec spec;
     try {
-        if (profile.empty()) spec = load_spec_file(file);
+        if (discover) {
+            // Try the ordinary standing reader under the deployment's recorded decisions.
+            // Only the landing response is evidence for the proposed reader configuration.
+            auto trial = draft;
+            trial.find("profiles")->find("monitor")->set("options", ai::fields({{"max_redirects", 0}, {"max_body_bytes", 4 * 1024 * 1024 - 1}}));
+            spec = profiles::compile(trial).plans.at("monitor").spec;
+        }
+        else if (profile.empty()) spec = load_spec_file(file);
         else {
             auto catalog = profiles::compile(profiles::read(file));
             if (!catalog.plans.contains(profile)) throw SpecError("select a profile listed by profiles preview FILE");
@@ -374,6 +415,7 @@ int try_command(const std::vector<std::string>& arguments, std::ostream& out, st
         if (spec.sites.empty()) { out << "There is no site " << only << " in this file.\n"; return 2; }
     }
     const bool saved = !pages.empty() || !replay.empty();
+    if (page_limit && (!saved || discover)) throw SpecError("--pages requires a saved preview of a recipe");
     if (!saved && (structured || !profile.empty())) throw SpecError("catalog and JSON previews require --page or --replay");
     if (saved && !search_file.empty()) throw std::runtime_error("--search asks search engines, so it goes with the live site, not saved pages");
     if (saved && !attended_file.empty()) throw std::runtime_error("--attended-browser opens the live site, not saved pages");
@@ -384,7 +426,7 @@ int try_command(const std::vector<std::string>& arguments, std::ostream& out, st
         return 2;
     }
     for (auto& site : spec.sites) {  // a look, not a collection
-        site.max_pages_per_run = std::min(site.max_pages_per_run, 3);
+        site.max_pages_per_run = std::min(site.max_pages_per_run, page_limit.value_or(3));
         site.backfill_pages_per_run = 0;
         site.max_items_per_run = std::min(site.max_items_per_run, items);
         if (site.thread) site.thread->pages_per_visit = std::min(site.thread->pages_per_visit, 2);
@@ -432,6 +474,28 @@ int try_command(const std::vector<std::string>& arguments, std::ostream& out, st
     if (detect_languages) options.detect_language.emplace();
     Runner runner(net, state, *pacer, decisions, options);
     const auto result = runner.run(spec, utc_stamp(now_seconds()));
+    if (discover) {
+        const auto& refusals = result.receipt.find("refusals")->as_array();
+        const auto page = net.pages().find(landing);
+        if (!refusals.empty() || page == net.pages().end()) {
+            out << "Discovery stopped: " << (refusals.empty() ? "response unavailable" : refusals.front().str("reason")) << "\n";
+            return 1;
+        }
+        const auto origin = public_http_origin(landing);
+        const auto policy = options.robots->entries.find(origin);
+        const auto& site = spec.sites.front();
+        auto gate = decisions.gate(spec.record_source, url_host(landing), site.terms_decision);
+        ReaderPolicy(spec, site).constrain(gate, site, options);
+        const auto robots = net.pages().find(origin + "/robots.txt");
+        const auto unrestricted = RobotsRules::allow_all();
+        if (!gate.ok || (!gate.api_terms && policy == options.robots->entries.end()))
+            throw SpecError("discovery requires the landing page's source decision and robots policy");
+        const auto& rules = gate.robots_override || gate.api_terms ? unrestricted : policy->second->rules;
+        auto proposal = profiles::discover_site(std::move(draft), discovery_id, landing, page->second,
+            robots == net.pages().end() ? nullptr : &robots->second, rules);
+        out << json::dump(proposal, {.sort_keys = true}) << "\n";
+        return 0;
+    }
 
     if (structured) {
         // Content is explicitly requested from a local fixture. Keep transport,

@@ -4,6 +4,56 @@ Use the [profile guide](PROFILES.md) for deployment prerequisites and separate
 trigger approvals. All examples here use synthetic sources. Run commands from
 the repository root with the Release build on PATH.
 
+## Discover a site from one page
+
+Use `try --discover NAME URL` to create a validated catalog with the
+`monitor` profile disabled. The command uses the native standing reader
+for one HTML landing page. It checks published links and robots.txt
+declarations without fetching the proposed feeds or sitemaps. It never
+installs a configuration, submits a job or grants access.
+
+This example runs entirely against local fixtures.
+
+```sh
+work=$(mktemp -d)
+root=https://harbour.example.test
+printf '%s\n' '<link rel="alternate" type="application/rss+xml" href="/news.xml"><a href="/quay">Quay</a>' > "$work/home.html"
+printf '%s\n' 'User-agent: *' 'Allow: /' "Sitemap: $root/map.xml" > "$work/robots.txt"
+ghimera-native try --discover harbour "$root/" \
+  --page "$root/=$work/home.html" --page "$root/robots.txt=$work/robots.txt" > "$work/draft.json"
+ghimera-native profiles check "$work/draft.json"
+```
+
+For a live trial, replace the `--page` arguments with the deployment's
+`--decisions FILE` arguments. The record source defaults to `web_news`.
+Use `--record-source SOURCE` to match the intended collection decision.
+A live trial requires an applicable decision. For an offline trial, supply
+`--page` or `--replay DIR` and optionally the same decisions to reproduce
+that deployment's policy.
+
+**Rude mode is the standing default under a recorded owner decision.**
+An explicit `obey` or `refuse` still takes precedence. Offline trials
+without decision files use the existing local fixture policy. The draft
+contains no override or credentials. Every subsequent run applies its
+own decisions, request limits, pacing, access checks and approvals.
+
+The proposal treats a page marked `og:type=article` as an item. Otherwise,
+an eligible same-origin link to another page suggests a listing. Review
+this heuristic and the follow pattern before activation. Discovery reads
+up to eight distinct RSS, Atom or JSON Feed declarations and eight sitemap
+URLs from the same origin. It respects the HTML base URL. The landing
+page must return HTML directly on a standard port and fit under 4 MiB.
+The command excludes user information, query strings and fragments from
+seed choices. A query-bearing article link can indicate a listing without
+copying its query into the draft.
+
+To test the proposed readers, use `try "$work/draft.json" --profile monitor
+--json` with saved responses for the declared sources and resulting pages.
+Saved previews accept `--pages N` (1–200, default 3) and `--items N`
+(1–50, default 3). Both remain bounded by the recipe. Review the returned
+articles, refusals and omissions before enabling the profile through the
+normal catalog review process.
+
 ## Create a site and inspect the output
 
 Run `ghimera-native profiles init` for prompts. The equivalent noninteractive
