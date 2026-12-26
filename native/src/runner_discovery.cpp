@@ -253,10 +253,13 @@ Runner::candidates(Run& run, const Site& site, std::vector<std::function<void()>
         try {
             auto rendered =
                 render_html && renders(site, response) ? render_page(run, site, response).html : std::string{};
+            if (site.dynamic && render_html)
+                run.coverage.mark(q.url, rendered.empty() ? "route_static" : "route_chromium");
             body_sha = sha256_hex(rendered.empty() ? response.body : rendered);
             original = rendered.empty() ? body_sha : sha256_hex(response.body);
-            unchanged = held && !(frontier && seed.kind == "list") && held->body_sha256 == body_sha && !q.backfill &&
-                        !leads_on && (!bind_discovery_validators || held->response_url == response.final_url);
+            unchanged = held && !site.dynamic && !(frontier && seed.kind == "list") && held->body_sha256 == body_sha &&
+                        !q.backfill && !leads_on &&
+                        (!bind_discovery_validators || held->response_url == response.final_url);
             if (!unchanged) {
                 auto read = collector.discover(seed, response, rendered);
                 if (frontier && seed.kind == "list") {
@@ -324,7 +327,7 @@ Runner::candidates(Run& run, const Site& site, std::vector<std::function<void()>
                 run.coverage.refuse(link, "out_of_scope");
                 continue;
             }
-            run.coverage.lead(target, q.url, original);
+            run.coverage.lead(target, q.url, site.dynamic && render_html ? body_sha : original);
             if (frontier) {
                 if (!navigation_query(target)) {
                     run.coverage.refuse(target, "unsafe_query");
@@ -398,7 +401,8 @@ Runner::candidates(Run& run, const Site& site, std::vector<std::function<void()>
                             if (known.count(keys[i])) forum_growth::note(state_, spec, *forum, keys[i], new_leads[i]);
                     });
             } else if (durable_discovery) {
-                queue_discoveries(state_, spec, site, new_leads, pacer_.now(), q.url, original, seed.kind);
+                queue_discoveries(state_, spec, site, new_leads, pacer_.now(), q.url,
+                                  site.dynamic && render_html ? body_sha : original, seed.kind);
             }
         }
         const auto& page_url = query_pagination ? response.final_url : q.url;

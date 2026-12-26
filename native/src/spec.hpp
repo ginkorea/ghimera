@@ -353,6 +353,13 @@ struct References {
     ElsewhereRule hosts{{}, {}, 16};
 };
 
+struct DynamicPolicy {
+    std::string action, rows, control, container, frame, shadow, complete;
+    int max_actions = 10, max_idle = 2, wait_ms = 1000, settle_ms = 100;
+    int max_rows = 1000;
+    bool operator==(const DynamicPolicy&) const = default;
+};
+
 struct Site {
     std::string site_id;
     std::vector<std::string> hosts;
@@ -398,6 +405,7 @@ struct Site {
     std::optional<FirstAlertRecipe> first_alert;
     MediaRecipe media;
     bool render_html = false;
+    std::optional<DynamicPolicy> dynamic;
     std::string document_config_sha256;
     std::string terms_decision;  // watch/2: the decision the site is collected under
     bool elsewhere = false;      // set by the runner for pages found off a site's list, never by a recipe

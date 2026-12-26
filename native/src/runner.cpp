@@ -28,6 +28,7 @@
 #include "browser_records.hpp"
 #include "copies.hpp"
 #include "documents.hpp"
+#include "dynamic.hpp"
 #include "discovery_frontier.hpp"
 #include "forum.hpp"
 #include "forum_growth.hpp"
@@ -897,6 +898,7 @@ json::Value browser_input(const Response& response) {
 }  // namespace
 
 Runner::RenderedPage Runner::render_page(Run& run, const Site& site, const Response& response) {
+    if (site.dynamic && !options_.browser) throw std::runtime_error("dynamic listing requires a sealed browser");
     if (!options_.browser && (!options_.worker || !options_.worker->supports("render")))
         throw std::runtime_error("browser renderer unavailable");
     if (response.truncated || response.body.empty() || response.body.size() > kBrowserBytes)
@@ -926,7 +928,31 @@ Runner::RenderedPage Runner::render_page(Run& run, const Site& site, const Respo
     json::Value result;
     if (options_.browser) {
         try {
-            const auto made = options_.browser->render(response, in_scope, resource, run.spec.max_redirects, seconds, options_.cancelled);
+            std::optional<DynamicCapture> capture;
+            if (site.dynamic) {
+                auto& walk = capture.emplace(*site.dynamic);
+                walk.run = run.run_id;
+                walk.revision = run.spec.digest;
+                const auto scope = options_.page_namespace + "\n" + run.spec.watch_id + "\n" + site.site_id;
+                if (walk.attach(state_,scope,response.final_url,response.body))
+                    run.coverage.mark(response.final_url, "dynamic_source_changed");
+            }
+            const auto made = options_.browser->render(response, in_scope, resource, run.spec.max_redirects,
+                                                       seconds, options_.cancelled, capture ? &*capture : nullptr);
+            if (capture) {
+                const auto& trace = capture->trace;
+                run.count(site, "dynamic_actions", static_cast<int>(trace.integer("actions")));
+                run.count(site, "dynamic_versions", static_cast<int>(trace.find("versions")->size()));
+                run.coverage.mark(response.final_url, "dynamic_" + trace.str("stop"));
+                if (trace.has("resumed")) run.coverage.mark(response.final_url, "dynamic_resumed");
+                if (trace.has("initial_changed")) run.coverage.mark(response.final_url,"dynamic_replay_changed");
+                if (!run.browser_log) {
+                    auto evidence = json::Value::object();
+                    evidence.set("response", record::pack(response.body));
+                    evidence.set("rendered", made);
+                    state_.control_set("dynamic_evidence",made.str("html_sha256"),json::dump(evidence));
+                }
+            }
             const auto& files = made.find("resources")->as_array();
             result = made;
             result.set("html", record::unpack(made.str("html")));
@@ -1083,7 +1109,7 @@ void Runner::site(Run& run, const Site& site) {
     };
     const bool sitemaps = !spec.publisher_articles && seeded("sitemap");
     const bool durable_discovery = !spec.publisher_articles &&
-        (site.discovery_depth || mixed_index || article_feeds || forum_board || sitemaps || seeded("search") || !site.read_linked.empty() || site.references);
+        (site.dynamic || site.discovery_depth || mixed_index || article_feeds || forum_board || sitemaps || seeded("search") || !site.read_linked.empty() || site.references);
     const std::optional<bool> index_first = mixed_index ?
         std::optional(state_.index_first(spec.watch_id, site.site_id)) : std::nullopt;
     if (spec.publisher_articles) {

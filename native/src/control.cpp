@@ -383,6 +383,7 @@ const char* recipe_capability_refusal(const Spec& spec, const Value& capabilitie
     const bool live_discord = spec.record_source == "discord" && !flag(capabilities, "discord_structured_replay");
     for (const auto& site : spec.sites) {
         if (site.grounding && !flag(capabilities, "grounding")) return "recipe_requires_grounding_worker";
+        if (site.dynamic && !flag(capabilities, "dynamic")) return "recipe_requires_native_browser";
         if (site.render_html && !flag(capabilities, "render_html")) return "recipe_requires_browser_worker";
         if (site.via_tor && !flag(capabilities, "tor")) return "recipe_requires_tor";
         if (site.attended_browser && !flag(capabilities, "attended_browser")) return "recipe_requires_attended_browser";

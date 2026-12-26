@@ -1786,6 +1786,7 @@ void application_research(SourceJobs& job, const Value& plan) {
     using namespace ghn;
     job.found_later = "start";
     job.recipe.set("max_links_per_page", 32);
+    job.table("scoring").set("max_links", 32);
     job.recipe.set("min_link_score", 0.0);
     for (const auto role : {"analyst", "reviewer"}) {
         auto& model = *job.table("models").find(role);
@@ -1814,8 +1815,9 @@ TEST(application_api_walks_public_rows_and_replays_children_in_all_profiles) {
     const auto& study = plans.at("study");
     std::map<std::string, Response> pages;
     const auto make = [](std::string id) {
-        return fields(
-            {{"id", id}, {"title", "The harbour bureau lead said the ports open in spring in notice " + id}, {"date", "2026-01-02"}});
+        return fields({{"id", id},
+                       {"title", "The harbour bureau lead said the ports open in spring in notice " + id},
+                       {"date", "2026-01-02"}});
     };
     int i = 0;
     const auto address = [&](int n) { return endpoint + (n == 0 ? "" : "?after=t" + std::to_string(n)); };
@@ -1926,4 +1928,113 @@ TEST(application_api_validates_public_positions_and_endpoint_scope) {
     api.set("quota_scope", "limited");
     api.set("daily_units", 4);
     CHECK_THROWS(profiles::compile(catalog));
+}
+
+bool sealed_available();
+ghn::json::Value sealed_policy(const std::string& dir);
+
+namespace {
+struct Application {
+    Value inventory = application_inventory();
+    std::string root = inventory.str("origin");
+    std::map<std::string, ghn::Response> pages;
+    std::set<std::string> expected;
+    Application() {
+        pages[root + "robots.txt"] = answer("User-agent: *\nDisallow: /private\n", "text/plain");
+        pages[root + "start"] = answer(ghn::read_file(std::string(GHN_FIXTURES) + "/application.html"));
+        pages[root + "feed.xml"] =
+            answer(R"(<rss version="2.0"><channel><title>News</title><link>https://example.org/</link>
+<item><title>New ports</title><link>https://example.org/story/front</link></item>
+<item><title>News</title><link>https://example.org/story/feed-only</link></item></channel></rss>)",
+                   "application/rss+xml");
+        for (const auto& [_, names] : inventory.find("originals")->members())
+            for (const auto& name : names.as_array()) {
+                const auto id = name.as_string(), url = root + "story/" + id;
+                expected.insert(url);
+                pages[url] = answer(words("Bureau report " + id, "The harbour bureau lead said that the ports open in "
+                                                                 "spring. This is the original publication number " +
+                                                                     id + "."));
+            }
+    }
+    void install(Pages& run, ghn::SealedBrowser& browser) const {
+        run.decisions = ghn::Decisions{};
+        run.decisions.load_toml(R"(schema = "ghimera.decisions/1"
+[[decision]]
+id="public"
+sources=["web_news"]
+hosts=["example.org"]
+decision="collect"
+robots="obey"
+)");
+        run.options.browser = &browser;
+        for (const auto& [url, response] : pages)
+            run.web[url] = {response};
+    }
+};
+}  // namespace
+TEST(application_chromium_recycled_originals_across_profiles) {
+    using namespace ghn;
+    if (!sealed_available()) return;
+    Application app;
+    auto catalog = application_catalog("application");
+    const auto plans = profiles::compile(catalog).plans;
+    const auto& study = plans.at("study");
+    auto policy = sealed_policy(temp_dir());
+    policy.set("ready_selector", "body");
+    policy.set("settle_seconds", 0.1);
+    SealedBrowser browser(policy);
+    for (const std::string mode : {"monitor", "collect"}) {
+        const auto& plan = plans.at(mode);
+        CHECK(plan.sites == study.sites);
+        Pages run;
+        app.install(run, browser);
+        if (mode == "collect") run.options.page_namespace = "private";
+        Runner engine(run, run.state, run.pacer, run.decisions, run.options);
+        const auto result = engine.run(plan.spec, mode);
+        const auto& report = *result.receipt.find("coverage");
+        std::clog << mode << " app requests=" << run.requests.size() << " stages=" << json::dump(*report.find("stages"))
+                  << "\n";
+        std::set<std::string> seen;
+        for (const auto& row : result.items) {
+            const auto url = row.str("url");
+            CHECK(seen.insert(url).second);
+            CHECK_EQ(row.find("watch")->str("body_sha256"), sha256_hex(app.pages.at(url).body));
+            CHECK(!row.str("title").empty() && !row.str("text").empty());
+        }
+        if (seen != app.expected) std::cerr << json::dump(result.receipt).substr(0, 1100) << "\n";
+        CHECK(seen == app.expected);
+        CHECK(report.find("stages")->has("dynamic_exhausted"));
+        CHECK(run.requests.size() <= 48);
+        for (const auto& req : run.requests)
+            CHECK(app.pages.contains(req.url));
+    }
+    SourceJobs job;
+    job.answers = app.pages;
+    application_research(job, study.research);
+    const auto cases = json::parse(read_file(std::string(GHN_FIXTURES) + "/source_feeds.json"));
+    job.recipe.set("source_feeds", *cases.as_array().front().find("policy"));
+    job.table("research").set("content_types", Array{"text/html", "application/rss+xml"});
+    job.recipe.set("browser", policy);
+    const auto code = job.run(job.job());
+    if (code) std::cerr << job.complaint << job.said.substr(0, 300) << "\n";
+    CHECK_EQ(code, 0);
+    if (code == 2) return;
+    CHECK(job.sound());
+    const auto result = job.sealed().result;
+    std::clog << "study app requests=" << job.requests.size()
+              << " stages=" << json::dump(*research_coverage(result, false).find("stages")) << "\n";
+    CHECK(job.requests.size() <= 48);
+    for (const auto& url : job.asked)
+        CHECK(app.pages.contains(url));
+    const auto& start = document(result, app.root + "start");
+    CHECK(record::given(start, "rendered"));
+    CHECK_EQ(start.str("sha256"), sha256_hex(app.pages.at(app.root + "start").body));
+    for (const auto& url : app.expected) {
+        if (std::count(job.asked.begin(), job.asked.end(), url) != 1) {
+            std::cerr << "missing " << url << "\n";
+            CHECK(false);
+            continue;
+        }
+        CHECK_EQ(document(result, url).str("sha256"), sha256_hex(app.pages.at(url).body));
+    }
 }

@@ -1,0 +1,48 @@
+schema = "ghimera.profiles/1"
+
+[sites.port]
+hosts = ["example.org"]
+follow = ['^https://example\.org/story/']
+discovery_depth = 3
+max_pages_per_run = 16
+max_items_per_run = 32
+render_html = true
+seeds = [
+    {kind = "list", url = "https://example.org/start"},
+    {kind = "feed", url = "https://example.org/feed.xml"},
+]
+
+[sites.port.dynamic]
+action = "load_more"
+control = "#more"
+rows = "a[href]"
+shadow = "#editions"
+frame = "#translation"
+complete = "#complete"
+max_actions = 10
+max_idle = 2
+wait_ms = 800
+settle_ms = 100
+
+[profiles.monitor]
+enabled = false
+mode = "standing"
+record_source = "web_news"
+schedule = "*/10 * * * *"
+sites = ["port"]
+
+[profiles.collect]
+enabled = false
+mode = "mission"
+record_source = "web_news"
+sites = ["port"]
+limits = {max_requests = 48, max_seconds = 30}
+
+[profiles.study]
+enabled = false
+mode = "research"
+record_source = "web_news"
+sites = ["port"]
+intent = "Collect every harbour bureau report on new ports."
+languages = ["en"]
+limits = {max_questions = 3, max_queries_per_round = 3, max_pages_per_round = 32}

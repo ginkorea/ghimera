@@ -486,6 +486,20 @@ std::optional<KeptPage> Collection::page(const Scope& given, const std::string& 
         const Slot slot(slots_ ? &slots_->scoring : nullptr);
         ranked = ports_.scorer.score(question_, page, ports_.log, spend_);
     }
+    // Scoring can cap its input before the per-page follow budget is applied.
+    if (site_depth && ranked.size() < page.links.size()) {
+        std::set<std::string> scored;
+        for (const auto& link : ranked) scored.insert(link.url);
+        size_t omitted = 0;
+        for (const auto& link : page.links) {
+            if (scored.contains(link.url)) continue;
+            if (++omitted > 256) {
+                ports_.log.append(step("policy", "omissions_truncated", {{"url",page.url}}));
+                break;
+            }
+            ports_.log.append(step("policy", "scoring_limit", {{"url",link.url}}));
+        }
+    }
     // A bounded audit of ranked omissions keeps scoring decisions visible on replay.
     for (size_t i = 0, reported = 0; site_depth && i < ranked.size(); ++i) {
         const auto& candidate = ranked[i];

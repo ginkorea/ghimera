@@ -788,6 +788,33 @@ Site read_site(const json::Value& raw, const std::string& where, bool v2, bool p
         if (!v2) refuse(w + ".render_html", "requires ghimera.watch/2");
         s.render_html = m.boolean("render_html", false);
     }
+    if (const auto* rules = m.get("dynamic")) {
+        Model d(*rules, w + ".dynamic");
+        auto& policy = s.dynamic.emplace();
+        policy.action = d.literal("action", "scroll", {"scroll", "load_more"});
+        const auto selector = [&](const std::string& name, const std::string& fallback = "") {
+            const auto css = d.str(name, fallback);
+            if (!css.empty() && (css.size() > 512 || starts_with(css, "xpath:") || !check_selector(css).empty()))
+                refuse(w + ".dynamic." + name, "expected a supported CSS selector");
+            return css;
+        };
+        policy.rows = selector("rows", "a[href]");
+        policy.control = selector("control");
+        policy.container = selector("container");
+        policy.frame = selector("frame");
+        policy.shadow = selector("shadow");
+        policy.complete = selector("complete");
+        policy.max_actions = static_cast<int>(d.integer("max_actions", 10, 1, 50));
+        policy.max_idle = static_cast<int>(d.integer("max_idle", 2, 1, 10));
+        policy.wait_ms = static_cast<int>(d.integer("wait_ms", 1000, 50, 10000));
+        policy.settle_ms = static_cast<int>(d.integer("settle_ms", 100, 10, policy.wait_ms));
+        policy.max_rows = static_cast<int>(d.integer("max_rows", 1000, 1, 10000));
+        if (policy.rows.empty() || (policy.action == "load_more") != !policy.control.empty() ||
+            (!policy.control.empty() && !policy.container.empty()))
+            refuse(w + ".dynamic", "use rows and either load_more with a button control or scroll with an optional container");
+        d.finish();
+        m.put("dynamic", d.out());
+    }
     if (raw.has("document_config_sha256")) {
         if (!v2) refuse(w + ".document_config_sha256", "requires ghimera.watch/2");
         s.document_config_sha256 = m.str("document_config_sha256", "");
@@ -1237,6 +1264,10 @@ Site read_site(const json::Value& raw, const std::string& where, bool v2, bool p
     if (s.render_html && ((s.conversation && !s.thread) || !s.cookies.empty() || s.robots.mode != "honor" ||
         std::any_of(s.hosts.begin(), s.hosts.end(), [](const auto& host) { return starts_with(host, "."); })))
         refuse(w + ".render_html", "requires a public HTML site with exact hosts and honored robots");
+    if (s.dynamic && (publisher || !s.render_html || s.render_when_needed || s.attended_browser ||
+        std::any_of(s.seeds.begin(), s.seeds.end(), [](const auto& seed) { return seed.kind == "item"; }) ||
+        std::count_if(s.seeds.begin(), s.seeds.end(), [](const auto& seed) { return seed.kind == "list"; }) != 1))
+        refuse(w + ".dynamic", "requires render_html, one list seed and a sealed browser");
     bool needs_follow = false;
     check_reach(s, w, publisher);
     check_fetching(s, w, publisher);

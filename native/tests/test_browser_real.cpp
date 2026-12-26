@@ -20,6 +20,8 @@
 #include "attended.hpp"
 #include "browser_records.hpp"
 #include "devtools.hpp"
+#include "dynamic.hpp"
+#include "state.hpp"
 #include "record_json.hpp"
 #include "record_shapes.hpp"
 #include "sealed_browser.hpp"
@@ -53,10 +55,10 @@ struct Answer {
 };
 
 // A web server on a loopback port.
-class Site {
+class FixtureSite {
 public:
     std::map<std::string, Answer> pages;
-    Site() {
+    FixtureSite() {
         listener_ = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
         sockaddr_in at{};
         at.sin_family = AF_INET;
@@ -68,7 +70,7 @@ public:
         origin = "http://127.0.0.1:" + std::to_string(ntohs(at.sin_port));
         serving_ = std::thread([this] { while (!over_) serve(); });
     }
-    ~Site() {
+    ~FixtureSite() {
         over_ = true;
         serving_.join();
         ::close(listener_);
@@ -176,7 +178,7 @@ private:
     std::unique_ptr<DevtoolsWire> wire_;
 };
 
-Value person(const OpenBrowser& browser, const Site& site) {
+Value person(const OpenBrowser& browser, const FixtureSite& site) {
     return fields({{"schema", "ghimera.human-browser/1"}, {"adapter", "devtools"}, {"adapter_revision", "ghimera-human-chromium/1"}, {"driver_version", "ghimera-devtools/1"},
         {"session_id", "desk"}, {"control_endpoint", browser.endpoint}, {"target_id", browser.target}, {"lifecycle", "caller_managed"},
         {"network_boundary", "operator_managed_browser"}, {"declared_route", "direct"},
@@ -211,7 +213,9 @@ std::string refusal(AttendedBrowser& browser, const std::string& url, BrowserAdm
 
 }  // namespace
 
-static Value sealed_policy(const std::string& dir) {
+bool sealed_available() { return installed(true); }
+
+Value sealed_policy(const std::string& dir) {
     Value policy = fields({{"schema", "chimera.browser/1"}, {"engine", "devtools"}, {"executable", chromium()}, {"executable_sha256", sha256_hex(read_file(chromium()))},
         {"isolator", "/usr/bin/bwrap"}, {"work_directory", dir + "/work"}, {"sandbox_work_directory", "/run/ghimera"}, {"max_workers", 1}, {"timeout_seconds", 30},
         {"cleanup_timeout_seconds", 5}, {"max_input_bytes", 1000000}, {"max_rendered_bytes", 1000000}, {"max_protocol_bytes", 8000000}, {"max_diagnostic_bytes", 32000},
@@ -305,7 +309,7 @@ TEST(chromium_runs_a_pages_scripts_with_no_network_of_its_own) {
 
 TEST(chromium_kept_open_gives_pages_files_and_next_pages) {
     if (!installed(false)) return;
-    Site site;
+    FixtureSite site;
     const std::string pdf = "%PDF-1.4\n" + std::string(300000, 'x');
     site.pages = {
         {"/a", {"<h1>One</h1><script>document.body.append('made by a script')</script>"}},
@@ -396,7 +400,7 @@ TEST(chromium_kept_open_gives_pages_files_and_next_pages) {
 
 TEST(a_person_passes_a_login_in_chromium_and_the_collector_goes_on) {
     if (!installed(false)) return;
-    Site site;
+    FixtureSite site;
     site.pages["/members"] = {"<form>Sign in to continue <input type='password'></form>"};
     OpenBrowser open;
     auto policy = person(open, site);
@@ -404,10 +408,10 @@ TEST(a_person_passes_a_login_in_chromium_and_the_collector_goes_on) {
     policy.set("assistance_reasons", json::Array{"login_wall"});
     policy.set("max_assistance_attempts", 1);
     struct Person : Assistant {
-        Site& site;
+        FixtureSite& site;
         Value request;
         int looked = 0;
-        explicit Person(Site& s) : site(s) {}
+        explicit Person(FixtureSite& s) : site(s) {}
         void ask(const Value& one) override { request = one; }
         std::optional<std::string> answer() override {
             if (++looked < 3) return std::nullopt;
@@ -434,7 +438,7 @@ TEST(a_person_passes_a_login_in_chromium_and_the_collector_goes_on) {
 
 TEST(page_ready_waits_in_one_chromium_tab_and_preserves_access_checks) {
     if (!installed(false)) return;
-    Site site;
+    FixtureSite site;
     OpenBrowser open;
     auto policy = person(open, site);
     policy.set("navigation", guard());
@@ -489,4 +493,119 @@ TEST(page_ready_waits_in_one_chromium_tab_and_preserves_access_checks) {
     site.put("/other", {"<p>Other permitted page</p>"});
     CHECK(bounded.capture(site.origin + "/other", 100000, 5, anywhere, &moves).body.find("Other permitted page") != std::string::npos);
     CHECK(open.tab_open());
+}
+
+TEST(application_chromium_scroll_holdout_limits_and_checkpoint_recovery) {
+    if (!installed(true)) return;
+    const auto dir = temp_dir();
+    auto policy = sealed_policy(dir);
+    policy.set("ready_selector", "body");
+    policy.set("settle_seconds", 0.1);
+    SealedBrowser browser(policy);
+    Response page;
+    page.url = page.final_url = "https://example.org/start";
+    page.status = 200;
+    page.headers["content-type"] = "text/html; charset=utf-8";
+    DynamicPolicy rules;
+    rules.action = "scroll";
+    rules.rows = ".item";
+    rules.wait_ms = 250;
+    rules.max_actions = 5;
+    rules.settle_ms = 75;
+    const auto render = [&](DynamicCapture& capture) {
+        const auto refused = [](const auto&, long long) -> std::optional<Response> {
+            CHECK(false);
+            return {};
+        };
+        auto result = browser.render(page, anywhere, refused, 2, 15, {}, &capture);
+        const auto html = record::unpack(result.str("html"));
+        CHECK_EQ(result.str("html_sha256"), sha256_hex(html));
+        CHECK(dynamic_evidence(html, sha256_hex(page.body)) == capture.trace);
+        CHECK_THROWS(dynamic_evidence(html, "wrong source"));
+        return html;
+    };
+    const auto inventory = json::parse(read_file(std::string(GHN_FIXTURES) + "/application.json"));
+    const auto& holdout = *inventory.find("holdout");
+    for (bool nested : {true, false}) {
+        rules.container = nested ? holdout.str("container") : "";
+        page.body = std::string("<!doctype html><body><main class=bulletins style='") +
+                    (nested ? "overflow:auto;height:80px" : "") + R"('>
+<div class=item style="position:sticky;top:0"><a href="/news/east">east</a></div>
+<div style="height:6000px"></div></main><script>
+let n=0;const anchor=document.querySelector("a");
+const region=document.querySelector("main");
+(region.clientHeight===80?region:window).onscroll=()=>{
+    if(n>=2)return;
+    const name=['west','north'][n++];
+    setTimeout(()=>{anchor.href='/news/'+name;anchor.textContent=name},35);
+};
+</script>)";
+        DynamicCapture capture(rules);
+        capture.source = sha256_hex(page.body);
+        const auto html = render(capture);
+        CHECK_EQ(capture.trace.str("stop"), "no_progress");
+        CHECK_EQ(capture.trace.integer("actions"), 4);
+        CHECK_EQ(capture.trace.find("versions")->size(), 3U);
+        for (const auto& name : holdout.find("rows")->as_array())
+            CHECK(html.find(page.url.substr(0, page.url.rfind('/')) + "/news/" + name.as_string()) !=
+                  std::string::npos);
+    }
+    rules.action = "load_more";
+    rules.control = "#more";
+    rules.rows = "a[href]";
+    rules.frame = "#translation";
+    rules.shadow = "#editions";
+    rules.max_actions = 10;
+    rules.wait_ms = 400;
+    page.body = read_file(std::string(GHN_FIXTURES) + "/application.html");
+    State state(dir + "/state", true);
+    {
+        DynamicCapture capture(rules);
+        capture.run = "pinned";
+        capture.attach(state, "watch", page.url, page.body);
+        const auto save = capture.checkpoint;
+        capture.checkpoint = [&](const Value& trace) {
+            save(trace);
+            if (trace.integer("actions") == 3) throw std::runtime_error("interrupted after reserving action three");
+        };
+        CHECK_THROWS(render(capture));
+    }
+    DynamicCapture resumed(rules);
+    resumed.run = "pinned";
+    resumed.attach(state, "watch", page.url, page.body);
+    CHECK_EQ(resumed.trace.integer("actions"), 3);
+    CHECK_EQ(resumed.trace.find("versions")->size(), 7U);
+    render(resumed);
+    CHECK_EQ(resumed.trace.integer("actions"), 9);
+    CHECK_EQ(resumed.trace.str("stop"), "exhausted");
+    CHECK_EQ(resumed.trace.find("versions")->size(), 15U);
+    DynamicCapture separate(rules);
+    separate.attach(state, "mission", page.url, page.body);
+    CHECK(separate.trace.is_null());
+    separate.run = "pinned";
+    CHECK_THROWS(separate.attach(state, "watch", page.url, "different"));
+    rules.max_actions = 2;
+    DynamicCapture limited(rules);
+    limited.run = "budget";
+    limited.attach(state, "watch", page.url, page.body);
+    render(limited);
+    CHECK_EQ(limited.trace.str("stop"), "action_limit");
+    CHECK_EQ(limited.trace.find("versions")->size(), 7U);
+    DynamicCapture repeat(rules);
+    repeat.run = "budget";
+    repeat.attach(state, "watch", page.url, page.body);
+    render(repeat);
+    CHECK_EQ(repeat.trace.integer("actions"), 2);
+    CHECK_EQ(repeat.trace.find("batches")->size(), 3U);
+    for (const auto& [control, reason] : std::map<std::string, std::string>{
+             {"", "missing_control"},
+             {"<form><button id=more>submit</button></form>", "unsafe_control"},
+             {"<button id=more onclick='document.querySelector(\"a\").textContent++'>More</button>", "action_limit"}}) {
+        page.body = "<body><a href='/story/1'>1</a>" + control;
+        DynamicCapture capture(rules);
+        capture.source = sha256_hex(page.body);
+        render(capture);
+        CHECK_EQ(capture.trace.str("stop"), reason);
+        CHECK_EQ(capture.trace.find("versions")->size(), reason == "action_limit" ? 3U : 1U);
+    }
 }

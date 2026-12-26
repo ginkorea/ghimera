@@ -1,6 +1,7 @@
 #include "item_evidence.hpp"
 
 #include <algorithm>
+#include "html.hpp"
 #include "index.hpp"
 #include "item.hpp"
 #include "run_context.hpp"
@@ -9,6 +10,14 @@
 namespace ghn {
 
 bool renders(const Site& site, const Response& response) {
+    if (site.dynamic) {
+        if (!site.render_html || response.content_type() != "text/html" ||
+            std::ranges::none_of(site.seeds, [&](const auto& seed) {
+                return (seed.kind == "list" || seed.kind == "item") && seed.url == response.final_url;
+            })) return false;
+        const auto& marker = site.dynamic->complete;
+        return marker.empty() || HtmlDoc(decode_body(response.body, response.header("content-type"))).select(marker).empty();
+    }
     return site.render_html && response.content_type() == "text/html" &&
            (!site.render_when_needed || asks_for_javascript(response.body));
 }

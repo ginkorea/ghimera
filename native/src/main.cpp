@@ -1368,6 +1368,7 @@ json::Value collection_capabilities(const Options& o, bool text_streams, const W
     capabilities.set("grounding", searches);
     const bool renders = !o.browser.empty() || (worker && worker->supports("render"));
     capabilities.set("render_html", renders);
+    capabilities.set("dynamic", !o.browser.empty());
     capabilities.set("search_seeds", searches);
     capabilities.set("attended_browser", (!o.attended_browser.empty() && o.replay.empty()) || (worker && worker->supports("attended_page")));
     capabilities.set("tor", !o.tor_proxy.empty());

@@ -39,7 +39,11 @@ void validate_reader(const Site& site, const json::Value& raw, const std::string
         if (!site.allows(url_host(seed.url)) || !urls.insert(url_defrag(seed.url)).second)
             refuse(where, "research seeds need distinct URLs on declared hosts");
     }
+    if (raw.has("render_html") && !site.dynamic)
+        refuse(where + ".render_html", "research rendering requires a dynamic listing");
     static const std::set<std::string> supported{"robots",
+                                                 "render_html",
+                                                 "dynamic",
                                                  "hosts",
                                                  "seeds",
                                                  "extraction",
@@ -89,6 +93,8 @@ void install_reader(RunnerPages::Settings& settings, const json::Value& profile,
         strict::refuse(id, "expected one reader for each declared host");
     const auto* policy = recipe.find("research");
     if (!policy) strict::refuse(id, "requires a research policy");
+    if (reader.dynamic && (!recipe.has("browser") || recipe.find("browser")->str("engine") != "devtools"))
+        strict::refuse(id, "dynamic listing requires a sealed devtools browser policy");
     if (!reader.document_config_sha256.empty()) {
         const auto* doc = recipe.find("document_extraction");
         if (!doc || !doc->is_object()) strict::refuse(id, "requires document_extraction");

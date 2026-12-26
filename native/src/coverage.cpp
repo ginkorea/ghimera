@@ -4,6 +4,7 @@
 #include <set>
 
 #include "html.hpp"
+#include "dynamic.hpp"
 #include "discovery_links.hpp"
 #include "site_discovery.hpp"
 #include "record_json.hpp"
@@ -288,7 +289,8 @@ Value research_coverage(const Value& result, bool queued) {
         if (event == "stop") stop = code_of(step.str("reason"));
         if (url.empty()) continue;
         if (event == "policy" && step.str("reason") == "omissions_truncated") limited = true;
-        if (event == "policy" && (step.str("reason") == "link_limit" || step.str("reason") == "below_score"))
+        if (event == "policy" && (step.str("reason") == "scoring_limit" || step.str("reason") == "link_limit" ||
+                                  step.str("reason") == "below_score"))
             log.refuse(url, step.str("reason"));
         if (event == "discovery") log.mark(url, "discovered");
         if (event == "scoring" && minimum && minimum->is_number()) {
@@ -314,14 +316,17 @@ Value research_coverage(const Value& result, bool queued) {
             log.refuse(url, code);
         }
     }
+    std::set<std::string> dynamic_urls;
     if (const auto* extraction = config.find("extraction"))
         if (const auto* profiles = extraction->find("profiles"); profiles && profiles->is_array())
             for (const auto& profile : profiles->as_array()) {
                 const auto* reader = profile.find("native_reader");
                 const auto* site = reader ? reader->find("site") : nullptr;
                 if (!site || !site->has("seeds")) continue;
-                for (const auto& seed : site->find("seeds")->as_array())
+                for (const auto& seed : site->find("seeds")->as_array()) {
                     log.mark(seed.str("url"), "reader_" + code_of(seed.str("kind")));
+                    if (site->has("dynamic") && seed.str("kind") == "list") dynamic_urls.insert(seed.str("url"));
+                }
             }
     size_t discovery_bytes = 8 * 1024 * 1024;
     for (const auto& doc : harvest->find("documents")->as_array()) {
@@ -357,8 +362,22 @@ Value research_coverage(const Value& result, bool queued) {
                 }
             }
         }
+        auto parent = digest;
+        if (record::given(doc, "rendered")) {
+            const auto& rendered = *doc.find("rendered");
+            const auto html = record::unpack(rendered.str("html"));
+            parent = sha256_hex(html);
+            if (parent != rendered.str("html_sha256") || rendered.str("source_sha256") != digest)
+                throw std::invalid_argument("rendered observation digest mismatch");
+            log.mark(url, "route_chromium");
+            if (dynamic_urls.contains(url)) {
+                const auto trace = dynamic_evidence(html, digest);
+                log.mark(url, "dynamic_" + code_of(trace.str("stop")));
+                if (trace.has("resumed")) log.mark(url, "dynamic_resumed");
+            }
+        }
         for (const auto& link : extracted.find("links")->as_array())
-            log.lead(link.str("url"), url, digest);
+            log.lead(link.str("url"), url, parent);
         for (const auto& duplicate : doc.find("duplicate_urls")->as_array())
             log.mark(duplicate.as_string(), "duplicate");
     }

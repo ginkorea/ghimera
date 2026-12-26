@@ -336,6 +336,8 @@ private:
 
 RunnerPages::RunnerPages(Transport& net, State& state, Pacer& pacer, const Decisions& decisions, RunnerOptions options, Settings settings)
     : net_(net), state_(state), pacer_(pacer), decisions_(decisions), options_(std::move(options)), settings_(std::move(settings)) {
+    for (const auto& [host, reader] : settings_.readers)
+        if (reader.dynamic && !options_.browser) throw std::invalid_argument("dynamic listing requires a sealed browser");
     if (!options_.robots) options_.robots = std::make_shared<RobotsCache>();
     options_.site_workers = 1;
     options_.afresh = true;
@@ -432,7 +434,17 @@ Spec RunnerPages::spec(const std::string& url, const Scope& scope, long long max
     for (const auto& [key, value] : std::initializer_list<json::Member>{{"schema", "ghimera.watch/2"}, {"watch_id", "question"}, {"title", "Question"}, {"record_source", settings_.record_source}, {"schedule", "0 0 1 1 *"},
                                                                         {"timeout_seconds", settings_.timeout_seconds}, {"impersonation_profile", settings_.impersonation_profile}, {"sites", json::Array{site}}}) watch.set(key, value);
     if (max_bytes) watch.set("max_body_bytes", max_bytes);
-    return spec_from_value(watch);
+    auto parsed = spec_from_value(watch);
+    if (reader != settings_.readers.end() && reader->second.dynamic) {
+        const auto* seed = seed_at(reader->second, url);
+        if (seed && seed->kind == "list") {
+            if (!options_.browser || tabbed) throw PageRefused("out_of_scope", "dynamic listing requires a sealed browser");
+            auto& listing = parsed.sites.front();
+            listing.dynamic = reader->second.dynamic;
+            listing.render_when_needed = false;
+        }
+    }
+    return parsed;
 }
 
 Response RunnerPages::picture(const std::string& url, const Scope& scope, long long max_bytes, StepLog& log, RunSpend& spend) {

@@ -15,6 +15,8 @@
 
 namespace ghn {
 
+struct DynamicCapture;
+
 class SealedBrowser {
 public:
     // A file of the page as the site sent it, or nothing when it may not be had.
@@ -27,7 +29,7 @@ public:
     // The page once its scripts have run, as a checked chimera.browser-render/1 record.
     // Throws GhimeraRefused, or DevtoolsCancelled.
     json::Value render(const Response& page, const Scope& scope, const Fetch& fetch, int max_redirects, double seconds,
-                       const std::function<bool()>& cancelled = {});
+                       const std::function<bool()>& cancelled = {}, DynamicCapture* capture = nullptr);
 
 private:
     void check_programs();

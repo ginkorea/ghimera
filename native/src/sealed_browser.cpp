@@ -16,6 +16,7 @@
 
 #include "browser_records.hpp"
 #include "devtools.hpp"
+#include "dynamic.hpp"
 #include "private_store.hpp"
 #include "record_json.hpp"
 #include "record_shapes.hpp"
@@ -172,7 +173,7 @@ public:
         for (const auto& one : policy.find("resource_content_types")->as_array()) content_types_.push_back(one.as_string());
     }
 
-    std::string html() {
+    std::string html(DynamicCapture* capture) {
         browser_.on_event = [&](const auto& method, const auto& params, const auto& session) { event(method, params, session); };
         const auto pages = browser_.call("Target.getTargets");
         for (const auto& one : pages.find("targetInfos")->as_array())
@@ -202,7 +203,9 @@ public:
         const auto document = read_document(browser_, session_, frame_, most, true);
         if (document.str("url") != page_.final_url) throw GhimeraRefused("out_of_scope", "the page's scripts moved to another address");
         if (!document.find("complete")->as_bool()) throw GhimeraRefused("bound_exceeded", "over browser.max_rendered_bytes=" + std::to_string(most));
-        return record::unpack_standard(document.str("text"));
+        auto first = record::unpack_standard(document.str("text"));
+        if (!capture) return first;
+        return collect_dynamic(browser_, session_, frame_, page_.final_url, std::move(first), most, *capture);
     }
 
     json::Array resources;
@@ -361,7 +364,7 @@ void SealedBrowser::check_programs() {
     checked_ = identity;
 }
 
-Value SealedBrowser::render(const Response& page, const Scope& scope, const Fetch& fetch, int max_redirects, double seconds, const std::function<bool()>& cancelled) {
+Value SealedBrowser::render(const Response& page, const Scope& scope, const Fetch& fetch, int max_redirects, double seconds, const std::function<bool()>& cancelled, DynamicCapture* capture) {
     if (page.body.empty() || page.content_type() != "text/html" || !scope(page.final_url)) throw GhimeraRefused("adapter_contract", "only a page of the site is rendered");
     const auto most = policy_.integer("max_input_bytes");
     if (static_cast<long long>(page.body.size()) > most) throw GhimeraRefused("bound_exceeded", bound_detail("browser.max_input_bytes", static_cast<double>(page.body.size()), static_cast<double>(most)));
@@ -382,7 +385,7 @@ Value SealedBrowser::render(const Response& page, const Scope& scope, const Fetc
         State::prepare_directory(policy_.str("work_directory"), true, "browser.work_directory");
         Sandbox sandbox(policy_, check);
         Rendering rendering(policy_, page, scope, fetch, max_redirects, *sandbox.wire, left(), cancelled);
-        const auto html = rendering.html();
+        const auto html = rendering.html(capture);
         const auto made = record::read("RenderResult", fields({
             {"schema", "chimera.browser-render/1"}, {"source_url", page.final_url}, {"source_sha256", sha256_hex(page.body)}, {"html", record::pack(html)},
             {"html_sha256", sha256_hex(html)}, {"config_digest", record::digest(policy_)}, {"browser_sha256", policy_.str("executable_sha256")},
