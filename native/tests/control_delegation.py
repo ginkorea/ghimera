@@ -160,6 +160,61 @@ def blocked_page(f):
     return path, saved
 
 
+def interrupted_handoff(binary):
+    """A conflicting staged research request must never replace the approved return."""
+    with research_fixture(binary) as (f, server, base):
+        catalog, file, options = setup(f, server, base)
+        rule = catalog["delegations"]["notices"]
+        rule.update(max_units=2)
+        _, catalog["sites"]["port"] = alternate(f, rule)
+        file.write_text(json.dumps(catalog))
+        path, saved = blocked_page(f)
+        with f.running(*options) as proc:
+            approve(f, file, catalog)
+            start = "profiles/study/start"
+            payload = dict(
+                revision=request(f.sock, "profiles/study")["revision"],
+                idempotency_key="handoff",
+                delegation=dict(binding="notices"),
+            )
+            job = request(f.sock, start, payload, 202)
+            route = "delegations/" + job["run_id"]
+            wait_until(lambda: request(f.sock, route), lambda r: r.get("unsettled_attempt") == 2)
+            pending = f.root / "research" / (job["run_id"] + ".request")
+            pending.write_text("{}")
+            pending.chmod(0o600)
+            with path.open("r+b", buffering=0) as pipe:
+                pipe.write(saved.read_bytes())
+            refusal = wait_until(
+                lambda: request(f.sock, route), lambda r: r["phase"] != "collecting"
+            )
+            assert (
+                refusal["phase"] == "handoff_held"
+                and refusal["reason"] == "research_admission_refused"
+            ), refusal
+            assert refusal["usage"]["records"] == 2 and pending.read_text() == "{}"
+            proc.kill()
+            proc.wait(timeout=5)
+        pending.rename(f.root / "conflicting.request")
+        saved.replace(path)
+        with f.running(*options):
+            assert request(f.sock, start, payload, 202) == job
+            assert request(f.sock, route)["phase"] == "handoff_held"
+            request(f.sock, route + "/retry", dict(request_sha256="0" * 64), 409)
+            retry = dict(request_sha256=job["request_sha256"])
+            request(f.sock, route + "/retry", retry, 202)
+            evidence, _ = returned(f, job)
+            assert evidence["usage"]["units"] == 2
+            assert (
+                len(request(f.sock, "collections/" + job["collection_id"] + "/runs")["items"]) == 1
+            )
+            request(f.sock, route + "/retry", retry, 409)
+            with sqlite3.connect(f.root / "state/watch-state.sqlite3") as db:
+                assert db.execute(
+                    "SELECT value FROM native_control WHERE kind='api_quota_units'"
+                ).fetchall() == [("2",)]
+
+
 def revoke(binary):
     with research_fixture(binary) as (f, server, base):
         catalog, file, options = setup(f, server, base)
@@ -765,6 +820,7 @@ def dedicated(binary, fixture):
 if __name__ == "__main__":
     cases = sys.argv[2:] or [
         "metered",
+        "handoff",
         "edges",
         "revoke",
         "channel",
@@ -773,6 +829,8 @@ if __name__ == "__main__":
         "session",
         "alternate",
     ]
+    if "handoff" in cases:
+        interrupted_handoff(sys.argv[1])
     if "edges" in cases:
         for status in (200, 410, 429):
             provider_boundary(sys.argv[1], status)
