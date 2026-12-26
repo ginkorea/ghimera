@@ -62,7 +62,7 @@ private:
     void save(Job& job, Value record);
     void launch(const std::string& run_id);
     void work();
-    void run(const std::string& run_id);
+    void run(const std::string& run_id, std::unique_lock<std::recursive_mutex>& lock);
     void rounds(const std::string& run_id, std::unique_lock<std::recursive_mutex>& lock);
     Value next_job(const Value& record) const;
     void hand_over(const std::string& run_id, std::unique_lock<std::recursive_mutex>& lock);

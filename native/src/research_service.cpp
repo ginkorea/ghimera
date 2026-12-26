@@ -320,16 +320,16 @@ void RunService::work() {
             }
             next = *selected;
             waiting_.erase(selected);
+            // A resume that observes "paused" must also see the worker released.
+            // rounds and hand_over drop this lock during external work.
+            run(next, lock);
+            at(next).active = false;
+            changed_.notify_all();
         }
-        run(next);
-        const Lock lock(mu_);
-        at(next).active = false;
-        changed_.notify_all();
     }
 }
 
-void RunService::run(const std::string& run_id) {
-    Lock lock(mu_);
+void RunService::run(const std::string& run_id, Lock& lock) {
     try {
         const auto job = at(run_id).record;
         const auto phase = job.str("phase");
