@@ -1,6 +1,7 @@
 // Core pieces: JSON (Python-compatible), text, hashing, URLs, regex, cron, specs, dates, policy,
 // pace, items, HTML. Expected values marked "Python" were computed with Ghimera 0.4.20.
 #include <unistd.h>
+#include <sqlite3.h>
 #include <sys/stat.h>
 
 #include <cstdlib>
@@ -54,6 +55,37 @@ std::string temp_dir() {
 }
 
 static const std::string kFix = GHN_FIXTURES;
+
+TEST(state_schema_updates_are_atomic_and_preserve_existing_page_size) {
+    const auto dir = temp_dir(), path = dir + "/watch-state.sqlite3";
+    const auto execute = [&](const char* sql) {
+        sqlite3* connection = nullptr;
+        CHECK_EQ(sqlite3_open(path.c_str(), &connection),SQLITE_OK);
+        std::unique_ptr<sqlite3,decltype(&sqlite3_close)> owner(connection,sqlite3_close);
+        std::string answer;
+        const auto result = sqlite3_exec(connection,sql,[](void* out,int,char** values,char**) {
+            *static_cast<std::string*>(out) = values[0];
+            return 0;
+        },&answer,nullptr);
+        CHECK_EQ(result,SQLITE_OK);
+        return answer;
+    };
+    execute("PRAGMA page_size=4096; CREATE TABLE native_control(broken TEXT);");
+    bool rejected = false;
+    try { State incompatible(dir); } catch (const std::runtime_error&) { rejected = true; }
+    CHECK(rejected);
+    CHECK_EQ(execute("SELECT count(*) FROM sqlite_master WHERE name='items'"),std::string("0"));
+    execute("DROP TABLE native_control;");
+    {
+        State state(dir);
+        state.control_set("example","id","one");
+        state.control_set("example","id","one");
+        state.control_set("example","id","two");
+    }
+    CHECK_EQ(execute("PRAGMA page_size"),std::string("4096"));
+    CHECK_EQ(execute("PRAGMA integrity_check"),std::string("ok"));
+    CHECK_EQ(State(dir).control_get("example","id").value(),std::string("two"));
+}
 
 TEST(a_corrupt_state_database_refuses_during_initialization) {
     const auto dir = temp_dir();

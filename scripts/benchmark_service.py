@@ -13,6 +13,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "native/tests"))
 from test_service_command import fixture  # noqa: E402
 
 
+def write_calls(pid):
+    io = (Path("/proc") / str(pid) / "io").read_text()
+    counters = dict(line.split(": ") for line in io.splitlines())
+    return int(counters["syscw"]), int(counters["wchar"])
+
+
 def usage(pid):
     root = Path("/proc") / str(pid)
     fields = (root / "stat").read_text().rsplit(")", 1)[1].split()
@@ -31,7 +37,7 @@ def measure(binary, workers, count, monitor, limits=False, idle=0):
         start = time.perf_counter()
         with f.running() as proc:
             startup = time.perf_counter() - start
-            initial_cpu, _, _ = usage(proc.pid)
+            initial_cpu, _, startup_writes = usage(proc.pid)
             if idle:
                 time.sleep(idle)
             idle_cpu = usage(proc.pid)[0] - initial_cpu
@@ -60,6 +66,7 @@ def measure(binary, workers, count, monitor, limits=False, idle=0):
 
             f.reach(admit(count), "completed")
             before, _, written = usage(proc.pid)
+            calls, chars = write_calls(proc.pid)
             start = time.perf_counter()
             latencies = []
             jobs = []
@@ -78,6 +85,7 @@ def measure(binary, workers, count, monitor, limits=False, idle=0):
                 time.sleep(0.01)
             elapsed = time.perf_counter() - start
             cpu, peak, writes = usage(proc.pid)
+            after_calls, after_chars = write_calls(proc.pid)
             stored = sum(p.stat().st_size for p in (f.root / "state").rglob("*") if p.is_file())
             for job in jobs:
                 f.items(job)
@@ -97,7 +105,11 @@ def measure(binary, workers, count, monitor, limits=False, idle=0):
                 cpu_seconds=cpu - before,
                 peak_rss_kib=peak,
                 state_bytes=stored,
+                startup_write_bytes=startup_writes,
                 write_bytes=writes - written,
+                write_syscalls=after_calls - calls,
+                write_chars=after_chars - chars,
+                wal_bytes=sum(file.stat().st_size for file in (f.root / "state").rglob("*-wal")),
             )
 
 

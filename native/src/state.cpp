@@ -221,11 +221,14 @@ State::State(const std::string& directory, bool create, bool read_only) {
     sqlite3_busy_timeout(db_, 5000);
     if (!read_only) {
         if (fresh) ::chmod(path.c_str(), 0600);
+        // Keep existing file formats intact. Smaller WAL frames reduce writes
+        // for frequent, short control and admission records on new installations.
+        if (fresh) exec("PRAGMA page_size=2048");
         exec("PRAGMA journal_mode=WAL");
-        exec(kSchema);
-        if (!has_column("native_outbox", "item_total") || !has_column("native_outbox", "private_mission") ||
-            !has_column("pages", "response_url") ||
-            !has_column("native_publisher_sitemaps", "validator_binding")) transaction([&] {
+        // Schema installation and upgrades share one durable commit. An interruption
+        // leaves either the previous schema or the complete new one.
+        transaction([&] {
+            exec(kSchema);
             if (!has_column("native_outbox", "item_total")) exec("ALTER TABLE native_outbox ADD COLUMN item_total INTEGER");
             if (!has_column("native_outbox", "private_mission"))
                 exec("ALTER TABLE native_outbox ADD COLUMN private_mission INTEGER NOT NULL DEFAULT 0"
@@ -670,7 +673,7 @@ std::optional<std::string> State::control_get(const std::string& kind, const std
 void State::control_set(const std::string& kind, const std::string& key, const std::string& value) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
     Stmt stmt(db_, "INSERT INTO native_control(kind,id,value) VALUES(?,?,?)"
-                   " ON CONFLICT(kind,id) DO UPDATE SET value=excluded.value");
+                   " ON CONFLICT(kind,id) DO UPDATE SET value=excluded.value WHERE value<>excluded.value");
     stmt.text(1, kind).text(2, key).text(3, value).step();
 }
 
