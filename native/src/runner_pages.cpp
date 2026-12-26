@@ -603,6 +603,9 @@ void RunnerPages::read(KeptPage& page) {
     }
     read_html(page, found);
     if (site) select_leads(*site, page);
+    const auto max_links = settings_.extraction.integer("max_links");
+    if (seed && seed->kind == "list" && max_links > 0 && page.links.size() > static_cast<size_t>(max_links))
+        page.links.resize(max_links);
 }
 
 void RunnerPages::read_html(KeptPage& page, const Item& found) {
@@ -616,9 +619,17 @@ void RunnerPages::read_html(KeptPage& page, const Item& found) {
     // Links in the text of the page, without its images.
     std::set<std::string> anchored;
     HtmlDoc doc(rendered ? record::unpack(rendered->str("html")) : decode_body(page.raw, "text/html; charset=" + reading.str("encoding")));
-    for (const auto& [url, _] : anchors(doc, page.url)) anchored.insert(url);
+    const auto reader = settings_.readers.find(url_host(page.url));
+    const auto* seed = reader == settings_.readers.end() ? nullptr : seed_at(reader->second, page.url);
+    for (const auto& [url, words] : anchors(doc, page.url)) {
+        // A list may place links outside the article body selector.
+        if (seed && seed->kind == "list" && is_authored_http_url(url) && reader->second.allows(url_host(url)))
+            page.links.push_back({url, words, 0});
+        else
+            anchored.insert(url);
+    }
     for (const auto& link : reading.find("links")->as_array())
-        if (const auto url = url_defrag(link.str("url")); anchored.count(url) && std::none_of(page.links.begin(), page.links.end(), [&](const auto& held) { return held.url == url; }))
+        if (const auto url = url_defrag(link.str("url")); anchored.erase(url))
             page.links.push_back({url, link.str("words"), 0});
     json::Array locators, missing;
     json::Value profile_id;

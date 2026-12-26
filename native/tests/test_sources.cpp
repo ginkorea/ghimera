@@ -1033,6 +1033,7 @@ TEST(harbour_originals_across_profiles) {
     const auto plans = ghn::profiles::compile(draft).plans;
     const auto verify = [&](const Value& report) {
         const auto& rows = report.find("candidates")->as_array();
+        CHECK_EQ(report.find("stages")->integer("published_feed"), 3);
         CHECK(report.find("eligible_total")->is_null());
         CHECK(!report.find("truncated")->as_bool());
         CHECK(json::dump(report).find("example.org") == std::string::npos);

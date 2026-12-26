@@ -1138,7 +1138,9 @@ std::vector<std::tuple<std::string, std::string, std::string>> Runner::candidate
         queue.erase(queue.begin());
         if (visited.count(q.url)) continue;
         const Seed& seed = *q.seed;
+        run.coverage.mark(q.url, "reader_" + seed.kind);
         if (durable_discovery && seed.kind != "index" && state_.watch_frontier_full(spec.watch_id, site.site_id)) {
+            run.coverage.refuse(q.url, "frontier_deferred");
             run.count(site, "watch_frontier_full");
             continue;
         }
@@ -1236,6 +1238,14 @@ std::vector<std::tuple<std::string, std::string, std::string>> Runner::candidate
                         (!bind_discovery_validators || held->response_url == response.final_url);
             if (!unchanged) {
                 auto read = collector.discover(seed, response, rendered);
+                for (const auto& source : read.feeds) {
+                    run.coverage.lead(source, q.url, original);
+                    run.coverage.mark(source, "published_feed");
+                }
+                for (const auto& source : read.sitemaps) {
+                    run.coverage.lead(source, q.url, original);
+                    run.coverage.mark(source, "published_sitemap");
+                }
                 links = std::move(read.links);
                 listing = std::move(read.listing);
                 if (seed.keep_document) emit_listing(run, site, seed, q.url, got, *listing);
@@ -1472,6 +1482,7 @@ int Runner::discover_publisher_sitemaps(Run& run, const Site& site, const std::v
         }
         if (!reserve_publisher_request(run, site, true)) break;
         ++attempted;
+        run.coverage.mark(work->url, "reader_sitemap");
         auto got = get(run, site, work->url, headers);
         if (!got.ok) {
             if (!(options_.cancelled && options_.cancelled())) retry();

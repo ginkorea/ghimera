@@ -20,14 +20,20 @@ PublishedSources discover_sources(const std::string& url, const Response& respon
     const auto text = decode_body(response.body, response.header("content-type"));
     if (const auto reason = html_barrier(type, text); !reason.empty()) throw SpecError("discovery refused: " + reason);
 
+    if (public_http_origin(url).empty() || !is_authored_http_url(url) || !robots.allowed(url) ||
+        url.find_first_of("?#") != std::string::npos)
+        throw SpecError("discovery requires an allowed landing page on a standard port");
+    return published_sources(HtmlDoc(text), url, robots, robots_file);
+}
+
+PublishedSources published_sources(const HtmlDoc& doc, const std::string& url, const RobotsRules& robots,
+                                   const Response* robots_file) {
     const auto origin = public_http_origin(url);
     const auto eligible = [&](const std::string& target) {
         return !origin.empty() && is_authored_http_url(target) && public_http_origin(target) == origin &&
                robots.allowed(target);
     };
-    if (!eligible(url) || url.find_first_of("?#") != std::string::npos)
-        throw SpecError("discovery requires an allowed landing page on a standard port");
-    const HtmlDoc doc(text);
+    if (origin.empty()) return {};
     const auto base = html_base_url(doc, url);
     std::set<std::string> seen{canonical_url(url)};
     std::vector<std::string> feeds, maps;

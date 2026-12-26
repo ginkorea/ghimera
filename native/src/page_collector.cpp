@@ -60,11 +60,9 @@ PageNavigation::Target PageNavigation::classify(const Seed& seed, const std::str
 
 FeedRead PageCollector::discover(const Seed& seed, const Response& response, const std::string& rendered) const {
     if (!seed.lists_entries()) {
-        auto links =
-            rendered.empty()
-                ? parser_.list(spec_, site_, response.body, response.header("content-type"), response.final_url)
-                : parser_.list(spec_, site_, rendered, "text/html; charset=utf-8", response.final_url);
-        return {std::move(links), std::nullopt};
+        return rendered.empty()
+                   ? parser_.listing(spec_, site_, response.body, response.header("content-type"), response.final_url)
+                   : parser_.listing(spec_, site_, rendered, "text/html; charset=utf-8", response.final_url);
     }
     auto read = parser_.feed(spec_, site_, seed, response.body, response.final_url);
     if ((seed.attachments || seed.keep_document) && !read.listing)

@@ -4,6 +4,7 @@
 #include <set>
 
 #include "record_shapes.hpp"
+#include "site_discovery.hpp"
 #include "strict.hpp"
 #include "url.hpp"
 #include "util.hpp"
@@ -30,7 +31,7 @@ template <class A> void fields(A& a, ListedEntry& v) {
     a("url", v.url)("observed", v.observed)("title", v.title)("content", v.content)("date", v.date)("id", v.id)("relation", v.relation)("locator", v.locator)("attachment", v.attachment);
 }
 template <class A> void fields(A& a, Listing& v) { a("format", v.format)("title", v.title)("language", v.language)("entries", v.entries); }
-template <class A> void fields(A& a, FeedRead& v) { a("links", v.links)("listing", v.listing); }
+template <class A> void fields(A& a, FeedRead& v) { a("links", v.links)("listing", v.listing)("feeds", v.feeds)("sitemaps", v.sitemaps); }
 template <class A> void fields(A& a, MessagePage& v) { a("next", v.next)("rows", v.rows)("unreadable", v.unreadable); }
 template <class A> void fields(A& a, Sitemap& v) { a("children", v.children)("articles", v.articles); }
 template <class A> void fields(A& a, RankedChart& v) { a("day", v.day)("rows", v.rows)("links", v.links)("text", v.text); }
@@ -59,7 +60,7 @@ Extracted read_item(const Site& site, const ItemPage& page, const FieldMemory* m
     return extract_item(page.body, page.content_type, page.url, page.link_text, page.date_hint, general, &site.media, memory);
 }
 
-Links read_list(const Site& site, const std::string& body, const std::string& content_type, const std::string& url) {
+FeedRead read_list(const Site& site, const std::string& body, const std::string& content_type, const std::string& url) {
     HtmlDoc doc(decode_body(body, content_type, nullptr, site.extraction.default_encoding));
     // A forum's list shows the post count beside the link, so the whole row is the link's text.
     std::map<std::string, std::string> row_text;
@@ -76,7 +77,8 @@ Links read_list(const Site& site, const std::string& body, const std::string& co
         const auto row = row_text.find(address);
         links.emplace_back(address, row == row_text.end() ? words : row->second, "");
     }
-    return links;
+    auto sources = published_sources(doc, url, RobotsRules::allow_all());
+    return {std::move(links), std::nullopt, std::move(sources.feeds), std::move(sources.sitemaps)};
 }
 
 FeedRead read_entries(bool publisher, const Seed& seed, const std::string& body, const std::string& url) {
@@ -322,8 +324,13 @@ Extracted PageReader::item(const Spec& spec, const Site& site, const ItemPage& p
 }
 
 Links PageReader::list(const Spec& spec, const Site& site, const std::string& body, const std::string& content_type, const std::string& url) const {
+    return listing(spec, site, body, content_type, url).links;
+}
+
+FeedRead PageReader::listing(const Spec& spec, const Site& site, const std::string& body,
+                             const std::string& content_type, const std::string& url) const {
     if (!sealed()) return read_list(site, body, content_type, url);
-    return taken<Links>(ask("list", page_request(spec, site, body, content_type, url)));
+    return taken<FeedRead>(ask("list", page_request(spec, site, body, content_type, url)));
 }
 
 FeedRead PageReader::feed(const Spec& spec, const Site& site, const Seed& seed, const std::string& body, const std::string& url) const {

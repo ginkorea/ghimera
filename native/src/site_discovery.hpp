@@ -5,12 +5,17 @@
 
 namespace ghn {
 
+class HtmlDoc;
+
 struct PublishedSources {
     std::string origin;
     bool listing = false;
     std::vector<std::string> feeds, sitemaps;
 };
 
+// Publisher declarations are observations, never additional scope.
+PublishedSources published_sources(const HtmlDoc& doc, const std::string& url, const RobotsRules& robots,
+                                   const Response* robots_file = nullptr);
 PublishedSources discover_sources(const std::string& url, const Response& response, const Response* robots_file,
                                   const RobotsRules& robots);
 

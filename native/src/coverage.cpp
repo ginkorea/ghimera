@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <set>
 
+#include "html.hpp"
+#include "site_discovery.hpp"
 #include "record_json.hpp"
 #include "record_shapes.hpp"
 #include "url.hpp"
@@ -124,7 +126,7 @@ void Coverage::merge(const Value& report) {
 
 Value Coverage::report(bool interrupted) const {
     std::lock_guard lock(mutex_);
-    auto candidates = Value::array(), counts = Value::object();
+    auto candidates = Value::array(), counts = Value::object(), outcomes = Value::object();
     for (const auto& [_, source] : rows_) {
         auto row = source;
         const auto* parents = row.find("parents");
@@ -146,6 +148,9 @@ Value Coverage::report(bool interrupted) const {
             outcome = "parsed";
         else if (interrupted)
             outcome = "interrupted";
+        else if (row.has("published_feed") || row.has("published_sitemap"))
+            outcome = "proposal";
+        outcomes.set(outcome, outcomes.integer(outcome) + 1);
         row.set("outcome", outcome);
         candidates.push(std::move(row));
     }
@@ -154,6 +159,7 @@ Value Coverage::report(bool interrupted) const {
                    {"truncated", truncated_},
                    {"interrupted", interrupted},
                    {"stages", counts},
+                   {"outcomes", outcomes},
                    {"candidates", candidates}});
 }
 
@@ -240,17 +246,55 @@ Value research_coverage(const Value& result, bool queued) {
             log.refuse(url, code);
         }
     }
+    const auto& receipt = *harvest->find("receipt");
+    const auto& config = *receipt.find("effective_config");
+    if (const auto* extraction = config.find("extraction"))
+        if (const auto* profiles = extraction->find("profiles"); profiles && profiles->is_array())
+            for (const auto& profile : profiles->as_array()) {
+                const auto* reader = profile.find("native_reader");
+                const auto* site = reader ? reader->find("site") : nullptr;
+                if (!site || !site->has("seeds")) continue;
+                for (const auto& seed : site->find("seeds")->as_array())
+                    log.mark(seed.str("url"), "reader_" + code_of(seed.str("kind")));
+            }
+    size_t discovery_bytes = 8 * 1024 * 1024;
+    bool limited = false;
     for (const auto& doc : harvest->find("documents")->as_array()) {
         const auto url = doc.str("url"), digest = doc.str("sha256");
-        if (sha256_hex(record::unpack(doc.str("raw"))) != digest) throw std::invalid_argument("source digest mismatch");
+        const auto bytes = record::unpack(doc.str("raw"));
+        if (sha256_hex(bytes) != digest) throw std::invalid_argument("source digest mismatch");
         log.extracted(url, digest, url, 1, true);
-        for (const auto& link : doc.find("extracted")->find("links")->as_array())
+        const auto& extracted = *doc.find("extracted");
+        if (const auto* parse = extracted.find("extraction");
+            parse && parse->is_object() && !parse->str("encoding").empty() && !record::given(doc, "rendered") &&
+            !record::given(doc, "human_browser")) {
+            if (bytes.size() > discovery_bytes)
+                limited = true;
+            else {
+                discovery_bytes -= bytes.size();
+                const HtmlDoc html(decode_body(bytes, "text/html; charset=" + parse->str("encoding")));
+                const auto sources = published_sources(html, url, RobotsRules::allow_all());
+                for (const auto& address : sources.feeds) {
+                    log.lead(address, url, digest);
+                    log.mark(address, "published_feed");
+                }
+                for (const auto& address : sources.sitemaps) {
+                    log.lead(address, url, digest);
+                    log.mark(address, "published_sitemap");
+                }
+            }
+        }
+        for (const auto& link : extracted.find("links")->as_array())
             log.lead(link.str("url"), url, digest);
         for (const auto& duplicate : doc.find("duplicate_urls")->as_array())
             log.mark(duplicate.as_string(), "duplicate");
     }
     auto report = log.report();
-    report.set("stop", stop);
+    if (limited) report.set("truncated", true);
+    report.set("stop", code_of(result.str("stop_reason", stop)));
+    report.set("collection_stop", code_of(receipt.str("stop_reason")));
+    report.set("requests", receipt.integer("fetches"));
+    report.set("bytes", receipt.integer("bytes_read"));
     report.set("delivery", queued ? "queued" : "unknown");
     return report;
 }

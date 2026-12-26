@@ -36,6 +36,7 @@ using Links = std::vector<std::tuple<std::string, std::string, std::string>>;  /
 struct FeedRead {
     Links links;
     std::optional<Listing> listing;
+    std::vector<std::string> feeds, sitemaps;
 };
 struct MessagePage {
     std::vector<std::string> next;  // addresses the page names as its next one, as written
@@ -61,6 +62,8 @@ public:
 
     std::string barrier(const std::string& content_type, const std::string& body) const;
     Extracted item(const Spec& spec, const Site& site, const ItemPage& page, const FieldMemory* memory) const;
+    FeedRead listing(const Spec& spec, const Site& site, const std::string& body, const std::string& content_type,
+                     const std::string& url) const;
     Links list(const Spec& spec, const Site& site, const std::string& body, const std::string& content_type, const std::string& url) const;
     FeedRead feed(const Spec& spec, const Site& site, const Seed& seed, const std::string& body, const std::string& url) const;
     Sitemap sitemap(const std::string& body, const std::string& url, long long max_bytes, long long max_entries) const;
