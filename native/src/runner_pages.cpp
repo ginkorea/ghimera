@@ -487,6 +487,11 @@ KeptPage RunnerPages::fetch(const std::string& url, const Scope& scope, StepLog&
         options.browser_log = &asking;
         const auto result = Runner(asking, state_, pacer_, decisions_, options).run(*watch, run_id);
         const auto* answer = asking.answer();
+        if (const auto reader = settings_.readers.find(url_host(at)); reader != settings_.readers.end() && answer &&
+            answer->response.status >= 300 && answer->response.status < 400 && answer->response.status != 304) {
+            const auto* seed = seed_at(reader->second, at);
+            if (seed && seed->api && seed->api->public_cursor) throw PageRefused("out_of_scope", "API redirects are not permitted");
+        }
         if (const auto next = answer ? turn(at, answer->response, scope) : ""; !next.empty() && turns < watch->max_redirects) {
             asking.finish();
             at = next;

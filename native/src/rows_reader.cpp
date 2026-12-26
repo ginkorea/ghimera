@@ -5,6 +5,7 @@
 #include <set>
 
 #include "api.hpp"
+#include "api_page.hpp"
 #include "picture_ability.hpp"
 #include "url.hpp"
 #include "util.hpp"
@@ -189,23 +190,17 @@ void ApiReader::read(Visit& visit, const Seed& seed) {
             response.headers["content-type"] = progress.str("type");
         }
         response.url = response.final_url = seed.url;
-        json::Array rows;
-        std::string next;
+        ApiPage page;
+        const auto zone = mapping.date_zone.empty() ? site.extraction.timezone : mapping.date_zone;
         try {
-            const auto document = json::parse(starts_with(response.body, "\xEF\xBB\xBF") ? response.body.substr(3) : response.body);
-            rows = records_in(document, mapping);
-            if (!api.cursor_path.empty()) {
-                const auto tokens = record_fields(document, api.cursor_path, false);
-                if (!tokens.empty() && !tokens.front()->is_null()) {
-                    if (!tokens.front()->is_string() || tokens.front()->as_string().size() > 2048)
-                        throw std::invalid_argument("invalid API cursor");
-                    next = tokens.front()->as_string();
-                }
-            }
+            page = api_page(seed, response.body, zone);
         } catch (const std::exception&) {
             visit.refuse(seed.url, "api_page_unreadable", "JSON rows or cursor do not match the recipe");
             return;
         }
+        const auto& rows = page.rows;
+        auto& next = page.next;
+        const int before = kept_;
         const RawBody raw{sha256_hex(response.body), response.content_type(), response.body, spec.record_source};
         // Bind the compact checkpoint before staging rows. A legacy writer may advance
         // the page without updating the binding, so the cursor and body must still match.
@@ -231,6 +226,7 @@ void ApiReader::read(Visit& visit, const Seed& seed) {
             if (record_missing(rows[offset], mapping)) continue;
             auto event = row(visit, seed, rows[offset], seed.url, "API row does not match the mapping");
             if (!event) continue;
+            bind_api_parent(*event, page, offset);
             if (spec.rules().public_paths_only && !site.allows_discord_public_url(event->url)) {
                 visit.refuse(seed.url, spec.record_source + "_public_page_out_of_scope");
                 continue;
@@ -253,6 +249,14 @@ void ApiReader::read(Visit& visit, const Seed& seed) {
             visit.count("api_pending_rows", static_cast<int>(rows.size() - offset));
             return;
         }
+        if (api.max_stale_pages && !next.empty()) {
+            const auto stale = kept_ != before || progress.integer("row") > 0 ? 0 : progress.integer("stale") + 1;
+            progress.set("stale", stale);
+            if (stale >= api.max_stale_pages) {
+                visit.refuse(seed.url, "api_no_progress", "successive pages produced no new versions");
+                next.clear();
+            }
+        }
         const auto next_key = next.empty() ? "" : sha256_hex(next);
         if (!next.empty() && (next == cursor || seen.count(next_key) || seen.size() >= 10000)) {
             visit.refuse(seed.url, "api_cursor_exhausted", "cursor repeated or exceeded the traversal limit");
@@ -262,8 +266,10 @@ void ApiReader::read(Visit& visit, const Seed& seed) {
         if (next.empty()) {
             progress = json::Value::object();
             persist();
+            visit.count("api_walk_stopped");
             return;
         }
+        visit.count("api_continuations");
         progress.set("cursor", next);
         progress.find("seen")->push(next_key);
         seen.insert(next_key);

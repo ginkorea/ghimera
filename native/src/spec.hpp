@@ -49,6 +49,9 @@ struct ApiRecipe {
     std::string quota_scope, quota_timezone = "UTC", quota_error_path;
     std::vector<std::string> quota_errors, cursor_errors;
     int daily_units = 0, request_units = 1, reserve_units = 0;
+    std::string pagination = "cursor", children_path;
+    int max_children = 1000, max_stale_pages = 0;
+    bool public_cursor = false;
     bool operator==(const ApiRecipe&) const = default;
 };
 

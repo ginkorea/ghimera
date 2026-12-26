@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "api.hpp"
+#include "api_page.hpp"
 #include "forum.hpp"
 #include "discovery_links.hpp"
 #include "listing.hpp"
@@ -30,9 +32,10 @@ void validate_reader(const Site& site, const json::Value& raw, const std::string
     for (const auto& seed : site.seeds) {
         if (reader_for(seed.kind)->research == ResearchInput::dedicated_only)
             refuse(where, seed.kind + " requires a dedicated collector and cannot be read as a research page");
-        if (seed.api && (!seed.api->credential_env.empty() || !seed.api->cursor_path.empty() ||
-                         !seed.api->quota_scope.empty() || !seed.api->quota_error_path.empty()))
-            refuse(where, "use a bounded mission for a credentialed, paginated or metered API");
+        if (seed.api &&
+            (!seed.api->credential_env.empty() || (!seed.api->cursor_path.empty() && !seed.api->public_cursor) ||
+             !seed.api->quota_scope.empty() || !seed.api->quota_error_path.empty()))
+            refuse(where, "use a bounded mission for a credentialed, private-cursor or metered API");
         if (!site.allows(url_host(seed.url)) || !urls.insert(url_defrag(seed.url)).second)
             refuse(where, "research seeds need distinct URLs on declared hosts");
     }
@@ -125,6 +128,8 @@ void install_reader(RunnerPages::Settings& settings, const json::Value& profile,
 const Seed* seed_at(const Site& site, const std::string& url) {
     for (const auto& seed : site.seeds)
         if (url_defrag(seed.url) == url_defrag(url)) return &seed;
+    for (const auto& seed : site.seeds)
+        if (public_continuation(seed, url)) return &seed;
     return nullptr;
 }
 bool stopped(const Site& site, const std::string& url) {
@@ -196,7 +201,7 @@ bool read_rows(const Site& site, const RunnerPages::Settings& settings, const st
         rows.push_back(
             fields({{"id", id}, {"text", text}, {"source_sha256", page.sha256}, {"parents", parents}, {"url", url}}));
     };
-    std::string encoding = "utf-8";
+    std::string encoding = "utf-8", next_page;
     if (listing) {
         if (type != "application/json") throw PageRefused("content_type_unwanted", "the mapped API requires JSON");
         auto list = read_api_listing(page.raw, page.url, seed->links);
@@ -210,16 +215,27 @@ bool read_rows(const Site& site, const RunnerPages::Settings& settings, const st
         const auto& mapping = *seed->records;
         if (type != (mapping.format == "csv" ? "text/csv" : "application/json"))
             throw PageRefused("content_type_unwanted", "response type differs from the records mapping");
-        for (const auto& row : records_of(page.raw, mapping)) {
+        ApiPage batch;
+        const auto zone = mapping.date_zone.empty() ? site.extraction.timezone : mapping.date_zone;
+        if (seed->api) {
+            batch = api_page(*seed, page.raw, zone);
+            if (!batch.next.empty()) next_page = api_url(*seed, batch.next);
+        } else
+            batch.rows = records_of(page.raw, mapping);
+        size_t offset = 0;
+        for (const auto& row : batch.rows) {
+            const auto index = offset++;
             if (rows.size() == limit) break;
             if (record_missing(row, mapping)) continue;
-            const auto item = read_record(row, mapping, site.extraction.timezone, seed->url);
+            auto item = read_record(row, mapping, zone, seed->url);
+            bind_api_parent(item, batch, index);
             json::Array parents;
             if (item.thread.is_object() && !item.thread.str("parent_id").empty())
                 parents.push_back(item.thread.str("parent_id"));
             add(item.key, item.body.empty() ? item.title : item.body, item.url, std::move(parents));
             if (site.media.capture) positions(item.key, row_media(item.url, site.media, item.links));
-            if (url_defrag(item.url) != url_defrag(page.url)) link(item.url, item.title);
+            if (url_defrag(item.url) != url_defrag(page.url) && url_defrag(item.url) != url_defrag(seed->url))
+                link(item.url, item.title);
             for (const auto& url : item.links)
                 link(url, item.title);
         }
@@ -246,11 +262,16 @@ bool read_rows(const Site& site, const RunnerPages::Settings& settings, const st
                 link(url, post.key);
         }
     }
+    if (seed && seed->api && seed->api->public_cursor && rows.empty() && !next_page.empty()) {
+        if (static_cast<long long>(page.raw.size()) > max_chars)
+            throw PageRefused("bound_exceeded", "empty API continuation exceeds text budget");
+        page.text = page.raw;
+    }
     if (py_strip(page.text).empty())
         throw PageRefused("extraction_failed", "no readable rows matched the site mapping");
     if (page.title.empty()) page.title = page.url;
     page.language = site.extraction.language.empty() ? "und" : site.extraction.language;
-    page.about.set("extracted", fields({{"native_rows", std::move(rows)}}));
+    page.about.set("extracted", rows.empty() ? json::Value::object() : fields({{"native_rows", std::move(rows)}}));
     if (!media.empty()) page.about.find("extracted")->set("media_positions", media);
     page.parse = fields(
         {{"schema", "chimera.extraction-evidence/1"},
@@ -275,6 +296,13 @@ bool read_rows(const Site& site, const RunnerPages::Settings& settings, const st
          {"raw_markdown_sha256", sha256_hex(page.text)},
          {"omitted_links", omitted}});
     select_leads(site, page);
+    if (!next_page.empty() && next_page != page.url && max_links && !stopped(site, next_page)) {
+        std::erase_if(page.links, [&](const auto& link) { return link.url == next_page; });
+        page.links.insert(page.links.begin(), {next_page, "", 0});
+        const auto cap =
+            site.max_links_per_page ? std::min(max_links, static_cast<size_t>(site.max_links_per_page)) : max_links;
+        if (page.links.size() > cap) page.links.resize(cap);
+    }
     return true;
 }
 }  // namespace ghn::ai

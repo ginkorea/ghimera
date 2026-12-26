@@ -11,6 +11,7 @@
 #include "browser_fakes.hpp"
 #include "credentials.hpp"
 #include "coverage.hpp"
+#include "api_page.hpp"
 #include "discovery_links.hpp"
 #include "made_documents.hpp"
 #include "ocr.hpp"
@@ -1772,4 +1773,157 @@ TEST(depth_interrupted_walk_matches_control_and_sitemap_cycles_end) {
     CHECK(result.items.empty());
     for (const auto& url : {d.root + "s2.xml", d.root + "leaf.xml"})
         CHECK_EQ(std::ranges::count_if(run.requests, [&](const auto& r) { return r.url == url; }), 1);
+}
+
+namespace {
+const auto application_inventory = [] {
+    return ghn::json::parse(ghn::read_file(std::string(GHN_FIXTURES) + "/application.json"));
+};
+auto application_catalog(const std::string& name) {
+    return ghn::profiles::read(std::string(GHN_FIXTURES) + "/../../../examples/" + name + ".toml");
+}
+void application_research(SourceJobs& job, const Value& plan) {
+    using namespace ghn;
+    job.found_later = "start";
+    job.recipe.set("max_links_per_page", 32);
+    job.recipe.set("min_link_score", 0.0);
+    for (const auto role : {"analyst", "reviewer"}) {
+        auto& model = *job.table("models").find(role);
+        model.set("max_input_chars", 100000);
+        model.find("context")->set("max_documents", 48);
+        model.find("context")->set("max_chars", 20000);
+    }
+    job.table("extraction").set("profiles", *plan.find("profiles"));
+    auto& policy = job.table("research");
+    policy.set("content_types", Array{"text/html", "application/json"});
+    policy.set("max_model_input_chars", 100000);
+    policy.set("max_pages_per_round", 32);
+    policy.set("max_depth", 6);
+    write_file_atomic(job.dir + "/question.json", json::dump(*plan.find("request")));
+}
+}  // namespace
+
+TEST(application_api_walks_public_rows_and_replays_children_in_all_profiles) {
+    using namespace ghn;
+    const auto manifest = application_inventory();
+    const auto& inventory = *manifest.find("api");
+    const auto root = manifest.str("origin");
+    const auto endpoint = root + "notices";
+    auto catalog = application_catalog("public-pages");
+    const auto plans = profiles::compile(catalog).plans;
+    const auto& study = plans.at("study");
+    std::map<std::string, Response> pages;
+    const auto make = [](std::string id) {
+        return fields(
+            {{"id", id}, {"title", "The harbour bureau lead said the ports open in spring in notice " + id}, {"date", "2026-01-02"}});
+    };
+    int i = 0;
+    const auto address = [&](int n) { return endpoint + (n == 0 ? "" : "?after=t" + std::to_string(n)); };
+    for (const auto& ids : inventory.find("pages")->as_array()) {
+        Array rows;
+        for (const auto& id : ids.as_array()) {
+            auto row = make(id.as_string());
+            if (id.as_string() == "A") row.set("replies", Array{make("A1"), make("A2")});
+            if (id.as_string() == "D") row.set("replies", Array{make("D1")});
+            rows.push_back(row);
+        }
+        auto payload = fields({{"results", rows}});
+        if (i < 3) payload.set("next", address(i + 1));
+        pages[address(i++)] = answer(json::dump(payload), "application/json");
+    }
+    for (const std::string mode : {"monitor", "collect"}) {
+        CHECK(plans.at(mode).sites == study.sites);
+        Pages run;
+        if (mode == "collect") run.options.page_namespace = "private";
+        run.decisions = Decisions{};
+        run.decisions.load_toml(R"(schema = "ghimera.decisions/1"
+[[decision]]
+id="public"
+sources=["web_news"]
+hosts=["example.org"]
+decision="collect"
+robots="api_terms"
+)");
+        for (const auto& [url, response] : pages)
+            run.web[url] = {response};
+        auto spec = plans.at(mode).spec;
+        spec.sites.front().max_items_per_run = 2;
+        spec.sites.front().max_pages_per_run = 2;
+        std::set<std::string> ids;
+        for (int round = 0; round < 4; ++round) {
+            Runner reader(run, run.state, run.pacer, run.decisions, run.options);
+            auto result = reader.run(spec, "round" + std::to_string(round));
+            for (const auto& row : result.items) {
+                const auto id = row.str("title").substr(row.str("title").rfind(' ') + 1);
+                CHECK(ids.insert(id).second);
+                CHECK_EQ(row.integer("version"), 1);
+                if (inventory.find("parents")->has(id)) {
+                    CHECK(row.has("thread"));
+                    if (row.has("thread"))
+                        CHECK_EQ(row.find("thread")->str("parent_id"), inventory.find("parents")->str(id));
+                }
+            }
+        }
+        CHECK_EQ(run.requests.size(), 4U);
+        CHECK_EQ(ids.size(), 7U);
+        for (const auto& id : inventory.find("rows")->as_array())
+            CHECK(ids.contains(id.as_string()));
+    }
+    SourceJobs job;
+    for (const auto& [url, response] : pages)
+        job.answers[url] = response;
+    application_research(job, study.research);
+    const auto code = job.run(job.job());
+    if (code) std::cerr << job.complaint << job.said.substr(0, 300) << "\n";
+    CHECK_EQ(code, 0);
+    if (code) return;
+    CHECK(job.sound());
+    const auto result = job.sealed().result;
+    std::set<std::string> seen;
+    for (const auto& [url, response] : pages) {
+        CHECK_EQ(std::count(job.asked.begin(), job.asked.end(), url), 1);
+        const auto& doc = document(result, url);
+        CHECK_EQ(doc.str("sha256"), sha256_hex(response.body));
+        if (url == address(1)) {
+            CHECK(!doc.find("extracted")->has("native_rows"));
+            continue;
+        }
+        for (const auto& row : doc.find("extracted")->find("native_rows")->as_array()) {
+            const auto id = row.str("id");
+            seen.insert(id);
+            if (inventory.find("parents")->has(id))
+                CHECK(*row.find("parents") == Value(Array{inventory.find("parents")->str(id)}));
+        }
+    }
+    CHECK_EQ(seen.size(), 7U);
+}
+
+TEST(application_api_validates_public_positions_and_endpoint_scope) {
+    using namespace ghn;
+    auto catalog = application_catalog("public-pages");
+    auto seed = profiles::compile(catalog).plans.at("monitor").spec.sites.front().seeds.front();
+    const auto parse = [&](const Value& token) {
+        return api_page(seed, json::dump(fields({{"results", Array{}}, {"next", token}})), "UTC").next;
+    };
+    for (const auto* bad : {"https://other.test/notices?after=t", "/different?after=t", "?after=t&token=x",
+                            "?after=t#f", "?after=t&after=2"})
+        CHECK_THROWS(parse(bad));
+    CHECK_EQ(parse("?after=q"), "q");
+    for (const auto* kind : {"page", "offset"}) {
+        seed.api->pagination = kind;
+        CHECK_EQ(parse(5), "5");
+        CHECK_THROWS(parse(-1));
+        CHECK_THROWS(parse(2.5));
+        CHECK_THROWS(parse("5"));
+    }
+    seed.api->pagination = "cursor";
+    CHECK_EQ(parse("Zp_xy.-~"), "Zp_xy.-~");
+    CHECK_THROWS(parse("a&b"));
+    auto& api = *catalog.find("sites")->find("port")->find("seeds")->as_array()[0].find("api");
+    api.set("public_cursor", false);
+    CHECK_THROWS(profiles::compile(catalog));
+    api.set("public_cursor", true);
+    api.set("quota_scope", "limited");
+    api.set("daily_units", 4);
+    CHECK_THROWS(profiles::compile(catalog));
 }

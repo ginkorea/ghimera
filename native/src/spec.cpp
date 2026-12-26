@@ -172,7 +172,7 @@ RecordsMapping read_records(const json::Value& raw, const std::string& where, js
     return r;
 }
 
-ApiRecipe read_api(const json::Value& raw, const std::string& where, const std::string& url, json::Value& out) {
+ApiRecipe read_api(const json::Value& raw, const std::string& where, const std::string& url, json::Value& out, bool mapped = false) {
     Model m(raw, where);
     ApiRecipe a;
     a.cursor_path = m.str("cursor_path", "");
@@ -193,6 +193,24 @@ ApiRecipe read_api(const json::Value& raw, const std::string& where, const std::
     static const Regex header("\\A(?:authorization|x-[a-z0-9-]{1,60})\\z");
     static const Regex path("\\A[A-Za-z_][A-Za-z0-9_]*(?:[.][A-Za-z_][A-Za-z0-9_]*)*\\z");
     static const Regex list_path("\\A[A-Za-z_][A-Za-z0-9_]*(?:\\[\\])?(?:[.][A-Za-z_][A-Za-z0-9_]*(?:\\[\\])?)*\\z");
+    if (mapped) {
+        if (m.get("pagination")) {
+            a.pagination = m.literal("pagination", "cursor", {"cursor", "page", "offset", "next"});
+            if (a.cursor_path.empty()) refuse(where + ".pagination", "requires cursor_path and cursor_parameter");
+        }
+        if (m.get("max_stale_pages"))
+            a.max_stale_pages = static_cast<int>(m.integer("max_stale_pages", 2, 1, 100));
+        if (m.get("children_path")) {
+            a.children_path = m.str("children_path", "", true);
+            if (!path.search(a.children_path)) refuse(where + ".children_path", "expected a dotted array path");
+            a.max_children = static_cast<int>(m.integer("max_children", 1000, 1, 10000));
+        }
+        if (m.get("public_cursor")) {
+            a.public_cursor = m.boolean("public_cursor", false);
+            if (a.public_cursor && (a.cursor_path.empty() || !a.credential_env.empty() || !a.quota_scope.empty()))
+                refuse(where + ".public_cursor", "requires an uncredentialed, unmetered paginated endpoint");
+        }
+    }
     const auto endpoint = url_split(url);
     if (url.size() > 4096 || public_http_host(url).empty() || endpoint.has_fragment || endpoint.scheme != "https")
         refuse(where, "API seeds require a credential-free HTTPS URL");
@@ -368,7 +386,7 @@ Seed read_seed(const json::Value& raw, const std::string& where, json::Value& ou
     if (const auto* a = m.get("api")) {
         if (!v2 || s.kind != "api") refuse(where + ".api", "requires a ghimera.watch/2 API seed");
         json::Value api_out;
-        s.api = read_api(*a, where + ".api", s.url, api_out);
+        s.api = read_api(*a, where + ".api", s.url, api_out, true);
         m.put("api", std::move(api_out));
     }
     if ((s.kind == "records" || s.kind == "api") != s.records.has_value())
