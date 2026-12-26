@@ -168,7 +168,7 @@ std::pair<std::string, std::string> Recipe::search_identity() const {
 
 Recipe Recipe::read(const Value& raw) {
     refuse_removed_settings(raw);
-    if (raw.has("challenges")) refuse("challenges", "this program does not get past a site's human check; a site that shows one is left alone");
+    if (raw.has("challenges")) refuse("challenges", "this program does not get past a site's human check. Recipes with [challenges] require the Python collector and the selected local gateway. A Python worker alone cannot run that integration.");
     for (const char* name : {"http", "research", "models", "scoring", "extraction"}) need(raw.has(name), name, "is required for a research run");
     auto whole = placed("GhimeraConfig", [&] { return record::read("GhimeraConfig", raw); });
     const auto told = ai::without_nulls(whole);

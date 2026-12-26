@@ -83,6 +83,8 @@ json::Value GatewayStatus::describe() const {
     result.set("version",version_);
     result.set("policy_sha256",digest_);
     result.set("mode","status_only");
+    result.set("automatic_recovery",false);
+    result.set("recovery_runtime","python_collector");
     return result;
 }
 
@@ -104,18 +106,21 @@ json::Value GatewayStatus::probe(std::atomic<int>& attempts, const std::function
     req.timeout_seconds = remaining > 0 ? std::min(remaining,local_.timeout_seconds) : local_.timeout_seconds;
     try {
         const auto response = wire_.send(local_,req);
+        if (cancelled && cancelled()) return finish("cancelled");
         if (response.status != 200 || response.content_type() != "application/json" ||
             response.body.size() > size_t(local_.max_response_bytes)) return finish("unavailable");
         const auto body = json::parse(response.body);
+        if (!body.is_object() || (body.has("msg") && body.has("message"))) return finish("invalid_status");
         std::set<std::string> keys;
         for (const auto& [key,_] : body.members()) if (!keys.insert(key).second) return finish("invalid_status");
         auto version = body.str("version");
         if (starts_with(version,"v")) version.erase(0,1);
         const auto message = ascii_lower(body.str("msg",body.str("message")));
-        if (!starts_with(message,provider_ + " is ready")) return finish("unverified_provider");
+        const auto ready = provider_ + " is ready";
+        if (message != ready && message != ready + "!") return finish("unverified_provider");
         return finish(version == version_ ? "ready" : "version_mismatch");
     } catch (const std::exception&) {
-        return finish("unavailable");
+        return finish(cancelled && cancelled() ? "cancelled" : "unavailable");
     }
 }
 }  // namespace ghn

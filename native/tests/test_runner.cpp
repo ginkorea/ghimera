@@ -2597,6 +2597,22 @@ seeds = [{url = "https://publisher.example/report",kind = "item"}]
         CHECK_EQ(byparr.probe(count).str("status"),std::string("attempt_limit"));
     }
     count = 0;
+    wire.answer = [](const FakeWire::Call&) {
+        return FakeWire::json(R"({"msg":"FlareSolverr is ready for maintenance","version":"v3.5.2"})");
+    };
+    CHECK_EQ(gateway.probe(count).str("status"),std::string("unverified_provider"));
+    wire.answer = [](const FakeWire::Call&) {
+        return FakeWire::json(R"({"msg":"FlareSolverr is ready!","message":"offline","version":"v3.5.2"})");
+    };
+    CHECK_EQ(gateway.probe(count).str("status"),std::string("invalid_status"));
+    count = 0;
+    bool stopped = false;
+    wire.answer = [&](const FakeWire::Call&) {
+        stopped = true;
+        return FakeWire::json(R"({"msg":"FlareSolverr is ready!","version":"v3.5.2"})");
+    };
+    CHECK_EQ(gateway.probe(count,[&]{ return stopped; }).str("status"),std::string("cancelled"));
+    count = 0;
     wire.answer = [](const FakeWire::Call&) { return FakeWire::json("sensitive",302); };
     CHECK_EQ(gateway.probe(count).str("status"),std::string("unavailable"));
     wire.answer = [](const FakeWire::Call&) -> ServiceResponse { throw ServiceError("sensitive"); };

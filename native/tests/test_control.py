@@ -3487,7 +3487,10 @@ def test_gateway_status(binary, incumbent=None):
                 assert result.returncode == code, result
                 assert "hidden" not in result.stdout + result.stderr
                 if not code:
-                    assert json.loads(result.stdout)["status"] == "ready"
+                    status = json.loads(result.stdout)
+                    assert status["status"] == "ready"
+                    assert status["automatic_recovery"] is False
+                    assert status["recovery_runtime"] == "python_collector"
             assert calls == [("/", None, None)]
         finally:
             server.shutdown()
