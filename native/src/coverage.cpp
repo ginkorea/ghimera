@@ -64,7 +64,7 @@ void Coverage::append(Value& row, const char* key, const Value& value) {
     if (!row.has(key)) row.set(key, Value::array());
     auto& values = row.find(key)->as_array();
     if (std::ranges::find(values, value) != values.end()) return;
-    if (values.size() < max_related)
+    if (values.size() < (std::string_view(key) == "parents" ? 24U : max_related))
         values.push_back(value);
     else
         truncated_ = true;
@@ -157,10 +157,22 @@ void Coverage::merge(const Value& report) {
 Value Coverage::report(bool interrupted) const {
     std::lock_guard lock(mutex_);
     auto candidates = Value::array(), counts = Value::object(), outcomes = Value::object();
+    std::map<std::string, long long> reached, exclusive;
     for (const auto& [_, source] : rows_) {
         auto row = source;
         const auto* parents = row.find("parents");
         if (parents && parents->size() > 1) row.set("multiple_origins", true);
+        if (parents && row.has("extracted")) {
+            std::set<std::string> routes;
+            for (const auto& parent : parents->as_array()) {
+                auto it=rows_.find(parent.str("candidate_sha256"));
+                if (it==rows_.end()) continue;
+                for (const auto& [name, value]:it->second.members())
+                    if (name.starts_with("reader_") && value.is_bool() && value.as_bool()) routes.insert(name.substr(7));
+            }
+            for (const auto& name:routes) ++reached[name];
+            if (routes.size()==1) ++exclusive[*routes.begin()];
+        }
         for (const auto& [name, field] : row.members())
             if (field.is_bool() && field.as_bool()) counts.set(name, counts.integer(name) + 1);
         std::string outcome = "unresolved";
@@ -184,7 +196,11 @@ Value Coverage::report(bool interrupted) const {
         row.set("outcome", outcome);
         candidates.push(std::move(row));
     }
+    auto routes=Value::object();
+    for (const auto& [name,count]:reached)
+        routes.set(name,fields({{"reached", count}, {"only_observed_route",exclusive[name]}}));
     return fields({{"schema", "ghimera.coverage/1"},
+                   {"routes", routes},
                    {"eligible_total", {}},
                    {"frontiers", frontiers_},
                    {"truncated", truncated_},
@@ -263,10 +279,14 @@ Value research_coverage(const Value& result, bool queued) {
     const auto* minimum = config.find("min_link_score");
     Coverage log;
     std::string stop;
+    bool limited = false;
     for (const auto& step : harvest->find("ledger")->as_array()) {
         const auto event = step.str("event"), url = step.str("url");
         if (event == "stop") stop = code_of(step.str("reason"));
         if (url.empty()) continue;
+        if (event == "policy" && step.str("reason")=="omissions_truncated") limited=true;
+        if (event == "policy" && (step.str("reason")=="link_limit" || step.str("reason")=="below_score"))
+            log.refuse(url,step.str("reason"));
         if (event == "discovery") log.mark(url, "discovered");
         if (event == "scoring" && minimum && minimum->is_number()) {
             const auto* similarity = step.find("similarity");
@@ -301,7 +321,6 @@ Value research_coverage(const Value& result, bool queued) {
                     log.mark(seed.str("url"), "reader_" + code_of(seed.str("kind")));
             }
     size_t discovery_bytes = 8 * 1024 * 1024;
-    bool limited = false;
     for (const auto& doc : harvest->find("documents")->as_array()) {
         const auto url = doc.str("url"), digest = doc.str("sha256");
         const auto bytes = record::unpack(doc.str("raw"));

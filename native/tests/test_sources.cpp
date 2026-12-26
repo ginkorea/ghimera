@@ -1244,3 +1244,261 @@ TEST(adaptive_revisit_tracks_successful_observations_and_resets_on_edits) {
     CHECK_EQ(measure(catalog, 240, false).second, 420);
     CHECK_EQ(measure(catalog, 180, true).second, 240);
 }
+
+namespace {
+struct DeepSite : SourceJobs {
+    const Value manifest = ghn::json::parse(ghn::read_file(std::string(GHN_FIXTURES) + "/depth.json"));
+    const std::string root = manifest.str("origin");
+    Value catalog;
+    DeepSite() {
+        using namespace ghn;
+        std::string declarations;
+        for (int i = 1; i <= 9; ++i) {
+            const auto f = "f" + std::to_string(i) + ".xml", s = "s" + std::to_string(i) + ".xml";
+            declarations += "<link rel='alternate' type='application/rss+xml' href='/" + f +
+                            "'><link rel='sitemap' href='/" + s + "'>";
+            const auto path = i == 9 ? "feed" : "head";
+            answers[root + f] = ::answer("<rss version='2.0'><channel><title>Port " + f +
+                "</title><item><title>Port " + f + "</title><link>" + root + "story/" + path +
+                "</link></item></channel></rss>", "application/rss+xml");
+            map(s, i == 9 ? "story/map" : "story/head");
+        }
+        answers[root + "s2.xml"] = ::answer("<sitemapindex xmlns='http://www.sitemaps.org/schemas/sitemap/0.9'><sitemap><loc>" +
+            root + "leaf.xml</loc></sitemap></sitemapindex>", "application/xml");
+        map("leaf.xml", "story/nested");
+        page("start", "The harbour bureau spoke about new ports today.",
+             "<a href='/story/head'>News</a><a href='/section'>Section</a><a href='/story/edition'>Edition</a>");
+        pages[root + "start"].insert(pages[root+"start"].find("<head>") + 6,
+            declarations + "<link rel='alternate' hreflang='ko' href='/story/ko'>");
+        auto home = ::answer(pages.at(root + "start"));
+        home.final_url = root + "start";
+        home.headers["link"] = "</story/header>; rel=\"item\"; title=\"Port, news\"";
+        answers[home.final_url] = home;
+        page("section", "The harbour section on new ports.", "<a href='/story/section'>Detail</a><a href='/archive/2020'>Archive</a>");
+        page("archive/2020", "The harbour archive in 2020.", "<a href='/story/old'>Older</a><a href='/archive?page=2'>Next</a>");
+        page("archive?page=2", "The harbour archive continues.", "<a href='/story/number'>Number</a><a rel='next' href='/archive?cursor=b3BhY2U'>Older</a>");
+        page("archive?cursor=b3BhY2U", "The harbour archive ends.", "<a href='/story/cursor'>End</a>");
+        for (const auto& [name, _] : manifest.find("originals")->members())
+            page(name, name == "story/head" ? "The lead said that the ports open in spring." : "The harbour bureau announced the " + name + " port opening in spring.");
+        auto& edition = pages.at(root+"story/edition");
+        edition.insert(edition.find("</head>"), "<link rel='canonical' href='/story/head'>");
+        auto draft = profiles::starter("port", home.final_url, "item", "web_news");
+        catalog = profiles::discovery_draft(draft, "port", discover_sources(home.final_url, home, nullptr, RobotsRules::allow_all()));
+        auto& site = *catalog.find("sites")->find("port");
+        site.set("follow", Array{"/story/"});
+        site.set("discovery_depth",6);
+        site.set("max_pages_per_run", 64);
+        site.set("max_items_per_run", 32);
+        auto& profiles = *catalog.find("profiles");
+        profiles.find("monitor")->set("enabled", true);
+        profiles.set("collect", json::parse(R"({"mode":"mission","sites":["port"],"record_source":"web_news",
+            "limits":{"max_requests":96,"max_seconds":120}})"));
+        profiles.set("study", json::parse(R"({"mode":"research","sites":["port"],"record_source":"web_news",
+            "intent":"Collect every harbour bureau report on new ports","languages":["en"],
+            "limits":{"max_questions":3,"max_queries_per_round":3,"max_pages_per_round":64}})"));
+    }
+
+    void map(const std::string& path, const std::string& target) {
+        answers[root+path] = ::answer("<urlset xmlns='http://www.sitemaps.org/schemas/sitemap/0.9'><url><loc>" +
+            root + target + "</loc></url></urlset>", "application/xml");
+    }
+
+    void configure(Pages& run) {
+        run.decisions = ghn::Decisions{};
+        run.decisions.load_toml(ghn::read_file(dir + "/decisions.toml"));
+        for (const auto& [url, bytes] : pages) run.web[url] = {::answer(bytes, url.ends_with("/robots.txt") ? "text/plain" : "text/html")};
+        for (const auto& [url, response] : answers) run.web[url] = {response};
+    }
+};
+}
+
+TEST(depth_originals_across_profiles) {
+    using namespace ghn;
+    DeepSite d;
+    const auto plans = profiles::compile(d.catalog).plans;
+    const auto& study = plans.at("study");
+    const auto& inventory = *d.manifest.find("originals");
+    const auto verify = [&](const Value& coverage) {
+        for (const auto& [name,origins]:inventory.members()) {
+            const auto& rows=coverage.find("candidates")->as_array();
+            const auto key=sha256_hex(d.root+name);
+            const auto row=std::ranges::find_if(rows,[&](const auto& c){return c.str("candidate_sha256")==key;});
+            CHECK(row!=rows.end());
+            if (row==rows.end()) continue;
+            CHECK_EQ(row->str("outcome"),"extracted");
+            CHECK(row->has("parents"));
+            if(!row->has("parents")) continue;
+            for(const auto& path:origins.as_array()) {
+                auto url=d.root+path.as_string();
+                auto hash=sha256_hex(d.answers.contains(url)?d.answers.at(url).body:d.pages.at(url));
+                CHECK(std::ranges::any_of(row->find("parents")->as_array(),[&](const auto& v){
+                    return v.str("candidate_sha256")==sha256_hex(url) && v.str("source_sha256")==hash;
+                }));
+            }
+        }
+    };
+    for (const std::string mode : {"monitor","collect"}) {
+        const auto& plan = plans.at(mode);
+        CHECK(plan.sites == study.sites);
+        Pages run;
+        d.configure(run);
+        if (mode == "collect") run.options.page_namespace = "private";
+        Runner runner(run, run.state, run.pacer, run.decisions, run.options);
+        const auto result = runner.run(plan.spec, mode);
+
+        verify(*result.receipt.find("coverage"));
+        CHECK(run.requests.size() <= 96);
+        std::set<std::string> seen;
+        for (const auto& item : result.items) {
+            const auto url = item.str("url");
+            CHECK(seen.insert(url).second);
+            CHECK_EQ(item.find("watch")->str("body_sha256"), sha256_hex(d.pages.at(url)));
+            CHECK(!item.str("title").empty() && !item.str("text").empty());
+        }
+        for (const auto& [name,_] : inventory.members()) CHECK(seen.contains(d.root+name));
+        CHECK_EQ(seen.size(), inventory.size());
+    }
+    const auto check_research = [&](DeepSite& job,int budget){
+    job.recipe.set("max_links_per_page",budget);
+    job.found_later = "start";
+    for (const auto role : {"analyst", "reviewer"}) {
+        auto& context = *job.table("models").find(role)->find("context");
+        job.table("models").find(role)->set("max_input_chars", 100000);
+        context.set("max_documents", 48);
+        context.set("max_chars", 20000);
+    }
+    job.recipe.set("min_link_score", 0.0);
+    const auto cases = json::parse(read_file(std::string(GHN_FIXTURES) + "/source_feeds.json"));
+    job.recipe.set("source_feeds", *cases.as_array().front().find("policy"));
+    job.table("extraction").set("profiles", *study.research.find("profiles"));
+    auto& policy = job.table("research");
+    policy.set("content_types", Array{"text/html", "application/rss+xml", "application/xml"});
+    policy.set("max_pages_per_round", 64);
+    policy.set("max_model_input_chars", 100000);
+    policy.set("max_depth", 6);
+    write_file_atomic(job.dir + "/question.json", json::dump(*study.research.find("request")));
+    const int status = job.run(job.job());
+    if (status) std::cerr << job.complaint << job.said.substr(0, 300);
+    CHECK_EQ(status, 0);
+    if (status==2) return;
+    const auto result = job.sealed().result;
+    if(status) std::cerr << result.str("failure") << " " << result.str("stop_reason") << "\n";
+    CHECK(job.sound());
+
+    const auto report=research_coverage(result,false);
+    CHECK(job.requests.size()<=96);
+    if (budget==8) verify(report);
+    for (const auto& [name,_] : inventory.members()) {
+        if (budget==4 && name=="story/edition") {
+            CHECK(std::count(job.asked.begin(),job.asked.end(),job.root+name)==0);
+            CHECK(json::dump(report).find("link_limit")!=std::string::npos);
+            continue;
+        }
+        if (std::count(job.asked.begin(), job.asked.end(), job.root+name)!=1) {std::cerr<<"study missing " << name <<"\n"; CHECK(false);continue;}
+        const auto& doc=document(result, job.root+name);
+        CHECK_EQ(doc.str("sha256"), sha256_hex(job.pages.at(job.root+name)));
+        CHECK(!doc.find("extracted")->str("title").empty() && !doc.find("extracted")->str("text").empty());
+    }
+};
+    for (int budget : {4,8}) {
+        DeepSite job;
+        check_research(job,budget);
+    }
+}
+
+TEST(depth_rotates_approved_heads_while_recovering_archive_and_new_articles) {
+    using namespace ghn;
+    DeepSite d;
+    const auto& limits=*d.manifest.find("limited");
+    auto& site=*d.catalog.find("sites")->find("port");
+    site.set("max_pages_per_run",limits.integer("pages"));
+    site.set("max_items_per_run",limits.integer("items"));
+    const auto plans=profiles::compile(d.catalog).plans;
+    for(const std::string mode:{"monitor","collect"}) {
+        const auto& spec=plans.at(mode).spec;
+        Pages run;
+        d.configure(run);
+        if(mode=="collect") run.options.page_namespace="private";
+        const auto home=d.root+"start";
+        std::map<std::string,int> fresh;
+        std::set<std::string> found;
+        std::set<std::string> read;
+        long long last=0;
+        int max_lag=0;
+        for(int round=0;round<limits.integer("rounds");++round) {
+            run.clock+=120;
+            auto head=d.answers.at(home);
+            if(round%2) {
+                auto at=head.body.find("<link rel='alternate'");
+                head.body.erase(at,head.body.find('>',at)-at+1);
+                head.body.insert(head.body.find("</head>"),"<link rel='alternate' type='application/rss+xml' href='/unapproved.xml'>");
+            }
+            if(round<25 && round%6==1) {
+                const auto name="story/fresh"+std::to_string(round);
+                fresh[d.root+name]=round;
+                run.web[d.root+name]={answer(words("New port "+name,"A ferry line opens in the port today."))};
+            }
+            for(const auto& [url,_]:fresh)
+                head.body.insert(head.body.find("</article>"),"<a href='"+url+"'>New port</a>");
+            run.web[home]={head};
+            auto request_count=run.requests.size();
+            Runner runner(run,run.state,run.pacer,run.decisions,run.options);
+            const auto result=runner.run(spec,mode+std::to_string(round));
+            CHECK(result.items.size()<=2);
+            int discovery=0;
+            for(;request_count<run.requests.size();++request_count) {
+                const auto& url=run.requests[request_count].url;
+                CHECK(url!=d.root+"unapproved.xml");
+                if(url.find("/story/")==std::string::npos && !url.ends_with("/robots.txt")) ++discovery;
+                read.insert(url);
+            }
+            CHECK(discovery<=4);
+            for(const auto& item:result.items) {
+                const auto url=item.str("url");
+                CHECK(found.insert(url).second);
+                if(fresh.contains(url)) max_lag=std::max(max_lag,round-fresh.at(url));
+            }
+            const auto& coverage=*result.receipt.find("coverage");
+            const auto* stats=coverage.find("frontiers")->find(sha256_hex("port"));
+            CHECK(stats && stats->integer("checkpoint")>last);
+            if(stats) last=stats->integer("checkpoint");
+        }
+        for(const auto& [name,_]:d.manifest.find("originals")->members()) CHECK(found.contains(d.root+name));
+        CHECK_EQ(found.size(),fresh.size()+11);
+        CHECK(max_lag<=limits.integer("max_fresh_lag_rounds"));
+        for(int i=1;i<=9;++i) for(const auto* prefix:{"s","f"}) CHECK(read.contains(d.root+prefix+std::to_string(i)+".xml"));
+    }
+}
+
+TEST(depth_rejects_traps_and_keeps_disallowed_targets_off_the_wire) {
+    using namespace ghn;
+    DeepSite d;
+    auto& site=*d.catalog.find("sites")->find("port");
+    site.set("stop",Array{"/private"});
+    site.set("seeds",Array{fields({{"kind","list"},{"url",d.root+"start"}})});
+    auto plan=profiles::compile(d.catalog).plans.at("monitor");
+    Pages run;
+    d.configure(run);
+    run.web[d.root+"start"]={answer("<a href='/section'>Archive</a><a href='/private'>Private</a>"
+        "<a href='/archive?token=private'>Sensitive</a><a href='https://other.test/feed'>Elsewhere</a>"
+        "<a href='/calendar/0'>Calendar</a><a href='/archive?cursor=expired'>Older</a>")};
+    run.web[d.root+"section"]={answer("<a href='/archive?cursor=one'>One</a>")};
+    run.web[d.root+"archive?cursor=one"]={answer("<a href='/archive?cursor=two'>Two</a>")};
+    run.web[d.root+"archive?cursor=two"]={answer("<a href='/archive?cursor=one'>One</a>")};
+    run.web[d.root+"archive?cursor=expired"]={answer("Expired","text/html",410)};
+    for(int i=0;i<12;++i)
+        run.web[d.root+"calendar/"+std::to_string(i)]={answer("<a href='/calendar/"+std::to_string(i+1)+"'>Next month</a>")};
+    Runner runner(run,run.state,run.pacer,run.decisions,run.options);
+    auto result=runner.run(plan.spec,"cycle");
+    const auto report=json::dump(*result.receipt.find("coverage"));
+    for (const auto& [address,code]:d.manifest.find("denied")->members()) {
+        CHECK(report.find(code.as_string())!=std::string::npos);
+        const auto target=address.starts_with("https:")?address:d.root+address;
+        CHECK(std::ranges::none_of(run.requests,[&](const auto& r){return r.url==target;}));
+    }
+    CHECK(report.find("private")==std::string::npos);
+    CHECK(report.find("depth_limit")!=std::string::npos);
+    CHECK(report.find("list_unavailable")!=std::string::npos);
+    CHECK(run.requests.size()<=12);
+    CHECK(result.items.empty());
+}

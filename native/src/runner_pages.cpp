@@ -11,6 +11,7 @@
 #include "documents.hpp"
 #include "fetch.hpp"
 #include "html.hpp"
+#include "discovery_links.hpp"
 #include "pace.hpp"
 #include "policy.hpp"
 #include "profile_reader.hpp"
@@ -401,7 +402,8 @@ Spec RunnerPages::spec(const std::string& url, const Scope& scope, long long max
     if (reader != settings_.readers.end()) {
         if (reader->second.robots.crawl_delay) robots.set("crawl_delay", true);
         site.set("stop", strings(reader->second.stop));
-        if (const auto* seed = seed_at(reader->second, url); seed && seed->kind == "list")
+        if (const auto* seed = seed_at(reader->second, url);
+            (seed && seed->kind == "list") || (!seed && reader->second.discovery_depth && archive_path(url)))
             site.find("extraction")->set("body", strings({"body"}));
     }
     json::Array ports;
@@ -519,6 +521,11 @@ KeptPage RunnerPages::fetch(const std::string& url, const Scope& scope, StepLog&
             const auto type = response.content_type();
             page.response = fields({{"status", 200}, {"content_type", type.empty() ? "application/octet-stream" : type}, {"headers", kept_headers(response)}, {"revalidated", !answer->refresh.is_null()}});
         }
+        if (const auto reader = settings_.readers.find(url_host(page.url));
+            reader != settings_.readers.end() && reader->second.discovery_depth && page.response.has("headers")) {
+            auto links = retained_links(response.header("link"),page.url);
+            if (!links.empty()) page.response.find("headers")->push(json::Array{"link",links});
+        }
         found.response = response;
         std::lock_guard lock(mu_);
         read_.emplace(key_of(page), std::move(found));
@@ -553,6 +560,12 @@ RunnerPages::Item RunnerPages::read_again(const KeptPage& page) {
     else if (const auto& refusals = result.receipt.find("refusals")->as_array(); !refusals.empty()) found.refusal = refusals.front();
     else found.refusal = fields({{"reason", "extraction_failed"}, {"detail", "the page gave no text"}});
     return found;
+}
+
+bool RunnerPages::within_depth(const std::string& url, long long depth) const {
+    const auto reader = settings_.readers.find(url_host(url));
+    return reader == settings_.readers.end() || !reader->second.discovery_depth ||
+           depth <= reader->second.discovery_depth;
 }
 
 void RunnerPages::read(KeptPage& page) {
@@ -604,7 +617,7 @@ void RunnerPages::read(KeptPage& page) {
     read_html(page, found);
     if (site) select_leads(*site, page);
     const auto max_links = settings_.extraction.integer("max_links");
-    if (seed && seed->kind == "list" && max_links > 0 && page.links.size() > static_cast<size_t>(max_links))
+    if (site && (site->discovery_depth || (seed && seed->kind == "list")) && max_links > 0 && page.links.size() > static_cast<size_t>(max_links))
         page.links.resize(max_links);
 }
 
@@ -621,9 +634,26 @@ void RunnerPages::read_html(KeptPage& page, const Item& found) {
     HtmlDoc doc(rendered ? record::unpack(rendered->str("html")) : decode_body(page.raw, "text/html; charset=" + reading.str("encoding")));
     const auto reader = settings_.readers.find(url_host(page.url));
     const auto* seed = reader == settings_.readers.end() ? nullptr : seed_at(reader->second, page.url);
+    const bool deep = reader!=settings_.readers.end() && reader->second.discovery_depth;
+    const bool listing = (seed && seed->kind=="list") || (deep && !seed && archive_path(page.url));
+    if (deep) {
+        std::string header;
+        if (const auto* headers=page.response.find("headers"))
+            for (const auto& pair:headers->as_array())
+                if (pair.as_array()[0].as_string()=="link") header=pair.as_array()[1].as_string();
+        for (const auto& link:published_links(&doc,page.url,header)) {
+            if (link.relation=="feed" || link.relation=="sitemap") continue;
+            if (link.relation=="canonical") {
+                page.canonical_url=link.url;
+                continue;
+            }
+            if (url_origin(link.url)==url_origin(page.url))
+                page.links.push_back({link.url,"",0});
+        }
+    }
     for (const auto& [url, words] : anchors(doc, page.url)) {
         // A list may place links outside the article body selector.
-        if (seed && seed->kind == "list" && is_authored_http_url(url) && reader->second.allows(url_host(url)))
+        if (listing && is_authored_http_url(url) && reader->second.allows(url_host(url)))
             page.links.push_back({url, words, 0});
         else
             anchored.insert(url);

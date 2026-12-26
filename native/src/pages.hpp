@@ -37,6 +37,7 @@ struct FeedRead {
     Links links;
     std::optional<Listing> listing;
     std::vector<std::string> feeds, sitemaps;
+    Links relations = {};
 };
 struct MessagePage {
     std::vector<std::string> next;  // addresses the page names as its next one, as written

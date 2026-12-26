@@ -42,7 +42,7 @@ Value research_plan(Model& model, const Spec& spec, const Value& definitions) {
         const auto where = model.where() + "." + site.site_id;
         const auto& raw = *definitions.find(site.site_id);
         ai::validate_reader(site, raw, where);
-        bool shared = raw.has("robots") || site.conversation.has_value() || !site.follow.empty() || !site.stop.empty() ||
+        bool shared = site.discovery_depth || raw.has("robots") || site.conversation.has_value() || !site.follow.empty() || !site.stop.empty() ||
                       !site.paginate.empty() || site.max_links_per_page || !site.document_config_sha256.empty() || raw.has("media");
         for (const auto& seed : site.seeds) {
             shared |= seed.kind != "item";

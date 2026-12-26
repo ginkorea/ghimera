@@ -379,6 +379,7 @@ struct Site {
     std::string session_reason;
     std::vector<std::string> explore;      // section pages: read for links, never kept
     int explore_depth = 1;
+    int discovery_depth = 0;
     AdaptiveRevisit adaptive_revisit;
     std::vector<std::string> read_linked;  // documents and pages an item links to
     std::optional<References> references;

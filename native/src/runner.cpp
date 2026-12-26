@@ -1065,7 +1065,7 @@ void Runner::site(Run& run, const Site& site) {
     };
     const bool sitemaps = !spec.publisher_articles && seeded("sitemap");
     const bool durable_discovery = !spec.publisher_articles &&
-        (mixed_index || article_feeds || forum_board || sitemaps || seeded("search") || !site.read_linked.empty() || site.references);
+        (site.discovery_depth || mixed_index || article_feeds || forum_board || sitemaps || seeded("search") || !site.read_linked.empty() || site.references);
     const std::optional<bool> index_first = mixed_index ?
         std::optional(state_.index_first(spec.watch_id, site.site_id)) : std::nullopt;
     if (spec.publisher_articles) {
@@ -1087,7 +1087,13 @@ void Runner::site(Run& run, const Site& site) {
             std::vector<std::string> roots;
             for (const auto& seed : site.seeds) if (seed.kind == "sitemap") roots.push_back(publisher_url(seed.url));
             const bool also_lists = seeded("list") || seeded("feed");
-            page_limit -= discover_publisher_sitemaps(run, site, roots, also_lists ? std::max(1, page_limit / 2) : page_limit);
+            int allowance = also_lists ? std::max(1, page_limit / 2) : page_limit;
+            if (site.discovery_depth && page_limit == 1 && also_lists) {
+                const auto scope = "sitemap_turn:" + spec.watch_id;
+                if (state_.control_get(scope, site.site_id) != "sitemap") allowance = 0;
+                state_.control_set(scope, site.site_id, allowance ? "listing" : "sitemap");
+            }
+            page_limit -= discover_publisher_sitemaps(run, site, roots, allowance);
         }
         cands = candidates(run, site, checkpoints, complete, page_limit, durable_discovery, index_first, forum);
         if (durable_discovery) {

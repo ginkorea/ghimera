@@ -178,6 +178,13 @@ void read_reach(const json::Value& raw, Model& m, Site& s, const std::string& w,
     if (wanted("route")) s.via_tor = m.literal("route", "direct", {"direct", "tor"}) == "tor";
     if (wanted("render_when")) s.render_when_needed = m.literal("render_when", "always", {"always", "needed"}) == "needed";
     if (wanted("attended_browser")) s.attended_browser = m.boolean("attended_browser", false);
+    if (wanted("discovery_depth")) {
+        s.discovery_depth = static_cast<int>(m.integer("discovery_depth", 1, 1, 12));
+        if (publisher || s.backfill_pages_per_run || std::any_of(s.seeds.begin(), s.seeds.end(), [](const auto& seed) {
+                return seed.kind != "list" && seed.kind != "item" && seed.kind != "feed" && seed.kind != "sitemap";
+            }))
+            refuse(w + ".discovery_depth", "use ordinary list, item, feed or sitemap seeds without legacy backfill");
+    }
     if (wanted("adaptive_revisit")) {
         Model times(*m.get("adaptive_revisit"), w + ".adaptive_revisit");
         auto& policy = s.adaptive_revisit;

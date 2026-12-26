@@ -207,7 +207,10 @@ size_t on_header(char* data, size_t size, size_t n, void* user) {
         std::string value = py_strip(line.substr(colon + 1));
         if (s->keep_header_list && name != "set-cookie" && name != "set-cookie2")
             s->header_list.emplace_back(name, value);
-        s->headers[name] = value;
+        if (name == "link" && s->headers.contains(name))
+            s->headers[name] += ", " + value;
+        else
+            s->headers[name] = value;
     }
     return size * n;
 }

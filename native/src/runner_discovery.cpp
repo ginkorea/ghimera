@@ -6,6 +6,8 @@
 #include <set>
 #include <span>
 
+#include "discovery_frontier.hpp"
+#include "discovery_links.hpp"
 #include "forum.hpp"
 #include "forum_growth.hpp"
 #include "item_evidence.hpp"
@@ -90,13 +92,7 @@ Runner::candidates(Run& run, const Site& site, std::vector<std::function<void()>
     const bool bind_discovery_validators = spec.publisher_articles || spec.rules().public_paths_only;
     std::vector<std::tuple<std::string, std::string, std::string>> found;
     std::map<std::string, size_t> found_urls;
-    struct Q {
-        const Seed* seed;
-        std::string url;
-        bool backfill;
-        std::string next_seed = {};
-        int depth = 0;  // 1 and up: a section page found through `explore`
-    };
+    using Q = DiscoveryPage;
     std::vector<Q> queue;
     for (const auto& seed : site.seeds)
         if (const auto* reader = reader_for(seed.kind);
@@ -107,6 +103,8 @@ Runner::candidates(Run& run, const Site& site, std::vector<std::function<void()>
         std::stable_partition(queue.begin(), queue.end(),
                               [index_first](const Q& q) { return (q.seed->kind == "index") == *index_first; });
     const auto seed_count = queue.size();
+    std::optional<DiscoveryFrontier> frontier;
+    if (site.discovery_depth) frontier.emplace(state_,spec,site,run.coverage,pacer_.now(),queue);
     const bool query_pagination = !site.paginate_query_parameter.empty();
     int pages = 0;
     std::set<std::string> visited;
@@ -145,7 +143,8 @@ Runner::candidates(Run& run, const Site& site, std::vector<std::function<void()>
     std::vector<std::string> waiting;  // seeds this run had no room for
     std::set<std::string> paged;       // further pages of a list, which may wait
     while (!queue.empty() && !(options_.cancelled && options_.cancelled())) {
-        Q q = queue.front();
+        if (frontier && (pages >= page_limit || state_.watch_frontier_full(spec.watch_id,site.site_id))) break;
+        Q q = std::move(queue.front());
         queue.erase(queue.begin());
         if (visited.count(q.url)) continue;
         const Seed& seed = *q.seed;
@@ -166,6 +165,7 @@ Runner::candidates(Run& run, const Site& site, std::vector<std::function<void()>
             ++pages;
         }
         visited.insert(q.url);
+        if (frontier) frontier->served(q);
         if (seed.kind == "item") {
             auto url = spec.publisher_articles ? publisher_url(q.url) : q.url;
             if (!url.empty() && found_urls.emplace(url, found.size()).second) {
@@ -199,9 +199,9 @@ Runner::candidates(Run& run, const Site& site, std::vector<std::function<void()>
         // A page that leads to sections is always read in full: they may have changed though it has not.
         const bool leads_on =
             !site.explore.empty() && (seed.kind == "list" || seed.kind == "json") && q.depth < site.explore_depth;
-        if (q.depth)
+        if (q.depth && !frontier)
             state_.control_set(section_scope, sha256_hex(site.site_id + "\n" + q.url), std::to_string(pacer_.now()));
-        if (held && !q.backfill && !render_html && !leads_on &&
+        if (held && !(frontier && seed.kind=="list") && !q.backfill && !render_html && !leads_on &&
             (!bind_discovery_validators || held->response_url == q.url)) {
             if (!held->etag.empty()) headers.emplace_back("If-None-Match", held->etag);
             if (!held->last_modified.empty()) headers.emplace_back("If-Modified-Since", held->last_modified);
@@ -249,15 +249,35 @@ Runner::candidates(Run& run, const Site& site, std::vector<std::function<void()>
         bool unchanged;
         std::vector<std::tuple<std::string, std::string, std::string>> links;
         std::optional<Listing> listing;
+        std::map<std::string,std::string> relations;
         try {
             auto rendered =
                 render_html && renders(site, response) ? render_page(run, site, response).html : std::string{};
             body_sha = sha256_hex(rendered.empty() ? response.body : rendered);
             original = rendered.empty() ? body_sha : sha256_hex(response.body);
-            unchanged = held && held->body_sha256 == body_sha && !q.backfill && !leads_on &&
+            unchanged = held && !(frontier && seed.kind=="list") && held->body_sha256 == body_sha && !q.backfill && !leads_on &&
                         (!bind_discovery_validators || held->response_url == response.final_url);
             if (!unchanged) {
                 auto read = collector.discover(seed, response, rendered);
+                if (frontier && seed.kind=="list") {
+                    for(const auto& link:published_links(nullptr,response.final_url,response.header("link")))
+                        read.relations.emplace_back(link.url,link.relation,"");
+                    for(const auto& [url,rel,_] : read.relations) {
+                        run.coverage.lead(url,q.url,original);
+                        if (!site.allows(url_host(url)) || url_origin(url)!=url_origin(response.final_url)) {
+                            run.coverage.refuse(url,"out_of_scope");
+                            continue;
+                        }
+                        if (rel=="feed" || rel=="sitemap") {
+                            run.coverage.mark(url,"published_"+rel);
+                            continue;
+                        }
+                        run.coverage.mark(url,"relation_"+rel);
+                        if (rel=="canonical") continue;
+                        if (relations.emplace(url,rel).second)
+                            read.links.emplace_back(url,"","");
+                    }
+                }
                 for (const auto& source : read.feeds) {
                     run.coverage.lead(source, q.url, original);
                     run.coverage.mark(source, "published_feed");
@@ -297,11 +317,30 @@ Runner::candidates(Run& run, const Site& site, std::vector<std::function<void()>
         for (const auto& [link, text, date_text] : links) {
             const auto [target, section, article, next] =
                 navigation.classify(seed, response.final_url, link, text, spec.publisher_articles, durable_discovery);
+            if (frontier && navigation.stopped(link)) {
+                run.coverage.refuse(link,"navigation_excluded");
+                continue;
+            }
             if (target.empty()) {
                 run.coverage.refuse(link, "out_of_scope");
                 continue;
             }
             run.coverage.lead(target, q.url, original);
+            if (frontier) {
+                if (!navigation_query(target)) {
+                    run.coverage.refuse(target,"unsafe_query");
+                    continue;
+                }
+                const auto relation=relations.find(target);
+                const bool published_next=relation!=relations.end() && (relation->second=="next" || relation->second=="section" || relation->second=="archives");
+                if (seed.kind=="list" && (published_next || next || section || archive_path(target))) {
+                    if (q.ancestry.find(original)!=std::string::npos)
+                        run.coverage.refuse(target,"repeated_content");
+                    else
+                        frontier->follow(q,target,original,queue);
+                    continue;
+                }
+            }
             if (!article && !next && !(section && leads_on)) run.coverage.refuse(target, "navigation_excluded");
             if (leads_on && section && !visited.count(target)) {
                 const auto read = state_.control_get(section_scope, sha256_hex(site.site_id + "\n" + target));
@@ -382,6 +421,7 @@ Runner::candidates(Run& run, const Site& site, std::vector<std::function<void()>
             }
         }
     }
+    if (frontier) checkpoints.push_back(frontier->checkpoint(queue));
     for (const auto& url : waiting)
         run.coverage.refuse(url, "page_limit");
     if (!waiting.empty() && !spec.publisher_limits)
@@ -551,10 +591,18 @@ int Runner::discover_publisher_sitemaps(Run& run, const Site& site, const std::v
                 work->last_modified = use_validators ? response.header("last-modified") : "";
             }
             json::Array cached;
+            const auto digest = response.status == 200 ? sha256_hex(response.body) : "";
             std::vector<std::string> children;
             std::set<std::string> seen;
             for (const auto& link : map.children) {
                 auto url = publisher_url(link);
+                if (site.discovery_depth) {
+                    run.coverage.lead(url, work->url, digest);
+                    if (!admitted(url) || !navigation_query(url)) {
+                        run.coverage.refuse(url,admitted(url)?"unsafe_query":"sitemap_out_of_scope");
+                        continue;
+                    }
+                }
                 if (admitted(url) && seen.insert(url).second) {
                     cached.emplace_back(url);
                     children.push_back(std::move(url));
@@ -566,10 +614,13 @@ int Runner::discover_publisher_sitemaps(Run& run, const Site& site, const std::v
             seen.clear();
             std::vector<State::PublisherLead> articles;
             run.coverage.mark(work->url, response.status == 304 ? "unchanged" : "parsed");
-            const auto digest = response.status == 200 ? sha256_hex(response.body) : "";
             for (const auto& [link, published] : map.articles) {
                 auto url = spec.publisher_articles ? publisher_url(link) : url_defrag(link);
                 run.coverage.lead(url, work->url, digest);
+                if (site.discovery_depth && !navigation_query(url)) {
+                    run.coverage.refuse(url,"unsafe_query");
+                    continue;
+                }
                 if (!admitted(url) || py_len(url) > 1024 || !wanted(url) ||
                     (!include.empty() && !matches(include, url))) {
                     run.coverage.refuse(url, "navigation_excluded");

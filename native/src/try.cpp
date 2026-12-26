@@ -52,6 +52,7 @@ const char* kUsage =
     "  --profile NAME     try the sites selected by a catalog profile against saved responses\n"
     "  --json             structured content preview for saved responses\n"
     "  --site ID          only this site of the file\n"
+    "  --window N         select a discovery window of 64 feeds and 64 sitemaps (first window is 1)\n"
     "  --pages N          listing and discovery pages per site for saved previews (3, within recipe limits)\n"
     "  --items N          pages or threads to read for each site (3)\n"
     "  --save DIR         keep the pages read, to try again without the network\n"
@@ -327,7 +328,7 @@ int try_command(const std::vector<std::string>& arguments, std::ostream& out, st
     std::vector<std::string> decision_files, test_servers;
     std::vector<std::pair<std::string, std::string>> pages;
     int items = 3;
-    std::optional<int> page_limit;
+    std::optional<int> page_limit, window;
     bool detect_languages = false, structured = false;
     std::string profile, discovery_id, landing, record_source;
     json::Value draft;
@@ -358,6 +359,12 @@ int try_command(const std::vector<std::string>& arguments, std::ostream& out, st
         else if (a == "--profile") profile = next();
         else if (a == "--json") structured = true;
         else if (a == "--site") only = next();
+        else if (a == "--window") {
+            const auto& number = next();
+            if (!Regex(R"(\A[0-9]{1,6}\z)").search(number) || std::stoi(number) < 1)
+                throw SpecError("--window requires a positive discovery window number");
+            window = std::stoi(number);
+        }
         else if (a == "--pages") {
             const auto& number = next();
             if (!Regex(R"(\A[0-9]{1,3}\z)").search(number) || std::stoi(number) < 1 || std::stoi(number) > 200)
@@ -379,6 +386,7 @@ int try_command(const std::vector<std::string>& arguments, std::ostream& out, st
         else throw std::runtime_error("try reads one file at a time");
     }
     const bool discover = !discovery_id.empty();
+    if (window && !discover) throw SpecError("--window requires --discover");
     if (discover) {
         if (!file.empty() || !profile.empty() || !only.empty() || structured || trials || !worker_command.empty() ||
             !browser_file.empty() || !attended_file.empty() || !documents_file.empty() || !search_file.empty() ||
@@ -491,8 +499,16 @@ int try_command(const std::vector<std::string>& arguments, std::ostream& out, st
         if (!gate.ok || (!gate.api_terms && policy == options.robots->entries.end()))
             throw SpecError("discovery requires the landing page's source decision and robots policy");
         const auto& rules = gate.robots_override || gate.api_terms ? unrestricted : policy->second->rules;
-        const auto sources = discover_sources(landing, page->second,
+        auto sources = discover_sources(landing, page->second,
             robots == net.pages().end() ? nullptr : &robots->second, rules);
+        const auto offset = 64U * (window.value_or(1) - 1);
+        if (offset && offset >= std::max(sources.feeds.size(), sources.sitemaps.size()))
+            throw SpecError("no further declarations at that discovery window");
+        for (auto* urls : {&sources.feeds, &sources.sitemaps}) {
+            if (urls->size() > 64) std::sort(urls->begin(), urls->end());
+            urls->erase(urls->begin(), urls->begin() + std::min<size_t>(offset, urls->size()));
+            if (urls->size() > 64) urls->resize(64);
+        }
         auto proposal = profiles::discovery_draft(std::move(draft), discovery_id, sources);
         out << json::dump(proposal, {.sort_keys = true}) << "\n";
         return 0;

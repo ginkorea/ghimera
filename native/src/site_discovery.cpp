@@ -4,6 +4,7 @@
 #include <set>
 
 #include "html.hpp"
+#include "discovery_links.hpp"
 #include "profiles.hpp"
 #include "record_json.hpp"
 #include "url.hpp"
@@ -23,11 +24,11 @@ PublishedSources discover_sources(const std::string& url, const Response& respon
     if (public_http_origin(url).empty() || !is_authored_http_url(url) || !robots.allowed(url) ||
         url.find_first_of("?#") != std::string::npos)
         throw SpecError("discovery requires an allowed landing page on a standard port");
-    return published_sources(HtmlDoc(text), url, robots, robots_file);
+    return published_sources(HtmlDoc(text), url, robots, robots_file, response.header("link"));
 }
 
 PublishedSources published_sources(const HtmlDoc& doc, const std::string& url, const RobotsRules& robots,
-                                   const Response* robots_file) {
+                                   const Response* robots_file, const std::string& header) {
     const auto origin = public_http_origin(url);
     const auto eligible = [&](const std::string& target) {
         return !origin.empty() && is_authored_http_url(target) && public_http_origin(target) == origin &&
@@ -40,24 +41,16 @@ PublishedSources published_sources(const HtmlDoc& doc, const std::string& url, c
     const auto add = [&](const std::string& target, bool sitemap) {
         auto& destinations = sitemap ? maps : feeds;
         // Never copy an opaque query or fragment into a reusable configuration.
-        if (destinations.size() >= 8 || target.find_first_of("?#") != std::string::npos || !eligible(target)) return;
+        if (target.find_first_of("?#") != std::string::npos || !eligible(target)) return;
         const auto seed = canonical_url(target);
         if (seen.insert(seed).second) destinations.push_back(seed);
     };
 
     // Read explicit publisher declarations only. A normal hyperlink is never taken as a feed.
-    for (auto* node : doc.iter({"link"})) {
-        const auto href = py_strip(attr(node, "href"));
-        if (href.empty() || href.size() > 8192) continue;
-        const auto rel = py_split(ascii_lower(attr(node, "rel")));
-        const auto has = [&](const char* token) { return std::find(rel.begin(), rel.end(), token) != rel.end(); };
-        const auto type_attr = attr(node, "type");
-        const auto mime = ascii_lower(py_strip(type_attr.substr(0, type_attr.find(';'))));
-        if (has("sitemap"))
-            add(url_join(base, href), true);
-        else if (has("alternate") &&
-                 (mime == "application/rss+xml" || mime == "application/atom+xml" || mime == "application/feed+json"))
-            add(url_join(base, href), false);
+    bool linked = false;
+    for (const auto& link : published_links(&doc, url, header)) {
+        if (link.relation == "sitemap" || link.relation == "feed") add(link.url, link.relation == "sitemap");
+        else if (link.relation != "canonical" && eligible(link.url)) linked = true;
     }
     const auto robots_url = origin + "/robots.txt";
     if (robots_file) {
@@ -75,7 +68,7 @@ PublishedSources published_sources(const HtmlDoc& doc, const std::string& url, c
     for (auto* node : doc.iter({"meta"}))
         if (ascii_lower(attr(node, "property")) == "og:type" && ascii_lower(attr(node, "content")) == "article")
             article = true;
-    bool listing = false;
+    bool listing = !article && linked;
     if (!article)
         for (auto* node : doc.iter({"a"})) {
             const auto href = py_strip(attr(node, "href"));
