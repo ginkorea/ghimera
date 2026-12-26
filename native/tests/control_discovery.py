@@ -116,7 +116,23 @@ robots = "obey"
 
         def wait_run(collection, run):
             route = f"collections/{collection}/runs/{run}"
-            return wait_until(lambda: request(sock, route), lambda row: "receipt" in row)["receipt"]
+            receipt = wait_until(lambda: request(sock, route), lambda row: "receipt" in row)[
+                "receipt"
+            ]
+            report = request(sock, route + "/coverage")
+            assert report["schema"] == "ghimera.coverage/1"
+            assert report["eligible_total"] is None and report["observed"]
+            assert "example.test" not in json.dumps(report)
+            delivery = report["delivery"]
+            assert delivery["written"] == receipt["feed"]["written"]
+            verified = {
+                record["identity_sha256"]
+                for candidate in report["candidates"]
+                for record in candidate.get("records", [])
+                if record["verified"] and record["batch_sha256"] in delivery["verified_batches"]
+            }
+            assert len(verified) == delivery["written"], report
+            return receipt
 
         citation = "https://evidence.example.test/reference#first"
         write_fixtures(citation)
@@ -778,20 +794,24 @@ robots = "obey"
 
 def test_plain_feed_frontier_survives_a_rolling_feed(binary):
     for mode in ("standing", "mission"):
-        with tempfile.TemporaryDirectory(prefix="ghn-") as temporary:
-            root = Path(temporary)
-            sock, state, out = root / "c.sock", root / "state", root / "out"
-            replay = root / "replay"
-            bodies = replay / "bodies"
-            bodies.mkdir(parents=True)
-            host = "https://press.example.test"
-            dates = {
-                "first": "2026-12-06T11:30:00+00:00",
-                "brief": "2026-12-07T11:30:00+00:00",
-                "later": "2026-12-08T11:30:00+00:00",
-            }
-            correction = "2026-12-09T11:30:00+00:00"
-            (root / "watch.toml").write_text(f'''schema = "ghimera.watch/2"
+        _rolling_feed(binary, mode)
+
+
+def _rolling_feed(binary, mode):
+    with tempfile.TemporaryDirectory(prefix="ghn-") as temporary:
+        root = Path(temporary)
+        sock, state, out = root / "c.sock", root / "state", root / "out"
+        replay = root / "replay"
+        bodies = replay / "bodies"
+        bodies.mkdir(parents=True)
+        host = "https://press.example.test"
+        dates = {
+            "first": "2026-12-06T11:30:00+00:00",
+            "brief": "2026-12-07T11:30:00+00:00",
+            "later": "2026-12-08T11:30:00+00:00",
+        }
+        correction = "2026-12-09T11:30:00+00:00"
+        (root / "watch.toml").write_text(f'''schema = "ghimera.watch/2"
 watch_id = "rolling_feed"
 title = "Synthetic rolling feed"
 record_source = "outlet_fetch"
@@ -808,8 +828,8 @@ max_items_per_run = 1
 [sites.extraction]
 language = "en"
 ''')
-            decisions = root / "decisions.toml"
-            decisions.write_text("""schema = "ghimera.decisions/1"
+        decisions = root / "decisions.toml"
+        decisions.write_text("""schema = "ghimera.decisions/1"
 [[decision]]
 id = "rolling-feed-fixture"
 sources = ["outlet_fetch"]
@@ -818,154 +838,151 @@ decision = "collect"
 robots = "obey"
 """)
 
-            def publish(entries, *, first_status=200, feed_status=200):
-                document = (
-                    "<feed>"
-                    + "".join(
-                        f'<entry><title>{name}</title><link href="{host}/story/{name}"/>'
-                        f"<published>{date}</published></entry>"
-                        for name, date in entries
-                    )
-                    + "</feed>"
+        def publish(entries, *, first_status=200, feed_status=200):
+            document = (
+                "<feed>"
+                + "".join(
+                    f'<entry><title>{name}</title><link href="{host}/story/{name}"/>'
+                    f"<published>{date}</published></entry>"
+                    for name, date in entries
                 )
-                pages = [
-                    ("/robots.txt", "robots", "text/plain", "User-agent: *\nAllow: /\n", 200),
-                    ("/feed", "feed", "application/atom+xml", document, feed_status),
-                ]
-                for name in dates:
-                    pages.append(
-                        (
-                            f"/story/{name}",
-                            name,
-                            "text/html",
-                            f'<article><h1>{name}</h1><a href="/source#{name}">'
-                            "Citation</a></article>",
-                            first_status if name == "first" else 200,
-                        )
-                    )
-                routes = []
-                for path, name, mime, document, status in pages:
-                    (bodies / name).write_text(document)
-                    routes.append(
-                        {
-                            "url": host + path,
-                            "body": name,
-                            "status": status,
-                            "headers": {
-                                "content-type": mime,
-                                "etag": '"' + hashlib.sha256(document.encode()).hexdigest() + '"',
-                            },
-                        }
-                    )
-                (replay / "index.jsonl").write_text("\n".join(map(json.dumps, routes)))
-
-            def finished(run):
-                return wait_until(
-                    lambda: request(sock, f"{route}/runs/{run}"),
-                    lambda value: "receipt" in value,
-                    timeout=20,
-                )["receipt"]
-
-            def trigger(name):
-                if mode == "mission":
-                    run = request(
-                        sock, route + "/rounds", {"round_id": name, "resume_recipe": True}, 202
-                    )
-                else:
-                    run = request(
-                        sock,
-                        route + "/actions",
-                        {"action": "run_now", "idempotency_key": name},
-                        202,
-                    )
-                return finished(run["id"])
-
-            def observed():
-                folder = out if mode == "standing" else state / "missions" / collection["id"]
-                rows = [
-                    json.loads(line)
-                    for path in folder.rglob("*.items.jsonl.gz")
-                    for line in gzip.decompress(path.read_bytes()).splitlines()
-                ]
-                return {
-                    row["url"].rsplit("/", 1)[1]: row
-                    for row in sorted(rows, key=lambda item: item["version"])
-                }
-
-            command = [
-                binary,
-                "api",
-                "--socket",
-                str(sock),
-                "--state",
-                str(state),
-                "--out",
-                str(out),
-                "--specs",
-                str(root),
-                "--decisions",
-                str(decisions),
-                "--replay",
-                str(replay),
-                "--allow-sources",
-                "outlet_fetch",
+                + "</feed>"
+            )
+            pages = [
+                ("/robots.txt", "robots", "text/plain", "User-agent: *\nAllow: /\n", 200),
+                ("/feed", "feed", "application/atom+xml", document, feed_status),
             ]
-            publish([(name, dates[name]) for name in ("first", "brief")])
-            with service(command, sock):
-                budget = {"max_requests": 40, "max_seconds": 90} if mode == "mission" else {}
-                config = request(
-                    sock,
-                    "configurations",
-                    {"id": mode, "mode": mode, "recipe": "watch", **budget},
-                    201,
+            for name in dates:
+                pages.append(
+                    (
+                        f"/story/{name}",
+                        name,
+                        "text/html",
+                        f'<article><h1>{name}</h1><a href="/source#{name}">Citation</a></article>',
+                        first_status if name == "first" else 200,
+                    )
                 )
-                options = (
-                    {"await_rounds": True, "defer_initial_run": True}
-                    if mode == "mission"
-                    else {"run_now": True}
-                )
-                collection = request(
-                    sock,
-                    "collections",
+            routes = []
+            for path, name, mime, document, status in pages:
+                (bodies / name).write_text(document)
+                routes.append(
                     {
-                        "configuration_id": mode,
-                        "revision": config["revision"],
-                        "idempotency_key": mode,
-                        **options,
-                    },
+                        "url": host + path,
+                        "body": name,
+                        "status": status,
+                        "headers": {
+                            "content-type": mime,
+                            "etag": '"' + hashlib.sha256(document.encode()).hexdigest() + '"',
+                        },
+                    }
+                )
+            (replay / "index.jsonl").write_text("\n".join(map(json.dumps, routes)))
+
+        def finished(run):
+            return wait_until(
+                lambda: request(sock, f"{route}/runs/{run}"),
+                lambda value: "receipt" in value,
+                timeout=20,
+            )["receipt"]
+
+        def trigger(name):
+            if mode == "mission":
+                run = request(
+                    sock, route + "/rounds", {"round_id": name, "resume_recipe": True}, 202
+                )
+            else:
+                run = request(
+                    sock,
+                    route + "/actions",
+                    {"action": "run_now", "idempotency_key": name},
                     202,
                 )
-                route = f"collections/{collection['id']}"
-                initial = (
-                    trigger("initial") if mode == "mission" else finished(collection["active_run"])
-                )
-                assert initial["feed"]["written"] == 1, initial
-            first = observed()["first"]
+            return finished(run["id"])
 
-            publish([("later", dates["later"])])
-            with service(command, sock):
-                assert trigger("feed-rolled")["feed"]["written"] == 1
-                assert set(observed()) == {"first", "brief"}, (mode, list(observed()))
-            publish([], feed_status=304)
-            with service(command, sock):
-                assert trigger("drain")["feed"]["written"] == 1
-                assert {key: row["published_at"] for key, row in observed().items()} == dates
+        def observed():
+            folder = out if mode == "standing" else state / "missions" / collection["id"]
+            rows = [
+                json.loads(line)
+                for path in folder.rglob("*.items.jsonl.gz")
+                for line in gzip.decompress(path.read_bytes()).splitlines()
+            ]
+            return {
+                row["url"].rsplit("/", 1)[1]: row
+                for row in sorted(rows, key=lambda item: item["version"])
+            }
 
-            publish([("first", correction)], first_status=304)
-            with service(command, sock):
-                attempt = trigger("unexpected-304")
-                assert attempt["feed"]["written"] == 0
-                assert any(row["reason"] == "item_unavailable" for row in attempt["refusals"]), (
-                    attempt
-                )
-            publish([])
-            with service(command, sock):
-                assert trigger("correction-after-removal")["feed"]["written"] == 1
-                latest = observed()["first"]
-                assert latest["published_at"] == correction and latest["version"] == 2
-                assert latest["item_id"] == first["item_id"]
-                assert latest["watch"]["body_sha256"] == first["watch"]["body_sha256"]
-                assert latest["watch"]["links"] == [host + "/source#first"]
-                assert trigger("settled")["feed"]["written"] == 0
-            if mode == "mission":
-                assert not list(out.rglob("*.items.jsonl.gz"))
+        command = [
+            binary,
+            "api",
+            "--socket",
+            str(sock),
+            "--state",
+            str(state),
+            "--out",
+            str(out),
+            "--specs",
+            str(root),
+            "--decisions",
+            str(decisions),
+            "--replay",
+            str(replay),
+            "--allow-sources",
+            "outlet_fetch",
+        ]
+        publish([(name, dates[name]) for name in ("first", "brief")])
+        with service(command, sock):
+            budget = {"max_requests": 40, "max_seconds": 90} if mode == "mission" else {}
+            config = request(
+                sock,
+                "configurations",
+                {"id": mode, "mode": mode, "recipe": "watch", **budget},
+                201,
+            )
+            options = (
+                {"await_rounds": True, "defer_initial_run": True}
+                if mode == "mission"
+                else {"run_now": True}
+            )
+            collection = request(
+                sock,
+                "collections",
+                {
+                    "configuration_id": mode,
+                    "revision": config["revision"],
+                    "idempotency_key": mode,
+                    **options,
+                },
+                202,
+            )
+            route = f"collections/{collection['id']}"
+            initial = (
+                trigger("initial") if mode == "mission" else finished(collection["active_run"])
+            )
+            assert initial["feed"]["written"] == 1, initial
+        first = observed()["first"]
+
+        publish([("later", dates["later"])])
+        with service(command, sock):
+            assert trigger("feed-rolled")["feed"]["written"] == 1
+            assert set(observed()) == {"first", "brief"}, (mode, list(observed()))
+        publish([], feed_status=304)
+        with service(command, sock):
+            assert trigger("drain")["feed"]["written"] == 1
+            assert {key: row["published_at"] for key, row in observed().items()} == dates
+
+        publish([("first", correction)], first_status=304)
+        with service(command, sock):
+            attempt = trigger("unexpected-304")
+            assert attempt["feed"]["written"] == 0
+            assert any(row["reason"] == "item_unavailable" for row in attempt["refusals"]), attempt
+        publish([])
+        with service(command, sock):
+            assert trigger("correction-after-removal")["feed"]["written"] == 1
+            latest = observed()["first"]
+            assert latest["published_at"] == correction and latest["version"] == 2
+            assert latest["item_id"] == first["item_id"]
+            assert latest["watch"]["body_sha256"] == first["watch"]["body_sha256"]
+            assert latest["watch"]["links"] == [host + "/source#first"]
+            assert trigger("settled")["feed"]["written"] == 0
+        if mode == "mission":
+            assert not list(out.rglob("*.items.jsonl.gz"))
