@@ -19,8 +19,14 @@ More rules:
 
 ## Collection coverage
 
-See the [proposed coverage and engineering plan](docs/COLLECTION-COVERAGE-PLAN.md)
-for the three execution modes, code review findings and acceptance tests.
+Follow the [approved collection roadmap](docs/COLLECTION-COVERAGE-PLAN.md)
+and the [Milestone 7 goal](docs/MILESTONE-7-GOAL.md). Share acquisition
+across standing watches, bounded collection missions and research missions.
+
+Keep new work focused on collecting and preserving source evidence.
+For media, collect the original and any published captions or transcripts.
+Leave translation, new transcription and other content production to
+downstream tools. Preserve existing extraction and research functionality.
 
 Prioritize the number of distinct, usable items collected from eligible
 sources. Measure omissions against known fixtures, including articles

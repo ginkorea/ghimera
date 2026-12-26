@@ -1,8 +1,10 @@
-# Collection coverage plan
+# Ghimera collection roadmap
 
-Proposed roadmap following native revision `d1c2443`. This document describes
-planned work. The [current reader matrix](OPERATIONS.md#research-coverage)
-and [profile guide](PROFILES.md) describe what runs today.
+Approved direction for Milestones 7–12, based on revision `d1c2443`.
+Start with the [Milestone 7 implementation goal](MILESTONE-7-GOAL.md).
+The [reader matrix](OPERATIONS.md#research-coverage) and
+[profile guide](PROFILES.md) describe current behavior. The milestones
+below describe planned work.
 
 ## Goal
 
@@ -15,6 +17,33 @@ the occurrence of a syndicated item at each publisher.
 A known fixture can prove completeness against a fixed inventory. On an
 open site, report the observed reach, omissions and uncertainty. An empty
 queue cannot establish that every item was found.
+
+## Scope of collection
+
+A proposed feature belongs in this roadmap if it helps Ghimera find,
+acquire, faithfully extract, preserve, verify, recover or deliver evidence,
+or makes that work easier to operate and maintain. For each change, name
+the source material at risk, the failure or omission it addresses and how
+a test will demonstrate the improvement.
+
+| Source | Ghimera collects and preserves | Downstream tools may produce |
+| --- | --- | --- |
+| Video or audio | Original media where authorized, source metadata, thumbnails, published captions, transcripts and track timestamps | New transcripts, translations, subtitles, dubbing, highlight reels and summaries |
+| Web pages and discussions | Source text in its original language, links, authors, publication times, edits and reply relationships | Translated articles, sentiment scores and editorial rewrites |
+| Documents and tables | Original files, extracted text, tables, cell locations, layout and source references | Commentary, forecasts, enriched datasets and new reports |
+
+For example, keep a publisher's Korean video and its supplied Korean
+and English caption tracks as distinct linked artifacts. If no captions
+exist, record their absence. If a listed track could not be retrieved,
+record that failure separately. Ghimera does not translate the video or
+generate missing tracks. A downstream consumer can use the evidence IDs,
+digests and timestamps to perform that work independently.
+
+Preserve the existing 192 capabilities, including OCR, document extraction,
+research planning, synthesis and citations. Keep derived representations
+distinguishable from originals. Research can direct acquisition and consume
+its results. This roadmap adds no new post-processing services, model tasks
+or dependencies for content transformation.
 
 ## Start with the incompatibility we reproduced
 
@@ -62,7 +91,11 @@ authorization. Discovery cannot copy an override, grant access, enable a
 trigger or add another host to an approved revision. Keep authentication,
 subscription and verification outcomes distinct from technical failures.
 
-## Milestone 7 — Prove shared coverage
+## Milestone 7 — Shared acquisition, coverage and maintainability
+
+The [copy-ready goal](MILESTONE-7-GOAL.md) defines the scope and completion
+criteria. Prove existing formats across modes before adding more formats.
+Keep the first cleanup focused on the code changed by this work.
 
 1. **Make the existing harbour fixtures fail in the right place.** Add the
    unchanged discovery output to a test catalog with all three profiles.
@@ -100,8 +133,8 @@ Use a single site definition and the five-article fixture. In a controlled
 exhaustive test, each caller receives the same eligible inputs, sufficient
 budget and an objective requiring all five articles. Require five distinct
 items per caller, correct parent links, matching source digests for identical
-bytes, one logical record per version and a verified citation to each
-relevant research source. Validate the independent run IDs and authorizations.
+bytes, one logical record per version and traceable source references in the
+existing research evidence journal. Validate the independent run IDs and authorizations.
 
 Then make one update, drop an article from the listing, interrupt the job
 after a checkpoint, exhaust a budget, and restart. Verify that the watch
@@ -112,8 +145,8 @@ The watch must keep its place during both missions.
 
 ## Engineering review and cleanup
 
-Run this work alongside coverage development from the first commit. Each
-extraction should remove a specific source of inconsistency or make a
+Run this work alongside coverage development across Milestones 7–12. Each
+refactor should remove a specific source of inconsistency or make a
 capability independently testable. Keep formatting, code movement and
 behavior changes in separate commits. Preserve public names, wire formats,
 configuration digests, checkpoint identities and the Python reference.
@@ -182,17 +215,17 @@ or set a maximum file size. Lint findings are review leads, not a defect count.
 
 ## Expansion sequence
 
-Choose the next implementation within each stage by the additional usable
-evidence it recovers on held-out fixtures. Move work earlier if measured
-losses justify doing so.
+Within each milestone, prioritize work by the additional usable evidence it
+recovers on held-out fixtures. Record proposed changes of scope separately
+for review. Keep later milestones out of the current implementation.
 
 | Stage | Work | Proof of improvement |
 | --- | --- | --- |
-| 8. Discovery depth and freshness | Add published HTTP link metadata, section and archive inference, nested sitemap coverage, numbered and cursor pagination, safe parameterized links, canonical and language alternatives. Rotate through excess feed and sitemap declarations across rounds. Adapt revisit times to observed change rates. | Recover content absent from the home page. Traverse beyond today's eight-feed and eight-sitemap proposal limits without starving fresh items. Stop calendars, loops and duplicate queues. |
+| 8. Discovery depth and freshness | Add published HTTP link metadata, section and archive inference, nested sitemap coverage, numbered and cursor pagination, safe parameterized links, canonical and language alternatives. Rotate through excess feed and sitemap declarations across rounds. Adapt revisit times to observed change rates. Propose repairs for broken extraction rules and test them against retained samples. | Recover content absent from the home page. Traverse beyond today's eight-feed and eight-sitemap proposal limits without starving fresh items. Stop calendar and pagination loops. Detect a layout change and recover the missing items without widening scope. |
 | 9. Dynamic applications and APIs | Prefer complete published feeds and structured responses. Use the existing Chromium engine for incomplete pages. Add bounded scrolling, load-more controls, virtualized lists, permitted frames and open shadow roots. Generalize authorized read-only API pagination, quotas and child records. | Compare extracted IDs against a synthetic application that recycles DOM rows and repeats results. Verify each step's cost, termination and recovery after interruption. |
 | 10. Dedicated protocols and evidence | Give research an explicit way to request a finite slice from an approved collector for streams, channels, separate comment endpoints and metered APIs. Enforce both budgets, one admission per request and a verified evidence return. Add reusable protocol families where coverage data supports them. | Research cites stable item versions from a bounded time window. No unrestricted subscription, recursive launch, duplicated quota spend or watch cursor movement. |
-| 11. Historical and non-HTML material | Add WARC and CDX ingestion, public bulk exports, spreadsheets, presentations, tables, captions, audio transcription and video evidence in measured order. Keep heavy integrations optional. | Preserve original observation times, archive provenance, cell or page coordinates, timestamps and the distinction between historical and current material. |
-| 12. Resilience and scale | Detect extraction drift, test proposed repairs against retained samples and roll back poor results. Run mixed workloads on physical ARM64 and x86-64. Add distributed execution only for measured single-host limits. | Maintain coverage and freshness through redesigns, contention, restarts, storage pressure and delivery outages. Verify restored state and reconcile uncertain external outcomes. |
+| 11. Historical and non-HTML material | Add WARC and CDX ingestion, public bulk exports, spreadsheets, presentations and tables. Collect source audio and video, metadata and existing caption or transcript tracks. Keep heavy integrations optional. | Verify original bytes and observation times, archive provenance, cell or page coordinates, track language and timing. Distinguish missing tracks from failed downloads and historical observations from current ones. |
+| 12. Resilience and scale | Verify recovery and rollback of approved changes under sustained load. Run mixed workloads on physical ARM64 and x86-64. Add distributed execution only for measured single-host limits. | Maintain coverage and freshness through redesigns, contention, restarts, storage pressure and delivery outages. Verify restored state and reconcile uncertain external outcomes. |
 
 ## How to measure the limit
 

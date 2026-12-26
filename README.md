@@ -23,6 +23,8 @@ See the [operations guide](docs/OPERATIONS.md) for guided site setup, replay
 previews, live configuration, workload limits and recovery. A [synthetic
 catalog](examples/readers.toml) covers every registered seed type.
 [NEXT-STEPS.md](NEXT-STEPS.md) tracks all 192 capabilities.
+The [collection roadmap](docs/COLLECTION-COVERAGE-PLAN.md) covers planned
+work across all three modes and defines which tasks belong downstream.
 
 ## Installation
 
