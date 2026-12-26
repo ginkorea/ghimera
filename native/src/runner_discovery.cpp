@@ -229,7 +229,7 @@ Runner::candidates(Run& run, const Site& site, std::vector<std::function<void()>
         }
         run.count(site, "list_pages");
         if (response.status == 304) {
-            if (bind_discovery_validators && (headers.empty() || !direct_response(response, q.url))) {
+            if ((bind_discovery_validators || frontier) && (headers.empty() || !direct_response(response, q.url))) {
                 if (q.backfill) complete = false;
                 run.refuse(q.url, "list_unavailable", "HTTP 304 without a validator for the effective URL");
             } else {
@@ -398,7 +398,7 @@ Runner::candidates(Run& run, const Site& site, std::vector<std::function<void()>
                             if (known.count(keys[i])) forum_growth::note(state_, spec, *forum, keys[i], new_leads[i]);
                     });
             } else if (durable_discovery) {
-                state_.queue_watch_leads(spec.watch_id, site.site_id, new_leads, pacer_.now());
+                queue_discoveries(state_, spec, site, new_leads, pacer_.now(), q.url, original, seed.kind);
             }
         }
         const auto& page_url = query_pagination ? response.final_url : q.url;
@@ -635,7 +635,7 @@ int Runner::discover_publisher_sitemaps(Run& run, const Site& site, const std::v
             }
             if (!spec.publisher_articles) {
                 // An ordinary watch keeps its leads in the queue its feeds and boards use.
-                state_.queue_watch_leads(spec.watch_id, site.site_id, articles, pacer_.now());
+                queue_discoveries(state_, spec, site, articles, pacer_.now(), work->url, digest, "sitemap");
                 articles.clear();
             }
             state_.finish_publisher_sitemap(spec.watch_id, site.site_id, pass, *work, children, articles);

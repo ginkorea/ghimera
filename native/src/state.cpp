@@ -484,7 +484,8 @@ bool State::watch_frontier_full(const std::string& watch, const std::string& sit
 void State::queue_watch_leads(const std::string& watch, const std::string& site,
                              std::span<const PublisherLead> leads, double now) {
     if (leads.empty()) return;
-    transaction([&] {
+    std::lock_guard<std::recursive_mutex> lock(mu_);
+    const auto queue = [&] {
         Stmt stmt(db_, "INSERT INTO native_watch_leads(watch_id,site_id,url,title,published,discovered_at)"
                        " VALUES(?,?,?,?,?,?) ON CONFLICT(watch_id,site_id,url) DO UPDATE SET published=excluded.published"
                        " WHERE excluded.published<>'' AND excluded.published<>native_watch_leads.published");
@@ -492,7 +493,9 @@ void State::queue_watch_leads(const std::string& watch, const std::string& site,
             stmt.text(1, watch).text(2, site).text(3, url).text(4, title).text(5, date).real(6, now).step();
             stmt.reset();
         }
-    });
+    };
+    if (sqlite3_get_autocommit(db_)) transaction(queue);
+    else queue();
 }
 
 std::vector<State::PublisherLead> State::pending_watch_leads(const std::string& watch, const std::string& site, int limit) {

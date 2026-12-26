@@ -1223,9 +1223,10 @@ void Runner::site(Run& run, const Site& site) {
         const auto origin = indexed.find(raw_url);
         const auto* index = origin == indexed.end() ? nullptr : &origin->second;
         const bool watch_lead = durable_discovery && discovered.count(raw_url);
+        if (watch_lead && site.discovery_depth) restore_origin(state_, spec, site, raw_url, run.coverage);
         auto finish_lead = [&] {
             if (index) state_.finish_index_link(spec.watch_id, site.site_id, raw_url);
-            if (watch_lead) state_.finish_watch_lead(spec.watch_id, site.site_id, raw_url);
+            if (watch_lead) finish_discovery(state_, spec, site, raw_url);
             if (spec.publisher_articles) state_.finish_publisher_lead(spec.watch_id, site.site_id, raw_url);
         };
         std::string url = forum ? forum->thread_url(raw_url) : raw_url;

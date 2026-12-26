@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <set>
+#include <span>
 #include <vector>
 
 #include "coverage.hpp"
@@ -9,6 +10,11 @@
 #include "state.hpp"
 
 namespace ghn {
+
+void queue_discoveries(State&, const Spec&, const Site&, std::span<const State::PublisherLead>, double now,
+                       const std::string& parent, const std::string& digest, const std::string& reader);
+void restore_origin(State&, const Spec&, const Site&, const std::string& url, Coverage&);
+void finish_discovery(State&, const Spec&, const Site&, const std::string& url);
 
 // Spend the item budget on both this poll's links and outstanding older leads.
 std::vector<State::PublisherLead> discovery_order(State&, const Spec&, const Site&,

@@ -4,6 +4,7 @@
 #include <set>
 
 #include "html.hpp"
+#include "discovery_links.hpp"
 #include "site_discovery.hpp"
 #include "record_json.hpp"
 #include "record_shapes.hpp"
@@ -331,6 +332,10 @@ Value research_coverage(const Value& result, bool queued) {
         if (!doc.has("extracted") || !doc.find("extracted")->has("links") || !doc.has("duplicate_urls"))
             throw std::invalid_argument("missing document relationships");
         const auto& extracted = *doc.find("extracted");
+        if (const auto* feed = extracted.find("source_feed"); feed && feed->is_object())
+            log.mark(url, feed->str("format") == "sitemap" ? "reader_sitemap" : "reader_feed");
+        else if (const auto* html = extracted.find("extraction"); html && html->is_object() && archive_path(url))
+            log.mark(url, "reader_list");
         if (const auto canonical = extracted.str("canonical_url"); !canonical.empty() && canonical != url)
             log.mark(url, "canonical_claim");
         if (const auto* parse = extracted.find("extraction");

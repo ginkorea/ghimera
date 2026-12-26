@@ -12,6 +12,46 @@
 namespace ghn {
 namespace {
 constexpr size_t capacity = 512;
+std::string origins(const Spec& spec, const Site& site) {
+    return "article_origin:" + sha256_hex(json::dump(json::Array{spec.watch_id, site.site_id}));
+}
+}  // namespace
+
+void queue_discoveries(State& state, const Spec& spec, const Site& site, std::span<const State::PublisherLead> leads,
+                       double now, const std::string& parent, const std::string& digest, const std::string& reader) {
+    if (!site.discovery_depth || leads.empty()) {
+        state.queue_watch_leads(spec.watch_id, site.site_id, leads, now);
+        return;
+    }
+    const auto scope = origins(spec, site);
+    const auto source = json::dump(ai::fields({{"parent", parent}, {"digest", digest}, {"reader", reader}}));
+    // Keep the first occurrence with the outstanding URL, independent of the report's row limit.
+    state.transaction([&] {
+        state.queue_watch_leads(spec.watch_id, site.site_id, leads, now);
+        for (const auto& [url, title, date] : leads) {
+            const auto key = sha256_hex(url);
+            if (!state.control_get(scope, key)) state.control_set(scope, key, source);
+        }
+    });
+}
+
+void restore_origin(State& state, const Spec& spec, const Site& site, const std::string& url, Coverage& coverage) {
+    if (const auto saved = state.control_get(origins(spec, site), sha256_hex(url))) {
+        const auto origin = json::parse(*saved);
+        const auto reader = origin.str("reader");
+        if (reader != "list" && reader != "sitemap" && reader != "feed")
+            throw std::runtime_error("invalid reader in discovery checkpoint");
+        coverage.lead(url, origin.str("parent"), origin.str("digest"));
+        coverage.mark(origin.str("parent"), "reader_" + reader);
+    }
+}
+
+void finish_discovery(State& state, const Spec& spec, const Site& site, const std::string& url) {
+    if (!site.discovery_depth) return state.finish_watch_lead(spec.watch_id, site.site_id, url);
+    state.transaction([&] {
+        state.finish_watch_lead(spec.watch_id, site.site_id, url);
+        state.control_erase(origins(spec, site), sha256_hex(url));
+    });
 }
 
 std::vector<State::PublisherLead> discovery_order(State& state, const Spec& spec, const Site& site,

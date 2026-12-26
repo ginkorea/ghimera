@@ -1359,7 +1359,13 @@ TEST(depth_originals_across_profiles) {
         Runner runner(run, run.state, run.pacer, run.decisions, run.options);
         const auto result = runner.run(plan.spec, mode);
 
-        verify(*result.receipt.find("coverage"));
+        const auto& report = *result.receipt.find("coverage");
+        verify(report);
+        size_t bytes = 0;
+        for (const auto& request : run.requests)
+            bytes += run.web.at(request.url).front().body.size();
+        std::clog << mode << " requests=" << run.requests.size() << " body_bytes=" << bytes
+                  << " stages=" << json::dump(*report.find("stages")) << "\n";
         CHECK(run.requests.size() <= 96);
         std::set<std::string> seen;
         for (const auto& item : result.items) {
@@ -1400,6 +1406,9 @@ TEST(depth_originals_across_profiles) {
         CHECK(job.sound());
 
         const auto report = research_coverage(result, false);
+        std::clog << "research links=" << budget << " requests=" << job.requests.size()
+                  << " body_bytes=" << report.integer("bytes") << " stages=" << json::dump(*report.find("stages"))
+                  << "\n";
         CHECK(job.requests.size() <= 96);
         if (budget == 8) verify(report);
         for (const auto& [name, _] : inventory.members()) {
@@ -1488,6 +1497,12 @@ TEST(depth_rotates_approved_heads_while_recovering_archive_and_new_articles) {
                 }
             }
             const auto& coverage = *result.receipt.find("coverage");
+            for (const auto& item : result.items) {
+                const auto key = sha256_hex(item.str("url"));
+                CHECK(std::ranges::any_of(coverage.find("candidates")->as_array(), [&](const auto& row) {
+                    return row.str("candidate_sha256") == key && row.has("parents");
+                }));
+            }
             const auto* stats = coverage.find("frontiers")->find(sha256_hex("port"));
             CHECK(stats && stats->integer("checkpoint") > last);
             if (stats) {
@@ -1693,4 +1708,49 @@ TEST(depth_single_slot_revisits_an_edit_while_draining_backlog_and_fresh_article
     CHECK(edit > 0 && edit <= 3);
     CHECK(seen.contains(d.root + "story/old"));
     CHECK(fresh >= 3);
+}
+
+TEST(depth_interrupted_walk_matches_control_and_sitemap_cycles_end) {
+    using namespace ghn;
+    DeepSite d;
+    auto& site = *d.catalog.find("sites")->find("port");
+    site.set("max_pages_per_run", 4);
+    site.set("max_items_per_run", 2);
+    const auto spec = profiles::compile(d.catalog).plans.at("monitor").spec;
+    const auto walk = [&](bool interrupt) {
+        Pages run;
+        d.configure(run);
+        std::map<std::string, std::string> versions;
+        for (int i = 0; i < 32; ++i) {
+            run.clock += 120;
+            State state(run.dir + "/state", true);
+            Pacer pacer(state, 4, [&] { return run.clock.load(); }, [&](double t) { run.clock += t; }, 11, 1e9);
+            auto initial = run.requests.size();
+            run.options.cancelled = [&] {
+                return interrupt && (i == 1 || i == 4) && run.requests.size() >= initial + 2;
+            };
+            Runner reader(run, state, pacer, run.decisions, run.options);
+            auto result = reader.run(spec, "restart-" + std::to_string(i));
+            if (interrupt && (i == 1 || i == 4)) CHECK(run.options.cancelled());
+            for (const auto& item : result.items) {
+                CHECK_EQ(item.integer("version"), 1);
+                CHECK(versions.emplace(item.str("url"), item.find("watch")->str("body_sha256")).second);
+            }
+        }
+        CHECK_EQ(versions.size(), 11U);
+        return versions;
+    };
+    CHECK(walk(false) == walk(true));
+    site.set("seeds", Array{fields({{"kind", "sitemap"}, {"url", d.root + "s2.xml"}})});
+    Pages run;
+    d.configure(run);
+    run.web[d.root + "leaf.xml"] = {
+        answer("<sitemapindex xmlns='http://www.sitemaps.org/schemas/sitemap/0.9'><sitemap><loc>" + d.root +
+                   "s2.xml</loc></sitemap></sitemapindex>",
+               "application/xml")};
+    Runner reader(run, run.state, run.pacer, run.decisions, run.options);
+    auto result = reader.run(profiles::compile(d.catalog).plans.at("monitor").spec, "cycle");
+    CHECK(result.items.empty());
+    for (const auto& url : {d.root + "s2.xml", d.root + "leaf.xml"})
+        CHECK_EQ(std::ranges::count_if(run.requests, [&](const auto& r) { return r.url == url; }), 1);
 }
