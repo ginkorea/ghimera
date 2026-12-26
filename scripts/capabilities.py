@@ -101,6 +101,8 @@ def inventory():
     rows["C42"]["direct_artifacts"] = ["bert", "roberta", "xlm-roberta"]
     rows["C42"]["contract"] = "single-logit safetensors, F32/F16/BF16, absolute positions"
     rows["A15"]["scope"] = "Native status and hold evidence only. Python retains gateway recovery."
+    rows["A15"]["recovery_runtime"] = "python_collector"
+    rows["A15"]["handoff"] = "CHALLANGE-HANDOFF.md"
     # A status downgrade must be reviewed separately from a documentation edit.
     expected = {
         "Python only": set(),

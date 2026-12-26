@@ -46,7 +46,9 @@ model or configuration. The Python implementation and its tests are unchanged.
   evidence are available. Authorized recovery in the existing Python
   implementation includes clearance handling. The native implementation
   does not automate verification or transfer clearance cookies. Provider
-  status cannot release a host or authorize another fetch.
+  status cannot release a host or authorize another fetch. See the
+  [A15 handoff](../CHALLANGE-HANDOFF.md) for the subsequent decision to
+  retain recovery in the Python collector and the open qualification work.
 
 The [inventory](../NEXT-STEPS.md#the-192-capabilities) records these
 boundaries. The strict gate below currently exits nonzero with A15.

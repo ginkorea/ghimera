@@ -8,7 +8,7 @@ For Codex, and for the owner of this repository.
 
 - All 192 capabilities are listed [at the end of this file](#the-192-capabilities), each with its code and its test. Every one must still be there, and still work, after each step below.
 - Python code is not deleted because a C++ version exists. Both stay.
-- That includes `src/ghimera/challenges.py`, `challenge_config.py` and `challenge_types.py` (FlareSolverr and Byparr). The Python recovery path remains available. The native gateway integration checks status and retains verification holds.
+- That includes `src/ghimera/challenges.py`, `challenge_config.py` and `challenge_types.py` (FlareSolverr and Byparr). The Python recovery path remains available. The native gateway integration checks status and retains verification holds. See the [A15 runtime decision and remaining work](CHALLANGE-HANDOFF.md).
 - Before each step, run the tests that cover what you touch. After it, run them again. A row marked "no test" gets one before its code moves.
 
 More rules:

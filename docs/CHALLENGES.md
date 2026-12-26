@@ -7,6 +7,11 @@ representative production CAPTCHA sites, which remains open.
 ## Native provider diagnostics
 
 The C++ integration is **partial**. By default it makes no gateway calls.
+The [A15 handoff](../CHALLANGE-HANDOFF.md) covers current provider risk and
+runtime selection. The Python collector owns gateway recovery. Running a
+Python worker under the native service does not enable that integration.
+Native gateway status and preflight report `automatic_recovery=false` and
+`recovery_runtime=python_collector`.
 Use a dedicated file with a reviewed `[challenges]` section. For one local
 status check against the configured provider, run the following command
 with an exact authorized origin.
