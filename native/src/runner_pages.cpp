@@ -399,6 +399,7 @@ Spec RunnerPages::spec(const std::string& url, const Scope& scope, long long max
     for (const auto& [key, value] : std::initializer_list<json::Member>{{"site_id", site_id}, {"hosts", strings(hosts)}, {"seeds", json::Array{fields({{"url", url}, {"kind", "item"}})}},
                                                                         {"extraction", extraction}, {"content_types", strings(scope.content_types)}}) site.set(key, value);
     if (reader != settings_.readers.end()) {
+        if (reader->second.robots.crawl_delay) robots.set("crawl_delay", true);
         site.set("stop", strings(reader->second.stop));
         if (const auto* seed = seed_at(reader->second, url); seed && seed->kind == "list")
             site.find("extraction")->set("body", strings({"body"}));

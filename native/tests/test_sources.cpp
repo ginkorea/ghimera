@@ -875,6 +875,26 @@ TEST(mapped_row_pictures_wait_for_admission_and_recheck_an_unchanged_document) {
     CHECK_THROWS(ghn::spec_from_value(recipe));
 }
 
+TEST(research_site_pacing_applies_to_items_and_followed_links) {
+    using namespace ghn;
+    auto raw = profiles::read(std::string(GHN_FIXTURES) + "/../../../examples/profiles.toml");
+    raw.find("sites")->set("port", json::parse(R"({"hosts":["site.test"],"robots":{"crawl_delay":true},
+        "seeds":[{"url":"https://site.test/start","kind":"item"}]})"));
+    raw.find("profiles")->find("collect")->erase("overrides");
+    const auto plan = profiles::compile(raw).plans.at("investigate");
+    auto config = fields({{"extraction", fields({{"profiles", *plan.research.find("profiles")}})},
+                          {"research", fields({{"content_types", Array{"text/html"}}})}});
+    Pages d;
+    d.web["https://site.test/robots.txt"] = {answer("User-agent: *\nCrawl-delay: 17\n", "text/plain")};
+    d.web["https://site.test/start"] = {answer(words("Start", "News about the harbour."))};
+    d.web["https://site.test/next"] = {answer(words("Next", "News about the ferry."))};
+    auto pages = d.over(ai::page_settings(config));
+    CHECK_EQ(d.read(pages, "https://site.test/start").title, "Start");
+    const auto start = d.clock.load();
+    CHECK_EQ(d.read(pages, "https://site.test/next").title, "Next");
+    CHECK(d.clock.load() - start >= 17);
+}
+
 TEST(shared_research_readers_parse_and_replay_original_bytes) {
     using namespace ghn;
     for (const std::string kind : {"list", "item", "records", "api", "csv", "sitemap", "json"}) {

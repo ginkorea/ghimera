@@ -19,6 +19,7 @@
 #include "item.hpp"
 #include "pace.hpp"
 #include "policy.hpp"
+#include "profiles.hpp"
 #include "runner.hpp"
 #include "search.hpp"
 #include "spec.hpp"
@@ -1080,6 +1081,19 @@ TEST(try_discovery_extracts_unique_articles_from_one_page_three_feeds_and_a_site
         h.page("/" + name, "<title>Harbour " + name + "</title><article>The " + name +
                " opens tomorrow morning after a year of construction. Visitors are welcome.</article>");
     }
+    auto shared = catalog;
+    auto& modes = *shared.find("profiles");
+    modes.set("collect", json::parse(R"({"mode":"mission","sites":["harbour"],"record_source":"web_news",
+        "limits":{"max_requests":20,"max_seconds":120}})"));
+    modes.set("investigate", json::parse(R"({"mode":"research","sites":["harbour"],"record_source":"web_news",
+        "intent":"Read every harbour article","limits":{"max_questions":2,"max_queries_per_round":2,"max_pages_per_round":10}})"));
+    const auto compiled = profiles::compile(shared);
+    CHECK_EQ(compiled.plans.size(), 3U);
+    for (const auto& [_, plan] : compiled.plans) CHECK(plan.spec.sites.front().robots.crawl_delay);
+    CHECK(*compiled.plans.at("investigate").research.find("profiles")->as_array().front()
+               .find("native_reader")->find("site") == site);
+    shared.find("sites")->find("harbour")->find("robots")->set("mode", "honor");
+    CHECK_THROWS(profiles::compile(shared));
     write_file_atomic(h.dir + "/catalog.json", draft.said);
     const auto preview = h.run({h.dir + "/catalog.json", "--profile", "monitor", "--json", "--items", "10", "--pages", "8"});
     CHECK_EQ(preview.code, 0);

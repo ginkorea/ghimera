@@ -24,6 +24,34 @@ bool matches(const std::vector<std::string>& rules, const std::string& url) {
 }
 }  // namespace
 
+void validate_reader(const Site& site, const json::Value& raw, const std::string& where) {
+    using strict::refuse;
+    static const std::set<std::string> supported{
+        "robots", "hosts", "seeds", "extraction", "comments", "abilities", "max_pages_per_run", "max_items_per_run",
+        "revisit_after_seconds", "follow", "stop", "paginate", "max_links_per_page", "thread",
+        "document_config_sha256", "media", "conversation"};
+    for (const auto& [key, _] : raw.members())
+        if (!supported.contains(key)) refuse(where + "." + key, "cannot be applied by the research page reader");
+    if (const auto* robots = raw.find("robots"))
+        for (const auto& [key, _] : robots->members())
+            if (key != "crawl_delay")
+                refuse(where + ".robots." + key, "set access decisions independently in the research policy");
+    if (site.conversation && site.conversation->retain_origin_evidence)
+        refuse(where, "restricted forum metadata requires a dedicated collector");
+    if (site.thread && !site.thread->comments_url.empty())
+        refuse(where, "use a bounded mission for a separate forum comments endpoint");
+    std::set<std::string> urls;
+    for (const auto& seed : site.seeds) {
+        if (reader_for(seed.kind)->research == ResearchInput::dedicated_only)
+            refuse(where, seed.kind + " requires a dedicated collector and cannot be read as a research page");
+        if (seed.api && (!seed.api->credential_env.empty() || !seed.api->cursor_path.empty() ||
+                         !seed.api->quota_scope.empty() || !seed.api->quota_error_path.empty()))
+            refuse(where, "use a bounded mission for a credentialed, paginated or metered API");
+        if (!site.allows(url_host(seed.url)) || !urls.insert(url_defrag(seed.url)).second)
+            refuse(where, "research seeds need distinct URLs on declared hosts");
+    }
+}
+
 void install_reader(RunnerPages::Settings& settings, const json::Value& profile, const json::Value& recipe) {
     const auto& config = *profile.find("native_reader");
     const auto* raw = config.find("site");
@@ -34,6 +62,7 @@ void install_reader(RunnerPages::Settings& settings, const json::Value& profile,
     auto parsed = spec_from_value(fields({{"schema", "ghimera.watch/2"}, {"watch_id", "question"},
         {"title", "question"}, {"record_source", config.str("source")}, {"schedule", "0 0 1 1 *"}, {"sites", json::Array{site}}}));
     auto& reader = parsed.sites.front();
+    validate_reader(reader, *raw, id);
     if (std::ranges::find(reader.hosts, host) == reader.hosts.end() || settings.readers.contains(host))
         strict::refuse(id, "expected one reader for each declared host");
     const auto* policy = recipe.find("research");
