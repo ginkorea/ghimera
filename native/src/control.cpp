@@ -476,7 +476,11 @@ private:
     profiles::Catalog catalog;
     Value rules = Value::object(), research_policies = Value::object();
     bool pending_events = false, draining = false, pending_delegations = false;
-    Value bindings() const { return delegation::bind(catalog, trigger_policy(), research_policies); }
+    Value bindings() const {
+        if (!catalog.delegations.size()) return Value::object();
+        try { return delegation::bind(catalog, trigger_policy(), research_policies); }
+        catch (const std::exception&) { return Value::object(); }
+    }
     Value delegate(const std::string& caller, const Value& selection, const std::string& key);
     std::string queue_refusal() {
         if (settings.resources) {
@@ -933,6 +937,8 @@ Value Control::delegate(const std::string& caller, const Value& selection, const
     delegation::Request request;
     try {
         request = delegation::resolve(bindings(), caller, selection, key, static_cast<long long>(now_seconds()));
+        if (settings.runs->preview(catalog.plans.at(caller)) != request.parameters.str("research_sha256"))
+            throw BadRequest(409, "research_policy_changed");
         delegation::admit(state, request, key);
     } catch (const SpecError&) { throw BadRequest(409, "delegation_outside_approval"); }
     catch (const std::length_error&) { throw BadRequest(409, "delegation_capacity"); }
@@ -954,6 +960,16 @@ std::pair<int, Value> Control::profile_request(const Request& req, const std::ve
         if (get && p.size() == 3) return {200, bindings()};
         if (p.size() < 4 || !state.control_get("delegation-requests", p[3])) throw BadRequest(404, "unknown_delegation");
         if (get && p.size() == 4) return {200, delegation::inspect(state, p[3], settings.runs.get())};
+        if (!get && p.size() == 5 && p[4] == "retry") {
+            fields(body, {"request_sha256"});
+            const auto status = delegation::inspect(state, p[3], settings.runs.get());
+            if (status.str("phase") != "handoff_held" || status.str("request_sha256") != field(body, "request_sha256"))
+                throw BadRequest(409, "handoff_not_held");
+            auto phase = ai::fields({{"phase", "collecting"}});
+            put("delegation-status", p[3], phase);
+            pending_delegations = true;
+            return {202, phase};
+        }
         if (!get && p.size() == 5 && p[4] == "reconcile") {
             fields(body, {"action", "attempt", "request_sha256"});
             Value result;
@@ -1031,9 +1047,21 @@ std::pair<int, Value> Control::profile_request(const Request& req, const std::ve
         admission.set("key", key);
         Value result;
         if (plan.mode == "research") {
-            if (auto selection = body.find("delegation")) result = delegate(p[3], *selection, key);
-            else try { result = settings.runs->submit_profile(plan, key, research_policies.str(p[3])); }
-            catch (const std::invalid_argument&) { throw BadRequest(409, "research_admission_refused"); }
+            auto selection = body.has("delegation") ? *body.find("delegation") : Value::object();
+            if (plan.research.has("delegation")) {
+                const auto installed = plan.research.str("delegation");
+                if (!selection.is_object() || (selection.has("binding") && selection.str("binding") != installed))
+                    throw BadRequest(409, "delegation_binding_pinned");
+                selection.set("binding", installed);
+            }
+            if (body.has("delegation") || plan.research.has("delegation")) {
+                result = delegate(p[3], selection, key);
+                admission.set("request_sha256", result.str("request_sha256"));
+                admission.set("collection_id", result.str("collection_id"));
+            } else {
+                try { result = settings.runs->submit_profile(plan, key, research_policies.str(p[3])); }
+                catch (const std::invalid_argument&) { throw BadRequest(409, "research_admission_refused"); }
+            }
             admission.set("research_sha256", research_policies.str(p[3]));
         } else {
             auto config = register_plan(p[3], plan);

@@ -231,6 +231,24 @@ Pages verify(const Value& evidence, const std::string& run, const Value& questio
             content_digest_of(copy) == evidence.str("sha256"));
     require(content_digest_of(p) == evidence.str("request_sha256") && p.str("run_id") == run &&
             p.str("approval").size() == 64);
+    const auto& grant = part(p, "grant");
+    require(content_digest_of(grant) == p.str("approval"));
+    for (const auto& [key, value] : grant.members()) {
+        if (key.starts_with("max_"))
+            require(p.integer(key) >= 1 && p.integer(key) <= value.as_int());
+        else if (key == "from")
+            require(p.integer(key) >= value.as_int());
+        else if (key == "until")
+            require(p.integer(key) <= value.as_int());
+        else
+            require(part(p, key) == value);
+    }
+    if (grant.has("lookback_seconds"))
+        require(p.integer("from") >= p.integer("admitted_at") - grant.integer("lookback_seconds") &&
+                p.integer("until") <= p.integer("admitted_at"));
+    require(p.integer("from") < p.integer("until") && p.integer("deadline") <= p.integer("expires_at") &&
+            p.integer("deadline") > p.integer("admitted_at") &&
+            p.integer("deadline") - p.integer("admitted_at") <= p.integer("max_seconds"));
     auto intent = fields({{"intent", question.str("intent")},
                           {"seeds", part(question, "seeds")},
                           {"languages", question.has("languages") ? part(question, "languages") : Value::array()}});
@@ -239,6 +257,8 @@ Pages verify(const Value& evidence, const std::string& run, const Value& questio
     require(relationships(part(evidence, "records")) == part(evidence, "relationships"));
     require(evidence.str("status") == (part(evidence, "omissions").size() ? "partial" : "exhausted"));
     const auto& counters = part(evidence, "usage");
+    require(p.integer("unit_cost") >= 1 && p.integer("unit_cost") <= 2147483647 && counters.integer("requests") >= 0 &&
+            counters.integer("requests") <= 10000);
     const auto& originals = part(evidence, "originals");
     const auto& rows = part(evidence, "records").as_array();
     require(counters.integer("records") == static_cast<long long>(rows.size()) &&

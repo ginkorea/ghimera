@@ -85,6 +85,7 @@ bool advance(State& state, const profiles::Catalog& catalog, const Value& rules,
     auto pending = state.control_list("delegation-pending", "", 256);
     for (const auto& [run, saved] : pending) {
         try {
+            if (load(state, "delegation-status", run).str("phase") == "handoff_held") continue;
             auto admission = json::parse(saved);
             auto request = Request{load(state, "delegation-requests", run)};
             const auto& p = request.parameters;
@@ -102,12 +103,44 @@ bool advance(State& state, const profiles::Catalog& catalog, const Value& rules,
             }
             const auto record = load(state, "runs:" + id, "0000000000000001");
             if (!record.has("receipt")) throw std::invalid_argument("missing receipt");
-            auto evidence = assemble(state, p, *record.find("receipt"));
-            runs->submit_delegated(catalog.plans.at(p.str("caller")), admission.str("key"), p.str("research_sha256"),
-                                   evidence);
+            auto receipt = *record.find("receipt");
+            auto* feed = receipt.find("feed");
+            if (!feed || !feed->has("delivery_pending")) throw std::invalid_argument("missing delivery");
+            if (feed->find("delivery_pending")->as_bool()) {
+                // Delivery retries have their own run records and never acquire more source data.
+                std::string after = record.str("id");
+                for (;;) {
+                    const auto history = state.control_list("runs:" + id, after, 64);
+                    for (const auto& [ordinal, text] : history) {
+                        after = ordinal;
+                        auto retry = json::parse(text);
+                        if (!retry.has("delivery_only") || !retry.has("receipt")) continue;
+                        const auto* later = retry.find("receipt")->find("feed");
+                        if (!later || !later->has("batches")) continue;
+                        for (const auto& batch : later->find("batches")->as_array())
+                            feed->find("batches")->push(batch);
+                        if (auto pending = later->find("delivery_pending")) feed->set("delivery_pending", *pending);
+                    }
+                    if (history.size() < 64) break;
+                }
+                if (feed->find("delivery_pending")->as_bool()) {
+                    put(state, "delegation-status", run,
+                        fields({{"phase", "handoff_held"}, {"reason", "retry_delivery"}}));
+                    continue;
+                }
+            }
+            auto evidence = assemble(state, p, receipt);
+            try {
+                runs->submit_delegated(catalog.plans.at(p.str("caller")), admission.str("key"),
+                                       p.str("research_sha256"), evidence);
+            } catch (const std::exception&) {
+                put(state, "delegation-status", run,
+                    fields({{"phase", "handoff_held"}, {"reason", "research_admission_refused"}}));
+                continue;
+            }
             settle(state, run, "accepted", summary(evidence));
         } catch (const std::exception&) {
-            put(state, "delegation-status", run, fields({{"phase", "handoff_held"}}));
+            put(state, "delegation-status", run, fields({{"phase", "handoff_held"}, {"reason", "verify_collection"}}));
         }
     }
     return !pending.empty();

@@ -108,6 +108,9 @@ Request resolve(const Value& bindings, const std::string& caller, const Value& s
     auto p = *rule;
     p.erase("enabled");
     p.erase("required_approval");
+    auto grant = p;
+    grant.erase("approval");
+    p.set("grant", grant);
     if (p.has("lookback_seconds")) {
         p.set("from", now - p.integer("lookback_seconds"));
         p.set("until", now);

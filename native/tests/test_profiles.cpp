@@ -1,3 +1,6 @@
+#include "api.hpp"
+#include "delegated_evidence.hpp"
+#include "runner.hpp"
 #include "delegation.hpp"
 #include "profiles.hpp"
 #include "coverage.hpp"
@@ -342,4 +345,64 @@ TEST(delegation_requires_independent_review_and_only_narrows) {
     CHECK_THROWS(resolve());
     rule->set("template", "study");
     CHECK_THROWS(bind());
+}
+
+TEST(delegation_cost_and_evidence_remain_bound_after_rollback_and_substitution) {
+    auto raw = profiles::read(std::string(GHN_FIXTURES) + "/../../../examples/delegation.toml");
+    for (auto id : {"study", "collect"}) raw.find("profiles")->find(id)->set("enabled", true);
+    raw.find("profiles")->find("study")->set("delegation", "notices");
+    auto* rule = raw.find("delegations")->find("notices");
+    rule->set("enabled", true);
+    const auto catalog = profiles::compile(raw);
+    const auto& plan = catalog.plans.at("study");
+    auto reviewed = delegation::bind(catalog, "policy", fields({{"study", "recipe"}}));
+    auto* bound = reviewed.find("notices");
+    bound->set("approval", bound->str("required_approval"));
+    auto selection = fields({{"binding", "notices"}, {"max_requests", 1}});
+    const auto now = static_cast<long long>(now_seconds());
+    auto p = delegation::resolve(reviewed, "study", selection, "job", now).parameters;
+    State state(temp_dir(), true);
+    auto api = *catalog.plans.at("collect").spec.sites.front().seeds.front().api;
+    auto grant = [&] { return reserve_api_units(state, api, now, [&] { return delegation::debit(state, p); }); };
+    CHECK(grant());
+    CHECK(!grant());
+    CHECK_EQ(delegation::usage(state, p).integer("requests"), 1);
+    CHECK_EQ(state.control_list("api_quota_units").at(0).second, "2");
+    auto run = p.str("collection_id") + "-0000000000000001";
+    const auto body = std::string("{\"source\":1}");
+    const auto sha = sha256_hex(body);
+    const RawBody bytes{sha, "application/json", body, "web_news"};
+    auto watch = fields({{"watch_id", "mission-" + p.str("collection_id")}, {"site_id", "port"},
+                         {"spec_sha256", p.str("spec_sha256")}, {"run_id", run}, {"body_sha256", sha}});
+    auto row = fields({{"item_id", "notice"}, {"version", 1}, {"watch", watch}, {"title", "Notice"},
+                       {"text", "Original"}, {"url", "https://example.org/a"}, {"published_at", "2026-01-01T01:00:00Z"},
+                       {"thread", fields({{"post_id", "a"}, {"parent_id", "absent"}})}});
+    auto stage = [&] { CHECK(delegation::stage(state, p, row, bytes, now)); };
+    state.transaction(stage, false);
+    CHECK_EQ(delegation::usage(state, p).integer("records"), 0);
+    state.transaction(stage);
+    CHECK(!delegation::stage(state, p, row, bytes, now));
+    auto receipt = fields({{"run_id", run}, {"feed", fields({{"delivery_pending", false}, {"batches", json::Array{}}})}});
+    CHECK_THROWS(delegation::assemble(state, p, receipt));
+    auto proof = record_proof(sha256_hex("notice"), 1, sha);
+    auto batch = fields({{"verified_records", json::Array{json::Array{proof, sha256_hex("batch")}}}});
+    receipt.find("feed")->find("batches")->push(batch);
+    const auto evidence = delegation::assemble(state, p, receipt);
+    const auto question = *plan.research.find("request");
+    const auto id = p.str("run_id");
+    CHECK_EQ(delegation::verify(evidence, id, question).size(), 1U);
+    CHECK(!evidence.find("relationships")->as_array().at(0).find("present")->as_bool());
+    CHECK_THROWS(delegation::verify(evidence, "another", question));
+    for (auto field : {"scope", "bytes", "relation", "charge", "item"}) {
+        auto changed = evidence;
+        if (std::string_view(field) == "scope") changed.find("request")->set("max_records", 257);
+        if (std::string_view(field) == "bytes") changed.find("originals")->set(sha, "dGFtcGVy");
+        if (std::string_view(field) == "relation") changed.set("relationships", json::Array{});
+        if (std::string_view(field) == "charge") changed.find("usage")->set("units", 0);
+        if (std::string_view(field) == "item") changed.find("records")->as_array().front().find("item")->set("text", "edited");
+        changed.set("request_sha256", ai::content_digest_of(*changed.find("request")));
+        changed.erase("sha256");
+        changed.set("sha256", ai::content_digest_of(changed));
+        CHECK_THROWS(delegation::verify(changed, id, question));
+    }
 }

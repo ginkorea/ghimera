@@ -131,6 +131,11 @@ Plan plan(const std::string& id, const Value& raw, const Value& definitions) {
             limits.integer("max_seconds", 0, 1, 86400);
         } else {
             out.research = research_plan(model, out.spec, definitions);
+            if (model.get("delegation")) {
+                const auto id = model.str("delegation", "", true);
+                name(id, model.where() + ".delegation");
+                out.research.set("delegation", id);
+            }
             for (auto key : {"max_pages_per_round", "max_queries_per_round", "max_questions"})
                 limits.integer(key, 0, 1, 10000);
         }
@@ -277,6 +282,14 @@ Catalog compile(const Value& document) {
             name(id, "delegations");
             catalog.delegations.set(id, delegation::validate(catalog, id, raw));
         }
+    for (const auto& [id, plan] : catalog.plans) {
+        if (!plan.research.has("delegation")) continue;
+        const auto* binding = catalog.delegations.find(plan.research.str("delegation"));
+        if (!binding || binding->str("caller") != id)
+            refuse("profiles." + id + ".delegation", "select a binding for this caller");
+        if (catalog.rules.has(id))
+            refuse("triggers." + id, "a triggered profile cannot launch a second mission");
+    }
     top.finish();
     return catalog;
 }

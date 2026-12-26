@@ -494,6 +494,8 @@ def dedicated(binary, fixture):
     with research_fixture(binary) as (f, server, base):
         catalog, file, options = setup(f, server, base)
         catalog["profiles"]["study"]["limits"]["max_pages_per_round"] = 4
+        if fixture is channel:
+            catalog["profiles"]["study"]["delegation"] = "notices"
         rule = catalog["delegations"]["notices"]
         rule.update(max_requests=3, max_units=3)
         source, site = fixture(f, rule)
@@ -522,6 +524,8 @@ def dedicated(binary, fixture):
 
             watch = launch("monitor")
             mission = launch("collect")
+            if fixture is channel:
+                del payload["delegation"]
             job = request(f.sock, "profiles/study/start", payload, 202)
             evidence, harvest = returned(f, job)
             rows = [row["item"] for row in evidence["records"]]
