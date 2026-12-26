@@ -216,7 +216,10 @@ std::string refusal(AttendedBrowser& browser, const std::string& url, BrowserAdm
 bool sealed_available() { return installed(true); }
 
 Value sealed_policy(const std::string& dir) {
-    Value policy = fields({{"schema", "chimera.browser/1"}, {"engine", "devtools"}, {"executable", chromium()}, {"executable_sha256", sha256_hex(read_file(chromium()))},
+    File file(std::fopen(chromium().c_str(), "rb"), std::fclose);
+    if (!file) throw std::runtime_error("cannot read synthetic browser executable");
+    const auto digest = sha256_file(file.get(), std::filesystem::file_size(chromium()));
+    Value policy = fields({{"schema", "chimera.browser/1"}, {"engine", "devtools"}, {"executable", chromium()}, {"executable_sha256", digest},
         {"isolator", "/usr/bin/bwrap"}, {"work_directory", dir + "/work"}, {"sandbox_work_directory", "/run/ghimera"}, {"max_workers", 1}, {"timeout_seconds", 30},
         {"cleanup_timeout_seconds", 5}, {"max_input_bytes", 1000000}, {"max_rendered_bytes", 1000000}, {"max_protocol_bytes", 8000000}, {"max_diagnostic_bytes", 32000},
         {"max_resources", 20}, {"resource_types", json::Array{"script", "stylesheet", "fetch", "xhr"}},

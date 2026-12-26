@@ -379,6 +379,11 @@ Spec RunnerPages::spec(const std::string& url, const Scope& scope, long long max
     auto hosts = scope.allowed_hosts;
     const auto reader = settings_.readers.find(host);
     if (reader != settings_.readers.end()) {
+        if (!seed_at(reader->second, url)) {
+            for (const auto& seed : reader->second.seeds)
+                if (seed.api && seed.api->public_cursor && url_split(seed.url).path == url_split(url).path)
+                    throw PageRefused("out_of_scope", "unapproved API parameters or origin");
+        }
         if (stopped(reader->second, url)) throw PageRefused("out_of_scope", "address excluded by site stop patterns");
         std::erase_if(hosts, [&](const auto& h) { return !reader->second.allows(h); });
     }

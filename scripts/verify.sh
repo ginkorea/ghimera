@@ -21,9 +21,12 @@ cmake --build "$build" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
 
 "$build/ghimera-native" profiles check examples/harbour.toml > "$build/harbour-preview.json"
 "$build/ghimera-native" profiles check examples/deep-harbour.toml > "$build/discovery-preview.json"
+for example in application public-pages; do
+    "$build/ghimera-native" profiles check "examples/$example.toml" > "$build/$example-preview.json"
+done
 case "$mode" in
     fast)
-        for group in depth_ layout_repair reader_matrix research_site_pacing try_discovery harbour_originals coverage_ shared_research_readers profile_catalog profile_trigger profile_research one_page_collector page_navigation ability_plans comments mapped_row revisit mixed_index kept_pages; do
+        for group in application_api depth_ layout_repair reader_matrix research_site_pacing try_discovery harbour_originals coverage_ shared_research_readers profile_catalog profile_trigger profile_research one_page_collector page_navigation ability_plans comments mapped_row revisit mixed_index kept_pages; do
             "$build/ghn_tests" "$group" 2>&1 | tee "$build/$group.log"
             grep -Eq '^[1-9][0-9]* tests, 0 failures' "$build/$group.log"
         done ;;
@@ -33,6 +36,7 @@ case "$mode" in
         export CTEST_PARALLEL_LEVEL=${CTEST_PARALLEL_LEVEL:-3}
         ctest --test-dir "$build" --no-tests=error --output-on-failure
         "$python" native/tests/control_depth.py "$build/ghimera-native"
+        "$python" native/tests/control_application.py "$build/ghimera-native"
         inventory=(--test-log "$build/Testing/Temporary/LastTest.log")
         if grep -qx 'GHN_TOKENIZERS:BOOL=ON' "$build/CMakeCache.txt"; then inventory+=(--tokenizers); fi
         if grep -qx 'GHN_ONNX:BOOL=ON' "$build/CMakeCache.txt"; then inventory+=(--onnx); fi

@@ -18,7 +18,7 @@ using json::Value;
 // Isolated Chromium world. All site values are data arguments. A mutation can
 // replace the same anchor several times before the page becomes quiet.
 constexpr auto observe = R"JS(async (p, advance, limit) => {
-    const rows = [], seen = new Set(), encoder = new TextEncoder();
+    const rows = [], seen = new Set(), encoder = new TextEncoder(), previous = new Set(p.previous);
     let bytes = 0, changed = performance.now(), overflow = false;
     const visible = el => el.getClientRects().length && getComputedStyle(el).visibility === 'visible';
     const read = (root, context) => {
@@ -77,7 +77,7 @@ constexpr auto observe = R"JS(async (p, advance, limit) => {
             const state = status(), now = performance.now();
             if (now - start >= p.wait_ms) { stop = state || (rows.length ? '' : 'empty'); break; }
             if (state !== 'busy' && rows.length && now - changed >= p.settle_ms &&
-                (!advance || rows.some(r => !p.previous.includes(r.url + '\n' + r.text)) || state === 'exhausted')) {
+                (!advance || rows.some(r => !previous.has(r.url + '\n' + r.text)) || state === 'exhausted')) {
                 stop = state;
                 break;
             }

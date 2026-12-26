@@ -1975,66 +1975,294 @@ robots="obey"
 TEST(application_chromium_recycled_originals_across_profiles) {
     using namespace ghn;
     if (!sealed_available()) return;
-    Application app;
-    auto catalog = application_catalog("application");
+    for (const bool alternate : {false, true}) {
+        Application app;
+        auto catalog = application_catalog("application");
+        if (alternate) {
+            auto& site = *catalog.find("sites")->find("port");
+            site.set("dynamic", fields({{"action", "scroll"},
+                                        {"rows", ".item"},
+                                        {"container", ".bulletins"},
+                                        {"max_actions", 5},
+                                        {"wait_ms", 300},
+                                        {"settle_ms", 80}}));
+            app.pages[app.root + "start"] = answer(R"(<body>The harbour bureau spoke of ports.
+<main class="bulletins" style="height:90px;overflow:auto">
+<div class="item" style="position:sticky;top:0"><a href="/story/east">east</a></div>
+<div style="height:6000px"></div></main><script>
+const a=document.querySelector('a');
+const next=['west','north'];
+document.querySelector('main').onscroll=()=>{
+    if(!next.length) return;
+    const name=next.shift();
+    setTimeout(()=>{ a.href='/story/'+name; a.textContent=name },30);
+};
+</script></body>)");
+            app.expected = {app.root + "story/front", app.root + "story/feed-only"};
+            for (const auto& name : app.inventory.find("holdout")->find("rows")->as_array()) {
+                const auto url = app.root + "story/" + name.as_string();
+                app.pages[url] =
+                    answer(words(name.as_string(),
+                                 "The harbour bureau lead said that the ports open in spring in " + name.as_string()));
+                app.expected.insert(url);
+            }
+        }
+        const auto plans = profiles::compile(catalog).plans;
+        const auto& study = plans.at("study");
+        auto policy = sealed_policy(temp_dir());
+        policy.set("ready_selector", "body");
+        policy.set("settle_seconds", 0.1);
+        SealedBrowser browser(policy);
+        for (const std::string mode : {"monitor", "collect"}) {
+            const auto& plan = plans.at(mode);
+            CHECK(plan.sites == study.sites);
+            Pages run;
+            app.install(run, browser);
+            if (mode == "collect") run.options.page_namespace = "private";
+            Runner engine(run, run.state, run.pacer, run.decisions, run.options);
+            const auto result = engine.run(plan.spec, mode);
+            const auto& report = *result.receipt.find("coverage");
+            std::clog << mode << " app requests=" << run.requests.size()
+                      << " stages=" << json::dump(*report.find("stages")) << "\n";
+            std::set<std::string> seen;
+            for (const auto& row : result.items) {
+                const auto url = row.str("url");
+                CHECK(seen.insert(url).second);
+                CHECK_EQ(row.find("watch")->str("body_sha256"), sha256_hex(app.pages.at(url).body));
+                CHECK(!row.str("title").empty() && !row.str("text").empty());
+            }
+            if (seen != app.expected) std::cerr << json::dump(result.receipt).substr(0, 1100) << "\n";
+            CHECK(seen == app.expected);
+            CHECK(report.find("stages")->has(alternate ? "dynamic_no_progress" : "dynamic_exhausted"));
+            size_t bytes = 0;
+            for (const auto& r : run.requests)
+                bytes += app.pages.at(r.url).body.size();
+            std::clog << mode << " source_bytes=" << bytes
+                      << " database_bytes=" << std::filesystem::file_size(run.dir + "/state/watch-state.sqlite3")
+                      << "\n";
+            CHECK(run.requests.size() <= 48);
+            for (const auto& req : run.requests)
+                CHECK(app.pages.contains(req.url));
+        }
+        for (const bool narrow : {false, true}) {
+            if (alternate && narrow) continue;
+            SourceJobs job;
+            job.answers = app.pages;
+            application_research(job, study.research);
+            if (narrow) job.table("scoring").set("max_links", 5);
+            const auto cases = json::parse(read_file(std::string(GHN_FIXTURES) + "/source_feeds.json"));
+            job.recipe.set("source_feeds", *cases.as_array().front().find("policy"));
+            job.table("research").set("content_types", Array{"text/html", "application/rss+xml"});
+            job.recipe.set("browser", policy);
+            const auto code = job.run(job.job());
+            if (code) std::cerr << job.complaint << job.said.substr(0, 300) << "\n";
+            CHECK_EQ(code, 0);
+            if (code == 2) return;
+            CHECK(job.sound());
+            const auto result = job.sealed().result;
+            std::clog << "study app requests=" << job.requests.size()
+                      << " stages=" << json::dump(*research_coverage(result, false).find("stages")) << "\n";
+            CHECK(job.requests.size() <= 48);
+            for (const auto& url : job.asked)
+                CHECK(app.pages.contains(url));
+            const auto& start = document(result, app.root + "start");
+            CHECK(record::given(start, "rendered"));
+            CHECK_EQ(start.str("sha256"), sha256_hex(app.pages.at(app.root + "start").body));
+            const auto report = research_coverage(result, false);
+            CHECK(report.find("stages")->has(alternate ? "dynamic_no_progress" : "dynamic_exhausted"));
+            if (narrow) {
+                CHECK_EQ(result.str("stop_reason"), "answered");
+                CHECK(holds(json::dump(report), "scoring_limit"));
+                CHECK(job.requests.size() < app.expected.size());
+                continue;
+            }
+            for (const auto& url : app.expected) {
+                if (std::count(job.asked.begin(), job.asked.end(), url) != 1) {
+                    std::cerr << "missing " << url << "\n";
+                    CHECK(false);
+                    continue;
+                }
+                CHECK_EQ(document(result, url).str("sha256"), sha256_hex(app.pages.at(url).body));
+            }
+        }
+    }
+}
+
+TEST(application_api_holdout_continuations_failure_and_recovery) {
+    using namespace ghn;
+    const auto manifest = application_inventory();
+    const auto& holdout = *manifest.find("holdout");
+    auto catalog = application_catalog("public-pages");
+    auto& seed = catalog.find("sites")->find("port")->find("seeds")->as_array().front();
+    seed.find("records")->set("path", holdout.str("path"));
+    auto& api = *seed.find("api");
+    api.set("cursor_path", holdout.str("next"));
+    api.set("pagination", "cursor");
     const auto plans = profiles::compile(catalog).plans;
-    const auto& study = plans.at("study");
+    const auto endpoint = seed.str("url");
+    const auto page = [](std::string id, std::string next) {
+        Array entries;
+        if (!id.empty())
+            entries.push_back(fields({{"id", id},
+                                      {"title", "The harbour bureau lead said the ports open in spring. " + id},
+                                      {"date", "2026-04-02"}}));
+        return answer(
+            json::dump(fields({{"data", fields({{"entries", entries}})}, {"paging", fields({{"after", next}})}})),
+            "application/json");
+    };
+    const auto populate = [&](Pages& run) {
+        run.decisions = Decisions{};
+        run.decisions.load_toml(R"(schema = "ghimera.decisions/1"
+[[decision]]
+id="api"
+sources=["web_news"]
+hosts=["example.org"]
+decision="collect"
+robots="api_terms"
+)");
+        run.web[endpoint] = {page("east", "two")};
+        run.web[endpoint + "?after=two"] = {page("west", "three")};
+        run.web[endpoint + "?after=three"] = {page("north", "")};
+    };
+    for (const auto* mode : {"monitor", "collect"}) {
+        Pages run;
+        populate(run);
+        const auto& spec = plans.at(mode).spec;
+        Runner engine(run, run.state, run.pacer, run.decisions, run.options);
+        auto result = engine.run(spec, mode);
+        CHECK_EQ(result.items.size(), 3U);
+        CHECK_EQ(result.receipt.find("coverage")->find("stages")->integer("api_new_version"), 3);
+        for (const auto& item : result.items) {
+            const auto sha = item.find("watch")->str("body_sha256");
+            CHECK_EQ(sha256_hex(run.state.control_get("api_evidence", sha).value_or("")), sha);
+        }
+        run.web[endpoint + "?after=two"] = {answer("{}", "application/json", 410)};
+        const auto expired = engine.run(spec, "expired");
+        CHECK(holds(json::dump(expired.receipt), "api_cursor_reset"));
+        run.web[endpoint + "?after=two"] = {page("west", "three")};
+        const auto changed = page("north", "");
+        auto edited = changed;
+        edited.body.replace(edited.body.find("spring"), 6, "summer");
+        run.web[endpoint + "?after=three"] = {edited};
+        const auto revised = engine.run(spec, "reset");
+        CHECK_EQ(revised.items.size(), 1U);
+        if (!revised.items.empty()) CHECK_EQ(revised.items.front().integer("version"), 2);
+    }
+    Pages run;
+    populate(run);
+    SourceJobs job;
+    for (const auto& [url, responses] : run.web)
+        job.answers[url] = responses.front();
+    application_research(job, plans.at("study").research);
+    const auto code = job.run(job.job());
+    CHECK_EQ(code, 0);
+    if (!code) {
+        CHECK(job.sound());
+        const auto result = job.sealed().result;
+        std::set<std::string> actual;
+        for (const auto& [url, responses] : run.web) {
+            const auto& doc = document(result, url);
+            CHECK_EQ(doc.str("sha256"), sha256_hex(responses.front().body));
+            for (const auto& row : doc.find("extracted")->find("native_rows")->as_array())
+                actual.insert(row.str("id"));
+        }
+        CHECK_EQ(actual.size(), 3U);
+        for (const auto& name : holdout.find("rows")->as_array())
+            CHECK(actual.contains(name.as_string()));
+    }
+    const auto& spec = plans.at("monitor").spec;
+    Runner engine(run, run.state, run.pacer, run.decisions, run.options);
+    run.web[endpoint + "?after=two"] = {page("", "three")};
+    run.web[endpoint + "?after=three"] = {page("", "four")};
+    CHECK(holds(json::dump(engine.run(spec, "stale").receipt), "api_no_progress"));
+    CHECK_EQ(run.requests.size(), 3U);
+    run.web[endpoint] = {page("east", "two")};
+    run.web[endpoint + "?after=two"] = {page("west", "two")};
+    CHECK(holds(json::dump(engine.run(spec, "cycle").receipt), "api_cursor_exhausted"));
+    for (auto bad :
+         {answer("{", "application/json"), answer(R"({"data":42})", "application/json"), page("east", "x&extra=1")}) {
+        const auto before = run.requests.size();
+        run.web[endpoint] = {bad};
+        const auto report = engine.run(spec, "bad");
+        CHECK_EQ(run.requests.size(), before + 1);
+        CHECK(holds(json::dump(report.receipt), "api_page_unreadable"));
+    }
+    run.web[endpoint] = {page("east", "two")};
+    run.web[endpoint].front().truncated = true;
+    CHECK(holds(json::dump(engine.run(spec, "cut").receipt), "api_page_unavailable"));
+}
+
+TEST(application_dynamic_policy_is_typed_and_rejects_incompatible_actions) {
+    using namespace ghn;
+    auto catalog = application_catalog("application");
+    auto& site = *catalog.find("sites")->find("port");
+    const auto rules = *site.find("dynamic");
+    const auto reject = [&](const auto& field, const Value& value) {
+        auto altered = rules;
+        altered.set(field, value);
+        site.set("dynamic", altered);
+        CHECK_THROWS(profiles::compile(catalog));
+    };
+    reject("action", "submit");
+    reject("script", "return 42");
+    reject("control", "");
+    reject("container", ".nested");
+    reject("rows", "xpath://article");
+    reject("max_actions", 0);
+    reject("settle_ms", 1001);
+    site.set("dynamic", rules);
+    site.set("render_html", false);
+    CHECK_THROWS(profiles::compile(catalog));
+}
+
+TEST(application_chromium_constrained_freshness_and_static_completion) {
+    using namespace ghn;
+    if (!sealed_available()) return;
+    Application app;
     auto policy = sealed_policy(temp_dir());
     policy.set("ready_selector", "body");
     policy.set("settle_seconds", 0.1);
     SealedBrowser browser(policy);
-    for (const std::string mode : {"monitor", "collect"}) {
-        const auto& plan = plans.at(mode);
-        CHECK(plan.sites == study.sites);
-        Pages run;
-        app.install(run, browser);
-        if (mode == "collect") run.options.page_namespace = "private";
+    auto catalog = application_catalog("application");
+    auto& site = *catalog.find("sites")->find("port");
+    const auto& limits = *app.inventory.find("constrained");
+    site.find("dynamic")->set("max_actions", limits.integer("actions"));
+    site.set("max_pages_per_run", limits.integer("pages"));
+    site.set("max_items_per_run", 4);
+    site.set("adaptive_revisit", fields({{"min_seconds", 60}, {"max_seconds", 240}}));
+    const auto spec = profiles::compile(catalog).plans.at("monitor").spec;
+    Pages run;
+    app.install(run, browser);
+    std::map<std::string, long long> versions;
+    const auto edit = app.root + "story/3", fresh = app.root + "story/fresh";
+    int lag = -1, new_lag = -1;
+    for (int poll = 0; poll <= 5; ++poll) {
+        run.clock += 120;
+        if (poll == 2) {
+            CHECK_EQ(versions[edit], 1);
+            run.web[edit] = {answer(words("Update", "The harbour bureau moved the opening date to summer."))};
+            run.web[fresh] = {answer(words("Today", "The harbour bureau announced a new ferry today."))};
+            run.web[app.root + "start"].front().body += R"(<a href="/story/fresh">Today</a>)";
+        }
+        if (poll == 4) run.web[app.root + "start"] = {answer(R"(<body id="complete"><a href="/story/3">3</a></body>)")};
         Runner engine(run, run.state, run.pacer, run.decisions, run.options);
-        const auto result = engine.run(plan.spec, mode);
-        const auto& report = *result.receipt.find("coverage");
-        std::clog << mode << " app requests=" << run.requests.size() << " stages=" << json::dump(*report.find("stages"))
-                  << "\n";
-        std::set<std::string> seen;
-        for (const auto& row : result.items) {
-            const auto url = row.str("url");
-            CHECK(seen.insert(url).second);
-            CHECK_EQ(row.find("watch")->str("body_sha256"), sha256_hex(app.pages.at(url).body));
-            CHECK(!row.str("title").empty() && !row.str("text").empty());
+        const auto result = engine.run(spec, "round" + std::to_string(poll));
+        CHECK(result.items.size() <= 4);
+        const auto& stages = *result.receipt.find("coverage")->find("stages");
+        if (poll >= 4) {
+            CHECK(stages.has("route_static"));
+            CHECK(!stages.has("route_chromium"));
+        } else
+            CHECK(stages.has("dynamic_action_limit"));
+        for (const auto& item : result.items) {
+            const auto url = item.str("url");
+            CHECK_EQ(++versions[url], item.integer("version"));
+            if (url == edit && item.integer("version") == 2) lag = poll - 1;
+            if (url == fresh) new_lag = poll - 1;
         }
-        if (seen != app.expected) std::cerr << json::dump(result.receipt).substr(0, 1100) << "\n";
-        CHECK(seen == app.expected);
-        CHECK(report.find("stages")->has("dynamic_exhausted"));
-        CHECK(run.requests.size() <= 48);
-        for (const auto& req : run.requests)
-            CHECK(app.pages.contains(req.url));
     }
-    SourceJobs job;
-    job.answers = app.pages;
-    application_research(job, study.research);
-    const auto cases = json::parse(read_file(std::string(GHN_FIXTURES) + "/source_feeds.json"));
-    job.recipe.set("source_feeds", *cases.as_array().front().find("policy"));
-    job.table("research").set("content_types", Array{"text/html", "application/rss+xml"});
-    job.recipe.set("browser", policy);
-    const auto code = job.run(job.job());
-    if (code) std::cerr << job.complaint << job.said.substr(0, 300) << "\n";
-    CHECK_EQ(code, 0);
-    if (code == 2) return;
-    CHECK(job.sound());
-    const auto result = job.sealed().result;
-    std::clog << "study app requests=" << job.requests.size()
-              << " stages=" << json::dump(*research_coverage(result, false).find("stages")) << "\n";
-    CHECK(job.requests.size() <= 48);
-    for (const auto& url : job.asked)
-        CHECK(app.pages.contains(url));
-    const auto& start = document(result, app.root + "start");
-    CHECK(record::given(start, "rendered"));
-    CHECK_EQ(start.str("sha256"), sha256_hex(app.pages.at(app.root + "start").body));
-    for (const auto& url : app.expected) {
-        if (std::count(job.asked.begin(), job.asked.end(), url) != 1) {
-            std::cerr << "missing " << url << "\n";
-            CHECK(false);
-            continue;
-        }
-        CHECK_EQ(document(result, url).str("sha256"), sha256_hex(app.pages.at(url).body));
-    }
+    std::clog << "application freshness edit=" << lag << " new=" << new_lag << " versions=" << versions.size() + 1
+              << "\n";
+    CHECK(lag >= 1 && lag <= limits.integer("revisit_rounds"));
+    CHECK(new_lag >= 1 && new_lag <= limits.integer("max_fresh_lag_rounds"));
 }

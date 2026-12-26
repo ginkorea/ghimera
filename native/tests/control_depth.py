@@ -110,8 +110,8 @@ robots = "obey"
     return expected
 
 
-def exercise(binary, root):
-    expected = prepare(root)
+def exercise(binary, root, fixture=prepare, extra=()):
+    expected = fixture(root)
     sock, state, out = root / "service.sock", root / "state", root / "out"
     command = [
         binary,
@@ -130,11 +130,12 @@ def exercise(binary, root):
         str(root),
         "--allow-sources",
         "web_news",
+        *extra,
     ]
 
     def coverage(collection, run):
         route = f"collections/{collection}/runs/{run}"
-        result = wait_until(lambda: request(sock, route), lambda row: "receipt" in row)
+        result = wait_until(lambda: request(sock, route), lambda row: "receipt" in row, timeout=40)
         assert result["state"] == "completed", result["state"]
         return request(sock, route + "/coverage")
 
@@ -156,6 +157,9 @@ def exercise(binary, root):
                 202,
             )
             report = coverage(start["id"], start["active_run"])
+            if extra:
+                assert report["stages"]["dynamic_exhausted"] == 1
+                assert report["stages"]["multiple_origins"] == 1
             delivery = report["delivery"]
             assert delivery["written"] == len(expected) and not delivery["pending"], delivery
             proofs = [record for row in report["candidates"] for record in row.get("records", [])]

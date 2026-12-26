@@ -2185,8 +2185,16 @@ bool Visit::ask(const Seed& seed, const std::string& url, const Headers& headers
 
 bool Visit::keep(const std::string& key, const std::optional<SeenItem>& known, const std::string& url, const Got& got,
                  Extracted content, const RawBody& raw, const EventRecord& event, const std::function<void()>& commit) {
-    return runner_.emit_extracted(run_, site, key, known, false, url, "", got, std::move(content), raw, "utf-8", &event,
-                                  nullptr, nullptr, commit);
+    const bool api = content.method == "api";
+    const auto kept = runner_.emit_extracted(run_, site, key, known, false, url, "", got, std::move(content), raw,
+                                              "utf-8", &event, nullptr, nullptr, commit);
+    if (api) {
+        const auto row = "record:" + sha256_hex(url);
+        run_.coverage.mark(got.response.url, "reader_api");
+        run_.coverage.lead(row, got.response.url, raw.sha256);
+        run_.coverage.mark(row, kept ? "api_new_version" : "unchanged");
+    }
+    return kept;
 }
 
 void Visit::flush_after(int kept) {
@@ -2202,7 +2210,8 @@ void Visit::keep_raw(RawBody raw) {
 void Runner::tally(Run& run, const std::vector<json::Value>& items) {
     for (const auto& it : items) {
         if (const auto* watch = it.find("watch"))
-            run.coverage.extracted(it.str("url"), watch->str("body_sha256"), it.str("item_id"), it.integer("version"));
+            run.coverage.extracted(watch->str("extraction") == "api" ? "record:" + sha256_hex(it.str("url")) : it.str("url"),
+                                   watch->str("body_sha256"), it.str("item_id"), it.integer("version"));
         if (it.has("context")) continue;  // post items are counted apart (native.post_items)
         const json::Value* w = it.find("watch");
         if (!w) continue;

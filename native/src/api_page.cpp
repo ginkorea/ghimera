@@ -88,8 +88,11 @@ ApiPage api_page(const Seed& seed, const std::string& bytes, const std::string& 
         // The source array belongs to the parent inside rows, which can move as we append.
         const auto children = groups.front()->as_array();
         for (const auto& child : children) {
-            if (!child.is_object() || read_record(child, mapping, zone, seed.url).key == id)
-                throw std::invalid_argument("invalid child identity");
+            if (!child.is_object()) throw std::invalid_argument("invalid child");
+            const auto parsed = read_record(child, mapping, zone, seed.url);
+            const auto declared = parsed.thread.str("parent_id");
+            if (parsed.key == id || (!declared.empty() && declared != id))
+                throw std::invalid_argument("invalid child identity or contradictory parent");
             page.parents.emplace(page.rows.size(), id);
             page.rows.push_back(child);
         }
@@ -102,6 +105,9 @@ void bind_api_parent(EventRecord& item, const ApiPage& page, size_t index) {
     if (parent == page.parents.end()) return;
     if (item.provider.is_null()) item.provider = json::Value::object();
     if (item.thread.is_null()) item.thread = json::Value::object();
+    if (item.thread.has("parent_id") && !item.thread.str("parent_id").empty() &&
+        item.thread.str("parent_id") != parent->second)
+        throw std::invalid_argument("child record names a different parent");
     if (!item.thread.has("post_id")) item.thread.set("post_id", item.key);
     item.thread.set("parent_id", parent->second);
     item.provider.set("api_parent_record_key", parent->second);

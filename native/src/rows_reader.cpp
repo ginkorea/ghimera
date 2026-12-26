@@ -200,12 +200,19 @@ void ApiReader::read(Visit& visit, const Seed& seed) {
         }
         const auto& rows = page.rows;
         auto& next = page.next;
-        const int before = kept_;
         const RawBody raw{sha256_hex(response.body), response.content_type(), response.body, spec.record_source};
         // Bind the compact checkpoint before staging rows. A legacy writer may advance
         // the page without updating the binding, so the cursor and body must still match.
         const auto row_binding = sha256_hex(cursor + "\n" + raw.sha256);
+        if (progress.has("body") && progress.has("bound_page") && progress.str("row_binding") != row_binding) {
+            visit.refuse(seed.url, "api_checkpoint_invalid", "saved cursor or response digest changed");
+            return;
+        }
         if (!progress.has("body") || progress.str("row_binding") != row_binding) {
+            if (api.public_cursor || !api.children_path.empty() || api.pagination != "cursor") {
+                progress.set("bound_page",true);
+                state.control_set("api_evidence", raw.sha256, response.body);
+            }
             progress.set("body", response.body);
             progress.set("type", raw.content_type);
             progress.set("row_binding", row_binding);
@@ -223,7 +230,10 @@ void ApiReader::read(Visit& visit, const Seed& seed) {
         }
         auto offset = static_cast<size_t>(row_offset);
         for (; offset < rows.size() && kept_ < site.max_items_per_run && !visit.stopped(); ++offset) {
-            if (record_missing(rows[offset], mapping)) continue;
+            if (record_missing(rows[offset], mapping)) {
+                visit.count("api_missing_fields");
+                continue;
+            }
             auto event = row(visit, seed, rows[offset], seed.url, "API row does not match the mapping");
             if (!event) continue;
             bind_api_parent(*event, page, offset);
@@ -249,11 +259,24 @@ void ApiReader::read(Visit& visit, const Seed& seed) {
             visit.count("api_pending_rows", static_cast<int>(rows.size() - offset));
             return;
         }
+        const bool terminal = next.empty();
         if (api.max_stale_pages && !next.empty()) {
-            const auto stale = kept_ != before || progress.integer("row") > 0 ? 0 : progress.integer("stale") + 1;
+            // Re-reading a familiar first page is progress in a new walk. A newer
+            // version may still be on a later page after a boundary shift or reset.
+            if (!progress.has("recent")) progress.set("recent", json::Value::array());
+            auto& recent = progress.find("recent")->as_array();
+            const auto signature = sha256_hex(canonical_bytes(rows));
+            const bool repeated = rows.empty() || std::ranges::any_of(recent, [&](const auto& digest) {
+                return digest.as_string() == signature;
+            });
+            if (!repeated) {
+                if (recent.size() >= 100) recent.erase(recent.begin());
+                recent.emplace_back(signature);
+            }
+            const auto stale = repeated ? progress.integer("stale") + 1 : 0;
             progress.set("stale", stale);
             if (stale >= api.max_stale_pages) {
-                visit.refuse(seed.url, "api_no_progress", "successive pages produced no new versions");
+                visit.refuse(seed.url, "api_no_progress", "successive empty or repeated result sets");
                 next.clear();
             }
         }
@@ -267,6 +290,7 @@ void ApiReader::read(Visit& visit, const Seed& seed) {
             progress = json::Value::object();
             persist();
             visit.count("api_walk_stopped");
+            if (terminal) visit.count("api_terminal_page");
             return;
         }
         visit.count("api_continuations");
