@@ -1,0 +1,223 @@
+# Collection coverage plan
+
+Proposed roadmap following native revision `d1c2443`. This document describes
+planned work. The [current reader matrix](OPERATIONS.md#research-coverage)
+and [profile guide](PROFILES.md) describe what runs today.
+
+## Goal
+
+Given one approved site, find and preserve as much distinct, usable evidence
+as the source exposes within scope. Keep doing so as the source changes.
+Count a usable item only when its content, identity, provenance and required
+relationships survive readback. Preserve materially different versions and
+the occurrence of a syndicated item at each publisher.
+
+A known fixture can prove completeness against a fixed inventory. On an
+open site, report the observed reach, omissions and uncertainty. An empty
+queue cannot establish that every item was found.
+
+## Start with the incompatibility we reproduced
+
+The synthetic harbour landing page led to one article via HTML, one via
+RSS and one via the published sitemap. Discovery and replay recovered
+three instead of one. A second fixture recovered five distinct articles
+across HTML, RSS, Atom, JSON Feed and a sitemap, with a duplicate lead.
+
+[Discovery](../native/src/site_discovery.cpp) currently produces a disabled
+standing profile. In a temporary catalog I attached a bounded profile to
+that same site and both profiles passed `profiles check`. Adding research
+failed with `profiles.investigate.harbour.robots: cannot be applied by the
+research page reader`. Removing the robots field from the temporary copy
+isolated the conflict. The generated site requests crawl delay. The
+[research compiler](../native/src/profiles.cpp) rejects the entire table.
+
+The first change must preserve the setting and enforce it through the
+actual research acquisition path. Accepting the field without applying it
+would hide the defect. Profile validation alone does not prove execution.
+
+## One acquisition engine, three independent callers
+
+| Caller | Decides | Owns |
+| --- | --- | --- |
+| Standing watch | Which sources are due, how to divide time between fresh items and historical gaps | Schedule, versions, revisit times, checkpoints and delivery |
+| Bounded mission | Which targets, date windows and backfill goals to pursue before its limits expire | Request and time allowances, private queue, checkpoints and output |
+| Research | Which evidence is relevant, what is missing, when to search again and when to conclude | Intent, rounds, model and query budgets, journal, citations and synthesis |
+
+All three should select the same immutable site revision. Extend the existing
+[reader and ability registry](../native/src/reader.cpp), [source policy](../native/src/reader_policy.cpp),
+[Runner](../native/src/runner.cpp) and [research page adapter](../native/src/runner_pages.cpp).
+Keep discovery, URL selection, transport, parsing, optional abilities,
+identity, evidence validation and recovery logic common. Use adapters for
+caller-specific scheduling and results. Preserve existing storage formats.
+
+Share code by default. Keep queues, approval records, credentials, cursor
+positions, receipts and budgets separate. Reuse a saved response only when
+access scope, freshness, provenance and the caller's evidence policy agree.
+Record reuse as a historical observation. An independent fresh observation
+requires revalidation or a new acquisition.
+
+Keep rude mode as the default where the deployment's recorded owner decision
+applies. Preserve explicit source exceptions and each caller's independent
+authorization. Discovery cannot copy an override, grant access, enable a
+trigger or add another host to an approved revision. Keep authentication,
+subscription and verification outcomes distinct from technical failures.
+
+## Milestone 7 — Prove shared coverage
+
+1. **Make the existing harbour fixtures fail in the right place.** Add the
+   unchanged discovery output to a test catalog with all three profiles.
+   Verify discovery, compilation, service preflight, execution, interrupted
+   recovery and evidence readback. Use a controlled clock to check real
+   pacing decisions. Include a negative case where research lacks feed
+   or MIME approval and verify refusal before source contact.
+2. **Separate reusable site settings from caller policy.** Resolve shared
+   reader settings once. Compose restrictive settings with each service's
+   policy and enforce the tighter applicable limit. Explain conflicts at
+   preflight. Keep the existing research recipe and its approved hosts,
+   reader bindings and model limits. Ensure legacy profiles remain valid.
+3. **Make discovery a shared operation.** Return reusable source candidates
+   and their evidence independently of the CLI's standing profile template.
+   Retain the current CLI output by default. Let watches refresh known
+   sources, bounded jobs find more applicable material and research request
+   new leads within the same approved scope. Support discovery from already
+   fetched evidence without another request. A newly discovered source
+   outside scope stays a proposal.
+4. **Account for every candidate.** Record where it came from, applicable
+   reader, admission decision, attempt, outcome, parent evidence and any
+   continuation. Distinguish duplicates, unchanged items, deferred work,
+   scope restrictions, blocked responses, unsupported formats, extraction
+   failures and terminal errors. Expose a redacted report through the CLI
+   and API. Bound history while preserving recovery and deduplication keys.
+5. **Build a compatibility matrix from the registry.** Exercise every
+   existing seed type and applicable ability in each mode. Require a
+   direct reader, an approved bounded acquisition path or an explicit
+   refusal with a tested reason. Maintain all 192 existing capability IDs.
+   Keep [A15's Python integration](../CHALLANGE-HANDOFF.md) available.
+
+### First acceptance demonstration
+
+Use a single site definition and the five-article fixture. In a controlled
+exhaustive test, each caller receives the same eligible inputs, sufficient
+budget and an objective requiring all five articles. Require five distinct
+items per caller, correct parent links, matching source digests for identical
+bytes, one logical record per version and a verified citation to each
+relevant research source. Validate the independent run IDs and authorizations.
+
+Then make one update, drop an article from the listing, interrupt the job
+after a checkpoint, exhaust a budget, and restart. Verify that the watch
+delivers the update once, the bounded mission resumes its own remaining work
+and research can explain what it could and could not establish. A second
+research test should stop early when its narrower question is answered.
+The watch must keep its place during both missions.
+
+## Engineering review and cleanup
+
+Run this work alongside coverage development from the first commit. Each
+extraction should remove a specific source of inconsistency or make a
+capability independently testable. Keep formatting, code movement and
+behavior changes in separate commits. Preserve public names, wire formats,
+configuration digests, checkpoint identities and the Python reference.
+
+### Findings at d1c2443
+
+| Observation | Risk and first change |
+| --- | --- |
+| The discovered site passes collection validation and fails research compilation. A site is translated and parsed again in [profile_reader.cpp](../native/src/profile_reader.cpp). | Make one component responsible for interpreting site settings. Test the effective policy at execution, including a source denied in only one mode. |
+| [runner.cpp](../native/src/runner.cpp) is 3,186 lines and coordinates acquisition, candidate queues, publisher sitemaps and item emission. | Extract discovery and queue handling first. Preserve checkpoint order. Move evidence assembly next, keeping transaction boundaries explicit. Runner should coordinate the work. |
+| [control.cpp](../native/src/control.cpp) is 2,562 lines, [main.cpp](../native/src/main.cpp) is 2,144 and [spec.cpp](../native/src/spec.cpp) is 1,673. | Separate command parsing, service construction, capability reporting, admission and scheduling. Share preflight checks with execution. Keep CLI and HTTP handlers thin. |
+| 41 lines in 11 native implementation files compare `record_source` to string literals using equality or inequality. | Classify each as compatibility, protocol or misplaced behavior. Put protocol requirements on the reader and legacy name translation at configuration boundaries. Keep dedicated adapters when behavior genuinely differs. Test that adding a normal supported site changes configuration alone. |
+| [test_control.py](../native/tests/test_control.py) spans 8,959 lines and 56 top-level test functions. | Split by catalog, admission, recovery, transport and delivery. Share synthetic server and process fixtures. Compare collected test names and assertions before and after each move. Keep the existing CTest entry point. |
+| [loop.py](../src/ghimera/loop.py) and [research.py](../src/ghimera/research.py) exceed 2,500 lines each. | Review ownership of planning, acquisition, journaling and recovery. Preserve the supported Python runtime and use shared behavioral fixtures across languages. |
+| The configured Python lint and format checks pass for the 402 files checked. The gate excludes native integration scripts. A separate Ruff scan of `native/tests` reported 1,304 findings, including 1,184 long lines and 108 possible loop variable captures. | Investigate closure lifetimes first. Reproduce real failures before correcting them. Review formatting separately, especially literal fixtures whose whitespace is evidence. Include integration scripts in the gate once clean. |
+
+Line counts identify review targets. They do not measure maintainability
+or set a maximum file size. Lint findings are review leads, not a defect count.
+
+### Standards and automated checks
+
+1. Set repository conventions for C++20, Python and the Rust tokenizer
+   adapter. Pin formatter versions, document the build and test commands
+   and enforce formatting on changed code first. Adopt a checked-in C++
+   style based on the maintained native source. Separate generated code and
+   binary fixtures from handwritten code and document regeneration.
+2. Use explicit ownership for subprocesses, database transactions, sockets
+   and files. Exercise cancellation and failure at each boundary. Audit
+   captured references, lock order, timeouts, partial writes and swallowed
+   exceptions. Preserve the original failure category through adapters and
+   produce actionable diagnostics without secrets.
+3. Remove dead paths only after checking callers, migrations, replay and
+   compatibility obligations. Delete redundant wrappers, stale commentary,
+   placeholder branches and repeated field translations. Keep comments that
+   explain invariants, ordering, failure behavior and trade-offs. Use one
+   vocabulary across code, CLI, API and operator documentation.
+4. Extend the existing [architecture checks](../scripts/capabilities.py)
+   beyond the current three operational modules. Verify dependencies between
+   core acquisition, formats, execution profiles and delivery. Prevent new
+   source-specific branching in generic orchestration. Test extension
+   isolation with one small real reader change using the public registry.
+5. Record current compiler warnings. Block newly introduced warnings in
+   maintained code, then retire the baseline. Run targeted static analysis,
+   ASan and UBSan, isolated concurrency tests and leak checks where supported.
+   Include existing Python Ruff and strict mypy checks, Rust formatting and
+   lint checks, optional native builds, and synthetic end-to-end suites.
+6. Require the same fixture outcomes before and after a pure refactor.
+   Compare evidence and state across interruption, upgrade and rollback.
+   Benchmark the same inputs and resource limits. A change that gains
+   coverage must identify the extra items and their costs. A structural
+   cleanup must explain any changed result.
+
+### First independently verifiable changes
+
+- Freeze the current test inventory, policy behavior and performance baseline.
+  Add a regression for the generated site rejected by research.
+- Consolidate site policy translation and prove that the original site runs
+  in all three modes. Validate both recorded defaults and explicit denials.
+- Extract the shared discovery code from the trial CLI and add the coverage
+  report. Prove that a new candidate never changes an active approval.
+- Split the integration tests covering these paths, expand the quality
+  checks and verify that the same cases still run.
+- Move the next responsibility only when the tests protect it. Continue
+  the source-specific branch review and infrastructure audit through each
+  later stage.
+
+## Expansion sequence
+
+Choose the next implementation within each stage by the additional usable
+evidence it recovers on held-out fixtures. Move work earlier if measured
+losses justify doing so.
+
+| Stage | Work | Proof of improvement |
+| --- | --- | --- |
+| 8. Discovery depth and freshness | Add published HTTP link metadata, section and archive inference, nested sitemap coverage, numbered and cursor pagination, safe parameterized links, canonical and language alternatives. Rotate through excess feed and sitemap declarations across rounds. Adapt revisit times to observed change rates. | Recover content absent from the home page. Traverse beyond today's eight-feed and eight-sitemap proposal limits without starving fresh items. Stop calendars, loops and duplicate queues. |
+| 9. Dynamic applications and APIs | Prefer complete published feeds and structured responses. Use the existing Chromium engine for incomplete pages. Add bounded scrolling, load-more controls, virtualized lists, permitted frames and open shadow roots. Generalize authorized read-only API pagination, quotas and child records. | Compare extracted IDs against a synthetic application that recycles DOM rows and repeats results. Verify each step's cost, termination and recovery after interruption. |
+| 10. Dedicated protocols and evidence | Give research an explicit way to request a finite slice from an approved collector for streams, channels, separate comment endpoints and metered APIs. Enforce both budgets, one admission per request and a verified evidence return. Add reusable protocol families where coverage data supports them. | Research cites stable item versions from a bounded time window. No unrestricted subscription, recursive launch, duplicated quota spend or watch cursor movement. |
+| 11. Historical and non-HTML material | Add WARC and CDX ingestion, public bulk exports, spreadsheets, presentations, tables, captions, audio transcription and video evidence in measured order. Keep heavy integrations optional. | Preserve original observation times, archive provenance, cell or page coordinates, timestamps and the distinction between historical and current material. |
+| 12. Resilience and scale | Detect extraction drift, test proposed repairs against retained samples and roll back poor results. Run mixed workloads on physical ARM64 and x86-64. Add distributed execution only for measured single-host limits. | Maintain coverage and freshness through redesigns, contention, restarts, storage pressure and delivery outages. Verify restored state and reconcile uncertain external outcomes. |
+
+## How to measure the limit
+
+- **Completeness.** Divide unique usable expected items recovered by all
+  eligible expected items in a frozen fixture. Track discovery, acquisition,
+  extraction, verified storage and delivery separately. Report false positives,
+  missing fields, lost relationships and duplicate versions alongside recall.
+- **Freshness and history.** Measure median and 95th percentile detection
+  lag, oldest unfinished work, missed edits and archive gaps by source.
+- **Operational cost.** Compare useful items per request, transferred byte,
+  CPU-hour and storage unit. Report memory, queue depth and retry amplification.
+  Compare at equal budgets, then raise budgets to distinguish scheduling
+  limits from reader defects.
+- **Uncertainty.** For sources without a complete inventory, compare
+  independent listings, feeds, exports and archive windows. Report additional
+  unique items per route and the last successful checkpoint. Keep estimated
+  coverage distinct from measured recall.
+- **Regression gates.** Freeze expected fixtures before development. Include
+  unseen layouts, languages, incomplete responses and hostile input. Require
+  no unexplained losses in existing capabilities, no permission expansion,
+  no duplicate admissions or deliveries on recovery, and explicit accounting
+  for every known omission. Run native, optional library, integration and
+  Python regression suites before accepting a milestone.
+
+Use synthetic fixtures exclusively during development and testing.
+Keep hardware and external provider qualification separate from functional
+coverage claims. Publish neither a universal percentage nor a production
+readiness claim from synthetic evidence alone.

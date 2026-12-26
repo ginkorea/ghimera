@@ -19,6 +19,9 @@ More rules:
 
 ## Collection coverage
 
+See the [proposed coverage and engineering plan](docs/COLLECTION-COVERAGE-PLAN.md)
+for the three execution modes, code review findings and acceptance tests.
+
 Prioritize the number of distinct, usable items collected from eligible
 sources. Measure omissions against known fixtures, including articles
 that appear only in feeds, sitemaps or older listings. Preserve decisions,
