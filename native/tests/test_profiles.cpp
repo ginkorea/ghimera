@@ -224,3 +224,55 @@ TEST(coverage_bounds_redaction_and_checkpoint_merge) {
     CHECK(capped.find("truncated")->as_bool());
     CHECK_EQ(capped.find("candidates")->size(), 256U);
 }
+
+TEST(reader_matrix_preserves_mode_boundaries) {
+    const std::set<std::string> replayable{"item", "list", "feed", "sitemap", "api", "records", "json"};
+    const std::set<std::string> dedicated{"index", "search", "youtube_atom", "jetstream", "telegram",
+        "naver_section", "naver_search", "naver_rss", "ranked_html", "first_alert"};
+    const auto raw = profiles::read(std::string(GHN_FIXTURES) + "/../../../examples/readers.toml");
+    const auto catalog = profiles::compile(raw);
+    std::map<std::string, std::set<std::string>> accepted, abilities;
+    for (const auto& [_, source] : catalog.plans) {
+        if (source.mode != "standing") continue;
+        for (const auto& site : source.spec.sites) {
+            const auto& id = site.site_id;
+            for (const auto& seed : raw.find("sites")->find(id)->find("seeds")->as_array()) {
+                const auto kind = seed.str("kind");
+                CHECK(replayable.contains(kind) != dedicated.contains(kind));
+                CHECK((reader_for(kind)->research == ResearchInput::dedicated_only) == dedicated.contains(kind));
+                for (const auto* mode : {"monitor", "collect", "study"}) {
+                    auto input = raw;
+                    input.find("sites")->find(id)->set("seeds", json::Array{seed});
+                    auto profile = *raw.find("profiles")->find(mode);
+                    profile.set("sites", json::Array{id});
+                    profile.set("record_source", source.spec.record_source);
+                    input.find("profiles")->set("candidate", profile);
+                    const auto research = profile.str("mode") == "research";
+                    if (research && dedicated.contains(kind)) {
+                        CHECK_THROWS(profiles::compile(input));
+                        continue;
+                    }
+                    const auto plan = profiles::compile(input).plans.at("candidate");
+                    const auto summary = plan.summary();
+                    const auto& route = *summary.find("routes")->find(id);
+                    CHECK_EQ(route.find("readers")->as_array().front().as_string(), kind);
+                    accepted[plan.mode].insert(kind);
+                    for (const auto& ability : route.find("abilities")->as_array())
+                        abilities[plan.mode].insert(ability.as_string());
+                    if (id == "news") {
+                        const json::Array expected = plan.mode == "standing"
+                            ? json::Array{"revisit", "pictures", "comments"} : json::Array{"pictures", "comments"};
+                        CHECK(*route.find("abilities") == json::Value(expected));
+                    }
+                }
+            }
+        }
+    }
+    const auto& names = seed_kinds();
+    const std::set<std::string> all(names.begin(), names.end());
+    CHECK(accepted["standing"] == all);
+    CHECK(accepted["mission"] == all);
+    CHECK(accepted["research"] == replayable);
+    CHECK_EQ(abilities["standing"].size(), ability_registry().size());
+    CHECK(abilities["mission"] == abilities["research"]);
+}
