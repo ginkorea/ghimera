@@ -249,7 +249,13 @@ TEST(reader_matrix_preserves_mode_boundaries) {
                     input.find("profiles")->set("candidate", profile);
                     const auto research = profile.str("mode") == "research";
                     if (research && dedicated.contains(kind)) {
-                        CHECK_THROWS(profiles::compile(input));
+                        std::string reason;
+                        try {
+                            profiles::compile(input);
+                        } catch (const SpecError& error) {
+                            reason = error.what();
+                        }
+                        CHECK(reason.find(kind + " requires a dedicated collector") != std::string::npos);
                         continue;
                     }
                     const auto plan = profiles::compile(input).plans.at("candidate");

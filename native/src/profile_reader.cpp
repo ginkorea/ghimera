@@ -25,6 +25,16 @@ bool contains(const json::Value& policy, const char* key, const std::string& val
 
 void validate_reader(const Site& site, const json::Value& raw, const std::string& where) {
     using strict::refuse;
+    std::set<std::string> urls;
+    for (const auto& seed : site.seeds) {
+        if (reader_for(seed.kind)->research == ResearchInput::dedicated_only)
+            refuse(where, seed.kind + " requires a dedicated collector and cannot be read as a research page");
+        if (seed.api && (!seed.api->credential_env.empty() || !seed.api->cursor_path.empty() ||
+                         !seed.api->quota_scope.empty() || !seed.api->quota_error_path.empty()))
+            refuse(where, "use a bounded mission for a credentialed, paginated or metered API");
+        if (!site.allows(url_host(seed.url)) || !urls.insert(url_defrag(seed.url)).second)
+            refuse(where, "research seeds need distinct URLs on declared hosts");
+    }
     static const std::set<std::string> supported{"robots",
                                                  "hosts",
                                                  "seeds",
@@ -52,16 +62,6 @@ void validate_reader(const Site& site, const json::Value& raw, const std::string
         refuse(where, "restricted forum metadata requires a dedicated collector");
     if (site.thread && !site.thread->comments_url.empty())
         refuse(where, "use a bounded mission for a separate forum comments endpoint");
-    std::set<std::string> urls;
-    for (const auto& seed : site.seeds) {
-        if (reader_for(seed.kind)->research == ResearchInput::dedicated_only)
-            refuse(where, seed.kind + " requires a dedicated collector and cannot be read as a research page");
-        if (seed.api && (!seed.api->credential_env.empty() || !seed.api->cursor_path.empty() ||
-                         !seed.api->quota_scope.empty() || !seed.api->quota_error_path.empty()))
-            refuse(where, "use a bounded mission for a credentialed, paginated or metered API");
-        if (!site.allows(url_host(seed.url)) || !urls.insert(url_defrag(seed.url)).second)
-            refuse(where, "research seeds need distinct URLs on declared hosts");
-    }
 }
 
 void install_reader(RunnerPages::Settings& settings, const json::Value& profile, const json::Value& recipe) {
