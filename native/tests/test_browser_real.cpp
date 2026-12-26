@@ -447,13 +447,21 @@ TEST(page_ready_waits_in_one_chromium_tab_and_preserves_access_checks) {
     CHECK_EQ(site.asked("/report"), 6);
     site.put("/report", {"<p>Subscribe to continue reading</p>"});
     CHECK(starts_with(refusal(bounded, url, &moves), "paywall:"));
+    // Cancel during the wait, after the tab has committed its new document. A request
+    // reaching the server alone does not mean Chromium has finished navigating.
+    site.put("/waiting", {"ok", "Content-Type: text/plain\r\n"});
+    site.put("/report", {R"(<body><script>
+        window.addEventListener('load', () => setTimeout(() => fetch('/waiting'), 100));
+        </script></body>)"});
     bool stopped = false;
     try {
-        browser.capture(url, 100000, 5, anywhere, &moves, [&]{ return site.asked("/report") == 8; });
+        browser.capture(url, 100000, 5, anywhere, &moves, [&]{ return site.asked("/waiting") > 0; });
     } catch (const CaptureRefused& e) {
         stopped = e.stopped;
     }
     CHECK(stopped);
+    CHECK_EQ(site.asked("/report"), 8);
+    CHECK_EQ(site.asked("/waiting"), 1);
     site.put("/other", {"<p>Other permitted page</p>"});
     CHECK(bounded.capture(site.origin + "/other", 100000, 5, anywhere, &moves).body.find("Other permitted page") != std::string::npos);
     CHECK(open.tab_open());
