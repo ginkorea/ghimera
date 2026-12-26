@@ -49,8 +49,10 @@ PublishedSources published_sources(const HtmlDoc& doc, const std::string& url, c
     // Read explicit publisher declarations only. A normal hyperlink is never taken as a feed.
     bool linked = false;
     for (const auto& link : published_links(&doc, url, header)) {
-        if (link.relation == "sitemap" || link.relation == "feed") add(link.url, link.relation == "sitemap");
-        else if (link.relation != "canonical" && eligible(link.url)) linked = true;
+        if (link.relation == "sitemap" || link.relation == "feed")
+            add(link.url, link.relation == "sitemap");
+        else if (link.relation != "canonical" && eligible(link.url))
+            linked = true;
     }
     const auto robots_url = origin + "/robots.txt";
     if (robots_file) {

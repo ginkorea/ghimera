@@ -40,4 +40,4 @@ private:
     std::set<std::string> queued_;
 };
 
-} // namespace ghn
+}  // namespace ghn

@@ -165,13 +165,15 @@ Value Coverage::report(bool interrupted) const {
         if (parents && row.has("extracted")) {
             std::set<std::string> routes;
             for (const auto& parent : parents->as_array()) {
-                auto it=rows_.find(parent.str("candidate_sha256"));
-                if (it==rows_.end()) continue;
-                for (const auto& [name, value]:it->second.members())
-                    if (name.starts_with("reader_") && value.is_bool() && value.as_bool()) routes.insert(name.substr(7));
+                auto it = rows_.find(parent.str("candidate_sha256"));
+                if (it == rows_.end()) continue;
+                for (const auto& [name, value] : it->second.members())
+                    if (name.starts_with("reader_") && value.is_bool() && value.as_bool())
+                        routes.insert(name.substr(7));
             }
-            for (const auto& name:routes) ++reached[name];
-            if (routes.size()==1) ++exclusive[*routes.begin()];
+            for (const auto& name : routes)
+                ++reached[name];
+            if (routes.size() == 1) ++exclusive[*routes.begin()];
         }
         for (const auto& [name, field] : row.members())
             if (field.is_bool() && field.as_bool()) counts.set(name, counts.integer(name) + 1);
@@ -196,9 +198,9 @@ Value Coverage::report(bool interrupted) const {
         row.set("outcome", outcome);
         candidates.push(std::move(row));
     }
-    auto routes=Value::object();
-    for (const auto& [name,count]:reached)
-        routes.set(name,fields({{"reached", count}, {"only_observed_route",exclusive[name]}}));
+    auto routes = Value::object();
+    for (const auto& [name, count] : reached)
+        routes.set(name, fields({{"reached", count}, {"only_observed_route", exclusive[name]}}));
     return fields({{"schema", "ghimera.coverage/1"},
                    {"routes", routes},
                    {"eligible_total", {}},
@@ -284,9 +286,9 @@ Value research_coverage(const Value& result, bool queued) {
         const auto event = step.str("event"), url = step.str("url");
         if (event == "stop") stop = code_of(step.str("reason"));
         if (url.empty()) continue;
-        if (event == "policy" && step.str("reason")=="omissions_truncated") limited=true;
-        if (event == "policy" && (step.str("reason")=="link_limit" || step.str("reason")=="below_score"))
-            log.refuse(url,step.str("reason"));
+        if (event == "policy" && step.str("reason") == "omissions_truncated") limited = true;
+        if (event == "policy" && (step.str("reason") == "link_limit" || step.str("reason") == "below_score"))
+            log.refuse(url, step.str("reason"));
         if (event == "discovery") log.mark(url, "discovered");
         if (event == "scoring" && minimum && minimum->is_number()) {
             const auto* similarity = step.find("similarity");

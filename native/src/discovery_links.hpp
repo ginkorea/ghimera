@@ -11,8 +11,7 @@ struct PublishedLink {
     std::string relation;
 };
 
-std::vector<PublishedLink> published_links(const HtmlDoc* html, const std::string& base,
-                                           const std::string& header);
+std::vector<PublishedLink> published_links(const HtmlDoc* html, const std::string& base, const std::string& header);
 bool navigation_query(const std::string& url);
 bool archive_path(const std::string& url);
 std::string retained_links(const std::string& header, const std::string& base);

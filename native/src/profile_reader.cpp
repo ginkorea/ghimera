@@ -135,15 +135,17 @@ void select_leads(const Site& site, KeptPage& page) {
     const auto* seed = seed_at(site, page.url);
     const bool listing = seed && seed->kind != "item";
     const PageNavigation navigation(site);
-    const bool index = page.parsed_as == "source_feed" && page.parse.str("format")=="sitemap" &&
-        page.parse.find("entries")->size() && page.parse.find("entries")->as_array().front().str("role")=="feed";
+    const bool index = page.parsed_as == "source_feed" && page.parse.str("format") == "sitemap" &&
+                       page.parse.find("entries")->size() &&
+                       page.parse.find("entries")->as_array().front().str("role") == "feed";
     std::set<std::string> seen;
     std::erase_if(page.links, [&](const auto& link) {
         if (navigation.stopped(link.url)) return true;
         if (!site.discovery_depth) return listing && !navigation.selected(link.url);
         if (!is_authored_http_url(link.url) || !navigation_query(link.url) || !site.allows(url_host(link.url)) ||
-            !seen.insert(link.url).second) return true;
-        if (index || archive_path(link.url)) return url_origin(link.url)!=url_origin(page.url);
+            !seen.insert(link.url).second)
+            return true;
+        if (index || archive_path(link.url)) return url_origin(link.url) != url_origin(page.url);
         return !navigation.selected(link.url);
     });
     if (site.max_links_per_page && page.links.size() > static_cast<size_t>(site.max_links_per_page))
