@@ -276,3 +276,31 @@ TEST(reader_matrix_preserves_mode_boundaries) {
     CHECK_EQ(abilities["standing"].size(), ability_registry().size());
     CHECK(abilities["mission"] == abilities["research"]);
 }
+
+TEST(coverage_uses_recorded_research_limits_without_exposing_ledger_text) {
+    auto result = json::parse(R"({
+        "stop_reason":"answered",
+        "harvest":{
+            "documents":[],
+            "receipt":{"effective_config":{"min_link_score":0.5},"stop_reason":"budget"},
+            "ledger":[
+                {"event":"scoring","url":"https://site.test/","similarity":{"links":[
+                    {"url":"https://site.test/a?private","score":0.1}]}},
+                {"event":"refusal","url":"https://site.test/b","refusal":"out_of_scope",
+                 "detail":"terms_refused: private"},
+                {"event":"refusal","url":"https://site.test/c","refusal":"content_type_unwanted"}
+            ]
+        }
+    })");
+    const auto report = research_coverage(result, false);
+    CHECK_EQ(report.str("stop"), "answered");
+    CHECK_EQ(report.str("collection_stop"), "budget");
+    CHECK_EQ(report.find("outcomes")->integer("policy"), 1);
+    CHECK_EQ(report.find("outcomes")->integer("selection"), 1);
+    CHECK_EQ(report.find("outcomes")->integer("unsupported"), 1);
+    const auto text = json::dump(report);
+    CHECK(text.find("private") == std::string::npos);
+    CHECK(text.find("terms_refused") != std::string::npos);
+    result.find("harvest")->erase("receipt");
+    CHECK_THROWS(research_coverage(result, false));
+}

@@ -38,6 +38,7 @@ std::string code_of(const std::string& code) {
 std::string category(const std::string& code) {
     if (code == "content_type_unwanted" || code == "binary_document" || code.starts_with("unsupported"))
         return "unsupported";
+    if (code == "below_score") return "selection";
     if (code == "robots_wait" || code.ends_with("_deferred")) return "deferred";
     if (code.ends_with("_limit") || code == "seeds_skipped" || code == "bound_exceeded" || code == "budget_exhausted")
         return "budget";
@@ -225,6 +226,11 @@ Value research_coverage(const Value& result, bool queued) {
     const auto* harvest = result.find("harvest");
     if (!harvest || !harvest->has("documents") || !harvest->has("ledger"))
         throw std::invalid_argument("missing research evidence");
+    const auto* receipt = harvest->find("receipt");
+    const auto* settings = receipt ? receipt->find("effective_config") : nullptr;
+    if (!settings || !settings->is_object()) throw std::invalid_argument("missing research settings");
+    const auto& config = *settings;
+    const auto* minimum = config.find("min_link_score");
     Coverage log;
     std::string stop;
     for (const auto& step : harvest->find("ledger")->as_array()) {
@@ -232,6 +238,15 @@ Value research_coverage(const Value& result, bool queued) {
         if (event == "stop") stop = code_of(step.str("reason"));
         if (url.empty()) continue;
         if (event == "discovery") log.mark(url, "discovered");
+        if (event == "scoring" && minimum && minimum->is_number()) {
+            const auto* similarity = step.find("similarity");
+            const auto* links = similarity ? similarity->find("links") : nullptr;
+            if (links && links->is_array()) {
+                for (const auto& link : links->as_array())
+                    if (const auto* score = link.find("score"); score && score->as_number() < minimum->as_number())
+                        log.refuse(link.str("url"), "below_score");
+            }
+        }
         if (event == "fetch") {
             log.mark(url, "admitted");
             if (step.integer("status") == 200) log.mark(url, "acquired");
@@ -246,8 +261,6 @@ Value research_coverage(const Value& result, bool queued) {
             log.refuse(url, code);
         }
     }
-    const auto& receipt = *harvest->find("receipt");
-    const auto& config = *receipt.find("effective_config");
     if (const auto* extraction = config.find("extraction"))
         if (const auto* profiles = extraction->find("profiles"); profiles && profiles->is_array())
             for (const auto& profile : profiles->as_array()) {
@@ -264,10 +277,12 @@ Value research_coverage(const Value& result, bool queued) {
         const auto bytes = record::unpack(doc.str("raw"));
         if (sha256_hex(bytes) != digest) throw std::invalid_argument("source digest mismatch");
         log.extracted(url, digest, url, 1, true);
+        if (!doc.has("extracted") || !doc.find("extracted")->has("links") || !doc.has("duplicate_urls"))
+            throw std::invalid_argument("missing document relationships");
         const auto& extracted = *doc.find("extracted");
         if (const auto* parse = extracted.find("extraction");
-            parse && parse->is_object() && !parse->str("encoding").empty() && !record::given(doc, "rendered") &&
-            !record::given(doc, "human_browser")) {
+            parse && parse->is_object() && !extracted.has("native_rows") && !parse->str("encoding").empty() &&
+            !record::given(doc, "rendered") && !record::given(doc, "human_browser")) {
             if (bytes.size() > discovery_bytes)
                 limited = true;
             else {
@@ -292,9 +307,9 @@ Value research_coverage(const Value& result, bool queued) {
     auto report = log.report();
     if (limited) report.set("truncated", true);
     report.set("stop", code_of(result.str("stop_reason", stop)));
-    report.set("collection_stop", code_of(receipt.str("stop_reason")));
-    report.set("requests", receipt.integer("fetches"));
-    report.set("bytes", receipt.integer("bytes_read"));
+    report.set("collection_stop", code_of(receipt->str("stop_reason")));
+    report.set("requests", receipt->integer("fetches"));
+    report.set("bytes", receipt->integer("bytes_read"));
     report.set("delivery", queued ? "queued" : "unknown");
     return report;
 }
