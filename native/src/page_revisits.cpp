@@ -2,6 +2,7 @@
 #include "page_revisits.hpp"
 
 #include <algorithm>
+#include <map>
 #include "copies.hpp"
 #include "publisher.hpp"
 #include "publisher_state.hpp"
@@ -43,9 +44,44 @@ void PageRevisits::discover(std::vector<State::PublisherLead>& candidates) {
         if (!listed_.count(url)) ++deferred;
         return false;
     };
-    for (const auto& url : visit_.state.due_revisits(spec.watch_id, site.site_id, site.revisit_after_seconds,
-                                                     visit_.now(), 500, from_url, site.adaptive_revisit))
-        if (!listed_.count(url)) candidates.emplace_back(url, "", "");
+    auto due = visit_.state.due_revisits(spec.watch_id, site.site_id, site.revisit_after_seconds,
+                                          visit_.now(), 500, from_url, site.adaptive_revisit);
+    if (!due.empty() && !candidates.empty() && (site.adaptive_revisit || site.discovery_depth)) {
+        // Keep listing metadata when a due URL is also on the current page.
+        std::map<std::string, size_t> positions;
+        for (size_t i = 0; i < candidates.size(); ++i) positions.emplace(std::get<0>(candidates[i]), i);
+        std::vector<State::PublisherLead> reads;
+        for (const auto& url : due) {
+            if (auto pos = positions.find(url); pos != positions.end()) {
+                auto& listed = candidates[pos->second];
+                reads.push_back(std::move(listed));
+                std::get<0>(listed).clear();
+            } else
+                reads.emplace_back(url, "", "");
+        }
+        std::vector<State::PublisherLead> work;
+        for (auto& lead : candidates)
+            if (!std::get<0>(lead).empty()) work.push_back(std::move(lead));
+        // Rotate all three turns, even for watches with only one item per poll.
+        const auto key = "revisit_turn:" + spec.watch_id;
+        auto turn = visit_.state.control_get(key, site.site_id).value_or("0");
+        visit_.state.control_set(key, site.site_id, turn == "0" ? "1" : turn == "1" ? "2" : "0");
+        candidates.clear();
+        auto read = reads.begin();
+        size_t slot = turn == "2" ? 2 : turn == "1" ? 1 : 0;
+        for (auto& lead : work) {
+            if (slot == 2 && read != reads.end()) {
+                candidates.push_back(std::move(*read++));
+                slot = 0;
+            }
+            candidates.push_back(std::move(lead));
+            ++slot;
+        }
+        candidates.insert(candidates.end(), std::make_move_iterator(read), std::make_move_iterator(reads.end()));
+    } else {
+        for (const auto& url : due)
+            if (!listed_.count(url)) candidates.emplace_back(url, "", "");
+    }
     if (deferred) note_deferred(deferred);
 }
 

@@ -28,6 +28,7 @@
 #include "browser_records.hpp"
 #include "copies.hpp"
 #include "documents.hpp"
+#include "discovery_frontier.hpp"
 #include "forum.hpp"
 #include "forum_growth.hpp"
 #include "html.hpp"
@@ -1120,7 +1121,7 @@ void Runner::site(Run& run, const Site& site) {
             checkpoints.clear();
             // Known discoveries may be acknowledged without spending an article request.
             const auto limit = mixed_index ? site.max_items_per_run : std::max(500, site.max_items_per_run);
-            cands = state_.pending_watch_leads(spec.watch_id, site.site_id, limit);
+            cands = discovery_order(state_, spec, site, std::move(cands), limit);
         }
     }
     std::map<std::string, IndexLink> indexed;

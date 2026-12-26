@@ -9,6 +9,7 @@ class HtmlDoc;
 struct PublishedLink {
     std::string url;
     std::string relation;
+    std::string language;
 };
 
 std::vector<PublishedLink> published_links(const HtmlDoc* html, const std::string& base, const std::string& header);

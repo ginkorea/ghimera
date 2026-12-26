@@ -1045,6 +1045,26 @@ struct DiscoveryTrial {
 };
 }
 
+TEST(try_discovery_pages_through_excess_declarations_in_stable_order) {
+    DiscoveryTrial h;
+    std::string content = "<head><title>Harbour</title>";
+    for (int i = 166; i >= 100; --i)
+        content += "<link rel='alternate' type='application/rss+xml' href='/feed" + std::to_string(i) +
+                   "'><link rel='sitemap' href='/map" + std::to_string(i) + "'>";
+    h.page("/", content + "</head><body>Harbour sailing schedule</body>");
+    h.page("/robots.txt", "User-agent: *\nAllow: /\n");
+    const auto first = h.discover();
+    const auto next = h.run({"--discover", "harbour", h.root + "/", "--window", "2"});
+    CHECK_EQ(first.code, 0);
+    CHECK_EQ(next.code, 0);
+    for (int i = 100; i <= 166; ++i)
+        for (const std::string kind : {"/feed", "/map"}) {
+            CHECK_EQ(says(first, kind + std::to_string(i)), i < 164);
+            CHECK_EQ(says(next, kind + std::to_string(i)), i >= 164);
+        }
+    CHECK_THROWS(h.run({"--discover", "harbour", h.root + "/", "--window", "3"}));
+}
+
 TEST(try_discovery_extracts_unique_articles_from_one_page_three_feeds_and_a_sitemap) {
     DiscoveryTrial h;
     h.page("/", R"(<html><head><base href="/syndication/"><title>Harbour</title>

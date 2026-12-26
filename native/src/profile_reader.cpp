@@ -131,7 +131,7 @@ bool stopped(const Site& site, const std::string& url) {
     return PageNavigation(site).stopped(url);
 }
 
-void select_leads(const Site& site, KeptPage& page) {
+void select_leads(const Site& site, KeptPage& page, const std::set<std::string>& navigation_links) {
     const auto* seed = seed_at(site, page.url);
     const bool listing = seed && seed->kind != "item";
     const PageNavigation navigation(site);
@@ -145,7 +145,8 @@ void select_leads(const Site& site, KeptPage& page) {
         if (!is_authored_http_url(link.url) || !navigation_query(link.url) || !site.allows(url_host(link.url)) ||
             !seen.insert(link.url).second)
             return true;
-        if (index || archive_path(link.url)) return url_origin(link.url) != url_origin(page.url);
+        if (index || navigation_links.contains(link.url) || archive_path(link.url))
+            return url_origin(link.url) != url_origin(page.url);
         return !navigation.selected(link.url);
     });
     if (site.max_links_per_page && page.links.size() > static_cast<size_t>(site.max_links_per_page))

@@ -52,11 +52,19 @@ std::string relation(const std::string& rel, const std::string& type, bool langu
 
 std::vector<PublishedLink> published_links(const HtmlDoc* html, const std::string& base, const std::string& header) {
     std::vector<PublishedLink> result;
-    const auto add = [&](const std::string& origin, const std::string& href, const std::string& kind) {
+    const auto add = [&](const std::string& origin, const std::string& href, const std::string& kind,
+                         const std::string& lang) {
         if (kind.empty() || href.empty() || href.size() > 8192 || href.find_first_of("<>\"\\\r\n") != std::string::npos)
             return;
+        if ((kind == "feed" || kind == "sitemap") && href.find('#') != std::string::npos) return;
+        if (kind == "language" &&
+            (lang.size() > 64 ||
+             lang.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-") !=
+                 std::string::npos))
+            return;
         auto url = url_defrag(url_join(origin, href));
-        if (url.size() <= 8192 && is_authored_http_url(url)) result.push_back({std::move(url), kind});
+        if (url.size() <= 8192 && is_authored_http_url(url))
+            result.push_back({std::move(url), kind, kind == "language" ? lang : ""});
     };
     if (header.size() <= 65536)
         for (const auto& entry : parts(header, ',')) {
@@ -73,7 +81,7 @@ std::vector<PublishedLink> published_links(const HtmlDoc* html, const std::strin
             }
             if (params.contains("anchor")) continue;
             add(base, fields.front().substr(1, fields.front().size() - 2),
-                relation(params["rel"], params["type"], !params["hreflang"].empty()));
+                relation(params["rel"], params["type"], !params["hreflang"].empty()), params["hreflang"]);
         }
     if (html) {
         const auto origin = html_base_url(*html, base);
@@ -81,7 +89,7 @@ std::vector<PublishedLink> published_links(const HtmlDoc* html, const std::strin
             const auto rel = attr(node, "rel");
             if (rel.empty()) continue;
             add(origin, py_strip(attr(node, "href")),
-                relation(rel, attr(node, "type"), !attr(node, "hreflang").empty()));
+                relation(rel, attr(node, "type"), !attr(node, "hreflang").empty()), attr(node, "hreflang"));
         }
     }
     return result;
@@ -90,7 +98,10 @@ std::vector<PublishedLink> published_links(const HtmlDoc* html, const std::strin
 bool navigation_query(const std::string& url) {
     const auto address = url_split(url);
     if (!address.has_query) return true;
-    if (address.query.empty() || address.query.size() > 512) return false;
+    if (address.query.empty() || address.query.size() > 512 ||
+        address.query.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._~-=&") !=
+            std::string::npos)
+        return false;
     std::set<std::string> names;
     for (const auto& field : parts(address.query, '&')) {
         const auto eq = field.find('=');
@@ -122,8 +133,8 @@ std::string retained_links(const std::string& header, const std::string& base) {
         if (!navigation_query(link.url) || public_http_origin(link.url) != public_http_origin(base) ||
             link.url.find_first_of(" \t") != std::string::npos || link.relation == "feed" || link.relation == "sitemap")
             continue;
-        auto entry =
-            "<" + link.url + ">; rel=" + (link.relation == "language" ? "alternate; hreflang=und" : link.relation);
+        auto entry = "<" + link.url +
+                     ">; rel=" + (link.relation == "language" ? "alternate; hreflang=" + link.language : link.relation);
         if (result.size() + entry.size() + 2 > 65536) break;
         if (!result.empty()) result += ", ";
         result += entry;

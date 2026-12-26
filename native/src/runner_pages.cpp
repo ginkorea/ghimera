@@ -616,7 +616,6 @@ void RunnerPages::read(KeptPage& page) {
         return;
     }
     read_html(page, found);
-    if (site) select_leads(*site, page);
     const auto max_links = settings_.extraction.integer("max_links");
     if (site && (site->discovery_depth || (seed && seed->kind == "list")) && max_links > 0 && page.links.size() > static_cast<size_t>(max_links))
         page.links.resize(max_links);
@@ -635,21 +634,24 @@ void RunnerPages::read_html(KeptPage& page, const Item& found) {
     HtmlDoc doc(rendered ? record::unpack(rendered->str("html")) : decode_body(page.raw, "text/html; charset=" + reading.str("encoding")));
     const auto reader = settings_.readers.find(url_host(page.url));
     const auto* seed = reader == settings_.readers.end() ? nullptr : seed_at(reader->second, page.url);
+    std::set<std::string> navigation_links;
     const bool deep = reader!=settings_.readers.end() && reader->second.discovery_depth;
-    const bool listing = (seed && seed->kind=="list") || (deep && !seed && archive_path(page.url));
+    const bool listing = (seed && seed->kind == "list") || (deep && !seed && archive_path(page.url));
     if (deep) {
         std::string header;
-        if (const auto* headers=page.response.find("headers"))
-            for (const auto& pair:headers->as_array())
-                if (pair.as_array()[0].as_string()=="link") header=pair.as_array()[1].as_string();
-        for (const auto& link:published_links(&doc,page.url,header)) {
-            if (link.relation=="feed" || link.relation=="sitemap") continue;
-            if (link.relation=="canonical") {
-                page.canonical_url=link.url;
+        if (const auto* headers = page.response.find("headers"))
+            for (const auto& pair : headers->as_array())
+                if (pair.as_array()[0].as_string() == "link") header = pair.as_array()[1].as_string();
+        for (const auto& link : published_links(&doc, page.url, header)) {
+            if (link.relation == "feed" || link.relation == "sitemap") continue;
+            if (link.relation == "canonical") {
+                page.canonical_url = link.url;
                 continue;
             }
-            if (url_origin(link.url)==url_origin(page.url))
-                page.links.push_back({link.url,"",0});
+            if (url_origin(link.url) != url_origin(page.url)) continue;
+            if (link.relation == "section" || link.relation == "next" || link.relation == "archives")
+                navigation_links.insert(link.url);
+            page.links.push_back({link.url, "", 0});
         }
     }
     for (const auto& [url, words] : anchors(doc, page.url)) {
@@ -662,6 +664,7 @@ void RunnerPages::read_html(KeptPage& page, const Item& found) {
     for (const auto& link : reading.find("links")->as_array())
         if (const auto url = url_defrag(link.str("url")); anchored.erase(url))
             page.links.push_back({url, link.str("words"), 0});
+    if (reader != settings_.readers.end()) select_leads(reader->second, page, navigation_links);
     json::Array locators, missing;
     json::Value profile_id;
     if (const auto profile = settings_.profiles.find(url_host(page.url)); profile != settings_.profiles.end()) {

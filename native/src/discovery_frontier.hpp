@@ -10,6 +10,10 @@
 
 namespace ghn {
 
+// Spend the item budget on both this poll's links and outstanding older leads.
+std::vector<State::PublisherLead> discovery_order(State&, const Spec&, const Site&,
+                                                  std::vector<State::PublisherLead> current, int limit);
+
 struct DiscoveryPage {
     const Seed* seed;
     std::string url;

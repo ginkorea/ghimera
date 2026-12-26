@@ -14,6 +14,33 @@ namespace {
 constexpr size_t capacity = 512;
 }
 
+std::vector<State::PublisherLead> discovery_order(State& state, const Spec& spec, const Site& site,
+                                                  std::vector<State::PublisherLead> current, int limit) {
+    auto oldest = state.pending_watch_leads(spec.watch_id, site.site_id, limit);
+    if (!site.discovery_depth || oldest.empty() || current.empty()) return oldest;
+    const auto scope = "article_turn:" + spec.watch_id;
+    const bool history_first = state.control_get(scope, site.site_id) == "history";
+    state.control_set(scope, site.site_id, history_first ? "current" : "history");
+    if (history_first) oldest.swap(current);
+    std::set<std::string> emitted;
+    std::vector<State::PublisherLead> ordered;
+    auto first = current.begin(), second = oldest.begin();
+    const auto append = [&](auto& next, const auto end) {
+        while (next != end && ordered.size() < static_cast<size_t>(limit)) {
+            auto& lead = *next++;
+            if (emitted.insert(std::get<0>(lead)).second) {
+                ordered.push_back(std::move(lead));
+                break;
+            }
+        }
+    };
+    while ((first != current.end() || second != oldest.end()) && ordered.size() < static_cast<size_t>(limit)) {
+        append(first, current.end());
+        append(second, oldest.end());
+    }
+    return ordered;
+}
+
 DiscoveryFrontier::DiscoveryFrontier(State& state, const Spec& spec, const Site& site, Coverage& coverage, double now,
                                      std::vector<DiscoveryPage>& roots)
     : state_(state), site_(site), coverage_(coverage), scope_("discovery:" + spec.watch_id), revision_(spec.digest),

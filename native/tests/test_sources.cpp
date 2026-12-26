@@ -11,6 +11,7 @@
 #include "browser_fakes.hpp"
 #include "credentials.hpp"
 #include "coverage.hpp"
+#include "discovery_links.hpp"
 #include "made_documents.hpp"
 #include "ocr.hpp"
 #include "pace.hpp"
@@ -1442,6 +1443,9 @@ TEST(depth_rotates_approved_heads_while_recovering_archive_and_new_articles) {
         std::set<std::string> read;
         long long last = 0;
         int max_lag = 0;
+        std::vector<int> lags;
+        int64_t max_queue = 0;
+        double oldest = 0;
         for (int round = 0; round < limits.integer("rounds"); ++round) {
             run.clock += 120;
             auto head = d.answers.at(home);
@@ -1460,7 +1464,11 @@ TEST(depth_rotates_approved_heads_while_recovering_archive_and_new_articles) {
                 head.body.insert(head.body.find("</article>"), "<a href='" + url + "'>New port</a>");
             run.web[home] = {head};
             auto request_count = run.requests.size();
-            Runner runner(run, run.state, run.pacer, run.decisions, run.options);
+            // Reopen committed checkpoints between rounds, including while the archive is unfinished.
+            State reopened(run.dir + "/state", true);
+            Pacer pacing(
+                reopened, 4, [&] { return run.clock.load(); }, [&](double delay) { run.clock += delay; }, 11, 1e9);
+            Runner runner(run, reopened, pacing, run.decisions, run.options);
             const auto result = runner.run(spec, mode + std::to_string(round));
             CHECK(result.items.size() <= 2);
             int discovery = 0;
@@ -1474,17 +1482,30 @@ TEST(depth_rotates_approved_heads_while_recovering_archive_and_new_articles) {
             for (const auto& item : result.items) {
                 const auto url = item.str("url");
                 CHECK(found.insert(url).second);
-                if (fresh.contains(url)) max_lag = std::max(max_lag, round - fresh.at(url));
+                if (fresh.contains(url)) {
+                    lags.push_back(round - fresh.at(url));
+                    max_lag = std::max(max_lag, lags.back());
+                }
             }
             const auto& coverage = *result.receipt.find("coverage");
             const auto* stats = coverage.find("frontiers")->find(sha256_hex("port"));
             CHECK(stats && stats->integer("checkpoint") > last);
-            if (stats) last = stats->integer("checkpoint");
+            if (stats) {
+                last = stats->integer("checkpoint");
+                max_queue = std::max(max_queue, stats->integer("pending"));
+                oldest = std::max(oldest, stats->find("oldest_seconds")->as_number());
+            }
         }
         for (const auto& [name, _] : d.manifest.find("originals")->members())
             CHECK(found.contains(d.root + name));
         CHECK_EQ(found.size(), fresh.size() + 11);
         CHECK(max_lag <= limits.integer("max_fresh_lag_rounds"));
+        CHECK_EQ(lags.size(), fresh.size());
+        std::clog << mode << " requests=" << run.requests.size() << " peak_pending=" << max_queue
+                  << " oldest=" << oldest << " fresh_lags=";
+        for (const auto lag : lags)
+            std::clog << lag << " ";
+        std::clog << "\n";
         for (int i = 1; i <= 9; ++i)
             for (const auto* prefix : {"s", "f"})
                 CHECK(read.contains(d.root + prefix + std::to_string(i) + ".xml"));
@@ -1589,4 +1610,87 @@ robots = "obey"
         CHECK_EQ(item.integer("version"), 1);
     }
     CHECK(runner.run(spec, "again").items.empty());
+}
+
+TEST(depth_holdout_preserves_french_original_and_refuses_repeated_and_truncated_lists) {
+    using namespace ghn;
+    DeepSite d;
+    const auto& sample = *d.manifest.find("holdout");
+    auto& site = *d.catalog.find("sites")->find("port");
+    site.set("seeds", Array{fields({{"kind", "list"}, {"url", d.root + "start"}})});
+    site.set("extraction", fields({{"body", Array{sample.str("body")}}}));
+    auto plan = profiles::compile(d.catalog).plans.at("monitor");
+    Pages run;
+    d.configure(run);
+    const auto path = "story/" + sample.str("path");
+    const auto lang = sample.str("language");
+    const auto header = "</" + path + ">; rel=alternate; hreflang=" + lang;
+    const auto retained = retained_links(header, d.root);
+    CHECK(retained.ends_with("hreflang=" + lang));
+    CHECK(!navigation_query(d.root + "archive?cursor=valid&token=<secret"));
+    auto home = answer("<a href='/archive/a/'>Older</a><a href='/section'>Section</a>");
+    home.headers["link"] = header;
+    run.web[d.root + "start"] = {home};
+    auto broken = answer("<a href='/story/head'>Unusable</a>");
+    broken.truncated = true;
+    run.web[d.root + "section"] = {broken};
+    for (const auto* name : {"archive/a/", "archive/a/b/"})
+        run.web[d.root + name] = {answer("<a href='b/'>Older</a>")};
+    const auto html =
+        "<html lang='" + lang + "'><title>Bulletin</title><main><p>" + sample.str("text") + "</p></main></html>";
+    run.web[d.root + path] = {answer(html)};
+    Runner reader(run, run.state, run.pacer, run.decisions, run.options);
+    const auto result = reader.run(plan.spec, "holdout");
+    CHECK_EQ(result.items.size(), 1U);
+    if (!result.items.empty()) {
+        const auto& item = result.items.front();
+        CHECK_EQ(item.str("url"), d.root + path);
+        CHECK_EQ(item.find("watch")->str("body_sha256"), sha256_hex(html));
+        CHECK(item.str("text").find(sample.str("text")) != std::string::npos);
+    }
+    CHECK(json::dump(*result.receipt.find("coverage")).find("repeated_content") != std::string::npos);
+    for (const auto& request : run.requests) {
+        CHECK(!request.url.ends_with("b/b/"));
+        CHECK(!request.url.ends_with("/head"));
+    }
+}
+
+TEST(depth_single_slot_revisits_an_edit_while_draining_backlog_and_fresh_articles) {
+    using namespace ghn;
+    DeepSite d;
+    auto& site = *d.catalog.find("sites")->find("port");
+    site.set("seeds", Array{fields({{"kind", "list"}, {"url", d.root + "start"}})});
+    site.set("adaptive_revisit", fields({{"min_seconds", 60}, {"max_seconds", 240}}));
+    site.set("max_items_per_run", 1);
+    const auto spec = profiles::compile(d.catalog).plans.at("monitor").spec;
+    Pages run;
+    d.configure(run);
+    const auto head = d.root + "story/head";
+    std::set<std::string> seen;
+    int edit = -1, fresh = 0;
+    for (int round = 0; round < 15; ++round) {
+        run.clock += 120;
+        const auto today = "story/daily" + std::to_string(round);
+        run.web[d.root + today] = {answer(words(today, "A new ferry left the harbour this morning."))};
+        std::string landing = "<a href='/" + today + "'>Daily</a>";
+        if (!round) landing = "<a href='/story/head'>Head</a><a href='/story/old'>Old</a>";
+        if (round == 1) run.web[head] = {answer(words("Change", "A ferry from the harbour ran late today."))};
+        run.web[d.root + "start"] = {answer(landing)};
+        Runner runner(run, run.state, run.pacer, run.decisions, run.options);
+        auto result = runner.run(spec, "poll" + std::to_string(round));
+        CHECK(result.items.size() <= 1);
+        for (const auto& item : result.items) {
+            const auto url = item.str("url");
+            if (item.integer("version") == 2) {
+                CHECK_EQ(url, head);
+                CHECK_EQ(edit, -1);
+                edit = round;
+            } else
+                CHECK(seen.insert(url).second);
+            if (url == d.root + today) ++fresh;
+        }
+    }
+    CHECK(edit > 0 && edit <= 3);
+    CHECK(seen.contains(d.root + "story/old"));
+    CHECK(fresh >= 3);
 }

@@ -9,7 +9,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#include <ostream>
+#include <iostream>
 #include <set>
 
 #include "documents.hpp"
@@ -504,6 +504,8 @@ int try_command(const std::vector<std::string>& arguments, std::ostream& out, st
         const auto offset = 64U * (window.value_or(1) - 1);
         if (offset && offset >= std::max(sources.feeds.size(), sources.sitemaps.size()))
             throw SpecError("no further declarations at that discovery window");
+        if (offset + 64 < std::max(sources.feeds.size(), sources.sitemaps.size()))
+            std::cerr << "More declarations available. Review --window " << window.value_or(1) + 1 << " separately.\n";
         for (auto* urls : {&sources.feeds, &sources.sitemaps}) {
             if (urls->size() > 64) std::sort(urls->begin(), urls->end());
             urls->erase(urls->begin(), urls->begin() + std::min<size_t>(offset, urls->size()));
