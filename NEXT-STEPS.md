@@ -20,7 +20,7 @@ More rules:
 ## Collection coverage
 
 Follow the [approved collection roadmap](docs/COLLECTION-COVERAGE-PLAN.md)
-and the [Milestone 8 goal](docs/MILESTONE-8-GOAL.md). Share acquisition
+and the [Milestone 9 goal](docs/MILESTONE-9-GOAL.md). Share acquisition
 across standing watches, bounded collection missions and research missions.
 
 Keep new work focused on collecting and preserving source evidence.
