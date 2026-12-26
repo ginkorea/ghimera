@@ -161,7 +161,7 @@ Value Coverage::report(bool interrupted) const {
     std::map<std::string, long long> reached, exclusive;
     for (const auto& [_, source] : rows_) {
         auto row = source;
-        const auto* parents = row.find("parents");
+        const auto* parents = source.find("parents");
         if (parents && parents->size() > 1) row.set("multiple_origins", true);
         if (parents && row.has("extracted")) {
             std::set<std::string> routes;
