@@ -465,6 +465,24 @@ TEST(the_example_browser_files_are_read_as_they_stand) {
     write_file_atomic(dir + "/person.toml", text);
     const auto browser = open_attended_browser(dir + "/person.toml");
     CHECK(browser->guarded());
+    const std::string wait = R"(
+[[page_ready]]
+url = "https://publisher.example/report"
+element_id = "report-body"
+timeout_seconds = 2.0
+)";
+    const auto load = [&](const std::string& config) {
+        write_file_atomic(dir + "/ready.toml", text + config);
+        return open_attended_browser(dir + "/ready.toml");
+    };
+    CHECK(load(wait)->guarded());
+    CHECK_THROWS(load(wait + wait));
+    CHECK_THROWS(load(wait + "unknown = true\n"));
+    CHECK_THROWS(load(replace_all(wait, "publisher.example", "other.example")));
+    CHECK_THROWS(load(replace_all(wait, "/report", "/report?token=test")));
+    CHECK_THROWS(load(replace_all(wait, "report-body", "")));
+    CHECK_THROWS(load(replace_all(wait, "2.0", "31.0")));
+    CHECK_THROWS(load(replace_all(wait, "2.0", "0.0")));
     write_file_atomic(dir + "/none.toml", replace_all(text, "assistance_reasons = [\"login_wall\", \"challenge_not_solved\", \"paywall\"]\nmax_assistance_attempts = 2", "assistance_reasons = []\nmax_assistance_attempts = 0"));
     CHECK(holds(refused([&] { open_attended_browser(dir + "/none.toml"); }), "names none"));
 }

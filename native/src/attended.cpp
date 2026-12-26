@@ -9,6 +9,7 @@
 #include "record_json.hpp"
 #include "record_shapes.hpp"
 #include "spec.hpp"
+#include "strict.hpp"
 #include "url.hpp"
 #include "util.hpp"
 #include "worker.hpp"
@@ -53,10 +54,11 @@ bool shown_in_tab(const std::string& type) {
 class Visit {
 public:
     Visit(const Value& policy, Assistant* assistant, DevtoolsWire& wire, const std::string& url, double seconds,
-          const std::function<bool(const std::string&)>& scope, BrowserAdmission* admission, const std::function<bool()>& cancelled, long long most)
+          const std::function<bool(const std::string&)>& scope, BrowserAdmission* admission, const std::function<bool()>& cancelled, long long most,
+          const PageReady* ready)
         : policy_(policy), assistant_(assistant), browser_(wire, seconds, cancelled), url_(url), scope_(scope), admission_(admission),
           cancelled_(cancelled), most_(most), capture_id_(fresh_id()), policy_digest_(record::digest(policy)), rules_(policy.find("navigation")),
-          downloads_(policy.find("downloads")) {
+          downloads_(policy.find("downloads")), ready_(ready) {
         browser_.on_event = [&](const auto& method, const auto& params, const auto& session) {
             if (session == session_) event(method, params);
         };
@@ -206,6 +208,7 @@ private:
             const auto formats = shown ? texts(*shown, "content_types") : std::vector<std::string>{};
             const bool in_page = !clicked_ && !attached && std::find(formats.begin(), formats.end(), plain) != formats.end();
             const bool wanted = clicked_ ? plain != "text/html" && plain != "application/xhtml+xml" : in_page || attached || !shown_in_tab(plain);
+            if (ready_ && wanted) throw GhimeraRefused("content_type_unwanted", "page_ready requires an HTML page");
             if (!wanting_ || status != 200 || !wanted) return go_on();
             return take(params, request.str("url"), type, in_page);
         }
@@ -216,6 +219,7 @@ private:
         if (hops_.empty()) {
             if (url != root_ || !from.empty()) throw GhimeraRefused("adapter_contract", "the tab asked for another page than the collector did");
         } else {
+            if (ready_) throw GhimeraRefused("out_of_scope", "page_ready requires the original URL without redirection");
             const auto& last = hops_.back();
             const auto again = std::any_of(hops_.begin(), hops_.end(), [&](const auto& one) { return one.str("url") == url; });
             if (from != last.str("request_id") || hop.str("network_id") != last.str("network_id") || again)
@@ -317,16 +321,38 @@ private:
 
     // ── reading ──
 
+    // Watch a source-published marker in the original tab. The navigation guard remains active.
+    // At expiry read once to distinguish missing content from a login, paywall or human check.
+    Value snapshot(long long allowed) {
+        if (!ready_) return read_document(browser_, session_, frame_, allowed, false);
+        if (hops_.size() != 1 || hops_.front().str("url") != url_)
+            throw GhimeraRefused("out_of_scope", "page_ready requires the exact page without redirects");
+        const auto until = Devtools::Clock::now() + std::chrono::duration<double>(ready_->timeout_seconds);
+        for (;;) {
+            const auto left = std::chrono::duration<double>(until - Devtools::Clock::now()).count();
+            const bool wait = left > 0 && browser_.left() > 0.25;
+            auto seen = read_document(browser_, session_, frame_, allowed, false, ready_->element_id, wait);
+            if (failure_) std::rethrow_exception(failure_);
+            if (seen.str("url") != url_) throw GhimeraRefused("out_of_scope", "the tab left the page_ready URL");
+            if (!seen.has("waiting")) return seen;
+            const auto remaining = std::chrono::duration<double>(until - Devtools::Clock::now()).count();
+            if (remaining > 0) browser_.pause(std::min(0.2, remaining));
+            if (failure_) std::rethrow_exception(failure_);
+        }
+    }
+
     Page document() {
         const auto allowed = std::min<long long>(policy_.integer("max_dom_bytes"), most_ - bytes_);
         if (allowed <= 0) throw GhimeraRefused("bound_exceeded", "no room is left for a page");
-        const auto seen = read_document(browser_, session_, frame_, allowed, false);
+        const auto seen = snapshot(allowed);
         Page out{record::unpack_standard(seen.str("text")), seen.str("url"), seen.str("content_type"), {}};
         bytes_ += static_cast<long long>(out.dom.size());
         if (!may_open(out.url)) throw GhimeraRefused("out_of_scope", "the tab shows a page outside what the browser may open");
         if (!seen.find("complete")->as_bool()) throw GhimeraRefused("bound_exceeded", "over human_browser.max_dom_bytes=" + std::to_string(allowed));
         if (out.type != "text/html" && out.type != "application/xhtml+xml") throw GhimeraRefused("content_type_unwanted", "the tab shows " + py_prefix(out.type, 80));
         if (out.dom.empty()) throw GhimeraRefused("extraction_failed", "the page is empty");
+        if (ready_ && (!seen.has("ready") || !seen.find("ready")->as_bool()) && html_barrier(out.type, out.dom).empty())
+            throw GhimeraRefused("extraction_failed", "page_ready.element_id did not appear within the allowed time");
         return out;
     }
 
@@ -489,6 +515,7 @@ private:
     long long most_, bytes_ = 0;
     std::string capture_id_, policy_digest_;
     const Value *rules_, *downloads_;
+    const PageReady* ready_;
     std::string session_, frame_, version_, shown_, loader_, root_, stopped_, probe_;
     std::set<std::string> loaded_;
     json::Array hops_, helped_;
@@ -500,13 +527,34 @@ private:
 
 }  // namespace
 
-AttendedBrowser::AttendedBrowser(const Value& policy, std::unique_ptr<Assistant> assistant, Connect connect)
+AttendedBrowser::AttendedBrowser(const Value& policy, std::unique_ptr<Assistant> assistant, Connect connect, const Value* page_ready)
     : policy_(browser::human_policy(policy)), assistant_(std::move(assistant)), connect_(std::move(connect)) {
     if (policy_.str("adapter") != "devtools")
         record::refuse("human_browser.adapter is \"devtools\" here; patchright_cdp and patchright_page belong to the Python worker (--worker with --attended-browser)");
     if (through_tor() && !policy_.has("tor_verification")) throw GhimeraRefused("tor_unavailable", "declared_route = \"tor\" needs [human_browser.tor_verification]");
     if (!assistant_ && !policy_.find("assistance_reasons")->as_array().empty())
         throw GhimeraRefused("source_session_unavailable", "human_browser.assistance_reasons needs [human_assistance], which says how a person is asked");
+    if (page_ready) {
+        if (!guarded() || through_tor()) strict::refuse("page_ready", "requires a direct browser with [human_browser.navigation]");
+        if (!page_ready->is_array() || !page_ready->size() || page_ready->size() > 128)
+            strict::refuse("page_ready", "supply 1 to 128 [[page_ready]] rules");
+        for (const auto& entry : page_ready->as_array()) {
+            strict::Model rule(entry, "page_ready");
+            const auto url = rule.str("url", "", true);
+            const auto id = rule.str("element_id", "", true);
+            const double seconds = rule.flt("timeout_seconds", 0, 0, false, 30);
+            rule.finish();
+            if (!std::isfinite(seconds) || seconds >= policy_.find("timeout_seconds")->as_number())
+                strict::refuse("page_ready.timeout_seconds", "use a finite wait shorter than human_browser.timeout_seconds");
+            const auto parts = url_split(url);
+            if (!browser::permits(policy_, url) || parts.has_fragment || parts.has_query ||
+                action_for(policy_, "pagination", url) || (policy_.has("downloads") && action_for(*policy_.find("downloads"), "actions", url)))
+                strict::refuse("page_ready.url", "use a permitted page without query, fragment, pagination or download action");
+            if (id.empty() || id.size() > 128 || id.find_first_of(" \t\r\n\f") != std::string::npos)
+                strict::refuse("page_ready.element_id", "use a nonempty HTML id of at most 128 bytes without spaces");
+            if (!ready_.emplace(url, PageReady{id, seconds}).second) strict::refuse("page_ready.url", "duplicate page");
+        }
+    }
     if (!connect_)
         connect_ = [url = policy_.str("control_endpoint"), seconds = std::min(10.0, policy_.find("timeout_seconds")->as_number()),
                     most = static_cast<size_t>(std::max(policy_.integer("max_dom_bytes") * 4 / 3, policy_.has("downloads") ? policy_.find("downloads")->integer("read_chunk_bytes") * 4 / 3 : 0)) + 1048576](
@@ -531,7 +579,9 @@ BrowserCapture AttendedBrowser::capture(const std::string& url, long long max_by
     std::unique_ptr<DevtoolsWire> wire;
     try { wire = connect_(cancelled); }
     catch (const DevtoolsError& e) { refuse("source_session_unavailable", e.what()); }
-    Visit visit(policy_, assistant_.get(), *wire, url, seconds, scope, admission, cancelled, most);
+    const auto ready = ready_.find(url);
+    Visit visit(policy_, assistant_.get(), *wire, url, seconds, scope, admission, cancelled, most,
+                ready == ready_.end() ? nullptr : &ready->second);
     try {
         return visit.run();
     } catch (const DevtoolsCancelled&) {
@@ -551,12 +601,14 @@ BrowserCapture AttendedBrowser::capture(const std::string& url, long long max_by
 std::unique_ptr<AttendedBrowser> open_attended_browser(const std::string& path) {
     const auto file = toml_to_json(read_file(path));
     const auto* help = file.find("human_assistance");
-    if (!file.has("human_browser") || file.size() != (help ? 2u : 1u)) record::refuse("an --attended-browser file holds [human_browser], and [human_assistance] when a person may be asked");
+    const auto* ready = file.find("page_ready");
+    if (!file.has("human_browser") || file.size() != 1u + (help != nullptr) + (ready != nullptr))
+        record::refuse("an --attended-browser file holds [human_browser], optional [[page_ready]] and optional [human_assistance]");
     const auto& table = *file.find("human_browser");
     const auto* reasons = table.is_object() ? table.find("assistance_reasons") : nullptr;
     const bool asks = reasons && reasons->is_array() && reasons->size();
     if (help && !asks) record::refuse("[human_assistance] is for human_browser.assistance_reasons, which names none");
-    return std::make_unique<AttendedBrowser>(table, help ? open_assistant(*help) : nullptr);
+    return std::make_unique<AttendedBrowser>(table, help ? open_assistant(*help) : nullptr, AttendedBrowser::Connect{}, ready);
 }
 
 }  // namespace ghn

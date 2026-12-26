@@ -5,6 +5,7 @@
 // recorded as a wall. The browser is theirs and is changed in nothing.
 #pragma once
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -40,12 +41,18 @@ struct BrowserCapture {
     long long bytes_read = 0;
 };
 
+struct PageReady {
+    std::string element_id;
+    double timeout_seconds;
+};
+
 class AttendedBrowser {
 public:
     using Connect = std::function<std::unique_ptr<DevtoolsWire>(const std::function<bool()>& cancelled)>;
 
     // `policy` is [human_browser] with adapter = "devtools". Without `connect` its control_endpoint is used.
-    AttendedBrowser(const json::Value& policy, std::unique_ptr<Assistant> assistant, Connect connect = {});
+    AttendedBrowser(const json::Value& policy, std::unique_ptr<Assistant> assistant, Connect connect = {},
+                    const json::Value* page_ready = nullptr);
 
     const json::Value& policy() const { return policy_; }
     bool guarded() const { return policy_.has("navigation"); }
@@ -59,11 +66,12 @@ private:
     json::Value policy_;
     std::unique_ptr<Assistant> assistant_;
     Connect connect_;
+    std::map<std::string, PageReady> ready_;
     std::timed_mutex tab_;  // one page at a time
     std::mutex help_;
 };
 
-// A file that holds [human_browser], and [human_assistance] when it names assistance_reasons.
+// [human_browser] with optional [[page_ready]] rules and [human_assistance] for assistance_reasons.
 std::unique_ptr<AttendedBrowser> open_attended_browser(const std::string& path);
 
 }  // namespace ghn

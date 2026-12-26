@@ -102,9 +102,11 @@ private:
 
 // Runs a function of our own in a world apart from the page's scripts, and returns what it returns.
 json::Value in_page(Devtools& browser, const std::string& session, const std::string& frame, const std::string& function,
-                    json::Array arguments = {});
+                    json::Array arguments = {}, bool user_gesture = true);
 
-// {url, content_type, text (base64), complete} of the document as it stands, at most `most` bytes of it.
-json::Value read_document(Devtools& browser, const std::string& session, const std::string& frame, long long most, bool doctype);
+// Return only readiness and URL while waiting. Otherwise capture readiness and the bounded
+// document together so a change between a poll and extraction cannot satisfy the rule.
+json::Value read_document(Devtools& browser, const std::string& session, const std::string& frame, long long most, bool doctype,
+                          const std::string& element_id = {}, bool wait_for_element = false);
 
 }  // namespace ghn

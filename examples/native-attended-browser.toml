@@ -52,3 +52,10 @@ content_types = ["application/pdf"]
 [human_assistance]
 schema = "ghimera.assistance-directory/1"
 directory = "/srv/ghimera/assistance"
+
+# Optional for guarded HTML pages that load in place. This waits within
+# the browser deadline. Existing login and verification checks still apply.
+# [[page_ready]]
+# url = "https://publisher.example/report"
+# element_id = "report-body"
+# timeout_seconds = 3.0

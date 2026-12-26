@@ -26,6 +26,41 @@ replayed by a different HTTP client cannot establish this capability. Nor can
 the existing noninteractive, networkless renderer: its evidence explicitly
 claims a fresh isolated context and parent-owned GET requests.
 
+## Native page readiness
+
+For a page that updates in place, add a top-level rule to the
+[native attended browser file](../examples/native-attended-browser.toml)
+passed with `--attended-browser`. Leave the rule out for immediate capture.
+
+```toml
+[[page_ready]]
+url = "https://publisher.example/report"
+element_id = "report-body"
+timeout_seconds = 3.0
+```
+
+The example waits for an element with HTML id `report-body`. The collector
+checks the original tab about five times per second without clicking,
+reloading or generating a user gesture. While waiting, it receives only
+the URL and readiness state. It captures the bounded DOM once when the
+element appears or time runs out, then checks for access barriers. A ready
+page can proceed without a separate resume command. No human action is
+recorded for a loading delay.
+
+A persistent challenge, login or paywall follows the existing assistance
+or refusal policy even if the element exists. When the element is missing
+and there is no barrier, the result is `extraction_failed`. A redirect
+is refused before following it. The wait consumes the existing browser
+deadline and holds the tab and its pacing slot. Choose a short timeout.
+
+Use up to 128 unique, exact URLs within the browser's approved scope,
+without queries, fragments, pagination or download actions. Each rule
+requires a direct route with `[human_browser.navigation]` enabled. The
+timeout must be positive, at most 30 seconds and shorter than the browser
+timeout. Other pages keep their usual behavior. This setting is specific
+to the native attended browser file. It neither enables an A15 gateway
+nor changes the Python recipe format.
+
 ## Configuration and lifecycle owner
 
 Add an optional versioned `HumanBrowserConfig` at the existing configuration

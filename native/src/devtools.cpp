@@ -342,7 +342,7 @@ bool Devtools::pump(double seconds) {
     return true;
 }
 
-Value in_page(Devtools& browser, const std::string& session, const std::string& frame, const std::string& function, json::Array arguments) {
+Value in_page(Devtools& browser, const std::string& session, const std::string& frame, const std::string& function, json::Array arguments, bool user_gesture) {
     auto world = Value::object();
     world.set("frameId", frame);
     world.set("worldName", "ghimera");
@@ -358,7 +358,7 @@ Value in_page(Devtools& browser, const std::string& session, const std::string& 
     ask.set("arguments", std::move(given));
     ask.set("returnByValue", true);
     ask.set("awaitPromise", true);
-    ask.set("userGesture", true);
+    ask.set("userGesture", user_gesture);
     const auto answer = browser.call("Runtime.callFunctionOn", std::move(ask), session);
     const auto* result = answer.find("result");
     if (answer.has("exceptionDetails") || !result) throw DevtoolsError("a function of the collector failed in the page");
@@ -366,16 +366,19 @@ Value in_page(Devtools& browser, const std::string& session, const std::string& 
     return value ? *value : Value();
 }
 
-Value read_document(Devtools& browser, const std::string& session, const std::string& frame, long long most, bool doctype) {
-    return in_page(browser, session, frame, R"~((cap, doctype) => {
+Value read_document(Devtools& browser, const std::string& session, const std::string& frame, long long most, bool doctype,
+                    const std::string& element_id, bool wait_for_element) {
+    return in_page(browser, session, frame, R"~((cap, doctype, id, wait) => {
+        const ready = !id || document.getElementById(id) !== null;
+        if (wait && !ready) return {url: document.URL, waiting: true};
         let text = document.documentElement ? document.documentElement.outerHTML : '';
         if (doctype && document.doctype) text = new XMLSerializer().serializeToString(document.doctype) + text;
         const bytes = new TextEncoder().encode(text);
         const kept = bytes.subarray(0, cap);
         let binary = '';
         for (let i = 0; i < kept.length; i += 4096) binary += String.fromCharCode(...kept.subarray(i, i + 4096));
-        return {url: document.URL, content_type: document.contentType, text: btoa(binary), complete: bytes.length <= cap};
-    })~", {most, doctype});
+        return {url: document.URL, content_type: document.contentType, text: btoa(binary), complete: bytes.length <= cap, ready};
+    })~", {most, doctype, element_id, wait_for_element}, false);
 }
 
 }  // namespace ghn

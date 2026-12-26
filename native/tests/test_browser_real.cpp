@@ -407,3 +407,54 @@ TEST(a_person_passes_a_login_in_chromium_and_the_collector_goes_on) {
     AttendedBrowser alone(policy, nullptr);
     CHECK_EQ(refusal(alone, site.origin + "/members", &moves).substr(0, 10), std::string("login_wall"));
 }
+
+TEST(page_ready_waits_in_one_chromium_tab_and_preserves_access_checks) {
+    if (!installed(false)) return;
+    Site site;
+    OpenBrowser open;
+    auto policy = person(open, site);
+    policy.set("navigation", guard());
+    const auto url = site.origin + "/report";
+    Value rules = json::Array{fields({{"url", url}, {"element_id", "published"}, {"timeout_seconds", 2}})};
+    AttendedBrowser browser(policy, nullptr, {}, &rules);
+    Moves moves;
+    site.put("/report", {R"(<body><div class="cf-turnstile"></div><script>
+        setTimeout(() => { document.body.innerHTML = '<article id="published">Final report</article>'; }, 350);
+        </script></body>)"});
+    const auto seen = browser.capture(url, 100000, 5, anywhere, &moves);
+    CHECK(seen.body.find("Final report") != std::string::npos);
+    CHECK(seen.body.find("cf-turnstile") == std::string::npos);
+    CHECK_EQ(seen.bytes_read, static_cast<long long>(seen.body.size()));
+    CHECK_EQ(seen.evidence.find("assistance")->size(), size_t(0));
+    CHECK_EQ(seen.evidence.str("dom_sha256"), sha256_hex(seen.body));
+    CHECK_EQ(site.asked("/report"), 1);
+    CHECK_EQ(moves.urls.size(), size_t(1));
+
+    // An element is a loading signal. It is never permission to use a blocked document.
+    rules.as_array().front().set("timeout_seconds", 0.15);
+    AttendedBrowser bounded(policy, nullptr, {}, &rules);
+    site.put("/report", {"<div id='published' class='cf-turnstile'></div>"});
+    CHECK(starts_with(refusal(bounded, url, &moves), "challenge_not_solved:"));
+    site.put("/report", {"<div class='cf-turnstile'></div>"});
+    CHECK(starts_with(refusal(bounded, url, &moves), "challenge_not_solved:"));
+    site.put("/report", {"<form>Sign in to continue <input type='password'></form>"});
+    CHECK(starts_with(refusal(bounded, url, &moves), "login_wall:"));
+    site.put("/report", {"<p>Still preparing the report</p>"});
+    CHECK(starts_with(refusal(bounded, url, &moves), "extraction_failed: page_ready.element_id"));
+    site.put("/report", {"", "Location: /other\r\n", 302});
+    CHECK(starts_with(refusal(bounded, url, &moves), "out_of_scope:"));
+    CHECK_EQ(site.asked("/other"), 0);
+    CHECK_EQ(site.asked("/report"), 6);
+    site.put("/report", {"<p>Subscribe to continue reading</p>"});
+    CHECK(starts_with(refusal(bounded, url, &moves), "paywall:"));
+    bool stopped = false;
+    try {
+        browser.capture(url, 100000, 5, anywhere, &moves, [&]{ return site.asked("/report") == 8; });
+    } catch (const CaptureRefused& e) {
+        stopped = e.stopped;
+    }
+    CHECK(stopped);
+    site.put("/other", {"<p>Other permitted page</p>"});
+    CHECK(bounded.capture(site.origin + "/other", 100000, 5, anywhere, &moves).body.find("Other permitted page") != std::string::npos);
+    CHECK(open.tab_open());
+}
