@@ -1525,3 +1525,68 @@ TEST(depth_rejects_traps_and_keeps_disallowed_targets_off_the_wire) {
     CHECK(run.requests.size() <= 12);
     CHECK(result.items.empty());
 }
+
+TEST(layout_repair_preserves_good_samples_rejects_regressions_and_recovers_in_private_state) {
+    using namespace ghn;
+    const std::string examples = std::string(GHN_FIXTURES) + "/../../../examples/";
+    const auto samples = json::parse(read_file(examples + "layout-samples.json"));
+    const auto original = profiles::read(examples + "readers.toml");
+    const auto baseline = profiles::compile(original);
+    const auto proposal =
+        profiles::command({"repair", examples + "readers.toml", "news", examples + "layout-samples.json"});
+    CHECK(proposal.find("eligible_for_review")->as_bool());
+    CHECK_EQ(proposal.integer("recovered"), 2);
+    CHECK_EQ(proposal.integer("regressions"), 0);
+    CHECK_EQ(proposal.find("samples")->as_array()[1].str("before"), "repeated_body");
+    CHECK_EQ(proposal.str("before_revision"), baseline.revision);
+    CHECK(json::dump(proposal).find("paper.example.test") == std::string::npos);
+    const auto refused = profiles::command(
+        {"repair", examples + "readers.toml", "news", examples + "layout-samples.json", "--selector", "aside"});
+    CHECK(!refused.has("patch"));
+    CHECK_EQ(refused.integer("regressions"), 1);
+
+    auto approved = original;
+    approved.find("sites")->find("news")->set("extraction", *proposal.find("patch"));
+    const auto corrected = profiles::compile(approved);
+    CHECK_EQ(corrected.revision, proposal.str("after_revision"));
+    CHECK_EQ(corrected.plans.at("monitor").sites.str("board"), baseline.plans.at("monitor").sites.str("board"));
+    CHECK(profiles::compatible(baseline.plans.at("monitor").spec, corrected.plans.at("monitor").spec));
+    CHECK_EQ(profiles::compile(profiles::read(examples + "readers.toml")).revision, baseline.revision);
+    const auto& held = baseline.plans.at("monitor").spec.sites.front();
+    CHECK_EQ(held.extraction.body.front(), "article");
+
+    // Replay only the failed URLs in a separately authorized bounded collection.
+    const auto& revised = corrected.plans.at("collect").spec.sites.front();
+    auto job = profiles::starter("news", samples.as_array()[1].str("url"), "item", "web_news");
+    auto& site = *job.find("sites")->find("news");
+    site.set("extraction", *proposal.find("patch"));
+    site.find("seeds")->push(fields({{"kind", "item"}, {"url", samples.as_array()[2].str("url")}}));
+    job.find("profiles")->set("recovery", json::parse(R"({"mode":"mission","sites":["news"],"record_source":"web_news",
+                     "limits":{"max_requests":4,"max_seconds":120}})"));
+    const auto spec = profiles::compile(job).plans.at("recovery").spec;
+    CHECK(spec.sites.front().extraction.body == revised.extraction.body);
+    Pages run;
+    run.options.page_namespace = "private";
+    run.decisions = Decisions{};
+    run.decisions.load_toml(R"(schema = "ghimera.decisions/1"
+[[decision]]
+id = "review"
+sources = ["web_news"]
+hosts = ["paper.example.test"]
+decision = "collect"
+robots = "obey"
+)");
+    run.web["https://paper.example.test/robots.txt"] = {answer("User-agent: *\nAllow: /", "text/plain")};
+    for (const auto& sample : samples.as_array())
+        run.web[sample.str("url")] = {answer(sample.str("html"))};
+    Runner runner(run, run.state, run.pacer, run.decisions, run.options);
+    auto result = runner.run(spec, "repair");
+    CHECK_EQ(result.items.size(), 2U);
+    for (const auto& item : result.items) {
+        const auto& sample = samples.as_array().at(item.str("url").ends_with("/2") ? 1 : 2);
+        CHECK_EQ(item.find("watch")->str("body_sha256"), sha256_hex(sample.str("html")));
+        CHECK(item.str("text").find(sample.str("contains")) != std::string::npos);
+        CHECK_EQ(item.integer("version"), 1);
+    }
+    CHECK(runner.run(spec, "again").items.empty());
+}

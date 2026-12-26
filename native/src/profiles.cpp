@@ -1,4 +1,5 @@
 #include "profiles.hpp"
+#include "extraction_review.hpp"
 
 #include <filesystem>
 #include <iostream>
@@ -359,6 +360,13 @@ Value starter(const std::string& id, const std::string& url, const std::string& 
 }
 
 Value command(const std::vector<std::string>& args) {
+    if (!args.empty() && args[0] == "repair") {
+        if ((args.size()!=4 && args.size()!=6) || (args.size()==6 && args[4]!="--selector"))
+            refuse("profiles repair","use FILE SITE SAMPLES.json [--selector CSS]");
+        if (!std::filesystem::is_regular_file(args[3]) || std::filesystem::file_size(args[3])>8*1024*1024)
+            refuse("profiles repair","use a local sample file of up to 8 MiB");
+        return review_extraction(read(args[1]),args[2],json::parse(read_file(args[3])),args.size()==6?args[5]:"");
+    }
     if (!args.empty() && args[0] == "init") {
         if (args.size() > 5) refuse("profiles init", "use [NAME URL [KIND [RECORD_SOURCE]]]");
         auto ask = [&](size_t index, const char* prompt, std::string fallback = {}) {
@@ -389,6 +397,6 @@ Value command(const std::vector<std::string>& args) {
         if (reply.status < 200 || reply.status >= 300) refuse("profiles api", json::dump(reply.body));
         return reply.body;
     }
-    refuse("profiles", "use init [NAME URL [KIND [RECORD_SOURCE]]] or check|preview|migrate FILE or api SOCKET|URL PATH [JSON]");
+    refuse("profiles", "use init [NAME URL [KIND [RECORD_SOURCE]]] or check|preview|migrate FILE or repair FILE SITE SAMPLES.json or api SOCKET|URL PATH [JSON]");
 }
 }  // namespace ghn::profiles

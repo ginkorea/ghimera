@@ -1005,6 +1005,23 @@ void Runner::note_selectors(Run& run, const Site& site, const std::string& url, 
     note("title", site.extraction.title);
     note("published", site.extraction.published);
     note("body", site.extraction.body);
+    for (const auto& field : read.missed)
+        run.coverage.mark(url, "missing_" + field);
+    if (!site.extraction.body.empty()) {
+        if (read.body.empty()) run.coverage.mark(url, "empty_body");
+        else if (site.discovery_depth || site.extraction.selector_miss_limit) {
+            // Compare independent observations without retaining text or addresses.
+            const auto where = "last_extraction:" + run.spec.watch_id;
+            const auto prior = state_.control_get(where, site.site_id);
+            const auto body = sha256_hex(site.extraction.revision + "\n" + read.body);
+            const auto address = sha256_hex(url_defrag(url));
+            if (prior && prior->starts_with(body) && prior->substr(body.size()) != address) {
+                run.coverage.mark(url, "repeated_body");
+                run.count(site, "repeated_body");
+            }
+            state_.control_set(where, site.site_id, body + address);
+        }
+    }
     const auto& x = site.extraction;
     if (!x.selector_miss_limit || (x.title.empty() && x.published.empty() && x.body.empty() && x.author.empty())) return;
     auto health = selector_health(state_, run.spec.watch_id, site);
@@ -1936,6 +1953,8 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
     std::string canonical_key;
     auto duplicates = json::Value::object();
     static const std::set<std::string> pages{"selectors", "generic", "pdf", "document_worker", "publisher_html", "publisher_rendered_html", "publisher_pdf"};
+    if (site.discovery_depth && !ex.page_address.empty() && ex.page_address != url)
+        run.coverage.mark(url, "canonical_claim");
     if (spec.duplicates && !spec.duplicates->copies.empty() && !withdrawn && pages.count(ex.method) && !ex.body.empty()) {
         copies_lock.lock();
         if (!run.copies) run.copies.emplace(state_, spec.watch_id, *spec.duplicates);
@@ -1945,7 +1964,8 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
         copy = run.copies->match(key, main_copy->source_sha256, main_copy->print);
         if (spec.duplicates->canonical_link && !ex.page_address.empty() && url_host(ex.page_address) == url_host(url)) {
             canonical_key = page_item_key(spec, site, ex.page_address);
-            if (!copy) copy = run.copies->same_address(key, canonical_key);
+            // An alternate edition can point at a shared landing page.
+            if (!copy && !site.discovery_depth) copy = run.copies->same_address(key, canonical_key);
         }
         if (copy) {
             auto main = json::Value::object();

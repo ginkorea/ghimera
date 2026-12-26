@@ -1,0 +1,22 @@
+[
+  {
+    "role": "good",
+    "url": "https://paper.example.test/story/1",
+    "contains": "Pier one has reopened",
+    "html": "<title>Pier one</title><aside>Common links</aside><article>Pier one has reopened after repairs.</article>"
+  },
+  {
+    "role": "failed",
+    "url": "https://paper.example.test/story/2",
+    "contains": "The eastern harbour",
+    "excludes": "Common links",
+    "html": "<title>East</title><article>Common links</article><main>The eastern harbour closes tomorrow.</main>"
+  },
+  {
+    "role": "failed",
+    "url": "https://paper.example.test/story/3",
+    "contains": "The western harbour",
+    "excludes": "Common links",
+    "html": "<title>West</title><article>Common links</article><main>The western harbour opens on Monday.</main>"
+  }
+]

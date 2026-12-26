@@ -331,6 +331,8 @@ Value research_coverage(const Value& result, bool queued) {
         if (!doc.has("extracted") || !doc.find("extracted")->has("links") || !doc.has("duplicate_urls"))
             throw std::invalid_argument("missing document relationships");
         const auto& extracted = *doc.find("extracted");
+        if (const auto canonical = extracted.str("canonical_url"); !canonical.empty() && canonical != url)
+            log.mark(url, "canonical_claim");
         if (const auto* parse = extracted.find("extraction");
             parse && parse->is_object() && !extracted.has("native_rows") && !parse->str("encoding").empty() &&
             !record::given(doc, "rendered") && !record::given(doc, "human_browser")) {
