@@ -2,7 +2,10 @@
 // browsers, each on its own and in whole research jobs on made-up pages. No site is asked.
 #include <unistd.h>
 
+#include <condition_variable>
 #include <filesystem>
+#include <future>
+#include <thread>
 #include <sstream>
 
 #include "browser_fakes.hpp"
@@ -1057,18 +1060,14 @@ TEST(harbour_originals_across_profiles) {
         }
     };
     const auto& study = plans.at("study");
-    for (auto id : {"monitor", "collect"}) {
-        const auto& plan = plans.at(id);
-        CHECK(plan.sites == study.sites);
-        Pages run;
+    const auto configure = [&](Pages& run) {
         run.decisions = Decisions{};
         run.decisions.load_toml(read_file(d.dir + "/decisions.toml"));
         for (const auto& [url, data] : d.pages)
             run.web[url] = {answer(data, url.ends_with("/robots.txt") ? "text/plain" : "text/html")};
         for (const auto& [url, response] : d.answers) run.web[url] = {response};
-        if (plan.mode == "mission") run.options.page_namespace = "private";
-        Runner runner(run, run.state, run.pacer, run.decisions, run.options);
-        const auto result = runner.run(plan.spec, id);
+    };
+    const auto check_items = [&](const RunResult& result) {
         verify(*result.receipt.find("coverage"));
         auto missing = inventory;
         for (const auto& item : result.items) {
@@ -1077,7 +1076,38 @@ TEST(harbour_originals_across_profiles) {
             CHECK_EQ(missing.erase(item.str("url")), 1U);
         }
         CHECK(missing.empty());
-    }
+    };
+
+    const auto& monitor = plans.at("monitor");
+    const auto& collect = plans.at("collect");
+    CHECK(monitor.sites == study.sites && collect.sites == study.sites);
+    Pages watch, mission;
+    configure(watch);
+    configure(mission);
+    std::promise<void> active;
+    std::promise<RunResult> completed;
+    std::jthread standing([&](std::stop_token resume) {
+        try {
+            bool waiting = true;
+            watch.asking = [&] {
+                if (!std::exchange(waiting, false)) return;
+                std::mutex mutex;
+                std::unique_lock lock(mutex);
+                std::condition_variable_any ready;
+                active.set_value();
+                ready.wait(lock, resume, [] { return false; });
+            };
+            Runner runner(watch, watch.state, watch.pacer, watch.decisions, watch.options);
+            completed.set_value(runner.run(monitor.spec, "watch"));
+        } catch (...) {
+            completed.set_exception(std::current_exception());
+        }
+    });
+    CHECK(active.get_future().wait_for(std::chrono::seconds(10)) == std::future_status::ready);
+    mission.options.page_namespace = "private";
+    Runner bounded(mission, mission.state, mission.pacer, mission.decisions, mission.options);
+    check_items(bounded.run(collect.spec, "mission"));
+    CHECK(mission.requests.size() <= static_cast<size_t>(collect.limits.integer("max_requests")));
 
     d.found_later = "start";
     for (const auto role : {"analyst", "reviewer"}) {
@@ -1099,9 +1129,69 @@ TEST(harbour_originals_across_profiles) {
     const auto result = d.sealed().result;
     CHECK(d.sound());
     CHECK_EQ(result.find("harvest")->find("documents")->size(), 10U);
+    standing.request_stop();
+    standing.join();
+    watch.asking = [] {};
+    check_items(completed.get_future().get());
     verify(research_coverage(result, false));
     for (const auto& [url, digest] : inventory) {
         CHECK_EQ(document(result, url).str("sha256"), digest);
         CHECK_EQ(std::count(d.asked.begin(), d.asked.end(), url), 1);
     }
+
+    // A disappearing link does not retract the original or prevent a due revisit.
+    auto revised = draft;
+    revised.find("sites")->find("port")->set("revisit_after_seconds", Array{3600});
+    const auto revision = profiles::compile(revised).plans.at("monitor");
+    watch.clock += 3700;
+    watch.web[home] = {answer(words("Harbour", "All listings have moved."))};
+    watch.web[root + "quay"] = {answer(words("Quay", "Opening delayed until next month."))};
+    Runner next(watch, watch.state, watch.pacer, watch.decisions, watch.options);
+    const auto changed = next.run(revision.spec, "revisit");
+    CHECK_EQ(changed.items.size(), 1U);
+    if (changed.items.size() == 1) {
+        CHECK_EQ(changed.items.front().str("url"), root + "quay");
+        CHECK_EQ(changed.items.front().integer("version"), 2);
+    }
+    CHECK(next.run(revision.spec, "repeat").items.empty());
+
+    auto limited = draft;
+    limited.find("profiles")->find("collect")->set("overrides", fields({{"port", fields({{"max_items_per_run", 2}})}}));
+    const auto slice = profiles::compile(limited).plans.at("collect");
+    Pages resumed;
+    configure(resumed);
+    resumed.options.page_namespace = "slice";
+    auto expected = inventory;
+    for (int part = 0; part < 3; ++part) {
+        Runner continuation(resumed, resumed.state, resumed.pacer, resumed.decisions, resumed.options);
+        const auto segment = continuation.run(slice.spec, "slice-" + std::to_string(part));
+        CHECK(segment.items.size() <= 2);
+        if (!part) CHECK(segment.receipt.find("coverage")->find("outcomes")->integer("budget") > 0);
+        for (const auto& item : segment.items) {
+            CHECK_EQ(item.integer("version"), 1);
+            CHECK_EQ(expected.erase(item.str("url")), 1U);
+        }
+    }
+    CHECK(expected.empty());
+
+    SourceJobs denied;
+    denied.table("extraction").set("profiles", *study.research.find("profiles"));
+    write_file_atomic(denied.dir + "/question.json", json::dump(*study.research.find("request")));
+    CHECK_EQ(denied.run(denied.job()), 2);
+    CHECK(denied.requests.empty());
+    CHECK(holds(denied.complaint, "source_feeds"));
+
+    SourceJobs narrow;
+    narrow.pages = d.pages;
+    narrow.answers = d.answers;
+    narrow.table("research").set("max_pages_per_round", 1);
+    narrow.found_later = "start";
+    write_file_atomic(narrow.dir + "/question.json", json::dump(fields({
+        {"intent", "When do ports open according to the bureau?"}, {"seeds", Array{home}}, {"languages", Array{"en"}}})));
+    CHECK_EQ(narrow.run(narrow.job()), 0);
+    const auto partial = research_coverage(narrow.sealed().result, false);
+    CHECK_EQ(partial.str("stop"), "answered");
+    CHECK_EQ(partial.find("stages")->integer("extracted"), 1);
+    CHECK_EQ(narrow.asked.size(), 1U);
+    CHECK(narrow.sound());
 }
