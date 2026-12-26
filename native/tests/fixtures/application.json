@@ -1,0 +1,22 @@
+{
+  "origin": "https://example.org/",
+  "visible_slots": 2,
+  "originals": {
+    "static": ["front"],
+    "feed": ["feed-only", "front"],
+    "recycled": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"],
+    "shadow": ["ko"],
+    "frame": ["fr"]
+  },
+  "edits": {"3": 2},
+  "api": {
+    "rows": ["A", "A1", "A2", "B", "C", "D", "D1"],
+    "parents": {"A1":"A","A2":"A","D1":"D"},
+    "pages": [["A","B"],[],["B","C"],["D"]]
+  },
+  "holdout": {"rows": ["east", "west", "north"], "path": "data.entries", "next": "paging.after", "container": ".bulletins"},
+  "limits": {"requests": 48, "pages": 16, "actions": 10, "seconds": 30, "bytes": 1000000, "max_idle": 2},
+  "constrained": {"actions": 2, "pages": 2, "revisit_rounds": 3, "max_fresh_lag_rounds": 3},
+  "refused": ["POST", "foreign_frame", "outside_origin", "changed_endpoint", "extra_parameter", "quota_exhausted"],
+  "interrupt": ["before_save", "after_batch", "after_row", "before_cursor", "after_delivery"]
+}

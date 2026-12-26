@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Harbour news</title>
+<link rel="alternate" type="application/rss+xml" href="/feed.xml"></head>
+<body>
+<p>The harbour bureau announced its new ports this morning.</p>
+<a href="/story/front">Front</a>
+<section id="stream"><a></a><a></a></section>
+<button id="more" type="button">Load more</button>
+<aside id="editions"></aside>
+<iframe id="translation" srcdoc="<a href='/story/fr'>Le port</a>"></iframe>
+<iframe src="https://other.test/forbidden"></iframe>
+<script>
+const stream = document.querySelector('#stream');
+const button = document.querySelector('#more');
+const pages = [[1,2],[3,4],[3,4],[5,6],[7,8],[9,10],[11,12]];
+let current = 0;
+function draw() {
+    pages[current].forEach((id, i) => {
+        const row = stream.children[i];
+        row.href = '/story/' + id;
+        row.textContent = 'Bureau port notice ' + id;
+    });
+    button.disabled = current === pages.length - 1;
+    stream.removeAttribute('aria-busy');
+}
+button.onclick = () => {
+    stream.setAttribute('aria-busy', 'true');
+    button.disabled = true;
+    setTimeout(() => { current++; draw(); }, 55);
+};
+draw();
+document.querySelector('#editions').attachShadow({mode:'open'}).innerHTML =
+    '<a lang="ko" href="/story/ko">새 항구</a>';
+fetch('/change', {method:'POST'}).catch(() => {});
+</script></body></html>
