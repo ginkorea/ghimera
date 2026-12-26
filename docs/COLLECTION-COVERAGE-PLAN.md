@@ -1,10 +1,10 @@
 # Ghimera collection roadmap
 
 Approved direction for Milestones 7–12, based on revision `d1c2443`.
-Start with the [Milestone 7 implementation goal](MILESTONE-7-GOAL.md).
+The [Milestone 7 implementation goal](MILESTONE-7-GOAL.md) defines the shared acquisition baseline.
 The [Milestone 7 results and reader matrix](MILESTONE-7.md) and
-[profile guide](PROFILES.md) describe current behavior. The milestones
-below describe planned work.
+[Milestone 8 discovery results](MILESTONE-8.md) supplement the
+[profile guide](PROFILES.md). The sequence below records the original scope.
 
 ## Goal
 

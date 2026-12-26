@@ -61,7 +61,7 @@ the three abilities. The engine normalizes a supplied array to execution order.
 
 | Ability | Required input | When it runs |
 |---|---|---|
-| `revisit` | A nonempty `revisit_after_seconds` schedule for directly readable pages or threads | Merge due URLs with discoveries |
+| `revisit` | Fixed `revisit_after_seconds` ages or [adaptive page timing](OPERATIONS.md#follow-older-links-without-losing-new-articles) | Merge due URLs with discoveries |
 | `pictures` | `media.capture = true`, plus post items on forums or `records.links_path` on mapped rows | After the parent identity and digest are known |
 | `comments` | An inline HTML mapping, publisher mapping, thread endpoint or video comment recipe | After accepting a parent, including an unchanged parent with a pending scan |
 
@@ -130,6 +130,8 @@ A mission round reads its own leads and never consumes a standing revisit.
 
 The new ability list, inline mappings and research comment fields are native
 extensions. Keep the existing syntax for files shared with older Python tools.
+
+See the [discovery matrix](MILESTONE-8.md#reader-and-mode-compatibility) for shared navigation settings and limits.
 
 ## When a format needs code
 

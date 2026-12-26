@@ -40,8 +40,12 @@ own decisions, request limits, pacing, access checks and approvals.
 The proposal treats a page marked `og:type=article` as an item. Otherwise,
 an eligible same-origin link to another page suggests a listing. Review
 this heuristic and the follow pattern before activation. Discovery reads
-up to eight distinct RSS, Atom or JSON Feed declarations and eight sitemap
-URLs from the same origin. It respects the HTML base URL. The landing
+HTML, HTTP Link and robots declarations from the same origin. Each draft
+contains up to 64 feeds and 64 sitemaps. For larger sets review the next
+window with `--window 2`, then 3 and so on. Overflowing sets are sorted
+by address. Replay the same snapshot across windows to prevent drift.
+Merge chosen seeds into a reviewed catalog and enable deep discovery for
+bounded rotation. The draft respects the HTML base URL. The landing
 page must return HTML directly on a standard port and fit under 4 MiB.
 The command excludes user information, query strings and fragments from
 seed choices. A query-bearing article link can indicate a listing without
@@ -53,6 +57,102 @@ Saved previews accept `--pages N` (1–200, default 3) and `--items N`
 (1–50, default 3). Both remain bounded by the recipe. Review the returned
 articles, refusals and omissions before enabling the profile through the
 normal catalog review process.
+
+## Follow older links without losing new articles
+
+The [disabled example](../examples/deep-harbour.toml) shares one site
+across all three modes. Use this offline trial to check the archive link.
+Expect one item titled `Old pier` with version 1 and no refusals.
+
+```sh
+work=$(mktemp -d)
+root=https://port.example.test
+printf '%s\n' 'User-agent: *' 'Allow: /' > "$work/robots.txt"
+printf '%s\n' '<a href="/archive?page=2">Older</a>' > "$work/home.html"
+printf '%s\n' '<a href="/story/old">Pier 4</a>' > "$work/archive.html"
+printf '%s\n' '<article><h1>Old pier</h1><p>The harbour opened Pier 4 to passengers on Tuesday morning.</p></article>' > "$work/story.html"
+printf '%s\n' '<rss version="2.0"><channel><title>Port</title></channel></rss>' > "$work/news.xml"
+printf '%s\n' '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"/>' > "$work/map.xml"
+ghimera-native try examples/deep-harbour.toml --profile monitor --json --pages 4 \
+  --page "$root/robots.txt=$work/robots.txt" --page "$root/=$work/home.html" \
+  --page "$root/news.xml=$work/news.xml" --page "$root/map.xml=$work/map.xml" \
+  --page "$root/archive?page=2=$work/archive.html" --page "$root/story/old=$work/story.html"
+```
+
+Set `discovery_depth` to 1–12 to opt in on an ordinary page site with
+`list`, `feed`, `sitemap` or `item` seeds. Leave it unset for legacy
+navigation. Publisher-specific collection and `backfill_pages_per_run`
+use their own traversal. The compiler rejects mixing those with this option.
+Use `follow` for articles and `stop` for exclusions. The collector follows
+observed same-origin navigation such as sections, archives, categories,
+calendar links, numbered pages and published next links. A URL that looks
+like an archive may be a poor fit for an article route. Check the preview.
+
+HTML links and HTTP Link fields can identify articles and language
+alternatives. A canonical claim alone cannot suppress a distinct edition
+in this mode. Only approved feeds and maps become roots. The query grammar
+allows unique numeric `page`, `offset`, `p` and `start` values of up to ten
+digits, and `cursor`, `after` or `before` with unreserved ASCII values.
+The whole query is limited to 512 bytes. Keep secret-bearing cursors out
+of these routes. Even public opaque values belong in protected evidence
+and state. Coverage uses address digests.
+
+`max_pages_per_run` bounds discovery work separately from
+`max_items_per_run`. A mixed watch splits page slots with the sitemap
+reader. With a single slot the two alternate. The landing page, other
+approved roots and queued continuations rotate. Discovery saves up to
+512 pending navigation pages, with their parent digest and path history.
+The article queue keeps its first originating response until settlement.
+A changed spec starts a new navigation walk. Repeated addresses, repeated
+ancestor bytes and excessive depth terminate branches. Review
+`depth_limit` and `frontier_limit` before changing budgets.
+
+For an adaptive page schedule, configure `adaptive_revisit` with
+`min_seconds` and `max_seconds` between 1 and 31,536,000. Defaults inside
+the table are 300 and 86,400. Omit `revisit_after_seconds`. If the ability
+list is explicit include `revisit`. New or changed pages start at the
+minimum. Successful stable observations increase the interval toward
+the maximum. A failed read cannot postpone a due check as if it succeeded.
+This policy cannot wake a sleeping watch. The poll schedule, pacing,
+server retry instructions and item budget can add delay. A fixed schedule
+can suit short-lived edits. Compare observed costs and lag before switching.
+
+Missions keep private progress and limits. Research uses its own depth,
+score, link, content and stopping policies. Its site depth also bounds
+acquisition. Confirm the research recipe authorizes the feed formats, MIME
+types and sufficient link fan-out. No discovery result confers approval.
+
+## Check a layout repair offline
+
+Inspect `missing_body`, other `missing_*` fields, `empty_body` and
+`repeated_body` in coverage. Repeated text can be genuine. Use saved
+originals and independent expected excerpts to test the proposed change.
+
+```sh
+ghimera-native profiles repair examples/readers.toml news examples/layout-samples.json
+ghimera-native profiles repair examples/readers.toml news examples/layout-samples.json --selector aside
+```
+
+The [sample set](../examples/layout-samples.json) contains one good page
+and two failed ones. Supply 2–32 local HTML samples in a JSON array up
+to 8 MiB. Use a site `url`, retained `html`, `role` of `good` or `failed`,
+expected `contains` and optional `excludes` and `content_type`. Protect
+the file as original content. Verify each reported `source_sha256` against
+the retained bytes. The command evaluates body selectors offline, reports
+sample outcomes and affected revisions, and changes no configuration.
+The first command recovers two pages. The second changes a good extraction
+and withholds the patch.
+
+Merge only the proposed `body` list into the site's `extraction` table
+after checking `before_revision`. Keep other extraction settings. Use
+[preview and activation](#activate-or-roll-back), including any renewed
+approvals. Compare the activated revision to the preview. For missing
+items, approve a private bounded run containing just the affected item
+URLs and corrected settings. Check original hashes, identities and
+delivery receipts before repeating a run. An independent fetch can see
+new bytes. Keep that observation separate from the retained sample.
+Use the same job for retries and reconcile uncertain delivery first.
+Rollback uses a separately reviewed snapshot and preserves collected records.
 
 ## Inspect acquisition coverage
 
@@ -121,12 +221,15 @@ No eligible inventory size is inferred from these reports.
 
 | Field | How to use it |
 | --- | --- |
+| `routes` | Count extracted candidates linked by each observed parent reader. `only_observed_route` excludes overlap. Research can also retain navigation documents. |
+| `frontiers` | Per site digest, inspect remaining listing work, oldest queued continuation in seconds and navigation checkpoint sequence. A receipt describes the proposed checkpoint. Confirm commitment in run state. The sitemap and item queues are separate. |
+| `adaptive_due`, `revisit_in_seconds` | Inspect the last schedule decision on a known item. Due work can still encounter limits. |
 | `stages`, `outcomes` | Count observed addresses. Stage totals can overlap. Each displayed candidate has one outcome. Review its reasons even after a successful retry. |
 | `parents` | Connect an address to the digest of a listing, feed or sitemap. A published address with no acquisition decision remains a proposal. |
 | `records` | Match identity digest, version and source digest. Research verifies retained bytes. A collection record with `batch_sha256` matched a verified batch readback. Absence of proof is inconclusive. |
 | `delivery` | Check pending work and batch digests when present. Research queue admission establishes handoff only. Use delivery receipts for final destination status. |
 | `stop`, `collection_stop` | Distinguish the research objective's stopping reason from the acquisition stop. Check approved limits and minimum link score before diagnosing missing pages. |
-| `truncated` | Inspect the original, access-controlled run records for further detail. Reports retain up to 256 address rows, eight parents, eight versions and eight reasons per address. |
+| `truncated` | Inspect the original, access-controlled run records for further detail. Reports retain up to 256 address rows, 24 parents, eight versions and eight reasons per address. |
 
 Treat address hashes as sensitive correlation data. They remove raw
 addresses from the report but can be matched against known inputs.

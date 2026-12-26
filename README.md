@@ -25,7 +25,7 @@ catalog](examples/readers.toml) covers every registered seed type.
 [NEXT-STEPS.md](NEXT-STEPS.md) tracks all 192 capabilities.
 The [collection roadmap](docs/COLLECTION-COVERAGE-PLAN.md) covers planned
 work across all three modes and defines which tasks belong downstream.
-See [reader compatibility and measured coverage](docs/MILESTONE-7.md)
+See [reader compatibility](docs/MILESTONE-7.md), [discovery and freshness results](docs/MILESTONE-8.md)
 or [replay the five-article example offline](docs/OPERATIONS.md#inspect-acquisition-coverage).
 
 ## Installation
