@@ -117,12 +117,16 @@ TEST(a_question_sent_to_the_service_is_run_round_by_round_and_its_result_sealed)
 }
 
 TEST(a_run_in_the_service_pauses_resumes_and_is_cancelled) {
-    Port p;
     std::string id;
-    p.before = [&](const std::string& what) { if (what == "assessment" && p.legs == 1) p.ask("POST", "/runs/" + id + "/pause"); };
     std::atomic<bool> wait = true;
-    const auto usual = p.before;
-    p.before = [&](const std::string& what) { while (wait) std::this_thread::sleep_for(std::chrono::milliseconds(1)); usual(what); };
+    Port p;
+    p.before = [&](const std::string& what) {
+        while (wait) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        if (what == "assessment" && p.legs == 1) {
+            const auto reply = p.service->answer({"POST", "/runs/" + id + "/pause", ""});
+            CHECK(reply && reply->status == 202);
+        }
+    };
     p.open();
     id = p.submit();
     const auto behind = p.submit();
