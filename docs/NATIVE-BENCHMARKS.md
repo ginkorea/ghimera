@@ -1,5 +1,68 @@
 # Native collection benchmarks
 
+## Milestone 6
+
+ARM64 Linux on an ASUS Zenbook A14, synthetic replay, system curl, Release.
+The comparison used Milestone 5 commit `f0cdb33` and the Milestone 6
+lightweight package built at `ef0d478`. Other qualification processes ran
+on this development host. Each row gives the median of paired trials.
+The service fixture checks two delivered items per bounded mission.
+
+### Btrfs storage
+
+Fresh state now initializes and upgrades the SQLite schema in one
+transaction and uses 2 KiB pages. An identical control value skips the
+update. Existing databases retain their page size. The four-pair selection
+trial compared the baseline with fresh 1 KiB and 2 KiB files. At one slot,
+1 KiB pages used 10,944 write calls and delivered 60.9 items/s. With 2 KiB
+pages the process issued 8,964 calls and delivered 64.7 items/s. At three
+slots the rates were 68.3 and 71.2 items/s respectively. The 1 KiB
+alternative used less space but had more calls and lower throughput.
+
+A separate seven-pair trial used the packaged build, 72 missions per
+sample and a 0.5 second idle interval. Service readiness is polled every
+50 ms. Peak memory and process I/O refer to the controller. State size
+includes sidecars while the service is up.
+
+| Slots | Build | Ready ms | Items/s | Submit p95 ms | CPU s | Peak KiB | State bytes | Startup writes in bytes | Workload writes in bytes |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | M5 | 151.0 | 66.89 | 6.16 | 0.83 | 27,652 | 4,931,681 | 4,313,088 | 106,582,016 |
+| 1 | M6 | 50.7 | 68.26 | 5.96 | 0.82 | 27,732 | 2,773,195 | 446,464 | 98,643,968 |
+| 3 | M5 | 151.0 | 75.31 | 26.96 | 0.63 | 35,880 | 5,042,368 | 4,329,472 | 108,769,280 |
+| 3 | M6 | 50.6 | 75.48 | 26.31 | 0.61 | 30,920 | 2,785,423 | 479,232 | 95,121,408 |
+
+At three slots the WAL fell from 4,148,872 to 2,082,392 bytes. Controller
+write calls increased from 8,397 to 9,061. Process write bytes fell
+12.5%. The results include filesystem and durability costs. Device-level
+write amplification and SD-card lifetime remain unmeasured.
+
+### Memory-backed storage
+
+With 72 missions and nine pairs, one-slot throughput rose from 1,042 to
+1,096 items/s. Three slots fell 4.6% from 1,440 to 1,375 items/s.
+Polling operations on every admission gave 1,023 and 1,340 items/s.
+Enabling shared limits gave 1,066 and 1,434 items/s. To investigate the
+decrease, a second trial used 192 missions and 31 pairs with the same
+CPU affinity. One slot went from 874.8 to 880.4 items/s. Three slots went
+from 1,096.7 to 1,123.3 items/s, with p95 submission time falling from
+2.455 to 2.308 ms. The slowdown did not persist on the larger workload.
+Background load and job count affect these short trials.
+
+Across 13 cold fixtures with 21 alternating pairs, median times ranged
+from 6.9% faster for trigger transactions to 1.4% slower for catalog
+composition. Research admission moved from 92.87 to 94.02 ms.
+The [qualification report](MILESTONE-6.md) covers endurance and failure tests.
+
+```sh
+TMPDIR=/path/on/test/volume taskset -c 4-11 python scripts/benchmark_service.py \
+  OLD/ghimera-native PACKAGE/bin/ghimera-native --count 72 --pairs 7 --idle .5 --min-relative .8
+taskset -c 4-11 python scripts/benchmark_service.py OLD/ghimera-native PACKAGE/bin/ghimera-native \
+  --count 72 --pairs 9 --monitor --limits --idle .25 --min-relative .8
+taskset -c 4-11 python scripts/benchmark_service.py OLD/ghimera-native PACKAGE/bin/ghimera-native \
+  --count 192 --pairs 31 --idle .1 --min-relative .8
+taskset -c 4-11 python scripts/benchmark.py NEW/ghn_tests --baseline OLD/ghn_tests --runs 21
+```
+
 ## Milestone 5
 
 Native AArch64 Linux, GCC 16.2.1, Release, system curl. Compared Milestone 4

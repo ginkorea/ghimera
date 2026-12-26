@@ -275,7 +275,7 @@ The inventory below is the source of `gate-work/build/capabilities.json`. Run
 IDs, paths and named native cases. The full native workflow also verifies that mapped cases
 passed. See the [qualification procedure](docs/PRODUCTION.md#qualification) for the packaged
 service, endurance tests, recovery, regression budgets and sanitizers. The
-[Milestone 5 assessment](docs/MILESTONE-5.md) describes remaining target-specific checks.
+[Milestone 6 assessment](docs/MILESTONE-6.md) records the latest checks and remaining gaps.
 
 ## The 192 capabilities
 

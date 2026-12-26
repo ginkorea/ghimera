@@ -70,5 +70,5 @@ texts still need evaluation, including Indonesian and Malay.
 
 ## Deployment tests
 
-See [Milestone 5](MILESTONE-5.md) for measured ARM64 Linux results and x86-64
+See [Milestone 6](MILESTONE-6.md) for measured ARM64 Linux results and x86-64
 emulation. Run [the hardware procedure](PRODUCTION.md#qualification) on each target.
