@@ -690,7 +690,13 @@ class Models(http.server.BaseHTTPRequestHandler):
             self.server.waiting.set()
             self.server.hold.wait(20)
         task = json.loads(asked["messages"][-1]["content"])["task"]
-        text = json.dumps({"coverage": [{"question_id": "q1", "status": "unresolved", "reason": "nothing read"}]} if task == "assessment" else {"questions": [{"id": "q1", "text": "What happened?"}], "queries": [{"text": "what happened", "question_ids": ["q1"], "language": "en"}]})
+        if task == "assessment":
+            coverage = {"question_id": "q1", "status": "unresolved", "reason": "nothing read"}
+            if hasattr(self.server, "assess"):
+                coverage.update(self.server.assess(json.loads(asked["messages"][-1]["content"])))
+            text = json.dumps({"coverage": [coverage]})
+        else:
+            text = json.dumps({"questions": [{"id": "q1", "text": "What happened?"}], "queries": [{"text": "what happened", "question_ids": ["q1"], "language": "en"}]})
         self.reply({"id": "x", "model": asked["model"], "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
                     "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}]})
 

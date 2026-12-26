@@ -101,6 +101,8 @@ struct RunnerOptions {
     std::function<bool()> cancelled;
     std::function<bool()> interrupt_fetch;
     std::function<double()> request_time;
+    // Runs inside the provider quota transaction for a separately bounded API request.
+    std::function<bool()> debit_api;
     std::function<int()> youtube_comment_room;
     std::function<int(const Site&)> jetstream_room;
     std::function<int()> telegram_room;

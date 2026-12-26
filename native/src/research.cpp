@@ -1,3 +1,4 @@
+#include "delegated_evidence.hpp"
 #include "research.hpp"
 
 #include <algorithm>
@@ -114,6 +115,8 @@ public:
         if (!w_.now) w_.now = [] { return now_seconds(); };
         if (!w_.sleep) w_.sleep = [](double seconds) { std::this_thread::sleep_for(std::chrono::duration<double>(seconds)); };
         if (!w_.cancelled) w_.cancelled = [] { return false; };
+        if (auto evidence = request.find("delegation"))
+            delegated_ = delegation::verify(*evidence, run_id_, request);
         started_ = w_.clock();
         languages_ = request.has("languages") ? texts(*request.find("languages")) : std::vector<std::string>{};
     }
@@ -316,7 +319,11 @@ private:
 
     enum class Stage { start, plan, recall, assess_kept, discover, collect, cited_by, collect_cited, assess, answer };
 
-    Value goal() const { return fields({{"text", request_.str("intent")}, {"seeds", *request_.find("seeds")}}); }
+    Value goal() const {
+        auto out = fields({{"text", request_.str("intent")}, {"seeds", *request_.find("seeds")}});
+        if (auto evidence = request_.find("delegation")) out.set("delegation_sha256", evidence->str("sha256"));
+        return out;
+    }
     Value judge_identity() const { return r_.models.judge.identity(); }
     Value expected_header() const {
         return record::read("JournalHeader", fields({{"schema", "chimera.run-journal-header/1"}, {"run_id", run_id_}, {"goal", goal()}, {"config", r_.record}, {"judge", judge_identity()}}));
@@ -480,6 +487,7 @@ private:
     Shown shown(bool for_answers) const {
         Shown out;
         out.pages = evidence_of(collection_->pages());
+        out.pages.insert(out.pages.end(), delegated_.begin(), delegated_.end());
         if (recall_) {
             std::set<std::string> held;
             for (const auto& page : out.pages) held.insert(record::digest(ai::document_record(*page)));
@@ -1072,6 +1080,7 @@ private:
         for (const auto* row : log_->rows()) rows.push_back(*row);
         auto out = fields({{"schema", retained_.empty() ? "chimera.harvest/1" : "chimera.harvest/2"}, {"goal", goal()}, {"documents", documents}, {"ledger", rows}, {"receipt", receipt(stop)},
                            {"graph", graph_ ? graph_->snapshot() : Value()}});
+        if (auto evidence = request_.find("delegation")) out.set("delegation", *evidence);
         if (!retained_.empty()) out.set("retained_sources", retained_);
         return out;
     }
@@ -1194,6 +1203,7 @@ private:
 
     const Recipe& r_;
     World& w_;
+    Pages delegated_;
     Value request_;
     std::string run_id_;
     std::vector<std::string> languages_;

@@ -24,6 +24,9 @@ const json::Value& shape_named(const std::string& name) {
         for (const auto& [name, text] : written) out.emplace(name, json::parse(text));
         // Optional native additions. The fourth field omits the default so that
         // old recipe digests and stored documents remain byte-compatible.
+        for (auto name : {"ResearchRequest", "Harvest"})
+            out.at(name).find("fields")->push(json::parse(R"(["delegation",{"t":"dict","of":"any"},{},1])"));
+        out.at("Goal").find("fields")->push(json::parse(R"(["delegation_sha256","str","",1])"));
         out.at("LocatorProfile").find("fields")->push(json::parse(
             R"(["comments",{"t":"dict","of":"any"},{},1])"));
         out.at("LocatorProfile").find("fields")->push(json::parse(

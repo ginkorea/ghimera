@@ -1,3 +1,4 @@
+#include "delegated_evidence.hpp"
 #include "research_check.hpp"
 
 #include <algorithm>
@@ -141,6 +142,15 @@ private:
             documents_.push_back(std::make_shared<const ai::KeptPage>(ai::page_of(document)));
         }
         sources_ = evidence_of(documents_);
+        const auto& goal = *harvest_.find("goal");
+        holds(harvest_.has("delegation") == goal.has("delegation_sha256"), "missing delegation");
+        if (auto evidence = harvest_.find("delegation")) {
+            const auto* p = evidence->find("request");
+            holds(p && p->has("languages") && evidence->str("sha256") == goal.str("delegation_sha256"), "delegation commitment");
+            auto question = fields({{"intent", goal.str("text")}, {"seeds", *goal.find("seeds")}, {"languages", *p->find("languages")}});
+            try { delegated_ = delegation::verify(*evidence, p->str("run_id"), question); }
+            catch (const std::exception&) { holds(false, "delegated source, scope or receipt"); }
+        }
         if (const auto* kept = harvest_.find("retained_sources"))
             for (const auto& one : kept->as_array()) kept_.push_back(std::make_shared<const ai::KeptPage>(ai::page_of(*one.find("document"))));
         std::map<std::string, Array> tries;  // by address, bytes and rendering
@@ -612,7 +622,7 @@ private:
     }
 
     bool cited(const Value& citation) const {
-        for (const auto* pages : {&sources_, &kept_, &store_})
+        for (const auto* pages : {&sources_, &kept_, &store_, &delegated_})
             for (const auto& page : *pages) if (ai::citation_matches(citation, *page)) return true;
         return false;
     }
@@ -655,6 +665,7 @@ private:
     const std::string question_;
     const Array& rows_;
     ai::StepRows log_;
+    Pages delegated_;
     Pages documents_, sources_, kept_, store_;  // the accepted ones, with their copies, those in the graph from earlier runs, all that the store gave
 };
 
@@ -674,6 +685,9 @@ void check_against_records(const Recipe& recipe, const std::string& run_id, cons
     const auto& goal = *harvest.find("goal");
     holds(*harvest.find("receipt")->find("effective_config") == recipe.record, "another recipe");
     holds(goal.str("text") == request.str("intent") && *goal.find("seeds") == *request.find("seeds"), "another question");
+    if (auto evidence = harvest.find("delegation"))
+        holds(evidence->find("request")->str("run_id") == run_id && (!request.has("delegation") || *request.find("delegation") == *evidence), "another bounded return");
+    else holds(!request.has("delegation"), "bounded return missing");
     if (!recipe.journal) throw JournalError("the recipe keeps no log of the run");
     const auto report = read_journal(*recipe.journal, run_id);
     holds(report.complete() && !report.incomplete_tail, "its log is not sealed");

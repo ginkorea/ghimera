@@ -1,3 +1,4 @@
+#include "delegated_evidence.hpp"
 #include "coverage.hpp"
 #include "research_service.hpp"
 
@@ -475,7 +476,9 @@ bool RunService::has_ended(const std::string& run_id) {
 }
 
 Value RunService::submit(const std::string& body) {
-    return enqueue(read_request(*recipe_, json::parse(body)), *recipe_, "");
+    auto request = read_request(*recipe_, json::parse(body));
+    need(!request.has("delegation"), "select an approved profile binding");
+    return enqueue(request, *recipe_, "");
 }
 
 std::string RunService::binding(const std::string& snapshot, const std::string& request) const {
@@ -579,6 +582,24 @@ Value RunService::submit_profile(const profiles::Plan& plan, const std::string& 
     need(!key.empty(), "missing profile admission key");
     const auto held = prepare(plan);
     return enqueue(held->second, held->first, key, approved);
+}
+
+Value RunService::submit_delegated(const profiles::Plan& plan, const std::string& key, const std::string& approved, const Value& evidence) {
+    need(!key.empty() && !approved.empty() && preview(plan) == approved, "research policy changed");
+    const auto& p = *evidence.find("request");
+    need(p.str("caller_revision") == plan.revision && p.str("research_sha256") == approved, "another research authorization");
+    const auto consumed = evidence.find("usage")->integer("requests");
+    auto bounded = plan;
+    auto left = plan.limits.integer("max_pages_per_round") - consumed;
+    need(left > 0, "research page budget exhausted");
+    bounded.limits.set("max_pages_per_round", left);
+    const auto held = prepare(bounded);
+    auto request = held->second;
+    delegation::verify(evidence, sha256_hex("research:" + key).substr(0, 32), request);
+    request.set("delegation", evidence);
+    const auto reviewed = binding(json::dump(held->first.raw), record::text(request));
+    need(preview(plan) == approved, "research policy changed");
+    return enqueue(request, held->first, key, reviewed);
 }
 
 Value RunService::enqueue(const Value& request, const Recipe& recipe, const std::string& key, const std::string& approved) {

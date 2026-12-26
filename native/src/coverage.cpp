@@ -1,3 +1,4 @@
+#include "delegated_evidence.hpp"
 #include "coverage.hpp"
 
 #include <algorithm>
@@ -401,6 +402,7 @@ Value research_coverage(const Value& result, bool queued) {
     report.set("collection_stop", code_of(receipt->str("stop_reason")));
     report.set("requests", receipt->integer("fetches"));
     report.set("bytes", receipt->integer("bytes_read"));
+    if (auto evidence = harvest->find("delegation")) report.set("delegation", delegation::summary(*evidence));
     report.set("delivery", queued ? "queued" : "unknown");
     return report;
 }

@@ -33,7 +33,7 @@ namespace {
 
 const char* kUsage =
     "ghimera-native research --job FILE --max-job-bytes N --decisions FILE [options]\n"
-    "ghimera-native research --check OUTPUT [--with-records]\n"
+    "ghimera-native research --check OUTPUT [--with-records] [--bindings FILE]\n"
     "  Runs one research question as the job file says and seals the whole result in its output directory:\n"
     "  a question is broken into searches, sites are found and read, and rounds go on until every part is\n"
     "  answered with quotes and a second AI has checked it, or nothing new turns up.\n\n"
@@ -357,7 +357,7 @@ int check_output(const std::string& path, bool with_records, std::ostream& out, 
 }  // namespace
 
 int research_command(const std::vector<std::string>& arguments, std::ostream& out, std::ostream& err, const std::function<bool()>& cancelled, const CommandWorld& world) {
-    std::string file, output;
+    std::string file, output, bindings;
     long long most = 0;
     bool with_records = false;
     JobOptions options;
@@ -370,6 +370,7 @@ int research_command(const std::vector<std::string>& arguments, std::ostream& ou
             };
             if (a == "--help" || a == "-h") { out << kUsage; return 0; }
             else if (a == "--check") output = next();
+            else if (a == "--bindings") bindings = next();
             else if (a == "--with-records") with_records = true;
             else if (a == "--job") file = next();
             else if (a == "--max-job-bytes") {
@@ -386,7 +387,11 @@ int research_command(const std::vector<std::string>& arguments, std::ostream& ou
             else if (a == "--test-server") options.test_servers.push_back(next());
             else throw std::invalid_argument("unknown option " + a);
         }
-        if (!output.empty() && file.empty()) return check_output(output, with_records, out, err);
+        if (!output.empty() && file.empty()) {
+            if (!bindings.empty()) bind_credentials(read_credentials(json::parse(bounded_file(bindings, 1048576))));
+            return check_output(output, with_records, out, err);
+        }
+        if (!bindings.empty()) throw std::invalid_argument("--bindings requires --check");
         if (file.empty() || !most || !output.empty() || with_records) throw std::invalid_argument("--job and --max-job-bytes are needed");
     } catch (const std::invalid_argument& e) {
         err << "command_arguments_invalid\n" << e.what() << "\n" << kUsage;

@@ -55,6 +55,7 @@
 //              person keeps open, without the worker; [human_assistance] in it says how to ask them past a login)
 //          --documents FILE (ghimera.native-documents/1: read PDF, Word and picture files without Python, for sites
 //                          whose document_config_sha256 is this file's digest, and PDFs where no worker reads them)
+#include "delegated_evidence.hpp"
 #include <functional>
 #include <dirent.h>
 #include <signal.h>
@@ -837,6 +838,9 @@ struct Core {
         RunnerOptions ro;
         ro.egress = opt.egress;
         ro.page_namespace = private_collection;
+        const auto* delegation_request = observation_source.find("delegation");
+        if (delegation_request && delegation_request->str("route") == "api")
+            ro.debit_api = [&] { return delegation::debit(*state, *delegation_request); };
         ro.tor_proxy = opt.tor_proxy;
         if (opt.detect_languages) ro.detect_language.emplace();
         ro.pages = pages;
@@ -874,10 +878,10 @@ struct Core {
         sc.state_dir = opt.state;
         const bool periodic_spool = opt.local_spool() && opt.parallel_standing_sources && resumable &&
                                     private_collection.empty() && watch_request_max_items == 0;
-        if (periodic_spool) {
+        if (periodic_spool || delegation_request) {
             sc.standing_run_id = run_id;
-            sc.shared_standing_queue = (opt.parallel_outlet_standing() && spec.record_source == "outlet_fetch") ||
-                                       (opt.parallel_ptt_standing && spec.record_source == "ptt");
+            sc.shared_standing_queue = !delegation_request && ((opt.parallel_outlet_standing() && spec.record_source == "outlet_fetch") ||
+                                       (opt.parallel_ptt_standing && spec.record_source == "ptt"));
         }
         if (!resumable) sc.shared_standing_queue = true;  // `run` and `serve` read watches of one source together
         if (opt.reload_decisions)
@@ -996,6 +1000,16 @@ struct Core {
         }
         ro.stage_items = [&](const json::Value& first, const json::Array& rest, const RawBody& raw) {
             auto& writer = shard_sinks.empty() ? sink : *shard_sinks.at(first.find("watch")->str("site_id"));
+            if (delegation_request) {
+                const auto observed = static_cast<long long>(now_seconds());
+                auto stage = [&](const json::Value& item) {
+                    if (delegation::stage(*state, *delegation_request, item, raw, observed))
+                        writer.stage(source, item, {}, raw);
+                };
+                stage(first);
+                for (const auto& item : rest) stage(item);
+                return;
+            }
             writer.stage(source, first, rest, raw);
             if (!observation_source.is_null()) {
                 profiles::observe(*state, observation_source, first, now_seconds());
@@ -1015,7 +1029,7 @@ struct Core {
                     auto delivered = writer.drain_one(source, now_seconds());
                     if (delivered.is_null()) break;
                     // Periodic delivery saves successful batches in the settlement transaction.
-                    if (periodic_spool) continue;
+                    if (periodic_spool || delegation_request) continue;
                     const auto& [watch, run] = writer.batch_owner();
                     if (resumable || !book->credit(watch, run, delivered)) batch(std::move(delivered));
                 } while (all);

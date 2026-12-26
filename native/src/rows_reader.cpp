@@ -147,6 +147,11 @@ void ApiReader::read(Visit& visit, const Seed& seed) {
     const auto checkpoint = sha256_hex(spec.watch_id + "\n" + spec.digest + "\n" + site.site_id + "\n" + seed.url);
     const auto saved = state.control_get("api_progress", checkpoint);
     auto progress = saved ? json::parse(*saved) : json::Value::object();
+    const bool dedicated = spec.watch_id.starts_with("mission-") && state.control_get("delegation-owner", spec.watch_id).has_value();
+    if (dedicated && progress.has("terminal")) {
+        visit.count("api_terminal_page");
+        return;
+    }
     if (!progress.has("seen")) progress.set("seen", json::Value::array());
     std::set<std::string> seen;
     for (const auto& token : progress.find("seen")->as_array()) seen.insert(token.as_string());
@@ -154,6 +159,7 @@ void ApiReader::read(Visit& visit, const Seed& seed) {
         state.transaction([&] {
             state.control_set("api_progress", checkpoint, json::dump(progress));
             state.control_erase("api_committed_row", checkpoint);
+            if (dedicated) state.control_erase("provider-inflight", spec.watch_id);
         });
     };
     while (pages_ < site.max_pages_per_run && kept_ < site.max_items_per_run && !visit.stopped()) {
@@ -272,6 +278,7 @@ void ApiReader::read(Visit& visit, const Seed& seed) {
         for (const char* done : {"body", "type", "row", "row_binding"}) progress.erase(done);
         if (next.empty()) {
             progress = json::Value::object();
+            if (dedicated && terminal) progress.set("terminal", true);
             persist();
             visit.count("api_walk_stopped");
             if (terminal) visit.count("api_terminal_page");

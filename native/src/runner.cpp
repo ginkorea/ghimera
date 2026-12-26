@@ -466,7 +466,7 @@ bool Runner::paced(Run& run, const Site& site, const std::string& url, const Hea
     if (api_seed) {
         reserve = [&] {
             api_attempt_at = pacer_.now();
-            if (!reserve_api_units(state_, *api_seed->api, api_attempt_at)) throw ApiQuotaUnavailable();
+            if (!reserve_api_units(state_, *api_seed->api, api_attempt_at, options_.debit_api)) throw ApiQuotaUnavailable();
         };
     }
     if (public_scope || !options_.page_namespace.empty()) {

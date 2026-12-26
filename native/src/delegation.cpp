@@ -44,7 +44,7 @@ Value validate(const profiles::Catalog& catalog, const std::string& name, const 
         m.integer("max_requests", 0, 1,
                   std::min(target.limits.integer("max_requests"), caller.limits.integer("max_pages_per_round") - 1));
     m.integer("max_seconds", 0, 1, target.limits.integer("max_seconds"));
-    m.integer("max_records", 0, 1, 5000);
+    m.integer("max_records", 0, 1, 256);
     m.integer("max_bytes", 0, requests, 16777216);
     m.integer("max_concurrent", 1, 1, 32);
     const auto units = seed.api->request_units;
@@ -59,6 +59,7 @@ Value validate(const profiles::Catalog& catalog, const std::string& name, const 
     out.set("unit_cost", units);
     out.set("caller_revision", caller.revision);
     out.set("template_revision", target.revision);
+    out.set("languages", *caller.research.find("request")->find("languages"));
     out.set("question_sha256", ai::content_digest_of(*caller.research.find("request")));
     return out;
 }

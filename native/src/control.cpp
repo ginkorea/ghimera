@@ -1,4 +1,5 @@
 #include "coverage.hpp"
+#include "delegated_jobs.hpp"
 #include "run_reports.hpp"
 #include "control.hpp"
 #include "operations.hpp"
@@ -247,7 +248,7 @@ void forget_putting_off(Value& collection) {
 
 void take_up(Value& collection, Value& record) {
     const auto away = std::max(0.0, now_seconds() - time_field(collection, "put_off_at"));
-    if (collection.has("deadline")) collection.set("deadline", time_field(collection, "deadline") + away);
+    if (!collection.has("delegation") && collection.has("deadline")) collection.set("deadline", time_field(collection, "deadline") + away);
     if (record.is_object() && record.has("capture")) record.set("queued_at", time_field(record, "queued_at") + away);
     collection.set("state", collection.str("put_off_state"));
     forget_putting_off(collection);
@@ -474,7 +475,9 @@ private:
     std::pair<int, Value> profile_request(const Request& req, const std::vector<std::string>& p);
     profiles::Catalog catalog;
     Value rules = Value::object(), research_policies = Value::object();
-    bool pending_events = false, draining = false;
+    bool pending_events = false, draining = false, pending_delegations = false;
+    Value bindings() const { return delegation::bind(catalog, trigger_policy(), research_policies); }
+    Value delegate(const std::string& caller, const Value& selection, const std::string& key);
     std::string queue_refusal() {
         if (settings.resources) {
             auto reason = settings.resources->pressure_reason();
@@ -745,6 +748,7 @@ void Control::load_catalog() {
         if ((saved.is_null() ? "empty" : catalog.revision) != *current) throw SpecError("catalog snapshot mismatch");
     } else catalog = profiles::installed(specs);
     rules = prepare_catalog(catalog, research_policies);
+    pending_delegations = !state.control_list("delegation-pending", "", 1).empty();
     pending_events = !state.control_list("trigger-pending", "", 1).empty();
     for (const auto& [target, rule] : rules.members()) {
         pending_events |= flag(rule, "enabled");
@@ -816,6 +820,7 @@ Value Control::catalog_request(const Request& req, const std::string& action) {
     const auto diff = profiles::changes(catalog, next);
     auto review = ai::fields({{"base", base}, {"revision", revision}, {"restore", restore}, {"changes", diff},
                               {"triggers", bound}, {"policies", policies}, {"deployment", trigger_policy()}});
+    if (next.delegations.size()) review.set("delegations", delegation::bind(next, trigger_policy(), policies));
     review.set("review", ai::content_digest_of(review));
     if (action == "preview") {
         auto renew = Value::array();
@@ -867,6 +872,21 @@ Value Control::catalog_request(const Request& req, const std::string& action) {
     research_policies = std::move(policies);
     rules = std::move(bound);
     pending_events = true;
+    if (pending_delegations) {
+        const auto current = bindings();
+        for (const auto& [run, _] : state.control_list("delegation-pending", "", 256)) {
+            delegation::Request request{fetch("delegation-requests", run)};
+            if (request.approved(current, static_cast<long long>(now_seconds()))) continue;
+            const auto id = request.parameters.str("collection_id");
+            auto item = fetch("collections", id);
+            if (!item.str("active_run").empty()) {
+                if (auto slot = working_on(id)) slot->cancel->store(true);
+                item.set("state", "cancelling");
+                item.set("completion_reason", "authorization_refused");
+                put("collections", id, item);
+            }
+        }
+    }
     return review;
 }
 
@@ -909,9 +929,40 @@ void Control::process_events() {
     if (rules.size() == 0) pending_events = !state.control_list("trigger-pending", "", 1).empty();
 }
 
+Value Control::delegate(const std::string& caller, const Value& selection, const std::string& key) {
+    delegation::Request request;
+    try {
+        request = delegation::resolve(bindings(), caller, selection, key, static_cast<long long>(now_seconds()));
+        delegation::admit(state, request, key);
+    } catch (const SpecError&) { throw BadRequest(409, "delegation_outside_approval"); }
+    catch (const std::length_error&) { throw BadRequest(409, "delegation_capacity"); }
+    const auto& p = request.parameters;
+    const auto& target = catalog.plans.at(p.str("template"));
+    auto config = register_plan(p.str("template"), target);
+    config.set("delegation", p);
+    auto start = ai::fields({{"configuration_id", config.str("id")}, {"revision", config.str("revision")}});
+    activate(start, config, target.spec, p.str("collection_id"));
+    pending_delegations = true;
+    return ai::fields({{"run_id", p.str("run_id")}, {"collection_id", p.str("collection_id")},
+                       {"request_sha256", request.id()}, {"phase", "collecting"}});
+}
+
 std::pair<int, Value> Control::profile_request(const Request& req, const std::vector<std::string>& p) {
     const auto get = req.method == "GET";
     const auto& body = req.body;
+    if (p[2] == "delegations") {
+        if (get && p.size() == 3) return {200, bindings()};
+        if (p.size() < 4 || !state.control_get("delegation-requests", p[3])) throw BadRequest(404, "unknown_delegation");
+        if (get && p.size() == 4) return {200, delegation::inspect(state, p[3], settings.runs.get())};
+        if (!get && p.size() == 5 && p[4] == "reconcile") {
+            fields(body, {"action", "attempt", "request_sha256"});
+            Value result;
+            try { state.transaction([&] { result = delegation::reconcile(state, p[3], body); }); }
+            catch (const std::invalid_argument&) { throw BadRequest(409, "stale_reconciliation"); }
+            return {200, result};
+        }
+        throw BadRequest(404, "unknown_route");
+    }
     if (p[2] == "events" && get) {
         if (p.size() == 3) return {200, list("trigger-events", req.after)};
         if (p.size() == 4) {
@@ -952,6 +1003,7 @@ std::pair<int, Value> Control::profile_request(const Request& req, const std::ve
     if (p[2] != "profiles") throw BadRequest(404, "unknown_route");
     if (get && p.size() == 3) {
         auto preview = catalog.preview();
+        if (catalog.delegations.size()) preview.set("delegations", bindings());
         preview.set("triggers", profiles::status(state, rules, now_seconds()));
         return {200, preview};
     }
@@ -968,7 +1020,8 @@ std::pair<int, Value> Control::profile_request(const Request& req, const std::ve
         return {201, result};
     }
     if (p[4] != "start") throw BadRequest(404, "unknown_route");
-    fields(body, {"revision", "idempotency_key", "run_now"});
+    fields(body, {"revision", "idempotency_key", "run_now", "delegation"});
+    if (body.has("delegation") && plan.mode != "research") throw BadRequest(400, "invalid_delegation_caller");
     if (plan.mode != "standing" && body.has("run_now")) throw BadRequest(400, "invalid_mode");
     return {202, replay("profile:" + p[3], body, [&] {
         const auto key = "manual:" + p[3] + ":" + field(body, "idempotency_key");
@@ -978,7 +1031,8 @@ std::pair<int, Value> Control::profile_request(const Request& req, const std::ve
         admission.set("key", key);
         Value result;
         if (plan.mode == "research") {
-            try { result = settings.runs->submit_profile(plan, key, research_policies.str(p[3])); }
+            if (auto selection = body.find("delegation")) result = delegate(p[3], *selection, key);
+            else try { result = settings.runs->submit_profile(plan, key, research_policies.str(p[3])); }
             catch (const std::invalid_argument&) { throw BadRequest(409, "research_admission_refused"); }
             admission.set("research_sha256", research_policies.str(p[3]));
         } else {
@@ -1185,6 +1239,13 @@ Value Control::activate(const Value& body, const Value& config, const Spec& spec
     } else {
         collection.set("deadline", now + config.integer("max_seconds"));
         collection.set("max_requests", config.integer("max_requests"));
+        if (auto p = config.find("delegation")) {
+            collection.set("authorization", p->str("approval"));
+            collection.set("delegation", p->str("run_id"));
+            collection.set("request_sha256", ai::content_digest_of(*p));
+            collection.set("deadline", p->integer("deadline"));
+            collection.set("max_requests", p->integer("max_requests"));
+        }
         if (body.has("await_rounds")) collection.set("await_rounds", planner);
     }
     if (run_now) queue(collection, now);
@@ -1288,6 +1349,9 @@ Value Control::action(Value collection, const Value& body) {
     auto id = collection.str("id");
     return replay("action:" + id, body, [&] {
         auto verb = field(body, "action"), status = collection.str("state");
+        if (collection.has("delegation") && verb != "pause" && verb != "resume" && verb != "cancel" && verb != "retry_delivery" &&
+            !(verb == "recover" && collection.str("recovery_hold") != "provider_outcome_unknown"))
+            throw BadRequest(409, "delegation_action_refused");
         const bool waiting = status == "paused" || status == "held";
         const bool mission = collection.str("mode") == "mission";
         if (verb == "retry_delivery" && status != "cancelling" && !(mission && (waiting || status == "pausing")))
@@ -1816,7 +1880,7 @@ std::pair<int, Value> Control::dispatch(const Request& req) {
         if (get && p.size() == 4 && p[3] == "history") return {200, list("catalog-history", req.after)};
         return {200, catalog_request(req, p.size() == 4 ? p[3] : "")};
     }
-    if (p[2] == "profiles" || p[2] == "sites" || p[2] == "triggers" || p[2] == "events" || p[2] == "profile-runs")
+    if (p[2] == "profiles" || p[2] == "delegations" || p[2] == "sites" || p[2] == "triggers" || p[2] == "events" || p[2] == "profile-runs")
         return profile_request(req, p);
     if (p[2] == "capabilities" && p.size() == 3 && get) return {200, capabilities};
     if (p[2] == "metrics" && p.size() == 3 && get) return {200, metrics()};
@@ -1987,6 +2051,11 @@ void Control::run(Value collection, Value record, std::optional<Work>& slot) {
             if (pins && pins->str(target) == ai::content_digest_of(rule)) kept.set(target, rule);
         source_rules.set("rules", kept);
     }
+    if (!delivery_only && collection.has("delegation")) {
+        auto p = fetch("delegation-requests", collection.str("delegation"));
+        spec.max_body_bytes = std::min<long long>(spec.max_body_bytes, p.integer("max_bytes") / p.integer("max_requests"));
+        source_rules = ai::fields({{"delegation", p}});
+    }
     std::packaged_task<Value()> task([this, spec = std::move(spec), id, run_id,
                                                   source_rules = std::move(source_rules),
                                                   collection = std::move(collection), mission, cancel, delivery_only,
@@ -2012,7 +2081,8 @@ void Control::run(Value collection, Value record, std::optional<Work>& slot) {
             return delivery_only || exhausted->load() || interrupt_fetch();
         };
         std::function<double()> request_time;
-        if (watch_request_max_items > 0) {
+        const auto* delegated = source_rules.find("delegation");
+        if (watch_request_max_items > 0 || (delegated && delegated->str("route") == "api")) {
             request_time = [deadline, stopped] { return stopped() ? 0.0 : deadline - now_seconds(); };
         } else if (mission) {
             request_time = [this, deadline, budget, id, stopped, exhausted] {
@@ -2127,7 +2197,7 @@ void Control::finish(std::optional<Work>& slot) {
         }
     }
     state.transaction([&] {
-        if (standing) {
+        if (standing || (collection.has("delegation") && !flag(record, "delivery_only"))) {
             const auto kind = standing_delivery_receipts(id + "-" + run_id);
             auto batches = Value::array();
             long long written = 0;
@@ -2152,9 +2222,8 @@ void Control::finish(std::optional<Work>& slot) {
                 state.control_clear(kind);
             }
             if (saved) state.control_erase(checkpoint_kind, id);
-        } else {
-            state.control_erase(mission_checkpoint, id);
         }
+        if (!standing) state.control_erase(mission_checkpoint, id);
         record.set("receipt", std::move(receipt));
         apply_profile(collection);
         apply_publisher_refresh(collection);
@@ -2186,6 +2255,8 @@ void Control::tick(bool stopping) {
     if (stopping && checkpoint_standing_on_stop) stop_standing.store(true);
     for (auto* slot : slots()) finish(*slot);
     if (stopping) return;
+    if (pending_delegations && !draining)
+        pending_delegations = delegation::advance(state, catalog, bindings(), settings.runs.get(), static_cast<long long>(now_seconds()));
     if (pending_events && !draining && queue_refusal().empty()) process_events();
     const auto now = now_seconds();
     const bool overlap_sources = flag(capabilities, "parallel_standing_sources");
@@ -2248,6 +2319,22 @@ void Control::tick(bool stopping) {
                     put("collections", id, collection);
                 });
                 continue;
+            }
+            if (collection.has("delegation") && !flag(record, "delivery_only") && !active.empty()) {
+                delegation::Request request{fetch("delegation-requests", collection.str("delegation"))};
+                if (request.id() != collection.str("request_sha256") || !request.approved(bindings(), static_cast<long long>(now))) {
+                    collection.set("state", "cancelling");
+                    collection.set("completion_reason", "authorization_refused");
+                    put("collections", id, collection);
+                    continue;
+                }
+                if (state.control_get("provider-inflight", "mission-" + id)) {
+                    collection.set("state", "held");
+                    collection.set("recovery_hold", "provider_outcome_unknown");
+                    collection.set("before_hold", status);
+                    put("collections", id, collection);
+                    continue;
+                }
             }
             const auto scheduled = time_field(collection, "next_run_at");
             // Retrying delivery never acquires the sources due on this timer.

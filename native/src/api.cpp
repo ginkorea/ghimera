@@ -70,17 +70,22 @@ std::string api_cursor_url(const std::string& endpoint, const std::string& param
     return url;
 }
 
-bool reserve_api_units(State& state, const ApiRecipe& api, double now) {
-    if (api.quota_scope.empty()) return true;
-    const auto key = api.quota_scope + ":" + quota_day(api, now);
+bool reserve_api_units(State& state, const ApiRecipe& api, double now, const std::function<bool()>& debit) {
+    if (api.quota_scope.empty() && !debit) return true;
+    const auto key = api.quota_scope.empty() ? "" : api.quota_scope + ":" + quota_day(api, now);
     bool reserved = false;
     state.transaction([&] {
+        if (key.empty()) {
+            reserved = debit();
+            return;
+        }
         if (state.control_get("api_quota_holds", key)) return;
         const auto held = state.control_get("api_quota_units", key);
         const auto imported = state.control_get("api_quota_imported_units", key);
         const auto used = held ? std::stoll(*held) : 0;
         const auto prior = imported ? std::stoll(*imported) : 0;
         if (used > api.daily_units - api.reserve_units - api.request_units - prior) return;
+        if (debit && !debit()) return;
         state.control_set("api_quota_units", key, std::to_string(used + api.request_units));
         reserved = true;
     });

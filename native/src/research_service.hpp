@@ -40,6 +40,7 @@ public:
     static Recipe read_base(const Value& command);
     static std::pair<Recipe, Value> derive(const profiles::Plan& plan, const Recipe& recipe, const std::string& source, long long max_input);
     std::string preview(const profiles::Plan& plan) const;
+    Value submit_delegated(const profiles::Plan& plan, const std::string& key, const std::string& approved, const Value& evidence);
     Value submit_profile(const profiles::Plan& plan, const std::string& key, const std::string& approved = {});
     Value inspect(const std::string& id) const;
     bool contains_origin(const std::string& id, const std::string& origin) const;
