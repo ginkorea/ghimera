@@ -20,6 +20,7 @@
 #include "research_fakes.hpp"
 #include "run_tools.hpp"
 #include "runner_pages.hpp"
+#include "site_discovery.hpp"
 #include "source_feeds.hpp"
 #include "source_rules.hpp"
 #include "source_versions.hpp"
@@ -936,6 +937,9 @@ TEST(shared_research_readers_parse_and_replay_original_bytes) {
             CHECK_THROWS(ai::page_settings(config));
             const auto cases = json::parse(read_file(std::string(GHN_FIXTURES) + "/source_feeds.json"));
             config.set("source_feeds", *cases.as_array().front().find("policy"));
+            auto wrong = config;
+            wrong.find("research")->set("content_types", Array{"application/json"});
+            CHECK_THROWS(ai::page_settings(wrong));
         }
         d.scope.content_types = {mime};
         d.web[url] = {answer(body, mime)};
@@ -982,4 +986,94 @@ TEST(shared_research_readers_keep_verified_record_relationships) {
         if (one.str("url") == url)
             one.find("extracted")->find("native_rows")->as_array().front().set("id", "another-notice");
     CHECK_THROWS(check_result(result));
+}
+
+TEST(harbour_originals_across_profiles) {
+    using namespace ghn;
+    SourceJobs d;
+    const std::string root = "https://example.org/";
+    const auto home = root + "start";
+    d.pages[home] = R"(<html><head><title>Harbour bureau</title>
+        <link rel="alternate" type="application/rss+xml" href="/news.xml">
+        <link rel="alternate" type="application/atom+xml" href="/updates.xml">
+        <link rel="alternate" type="application/feed+json" href="/news.json">
+        </head><body><p>The harbour bureau spoke about new ports today. The lead said that the ports open in spring.</p>
+        <a href="/quay">The quay</a></body></html>)";
+    d.pages[root + "robots.txt"] += "Sitemap: https://example.org/map.xml\n";
+    d.answers[root + "news.xml"] = answer(R"(<rss version="2.0"><channel><title>Port</title>
+        <item><link>https://example.org/bridge</link></item>
+        <item><link>https://example.org/quay</link></item></channel></rss>)", "application/rss+xml");
+    d.answers[root + "updates.xml"] = answer(R"(<feed xmlns="http://www.w3.org/2005/Atom">
+        <entry><link href="https://example.org/rail"/></entry></feed>)", "application/atom+xml");
+    d.answers[root + "news.json"] = answer(R"({"version":"https://jsonfeed.org/version/1.1",
+        "title":"Ferries","items":[{"id":"1","url":"/ferry"}]})", "application/feed+json");
+    d.answers[root + "map.xml"] = answer(R"(<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+        <url><loc>https://example.org/dock</loc></url></urlset>)", "application/xml");
+    std::map<std::string, std::string> inventory;
+    for (const std::string name : {"quay", "bridge", "rail", "ferry", "dock"}) {
+        d.page(name, name == "dock" ? "The lead said that the ports open in spring." : "The harbour bureau announced the " + name + " opens tomorrow.");
+        inventory.emplace(root + name, sha256_hex(d.pages.at(root + name)));
+    }
+    auto landing = answer(d.pages[home]);
+    landing.final_url = home;
+    auto robots = answer(d.pages[root + "robots.txt"], "text/plain");
+    robots.final_url = root + "robots.txt";
+    const auto published = discover_sources(home, landing, &robots, RobotsRules::parse(robots.body));
+    auto draft = profiles::starter("port", home, "item", "web_news");
+    draft.find("sites")->find("port")->set("robots", fields({{"crawl_delay", true}}));
+    draft = profiles::discovery_draft(draft, "port", published);
+    auto& profiles = *draft.find("profiles");
+    profiles.find("monitor")->set("enabled", true);
+    profiles.set("collect", json::parse(R"({"mode":"mission","sites":["port"],"record_source":"web_news",
+        "limits":{"max_requests":20,"max_seconds":120}})"));
+    profiles.set("study", json::parse(R"({"mode":"research","sites":["port"],"record_source":"web_news",
+        "intent":"Collect every harbour bureau report on new ports","languages":["en"],
+        "limits":{"max_questions":3,"max_queries_per_round":3,"max_pages_per_round":12}})"));
+    const auto plans = ghn::profiles::compile(draft).plans;
+    const auto& study = plans.at("study");
+    for (auto id : {"monitor", "collect"}) {
+        const auto& plan = plans.at(id);
+        CHECK(plan.sites == study.sites);
+        Pages run;
+        run.decisions = Decisions{};
+        run.decisions.load_toml(read_file(d.dir + "/decisions.toml"));
+        for (const auto& [url, data] : d.pages)
+            run.web[url] = {answer(data, url.ends_with("/robots.txt") ? "text/plain" : "text/html")};
+        for (const auto& [url, response] : d.answers) run.web[url] = {response};
+        if (plan.mode == "mission") run.options.page_namespace = "private";
+        Runner runner(run, run.state, run.pacer, run.decisions, run.options);
+        const auto result = runner.run(plan.spec, id);
+        auto missing = inventory;
+        for (const auto& item : result.items) {
+            CHECK_EQ(item.find("watch")->str("body_sha256"), inventory.at(item.str("url")));
+            CHECK_EQ(item.integer("version"), 1);
+            CHECK_EQ(missing.erase(item.str("url")), 1U);
+        }
+        CHECK(missing.empty());
+    }
+
+    d.found_later = "start";
+    for (const auto role : {"analyst", "reviewer"}) {
+        auto& context = *d.table("models").find(role)->find("context");
+        context.set("max_documents", 10);
+        context.set("max_chars", 5000);
+    }
+    d.recipe.set("min_link_score", 0.0);
+    const auto cases = json::parse(read_file(std::string(GHN_FIXTURES) + "/source_feeds.json"));
+    d.recipe.set("source_feeds", *cases.as_array().front().find("policy"));
+    d.table("extraction").set("profiles", *study.research.find("profiles"));
+    d.table("research").set("content_types", Array{"text/html", "application/rss+xml", "application/atom+xml",
+                                                    "application/feed+json", "application/xml"});
+    d.table("research").set("max_pages_per_round", study.limits.integer("max_pages_per_round"));
+    write_file_atomic(d.dir + "/question.json", json::dump(*study.research.find("request")));
+    const int status = d.run(d.job());
+    if (status) std::cerr << d.complaint << d.said.substr(0, 300);
+    CHECK_EQ(status, 0);
+    const auto result = d.sealed().result;
+    CHECK(d.sound());
+    CHECK_EQ(result.find("harvest")->find("documents")->size(), 10U);
+    for (const auto& [url, digest] : inventory) {
+        CHECK_EQ(document(result, url).str("sha256"), digest);
+        CHECK_EQ(std::count(d.asked.begin(), d.asked.end(), url), 1);
+    }
 }

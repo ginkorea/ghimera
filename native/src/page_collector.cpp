@@ -16,6 +16,18 @@ PageNavigation::PageNavigation(const Site& site) : site_(site) {
     for (const auto& term : site.terms) terms_.push_back(ascii_lower(term));
 }
 
+namespace {
+bool matches(const std::vector<Regex>& rules, const std::string& url) {
+    return std::ranges::any_of(rules, [&](const Regex& rule) { return rule.search(url).has_value(); });
+}
+}  // namespace
+
+bool PageNavigation::stopped(const std::string& url) const { return matches(stop_, url); }
+
+bool PageNavigation::selected(const std::string& url) const {
+    return follow_.empty() || matches(follow_, url) || matches(paginate_, url);
+}
+
 PageNavigation::Target PageNavigation::classify(const Seed& seed, const std::string& base,
                                                 const std::string& link, const std::string& text,
                                                 bool publisher, bool durable) const {
@@ -26,23 +38,18 @@ PageNavigation::Target PageNavigation::classify(const Seed& seed, const std::str
         if ((address.scheme != "http" && address.scheme != "https") ||
             address.netloc.find('@') != std::string::npos) return {};
     }
-    const auto matches = [&](const std::vector<Regex>& rules) {
-        return std::any_of(rules.begin(), rules.end(), [&](const auto& rule) {
-            return rule.search(url).has_value();
-        });
-    };
-    if (matches(stop_) || !site_.allows(url_host(url))) return {};
-    const bool section = matches(explore_);
+    if (stopped(url) || !site_.allows(url_host(url))) return {};
+    const bool section = matches(explore_, url);
     // API answers can lead to more rows. Only their other links default to articles.
     bool article = follow_.empty() ? (seed.kind == "json" ? !section : publisher && seed.kind == "feed")
-                                   : matches(follow_);
+                                   : matches(follow_, url);
     if (article && !terms_.empty()) {
         const auto haystack = ascii_lower(text + " " + url);
         article = std::any_of(terms_.begin(), terms_.end(), [&](const auto& term) {
             return haystack.find(term) != std::string::npos;
         });
     }
-    const bool next = !article && matches(paginate_);
+    const bool next = !article && matches(paginate_, url);
     return {std::move(url), section, article, next};
 }
 

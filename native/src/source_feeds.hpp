@@ -12,6 +12,8 @@ namespace ghn::ai {
 
 json::Value read_source_feeds(const json::Value& raw);  // SourceFeedConfig; throws SpecError
 
+bool permits_feed(const json::Value& policy, const std::string& kind, const std::string& mime);
+
 // A SourceFeedEvidence record. Throws std::invalid_argument when the bytes are no feed the settings take.
 json::Value read_feed(const std::string& raw, const std::string& url, const std::string& content_type, const json::Value& policy);
 

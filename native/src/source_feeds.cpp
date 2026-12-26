@@ -328,6 +328,13 @@ json::Value read_source_feeds(const Value& raw) {
     return policy;
 }
 
+bool permits_feed(const Value& policy, const std::string& kind, const std::string& mime) {
+    const auto formats = texts(policy, "formats");
+    if (kind == "sitemap") return kXml.contains(mime) && holds(formats, "sitemap");
+    if (kJson.contains(mime)) return holds(formats, "json_feed") && !record::given(policy, "site_api");
+    return kXml.contains(mime) && (holds(formats, "rss") || holds(formats, "atom"));
+}
+
 std::string feed_title(const Value& feed) {
     if (const auto title = feed.str("title"); !title.empty()) return title;
     for (const auto& entry : feed.find("entries")->as_array())

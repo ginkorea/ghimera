@@ -9,10 +9,10 @@
 #include "url.hpp"
 #include "util.hpp"
 
-namespace ghn::profiles {
+namespace ghn {
 
-Value discover_site(Value draft, const std::string& id, const std::string& url,
-                    const Response& response, const Response* robots_file, const RobotsRules& robots) {
+PublishedSources discover_sources(const std::string& url, const Response& response,
+                                  const Response* robots_file, const RobotsRules& robots) {
     const auto type = response.content_type();
     if (response.final_url != url || response.status != 200 || response.truncated || response.body.empty() ||
         (type != "text/html" && type != "application/xhtml+xml"))
@@ -28,14 +28,13 @@ Value discover_site(Value draft, const std::string& id, const std::string& url,
     const HtmlDoc doc(text);
     const auto base = html_base_url(doc, url);
     std::set<std::string> seen{canonical_url(url)};
-    json::Array feeds, maps;
+    std::vector<std::string> feeds, maps;
     const auto add = [&](const std::string& target, bool sitemap) {
         auto& destinations = sitemap ? maps : feeds;
         // Never copy an opaque query or fragment into a reusable configuration.
         if (destinations.size() >= 8 || target.find_first_of("?#") != std::string::npos || !eligible(target)) return;
         const auto seed = canonical_url(target);
-        if (seen.insert(seed).second)
-            destinations.push_back(ai::fields({{"url", seed}, {"kind", sitemap ? "sitemap" : "feed"}}));
+        if (seen.insert(seed).second) destinations.push_back(seed);
     };
 
     // Read explicit publisher declarations only. A normal hyperlink is never taken as a feed.
@@ -78,11 +77,18 @@ Value discover_site(Value draft, const std::string& id, const std::string& url,
             }
         }
 
+    return {origin, listing, std::move(feeds), std::move(maps)};
+}
+
+namespace profiles {
+
+Value discovery_draft(Value draft, const std::string& id, const PublishedSources& sources) {
+    const auto& [origin, listing, feeds, maps] = sources;
     auto& site = *draft.find("sites")->find(id);
     auto& seeds = site.find("seeds")->as_array();
     if (listing) seeds.front().set("kind", "list");
-    for (auto& seed : feeds) seeds.push_back(std::move(seed));
-    for (auto& seed : maps) seeds.push_back(std::move(seed));
+    for (const auto& url : feeds) seeds.push_back(ai::fields({{"url", url}, {"kind", "feed"}}));
+    for (const auto& url : maps) seeds.push_back(ai::fields({{"url", url}, {"kind", "sitemap"}}));
     if (listing || seeds.size() > 1) {
         // Escape the literal origin in a pattern compatible with both regex engines.
         std::string follow = "^";
@@ -100,4 +106,5 @@ Value discover_site(Value draft, const std::string& id, const std::string& url,
     return draft;
 }
 
-}  // namespace ghn::profiles
+}  // namespace profiles
+}  // namespace ghn

@@ -14,6 +14,8 @@ public:
         bool section = false, article = false, next = false;
     };
     explicit PageNavigation(const Site& site);
+    bool stopped(const std::string& url) const;
+    bool selected(const std::string& url) const;
     Target classify(const Seed& seed, const std::string& base, const std::string& link,
                     const std::string& text, bool publisher, bool durable) const;
 

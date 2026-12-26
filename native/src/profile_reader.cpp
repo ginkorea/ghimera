@@ -9,7 +9,8 @@
 #include "record_shapes.hpp"
 #include "records.hpp"
 #include "registry.hpp"
-#include "rx.hpp"
+#include "page_collector.hpp"
+#include "source_feeds.hpp"
 #include "strict.hpp"
 #include "url.hpp"
 
@@ -18,9 +19,6 @@ namespace {
 bool contains(const json::Value& policy, const char* key, const std::string& value) {
     const auto* list = policy.find(key);
     return list && list->is_array() && std::ranges::find(list->as_array(), json::Value(value)) != list->as_array().end();
-}
-bool matches(const std::vector<std::string>& rules, const std::string& url) {
-    return std::ranges::any_of(rules, [&](const auto& rule) { return Regex(rule).search(url).has_value(); });
 }
 }  // namespace
 
@@ -87,10 +85,9 @@ void install_reader(RunnerPages::Settings& settings, const json::Value& profile,
             bool approved = false;
             if (settings.feeds.is_object()) {
                 const auto& f = settings.feeds;
-                const bool format = seed.kind == "sitemap" ? contains(f, "formats", "sitemap") :
-                    contains(f, "formats", "rss") || contains(f, "formats", "atom") || contains(f, "formats", "json_feed");
                 for (const auto& type : f.find("content_types")->as_array())
-                    approved |= format && contains(*policy, "content_types", type.as_string());
+                    approved |= permits_feed(f, seed.kind, type.as_string()) &&
+                                contains(*policy, "content_types", type.as_string());
                 if (seed.attachments && !f.find("include_attachments")->as_bool()) strict::refuse(id, "feed attachments are disabled");
             }
             if (!approved) strict::refuse(id, "enable " + seed.kind + " in source_feeds and approve its MIME type in research.content_types");
@@ -103,14 +100,14 @@ const Seed* seed_at(const Site& site, const std::string& url) {
     for (const auto& seed : site.seeds) if (url_defrag(seed.url) == url_defrag(url)) return &seed;
     return nullptr;
 }
-bool stopped(const Site& site, const std::string& url) { return matches(site.stop, url); }
+bool stopped(const Site& site, const std::string& url) { return PageNavigation(site).stopped(url); }
 
 void select_leads(const Site& site, KeptPage& page) {
     const auto* seed = seed_at(site, page.url);
     const bool listing = seed && seed->kind != "item";
+    const PageNavigation navigation(site);
     std::erase_if(page.links, [&](const auto& link) {
-        return stopped(site, link.url) || (listing && !site.follow.empty() &&
-               !matches(site.follow, link.url) && !matches(site.paginate, link.url));
+        return navigation.stopped(link.url) || (listing && !navigation.selected(link.url));
     });
     if (site.max_links_per_page && page.links.size() > static_cast<size_t>(site.max_links_per_page))
         page.links.resize(site.max_links_per_page);

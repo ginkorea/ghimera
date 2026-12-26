@@ -491,8 +491,9 @@ int try_command(const std::vector<std::string>& arguments, std::ostream& out, st
         if (!gate.ok || (!gate.api_terms && policy == options.robots->entries.end()))
             throw SpecError("discovery requires the landing page's source decision and robots policy");
         const auto& rules = gate.robots_override || gate.api_terms ? unrestricted : policy->second->rules;
-        auto proposal = profiles::discover_site(std::move(draft), discovery_id, landing, page->second,
+        const auto sources = discover_sources(landing, page->second,
             robots == net.pages().end() ? nullptr : &robots->second, rules);
+        auto proposal = profiles::discovery_draft(std::move(draft), discovery_id, sources);
         out << json::dump(proposal, {.sort_keys = true}) << "\n";
         return 0;
     }
