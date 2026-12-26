@@ -8,6 +8,7 @@ git diff --check "${1:-HEAD}" --
 modules=(scripts/capabilities.py scripts/benchmark_service.py native/tests/control_{fixtures,discovery}.py)
 "$python" -m ruff check "${modules[@]}"
 "$python" -m ruff format --check "${modules[@]}"
-"$python" -m ruff check --select F native/tests/test_control.py
-"$formatter" --dry-run --Werror native/src/{coverage,site_discovery,page_collector,profile_reader}.{cpp,hpp}
+"$python" -m ruff check --select F,I native/tests/test_{control,service_command,golive_api,watch_command}.py
+"$formatter" --dry-run --Werror native/src/{coverage,site_discovery,page_collector,profile_reader,run_reports}.{cpp,hpp} \
+    native/src/runner_discovery.cpp
 "$python" scripts/capabilities.py >/dev/null
