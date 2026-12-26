@@ -23,6 +23,13 @@ pub unsafe extern "C" fn ghn_tokenizer_open(data: *const u8, size: usize, pad: *
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn ghn_tokenizer_max_id(model: *const Tokenizer) -> u32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        (*model).get_vocab(true).into_values().max().unwrap_or(u32::MAX)
+    })).unwrap_or(u32::MAX)
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn ghn_tokenizer_close(model: *mut Tokenizer) {
     drop(Box::from_raw(model));
 }

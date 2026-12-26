@@ -15,8 +15,8 @@
 #include "fake_service.hpp"
 #ifdef GHN_ONNX
 #include "page_inference.hpp"
-#include "spec.hpp"
 #endif
+#include "spec.hpp"
 #include "recall.hpp"
 #include "record_shapes.hpp"
 #include "search_history.hpp"
@@ -943,6 +943,37 @@ TEST(a_person_makes_fills_searches_and_checks_a_store) {
     CHECK(says(failure([&] { store_command({"add", file, home + "/run.json"}, out); }), "credential for http"));
 }
 
+#if defined(GHN_TOKENIZERS) || defined(GHN_ONNX)
+static void replay_local(const std::string& root, const Value& raw, const RerankPolicy& policy, const std::string& tamper) {
+    const auto config = read_corpus_config(settings(root + "/store", {{"schema", "ghimera.corpus/2"}, {"reranking", raw}}));
+    Corpus corpus(config, true);
+    Digests encoder(config.encoder), queries(config.query_encoder);
+    corpus.append(fixture_json("harvest.json.gz"), encoder);
+    const auto retrieval = hybrid(4, 4);
+    const auto budget = read_research_reranking(*fixture_json("reranked.json.gz").find("policy"), "p");
+    Log log;
+    ModelLog models(log, kModelWork);
+    RunReranking run(budget, {{corpus.id(), config.identity(), config.query_encoder.record, retrieval.record}}, models, log);
+    auto search = [&](std::optional<long long> replay) {
+        auto question = ask("ports", 2, retrieval);
+        const auto invoker = run.decide({"discovery", "request", replay});
+        question.invoker = invoker.get();
+        return corpus.search(question, queries);
+    };
+    const auto first = search({});
+    CHECK_EQ(first.find("reranking_run")->integer("ack_sequence"), 1);
+    const auto calls = queries.asked.size();
+    write_file_atomic(tamper, "tampered");
+    CHECK_THROWS(make_reranker(policy)->prepare());
+    const auto again = search(0);
+    CHECK_EQ(again.find("reranking_run")->integer("replay_sequence"), 2);
+    CHECK_EQ(run.use().calls, 1);
+    CHECK_EQ(queries.asked.size(), calls);
+    CHECK(*first.find("reranking") == *again.find("reranking"));
+    CHECK(run.unanswered().empty());
+}
+#endif
+
 #ifdef GHN_ONNX
 TEST(onnx_ranker_checks_the_declared_pairs_and_replays_without_the_files) {
     const auto root = scratch(), files = root + "/model", work = root + "/worker";
@@ -976,32 +1007,7 @@ TEST(onnx_ranker_checks_the_declared_pairs_and_replays_without_the_files) {
     auto wrong = raw;
     wrong.find("onnx")->set("onnxruntime_version", "unapproved");
     CHECK_THROWS(make_reranker(read_rerank_policy(wrong, "policy"))->prepare());
-    const auto config = read_corpus_config(settings(root + "/store", {{"schema", "ghimera.corpus/2"}, {"reranking", raw}}));
-    Corpus corpus(config, true);
-    Digests encoder(config.encoder), queries(config.query_encoder);
-    corpus.append(fixture_json("harvest.json.gz"), encoder);
-    const auto retrieval = hybrid(4, 4);
-    const auto budget = read_research_reranking(*fixture_json("reranked.json.gz").find("policy"), "p");
-    Log log;
-    ModelLog models(log, kModelWork);
-    RunReranking run(budget, {{corpus.id(), config.identity(), config.query_encoder.record, retrieval.record}}, models, log);
-    auto search = [&](std::optional<long long> replay) {
-        auto question = ask("ports", 2, retrieval);
-        const auto invoker = run.decide({"discovery", "request", replay});
-        question.invoker = invoker.get();
-        return corpus.search(question, queries);
-    };
-    const auto first = search({});
-    CHECK_EQ(first.find("reranking_run")->integer("ack_sequence"), 1);
-    const auto calls = queries.asked.size();
-    write_file_atomic(files + "/vocab.txt", "tampered");
-    CHECK_THROWS(make_reranker(policy)->prepare());
-    const auto again = search(0);
-    CHECK_EQ(again.find("reranking_run")->integer("replay_sequence"), 2);
-    CHECK_EQ(run.use().calls, 1);
-    CHECK_EQ(queries.asked.size(), calls);
-    CHECK(*first.find("reranking") == *again.find("reranking"));
-    CHECK(run.unanswered().empty());
+    replay_local(root, raw, policy, files + "/vocab.txt");
 }
 #endif
 
@@ -1045,5 +1051,72 @@ TEST(native_tokenizer_json_keeps_full_bpe_pairs_and_unicode_normalization) {
     CHECK_THROWS(make_reranker(read_rerank_policy(raw, "policy"))->prepare());
     config.set("tokenizers_version", "other");
     CHECK_THROWS(read_rerank_policy(raw, "policy"));
+}
+#endif
+
+#ifdef GHN_TOKENIZERS
+TEST(native_safetensors_score_pytorch_checkpoints_and_replay_without_weights) {
+    const auto fixtures = std::string(GHN_FIXTURES) + "/page-models/";
+    for (const auto* name : {"bert", "roberta", "xlm-roberta"}) {
+        const auto root = scratch(), files = root + "/model", folder = fixtures + name + "/";
+        make_dirs(files);
+        auto raw = toml_to_json(read_file(fixtures + "ranking.toml"));
+        raw.set("work_directory", root + "/worker");
+        raw.set("model_directory", files);
+        raw.set("runtime", "native_safetensors/1");
+        raw.set("max_artifact_bytes", 65536);
+        raw.erase("onnx");
+        raw.set("safetensors", object({{"tokenizer_file","tokenizer.json"}, {"tokenizers_version","0.23.2"},
+                                      {"pad_id",0}, {"pad_token","[PAD]"}}));
+        auto artifacts = Value::array();
+        for (const std::string file : {"config.json","model.safetensors","tokenizer.json"}) {
+            const bool tokenizer = file == "tokenizer.json";
+            const auto data = read_file((tokenizer ? fixtures : folder) + file);
+            write_file_atomic(files + "/" + file, data);
+            artifacts.push(object({{"path", file}, {"role", tokenizer ? "tokenizer" : "model"}, {"sha256",sha256_hex(data)}}));
+        }
+        raw.set("artifacts",artifacts);
+        const auto policy = read_rerank_policy(raw,"reranking");
+        CHECK(record::read("OfflineRerankingConfig", policy.record) == policy.record);
+        const std::vector<RerankCandidate> rows{{1,"one",sha256_hex("ＰＯＲＴs"),"ＰＯＲＴs","en",1},
+                                                {2,"two",sha256_hex("port"),"port","en",1}};
+        auto model = make_reranker(policy);
+        model->prepare();
+        auto result = model->score(rerank_request(policy,"c",sha256_hex("config"),1,"port",rows));
+        auto expected = json::parse(read_file(folder+"expected.json"));
+        for (size_t i = 0; i < 2; ++i) {
+            const auto& score = result.find("scores")->as_array().at(i);
+            CHECK_EQ(score.integer("pair_tokens"), 6 - int(i));
+            CHECK(std::abs(score.find("logit")->as_number() - expected.as_array()[i].as_number()) < 0.000002);
+        }
+        model.reset();
+        replay_local(root, raw, policy, files + "/model.safetensors");
+        if (std::string(name) != "bert") continue;
+        const auto refuse_file = [&](size_t idx, const std::string& data) {
+            auto& file = raw.find("artifacts")->as_array()[idx];
+            file.set("sha256", sha256_hex(data));
+            write_file_atomic(files + "/" + file.str("path"), data);
+            CHECK_THROWS(make_reranker(read_rerank_policy(raw,"policy"))->prepare());
+        };
+        refuse_file(1,"not a tensor file");
+        auto weights = read_file(folder+"model.safetensors");
+        refuse_file(1,weights.substr(0,weights.size()-1));
+        auto overlap = weights;
+        overlap.replace(overlap.find("[0,")+1,1,"1");
+        refuse_file(1,overlap);
+        write_file_atomic(files+"/model.safetensors",weights);
+        raw.set("artifacts",artifacts);
+        auto config = json::parse(read_file(folder+"config.json"));
+        config.set("model_type","other");
+        refuse_file(0,json::dump(config));
+        config.set("model_type","bert");
+        config.set("auto_map",Value::object());
+        refuse_file(0,json::dump(config));
+        config.erase("auto_map");
+        config.set("hidden_size",7);
+        refuse_file(0,json::dump(config));
+        raw.find("artifacts")->as_array()[1].set("path","pytorch_model.bin");
+        CHECK_THROWS(read_rerank_policy(raw,"policy"));
+    }
 }
 #endif

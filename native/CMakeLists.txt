@@ -52,6 +52,7 @@ target_link_libraries(ghn_core PUBLIC PkgConfig::LIBXML2 PkgConfig::SQLITE3 PkgC
 
 option(GHN_TOKENIZERS "Build the optional native Hugging Face Tokenizers adapter" OFF)
 if(GHN_TOKENIZERS)
+  target_sources(ghn_core PRIVATE src/safetensors.cpp)
   find_program(CARGO_EXECUTABLE cargo REQUIRED)
   set(tokenizer_source "${CMAKE_CURRENT_SOURCE_DIR}/tokenizers")
   set(tokenizer_target "${CMAKE_CURRENT_BINARY_DIR}/tokenizers")

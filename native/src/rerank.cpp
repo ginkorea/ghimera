@@ -87,9 +87,10 @@ RerankPolicy read_rerank_policy(const json::Value& raw, const std::string& where
     RerankPolicy p;
     const auto schema = m.one_of("schema", {"ghimera.offline-reranking/1", "ghimera.offline-reranking/2", "ghimera.offline-reranking/3"});
     const bool native = schema == "ghimera.offline-reranking/3";
-    const bool onnx = native || schema == "ghimera.offline-reranking/2";
-    p.runtime = native ? m.one_of("runtime", {kNativeRank, kJsonRank})
-                       : m.one_of("runtime", {onnx ? kOnnx : kTransformers});
+    const bool legacy_onnx = schema == "ghimera.offline-reranking/2";
+    p.runtime = native ? m.one_of("runtime", {kNativeRank, kJsonRank, kWeightsRank})
+                       : m.one_of("runtime", {legacy_onnx ? kOnnx : kTransformers});
+    const bool onnx = native ? p.runtime != kWeightsRank : legacy_onnx;
     p.model_id = m.filled("model_id");
     p.revision = m.filled("revision");
     m.one_of("score_semantics", {"single_relevance_logit"});
@@ -120,7 +121,7 @@ RerankPolicy read_rerank_policy(const json::Value& raw, const std::string& where
     const auto work = m.absolute_path("work_directory");
     if (starts_with(work + "/", p.model_directory + "/") || starts_with(p.model_directory + "/", work + "/"))
         refuse(where + ".work_directory", "and model_directory lie apart");
-    if (!onnx) {
+    if (!onnx && !native) {
         m.filled("torch_version");
         m.filled("transformers_version");
     }
@@ -158,6 +159,20 @@ RerankPolicy read_rerank_policy(const json::Value& raw, const std::string& where
         const auto ends = [&](const char* suffix) { return std::any_of(roles.begin(), roles.end(), [&](const auto& r) { return ends_with(r.first, suffix); }); };
         if (!roles.count("config.json") || !ends(".safetensors") || ends(".onnx"))
             refuse(where + ".artifacts", "holds config.json and .safetensors files, and no .onnx file");
+        if (native) {
+            Fields w(m.need("safetensors"), where + ".safetensors");
+            w.one_of("tokenizers_version", {"0.23.2"});
+            const auto file = w.text("tokenizer_file");
+            w.count("pad_id", 0, 2147483647);
+            w.filled("pad_token");
+            w.finish();
+            if (!ends_with(file, ".json") || roles[file] != "tokenizer" || roles["config.json"] != "model")
+                refuse(where + ".artifacts", "pin config.json and the JSON tokenizer in their respective roles");
+            for (const auto& [path, role] : roles)
+                if (ends_with(path, ".safetensors") && role != "model")
+                    refuse(where + ".artifacts", "weights must have the model role");
+            m.put("safetensors", w.out());
+        }
     }
     m.finish();
     p.record = m.out();
@@ -182,7 +197,9 @@ std::string artifact_problem(const RerankPolicy& policy) {
         if (kind == fs::file_type::directory ? !parents.count(name) : kind != fs::file_type::regular || !declared.count(name))
             return name + " is not among the declared model files";
         if (kind != fs::file_type::regular) continue;
-        if ((bytes += static_cast<long long>(at->file_size())) > policy.max_artifact_bytes) return "the model files are over max_artifact_bytes";
+        const auto size = at->file_size();
+        if (size > static_cast<uintmax_t>(policy.max_artifact_bytes - bytes)) return "the model files are over max_artifact_bytes";
+        bytes += static_cast<long long>(size);
     }
     if (error) return "model_directory cannot be read";
     for (const auto& [name, sha256] : declared) {
@@ -287,11 +304,11 @@ json::Value score_pairs(const RerankRequest& request, PairModel& model) {
 }
 
 std::unique_ptr<PassageReranker> make_reranker(const RerankPolicy& policy) {
-    if (policy.runtime == kNativeRank || policy.runtime == kJsonRank) return local_reranker(policy);
+    if (policy.runtime == kNativeRank || policy.runtime == kJsonRank || policy.runtime == kWeightsRank) return local_reranker(policy);
     throw CorpusError(policy.runtime == kOnnx
         ? "reranking.runtime onnx_sequence_classification/1 needs ONNX Runtime and its exact Python tokenizer integration. Native exports require explicit approval under schema /3"
-        : "reranking.runtime transformers_sequence_classification/1 needs PyTorch and Transformers, which have no C++ form here; "
-          "a compatible ONNX export may use the native WordPiece policy");
+        : "reranking.runtime transformers_sequence_classification/1 needs PyTorch and Transformers. "
+          "Compatible safetensors require explicit approval under schema /3");
 }
 
 }  // namespace ghn::corpus

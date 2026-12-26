@@ -2,6 +2,11 @@
 
 #ifdef GHN_ONNX
 #include <onnxruntime_cxx_api.h>
+#endif
+#ifdef GHN_TOKENIZERS
+#include "safetensors.hpp"
+#endif
+#if defined(GHN_ONNX) || defined(GHN_TOKENIZERS)
 #include <algorithm>
 #include <array>
 #include <map>
@@ -15,12 +20,22 @@
 
 namespace ghn::corpus {
 
-#ifndef GHN_ONNX
+#if !defined(GHN_ONNX) && !defined(GHN_TOKENIZERS)
 std::unique_ptr<PassageReranker> local_reranker(const RerankPolicy&) {
-    throw CorpusError("native reranking needs a build with GHN_ONNX");
+    throw CorpusError("native reranking needs a build with GHN_ONNX or GHN_TOKENIZERS");
 }
 int rank_helper(const std::vector<std::string>&) { return 2; }
 #else
+std::string ranking_artifact(const RerankPolicy& policy, const std::string& name) {
+    for (const auto& file : policy.artifacts) if (file.path == name) {
+        auto bytes = read_file(policy.model_directory + "/" + name);
+        if (static_cast<long long>(bytes.size()) > policy.max_artifact_bytes || sha256_hex(bytes) != file.sha256)
+            throw CorpusError("reranking artifact changed");
+        return bytes;
+    }
+    throw CorpusError("undeclared reranking artifact");
+}
+
 namespace {
 using json::Value;
 using Tokens = std::vector<int64_t>;
@@ -98,17 +113,6 @@ public:
     }
 };
 
-std::string artifact(const RerankPolicy& policy, const char* field) {
-    const auto name = required(policy.record, "onnx").str(field);
-    for (const auto& file : policy.artifacts) if (file.path == name) {
-        auto bytes = read_file(policy.model_directory + "/" + name);
-        if (static_cast<long long>(bytes.size()) > policy.max_artifact_bytes || sha256_hex(bytes) != file.sha256)
-            throw CorpusError("reranking artifact changed");
-        return bytes;
-    }
-    throw CorpusError("undeclared reranking artifact");
-}
-
 struct Pair {
     Tokens ids, types;
 };
@@ -116,6 +120,7 @@ struct Pair {
 #ifdef GHN_TOKENIZERS
 extern "C" {
 void* ghn_tokenizer_open(const char*, size_t, const char*, size_t, uint32_t);
+uint32_t ghn_tokenizer_max_id(const void*);
 void ghn_tokenizer_close(void*);
 size_t ghn_tokenizer_pair(const void*, const char*, size_t, const char*, size_t, int64_t*, int64_t*, size_t);
 }
@@ -129,8 +134,8 @@ class TokenizedModel : public PairModel {
     size_t limit_;
 protected:
     explicit TokenizedModel(const RerankPolicy& policy) : limit_(policy.max_pair_tokens) {
-        const auto bytes = artifact(policy, "tokenizer_file");
-        const auto& config = required(policy.record, "onnx");
+        const auto& config = required(policy.record, policy.runtime == kWeightsRank ? "safetensors" : "onnx");
+        const auto bytes = ranking_artifact(policy, config.str("tokenizer_file"));
         const auto pad = config.str("pad_token");
         const auto index = config.integer("pad_id");
         if (policy.runtime == kNativeRank) {
@@ -146,6 +151,10 @@ protected:
 #endif
         }
     }
+
+#ifdef GHN_TOKENIZERS
+    uint32_t max_id() const { return ghn_tokenizer_max_id(tokenizer_.get()); }
+#endif
 
     Pair encode(const std::string& query, const std::string& text) const {
         Pair pair;
@@ -179,6 +188,26 @@ protected:
     }
 };
 
+#ifdef GHN_TOKENIZERS
+class DirectModel final : public TokenizedModel {
+    std::unique_ptr<Classifier> classifier_;
+public:
+    explicit DirectModel(const RerankPolicy& policy)
+        : TokenizedModel(policy), classifier_(load_classifier(policy)) {
+        classifier_->validate(max_id(), encode("a", "b").types);
+    }
+    std::vector<double> predict(const std::string& query, const std::vector<std::string>& texts) override {
+        std::vector<double> scores;
+        for (const auto& text : texts) {
+            const auto pair = encode(query, text);
+            scores.push_back(classifier_->logit(pair.ids, pair.types));
+        }
+        return scores;
+    }
+};
+#endif
+
+#ifdef GHN_ONNX
 class SequenceModel final : public TokenizedModel {
     Ort::Env env_{ORT_LOGGING_LEVEL_FATAL, "ghimera-ranking"};
     Ort::Session session_{nullptr};
@@ -215,7 +244,7 @@ public:
         : TokenizedModel(policy), config_(required(policy.record, "onnx")) {
         if (config_.str("onnxruntime_version") != OrtGetApiBase()->GetVersionString())
             throw CorpusError("ONNX Runtime version differs from the approved version");
-        const auto bytes = artifact(policy, "model_file");
+        const auto bytes = ranking_artifact(policy, config_.str("model_file"));
         require_standalone_model(bytes, config_.integer("max_graph_depth"), config_.integer("max_graph_messages"));
         Ort::SessionOptions options;
         options.SetExecutionMode(ORT_SEQUENTIAL).SetIntraOpNumThreads(static_cast<int>(policy.record.integer("cpu_threads")))
@@ -268,6 +297,8 @@ public:
     }
 };
 
+#endif
+
 class Local final : public PassageReranker {
     RerankPolicy policy_;
     std::unique_ptr<Worker> worker_;
@@ -302,6 +333,12 @@ public:
 }  // namespace
 
 std::unique_ptr<PassageReranker> local_reranker(const RerankPolicy& policy) {
+#ifndef GHN_ONNX
+    if (policy.runtime != kWeightsRank) throw CorpusError("ONNX ranking requires GHN_ONNX");
+#endif
+#ifndef GHN_TOKENIZERS
+    if (policy.runtime != kNativeRank) throw CorpusError("JSON tokenizer requires GHN_TOKENIZERS");
+#endif
     return std::make_unique<Local>(policy);
 }
 
@@ -310,14 +347,20 @@ int rank_helper(const std::vector<std::string>& args) {
     SealLimits limits;
     limits.memory_mib = std::stoll(args[0]);
     limits.cpu_seconds = std::stoi(args[1]);
-    std::unique_ptr<SequenceModel> model;
+    std::unique_ptr<PairModel> model;
     RerankPolicy policy;
     return serve_sealed(limits, {"prepare", "rank"}, [&](const std::string& op, const Value& row) {
         try {
             if (op == "prepare" && !model) {
                 policy = read_rerank_policy(required(row, "policy"), "reranking");
-                if (policy.runtime != kNativeRank && policy.runtime != kJsonRank) throw CorpusError("wrong reranking runtime");
-                model = std::make_unique<SequenceModel>(policy);
+#ifdef GHN_ONNX
+                if (policy.runtime == kNativeRank || policy.runtime == kJsonRank)
+                    model = std::make_unique<SequenceModel>(policy);
+#endif
+#ifdef GHN_TOKENIZERS
+                if (policy.runtime == kWeightsRank) model = std::make_unique<DirectModel>(policy);
+#endif
+                if (!model) throw CorpusError("requested ranking runtime unavailable");
                 return Value::object();
             }
             if (op != "rank" || !model) throw CorpusError("ranker needs preparation");
@@ -327,7 +370,7 @@ int rank_helper(const std::vector<std::string>& args) {
         } catch (const CorpusError&) {
             throw;
         } catch (const std::exception&) {
-            throw CorpusError("cannot execute approved ONNX ranker, verify model and limits");
+            throw CorpusError("cannot execute approved local ranker, verify model and limits");
         }
     });
 }
