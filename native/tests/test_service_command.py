@@ -101,10 +101,10 @@ robots = "obey"
             'schema = "ghimera.native-service/1"\nport = 0\ncredential_environment_variable = "GHN_FIXTURE_TOKEN"\n' + more)
 
     @contextlib.contextmanager
-    def running(self, *options, kill=False, queue=None):
+    def running(self, *options, kill=False, queue=None, replay=True):
         command = [self.binary, "api", "--socket", str(self.sock), "--specs", str(self.root), "--state", str(self.root / "state"),
                    *(["--delivery-queue", str(queue)] if queue else ["--out", str(self.root / "out")]), "--allow-sources", "outlet_fetch", "--decisions", str(self.root / "decisions.toml"),
-                   "--replay", str(self.root), "--worker", f"{sys.executable} {self.root / 'worker.py'}", "--worker-pool", str(self.root / "pool.settings"),
+                   *(["--replay", str(self.root)] if replay else []), "--worker", f"{sys.executable} {self.root / 'worker.py'}", "--worker-pool", str(self.root / "pool.settings"),
                    "--service", str(self.root / "service.settings"), *options]
         (self.root / "pool.settings").write_text(f'schema = "ghimera.worker-pool/1"\nprocesses = 3\ndirectory = "{self.root / "private"}"\n')
         with (self.root / "log").open("w") as log, (self.root / "errors").open("w") as errors:

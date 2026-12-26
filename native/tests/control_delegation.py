@@ -2,11 +2,13 @@
 
 import concurrent.futures
 import gzip
+import hashlib
 import json
 import os
 import sqlite3
 import subprocess
 import sys
+import time
 import tomllib
 from pathlib import Path
 from unittest.mock import patch
@@ -55,14 +57,14 @@ def setup(f, server, base):
     return catalog, file, options
 
 
-def response(f, url, body, kind="application/json"):
+def response(f, url, body, kind="application/json", status=200):
     index = f.root / "index.jsonl"
     name = str(index.stat().st_size)
     (f.root / "bodies" / name).write_text(body)
     with index.open("a") as responses:
         print(
             json.dumps(
-                {"url": url, "status": 200, "body": name, "headers": {"content-type": kind}}
+                {"url": url, "status": status, "body": name, "headers": {"content-type": kind}}
             ),
             file=responses,
         )
@@ -124,15 +126,25 @@ def returned(f, job):
     assert len(delivered) == len(evidence["records"])
     for item in delivered:
         key = item["provider_record"]["raw"].pop("key")
-        assert (f.root / "state/missions" / job["collection_id"] / key).exists()
+        stored = f.root / "state/missions" / job["collection_id"] / key
+        assert (
+            hashlib.sha256(gzip.decompress(stored.read_bytes())).hexdigest()
+            == item["watch"]["body_sha256"]
+        )
         assert any(row["item"] == item for row in evidence["records"])
     check = [f.binary, "research", "--bindings", str(f.root / "names.json"), "--check"]
     subprocess.run([*check, str(result_file.parent), "--with-records"], check=True)
     tampered = f.root / "invalid.json"
     altered = json.loads(result_file.read_text())
-    altered["harvest"]["delegation"]["records"][0]["item"]["title"] = "tampered"
+    altered["harvest"]["delegation"]["usage"]["requests"] += 1
     tampered.write_text(json.dumps(altered))
-    assert subprocess.run([*check, str(tampered)], capture_output=True).returncode != 0
+    assert subprocess.run([*check, str(tampered)], capture_output=True).returncode == 1
+    if evidence["records"]:
+        altered = json.loads(result_file.read_text())
+        altered["harvest"]["delegation"]["records"][0]["item"]["title"] = "tampered"
+        tampered.write_text(json.dumps(altered))
+        assert subprocess.run([*check, str(tampered)], capture_output=True).returncode == 1
+    assert harvest["documents"], "direct collection still runs"
     return evidence, harvest
 
 
@@ -238,6 +250,331 @@ def metered(binary, *, interrupt=False):
             assert evidence["status"] == "exhausted"
 
 
+def decision(f, source, host, name, robots="api_terms"):
+    with (f.root / "decisions.toml").open("a") as decisions:
+        decisions.write(
+            f'[[decision]]\nid="{name}"\nsources=["{source}"]\nhosts=["{host}"]\ndecision="collect"\nrobots="{robots}"\n'
+        )
+    if robots == "obey":
+        response(f, "https://" + host + "/robots.txt", "User-agent: *\nAllow: /\n", "text/plain")
+
+
+def channel(f, rule):
+    host = "video.example.test"
+    decision(f, "youtube", host, "feed", "obey")
+    origin = "https://" + host
+    entries = "".join(
+        f"<entry><y:videoId>{name}</y:videoId><y:channelId>channel-a</y:channelId><title>{name}</title>"
+        "<published>2026-01-01T01:00:00Z</published><author><name>Station</name></author></entry>"
+        for name in INVENTORY["channel"]["published"]
+    )
+    response(
+        f,
+        origin + "/recent",
+        '<feed xmlns="http://www.w3.org/2005/Atom" xmlns:y="http://www.youtube.com/xml/schemas/2015">'
+        "<y:channelId>channel-a</y:channelId>" + entries + "</feed>",
+        "application/atom+xml",
+    )
+    seed = dict(
+        kind="youtube_atom",
+        url=origin + "/recent",
+        youtube_atom=dict(channel_id="channel-a", canonical_origin=origin),
+    )
+    return "youtube", dict(hosts=[host], seeds=[seed])
+
+
+def stream(f, rule):
+    actor = INVENTORY["stream"]["actor"]
+    host = "stream.example.test"
+    decision(f, "bluesky", host, "stream")
+    decision(f, "bluesky", "profile.example.test", "profile")
+    endpoint = "https://" + host + "/subscribe"
+    profile = "https://profile.example.test/show"
+    response(f, endpoint, "", status=426)
+    response(
+        f,
+        profile + "?actor=did%3Aplc%3Asynthetic",
+        json.dumps(dict(did=actor, handle="synthetic.example.test")),
+    )
+    anchor = int(time.time() - 30) * 1000000
+
+    def post(position, name, operation):
+        commit = dict(operation=operation, collection="app.bsky.feed.post", rkey=name)
+        if operation != "delete":
+            commit["record"] = dict(
+                text=name + ("-edit" if operation == "update" else ""),
+                langs=["en"],
+                createdAt="2026-01-01T00:00:00Z",
+            )
+        return json.dumps(dict(kind="commit", did=actor, time_us=anchor + position, commit=commit))
+
+    messages = [post(2, "k1", "create")] * 2 + [
+        post(1, "k2", "create"),
+        post(3, "k1", "update"),
+        post(4, "k2", "delete"),
+    ]
+    response(
+        f,
+        endpoint + "?wantedCollections=app.bsky.feed.post&wantedDids=" + actor,
+        "\n".join(messages),
+        status=101,
+    )
+    rule.pop("from")
+    rule.pop("until")
+    rule.update(clock="event", lookback_seconds=120)
+    settings = dict(
+        profile_url=profile,
+        profile_terms_decision="profile",
+        canonical_origin="https://posts.example.test",
+        actors=[actor],
+        events_per_run=10,
+    )
+    return "bluesky", dict(
+        hosts=[host, "profile.example.test"],
+        terms_decision="stream",
+        seeds=[dict(kind="jetstream", url=endpoint, jetstream=settings)],
+    )
+
+
+def discussion(f, rule):
+    host = "forum.example.test"
+    decision(f, "forum_web", host, "forum", "obey")
+    origin = "https://" + host
+    response(
+        f,
+        origin + "/c/article",
+        json.dumps(
+            dict(data=[dict(id="root", text="root", at=1767225600)], page=dict(after="two"))
+        ),
+    )
+    response(
+        f,
+        origin + "/c/article?after=two",
+        json.dumps(
+            dict(
+                data=[dict(id="reply", text="reply", at=1767225610, parent="root")],
+                page=dict(after=None),
+            )
+        ),
+    )
+    thread = dict(
+        format="json",
+        comments_url=origin + "/c/{id}",
+        pages=origin + "/c/{id}?after={cursor}",
+        next="page.after",
+        post="data",
+        id="id",
+        body="text",
+        time="at",
+        parent="parent",
+    )
+    return "forum_web", dict(
+        hosts=[host],
+        seeds=[dict(kind="item", url=origin + "/t/article")],
+        item_id_pattern="/t/(?P<id>[a-z]+)$",
+        thread=thread,
+    )
+
+
+def session(f, rule):
+    host = "session.example.test"
+    decision(f, "telegram", host, "channel")
+    messages = []
+    for n in [99, 101, 102]:
+        date = "2026-01-01T00:00:00Z" if n > 100 else "2025-12-30T00:00:00Z"
+        text = f"Notice {n}"
+        item = dict(
+            schema="ghimera.external-item/1",
+            record_source="telegram",
+            item_id=f"123/{n}",
+            url=f"https://posts.example.test/harbour/{n}",
+            author=dict(id="123", scope="telegram", handle="harbour"),
+            thread=dict(post_id=f"123/{n}"),
+            community=dict(id="123"),
+            provider_record={"_": "Message", "id": n, "post": True, "message": text, "date": date},
+            provenance=dict(fetched_at=date),
+            text=text,
+            published_at=date,
+        )
+        if n == 102:
+            item["thread"]["parent_id"] = "123/101"
+        messages.append(dict(peer="123", channel="harbour", position=n, item=item))
+    (f.root / "session.json").write_text(json.dumps(messages))
+    (f.root / "worker.py").write_text("""import json,sys
+from pathlib import Path
+for line in sys.stdin:
+    ask=json.loads(line)
+    header=dict(schema=ask["schema"],id=ask["id"])
+    if ask["op"]=="hello":
+        result=dict(ops=["telegram_poll"])
+    else:
+        assert ask["op"]=="telegram_poll" and ask["binding"]=="test"
+        assert ask["channels"]==["harbour"]
+        print(json.dumps(dict(header,authorize="telegram_rpc")),flush=True)
+        assert json.loads(next(sys.stdin))["granted"]
+        result=dict(events=json.loads(Path(__file__).with_name("session.json").read_text()),outcome="done")
+    print(json.dumps(dict(header,ok=True,**result)),flush=True)
+""")
+    recipe = dict(
+        binding="test",
+        channels=["harbour"],
+        canonical_origin="https://posts.example.test",
+        duration_seconds=10,
+        rpc_per_run=3,
+    )
+    return "telegram", dict(
+        hosts=[host],
+        terms_decision="channel",
+        seeds=[dict(kind="telegram", url="https://" + host, telegram=recipe)],
+    )
+
+
+def alternate(f, rule):
+    expected = INVENTORY["holdout"]
+    endpoint = "https://example.org/history"
+    for index, key in enumerate(expected["expected"]):
+        data = dict(
+            items=dict(posts=[dict(code=key, name=key, created="2026-01-01T00:00:00Z")]),
+            meta=dict(next=None if index else "two"),
+        )
+        response(f, endpoint + ("?position=two" if index else ""), json.dumps(data))
+    records = dict(path=expected["path"], id="{code}", title="{name}", published="created")
+    api = dict(
+        cursor_path=expected["cursor"],
+        cursor_parameter="position",
+        quota_scope="alternate",
+        daily_units=8,
+        reserve_units=2,
+        request_units=1,
+    )
+    return "web_news", dict(
+        hosts=["example.org"], seeds=[dict(kind="api", url=endpoint, records=records, api=api)]
+    )
+
+
+def check_inventory(fixture, rows):
+    assert len(rows) == len({(r["item_id"], r["version"]) for r in rows})
+    if fixture is channel:
+        assert sorted(r["item_id"] for r in rows) == INVENTORY["channel"]["published"]
+    if fixture is stream:
+        keys = [
+            r["item_id"].rsplit("/", 1)[-1] + "-delete"
+            if r["watch"]["change"] == "withdrawn"
+            else r["text"]
+            for r in rows
+        ]
+        assert sorted(keys) == sorted(INVENTORY["stream"]["eligible"]), keys
+        assert sorted(r["version"] for r in rows) == [1, 1, 2, 2]
+    if fixture is discussion:
+        posts = {r["text"]: r["thread"] for r in rows if r["watch"]["item_kind"] == "forum_post"}
+        assert set(posts) == set(INVENTORY["comments"]["eligible"])
+        assert posts["reply"]["parent_id"] == posts["root"]["post_id"]
+    if fixture is session:
+        selected = [r for r in rows if r["published_at"].startswith("2026")]
+        assert (
+            sorted(int(r["item_id"].split("/")[1]) for r in selected)
+            == INVENTORY["channel"]["session"]
+        )
+        assert (
+            next(r for r in rows if r["item_id"] == "123/102")["thread"]["parent_id"] == "123/101"
+        )
+    if fixture is alternate:
+        assert sorted(r["title"] for r in rows) == INVENTORY["holdout"]["expected"]
+
+
+def read_items(folder):
+    return [
+        json.loads(line)
+        for path in folder.rglob("*.items.jsonl.gz")
+        for line in gzip.decompress(path.read_bytes()).splitlines()
+    ]
+
+
+def dedicated(binary, fixture):
+    with research_fixture(binary) as (f, server, base):
+        catalog, file, options = setup(f, server, base)
+        catalog["profiles"]["study"]["limits"]["max_pages_per_round"] = 4
+        rule = catalog["delegations"]["notices"]
+        rule.update(max_requests=3, max_units=3)
+        source, site = fixture(f, rule)
+        catalog["sites"]["port"] = site
+        for profile in ("monitor", "collect"):
+            catalog["profiles"][profile]["record_source"] = source
+        if source != "web_news":
+            options = tuple(
+                x + "," + source if x == "outlet_fetch,web_news" else x for x in options
+            )
+        file.write_text(json.dumps(catalog))
+        with f.running(*options, replay=fixture is not session):
+            approve(f, file, catalog)
+            payload = dict(
+                revision=request(f.sock, "profiles/study")["revision"],
+                idempotency_key="start",
+                delegation=dict(binding="notices"),
+            )
+
+            def launch(name):
+                revision = request(f.sock, "profiles/" + name)["revision"]
+                body = dict(revision=revision, idempotency_key=name)
+                if name == "monitor":
+                    body.update(run_now=True)
+                return request(f.sock, "profiles/" + name + "/start", body, 202)
+
+            watch = launch("monitor")
+            mission = launch("collect")
+            job = request(f.sock, "profiles/study/start", payload, 202)
+            evidence, harvest = returned(f, job)
+            rows = [row["item"] for row in evidence["records"]]
+            assert len(rows) == (4 if fixture is stream else 2)
+            check_inventory(fixture, rows)
+            if fixture in (discussion, session):
+                assert all(edge["present"] for edge in evidence["relationships"])
+            f.reach(mission, "completed")
+            wait_until(
+                lambda: request(f.sock, "collections/" + watch["id"]),
+                lambda w: "active_run" not in w,
+            )
+            bounded = read_items(f.root / "state/missions" / mission["id"])
+            standing = read_items(f.root / "out")
+            check_inventory(fixture, bounded)
+            check_inventory(fixture, standing)
+            assert {r["watch"]["watch_id"] for r in rows} == {"mission-" + job["collection_id"]}
+            assert {r["watch"]["watch_id"] for r in bounded} == {"mission-" + mission["id"]}
+            assert {r["watch"]["watch_id"] for r in standing} == {"monitor"}
+            if fixture is alternate:
+                # All six usable units were spent. The reserve remains protected.
+                refused = request(
+                    f.sock, "profiles/study/start", dict(payload, idempotency_key="reserve"), 202
+                )
+                empty, _ = returned(f, refused)
+                assert (
+                    not empty["records"]
+                    and empty["usage"]["requests"] == 0
+                    and "api_quota_deferred" in empty["omissions"]
+                ), empty["omissions"]
+                with sqlite3.connect(f.root / "state/watch-state.sqlite3") as db:
+                    assert (
+                        int(
+                            db.execute(
+                                "SELECT value FROM native_control WHERE kind='api_quota_units'"
+                            ).fetchone()[0]
+                        )
+                        == 6
+                    )
+            print(
+                source,
+                len(rows),
+                "versions in scope across three independent runs",
+                evidence["usage"],
+                flush=True,
+            )
+
+
 if __name__ == "__main__":
-    metered(sys.argv[1])
-    metered(sys.argv[1], interrupt=True)
+    cases = sys.argv[2:] or ["metered", "channel", "stream", "discussion", "session", "alternate"]
+    if "metered" in cases:
+        metered(sys.argv[1])
+        metered(sys.argv[1], interrupt=True)
+    for case in (channel, stream, discussion, session, alternate):
+        if case.__name__ in cases:
+            dedicated(sys.argv[1], case)

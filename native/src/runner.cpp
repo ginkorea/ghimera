@@ -2129,7 +2129,7 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
     if (site.references && site.references->cited_by && version == 1 && !withdrawn) want_citing(run, site, key, url, ex.title);
     state_.transaction([&] {
         if (options_.stage_items) {
-            if (withdrawn) options_.stage_items(item, {}, RawBody{});
+            if (withdrawn && ex.method != "jetstream") options_.stage_items(item, {}, RawBody{});
             else options_.stage_items(item, {}, raw);
         }
         if (captured) state_.control_set("media_observation", identity, digest);

@@ -243,10 +243,11 @@ void check_item(const json::Value& item) {
         }
     }
     if (const auto* watch = item.find("watch"); watch && watch->str("change") == "withdrawn") {
-        if (item.str("record_source") != "discord" || prov.str("collector") != "ghimera-native" ||
-            watch->str("extraction") != "api" || watch->str("watch_id").empty() ||
+        const bool stream = item.str("record_source") == "bluesky" && watch->str("extraction") == "jetstream";
+        const bool message = item.str("record_source") == "discord" && watch->str("extraction") == "api";
+        if (!(stream || message) || prov.str("collector") != "ghimera-native" || watch->str("watch_id").empty() ||
             item.str("url").empty() || item.str("published_at").empty())
-            refuse("watch.change", "withdrawal requires native Discord API evidence and a stable record locator");
+            refuse("watch.change", "withdrawal requires a native message or stream deletion and a stable locator");
         if (item.str("title") != "Withdrawn record" || !item.str("text").empty() ||
             !watch->str("link_text").empty() || (watch->find("links") && watch->find("links")->size()))
             refuse("watch.change", "withdrawal contains only lifecycle and collection metadata");
@@ -254,10 +255,16 @@ void check_item(const json::Value& item) {
                                   "media_refs", "conversation", "context", "event", "grounding"})
             if (item.has(field)) refuse(field, "is omitted from a withdrawal");
         const auto& provider = *item.find("provider_record");
-        only(provider, {"http", "raw"}, "provider_record");
+        if (stream) {
+            only(provider, {"http", "raw", "time_us", "operation"}, "provider_record");
+            if (provider.str("operation") != "delete" || provider.integer("time_us") <= 0 ||
+                !item.str("item_id").starts_with("at://did:") || !provider.has("raw"))
+                refuse("provider_record", "stream withdrawal requires a commit time, original and stable post");
+        } else only(provider, {"http", "raw"}, "provider_record");
         if (const auto* raw = provider.find("raw")) {
             if (!raw->is_object()) refuse("provider_record.raw", "contains response digest metadata");
-            only(*raw, {"sha256", "bytes"}, "provider_record.raw");
+            if (stream) only(*raw, {"sha256", "bytes", "key"}, "provider_record.raw");
+            else only(*raw, {"sha256", "bytes"}, "provider_record.raw");
         }
     }
     std::string t = item.str("text"), ti = item.str("title"), u = item.str("url");

@@ -27,13 +27,19 @@ Value validate(const profiles::Catalog& catalog, const std::string& name, const 
         refuse(m.where(), "select one dedicated site and one fixed seed per binding");
     const auto& site = spec.sites.front();
     const auto& seed = site.seeds.front();
-    if (site.hosts.empty() || site.grounding || seed.elsewhere || !seed.api)
-        refuse(m.where(), "expected a fixed API endpoint");
+    const bool comments = seed.kind == "item" && site.thread && !site.thread->comments_url.empty();
+    const bool channel = seed.youtube_atom && !seed.youtube_atom->enrichment && !seed.youtube_atom->comments;
+    if (site.hosts.empty() || site.grounding || seed.elsewhere || site.render_html || site.media.capture ||
+        (seed.api && spec.rules().api_replay_only) || site.references || !site.read_linked.empty() ||
+        !(seed.api || seed.jetstream || channel || seed.telegram || comments))
+        refuse(m.where(),
+               "select one fixed API, stream, channel feed, session channel or separate discussion endpoint");
     if (m.boolean("enabled", false) && (!target.enabled || !caller.enabled))
         refuse(m.where(), "disable delegation before retiring a profile");
     m.str("approval", "");
     m.integer("expires_at", 0, 1, last_second);
-    m.literal("clock", "published", {"published", "observed"});
+    const auto clock = m.literal("clock", "published", {"published", "observed", "event"});
+    if (clock == "event" && !seed.jetstream) refuse(m.where(), "event time needs a stream timestamp");
     if (m.get("lookback_seconds"))
         m.integer("lookback_seconds", 0, 1, 31536000);
     else {
@@ -47,7 +53,7 @@ Value validate(const profiles::Catalog& catalog, const std::string& name, const 
     m.integer("max_records", 0, 1, 256);
     m.integer("max_bytes", 0, requests, 16777216);
     m.integer("max_concurrent", 1, 1, 32);
-    const auto units = seed.api->request_units;
+    const auto units = seed.api ? seed.api->request_units : 1;
     m.integer("max_units", 0, units, requests * units);
     m.finish();
     auto out = m.out();
@@ -55,7 +61,7 @@ Value validate(const profiles::Catalog& catalog, const std::string& name, const 
     out.set("site", site.site_id);
     out.set("site_sha256", target.sites.str(site.site_id));
     out.set("spec_sha256", spec.digest);
-    out.set("route", seed.kind);
+    out.set("route", comments ? "discussion" : seed.kind);
     out.set("unit_cost", units);
     out.set("caller_revision", caller.revision);
     out.set("template_revision", target.revision);
@@ -88,7 +94,7 @@ bool Request::approved(const Value& bindings, long long now) const {
 }
 
 bool Request::includes(long long published, long long observed) const {
-    auto time = parameters.str("clock") == "published" ? published : observed;
+    auto time = parameters.str("clock") == "observed" ? observed : published;
     return time >= parameters.integer("from") && time < parameters.integer("until");
 }
 

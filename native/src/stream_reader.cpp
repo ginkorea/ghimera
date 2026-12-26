@@ -14,6 +14,7 @@ void SourceReaders::emit_jetstream(Run& run, const Site& site, const Seed& seed)
     const auto& spec = run.spec;
     const auto host = url_host(seed.url);
     const auto state_watch = bluesky_state_watch(spec, site);
+    const bool bounded = !engine_.options_.page_namespace.empty();
     const auto item_limit = engine_.options_.jetstream_room ? std::min(site.max_items_per_run, engine_.options_.jetstream_room(site)) :
                                                      site.max_items_per_run;
     if (item_limit <= 0) {
@@ -90,6 +91,7 @@ void SourceReaders::emit_jetstream(Run& run, const Site& site, const Seed& seed)
             cursor = position;
             at_cursor.clear();
         }
+        if (position < cursor) return;
         if (at_cursor.size() >= 10000) throw FetchError("too many Jetstream messages share one timestamp");
         at_cursor.insert(digest);
         dirty = true;
@@ -160,9 +162,16 @@ void SourceReaders::emit_jetstream(Run& run, const Site& site, const Seed& seed)
         std::vector<Regex> patterns;
         for (const auto& pattern : recipe.body_patterns) patterns.emplace_back(pattern);
         int emitted = 0, processed = 0;
+        const auto floor = cursor;
+        auto bytes_left = spec.max_body_bytes;
+        std::set<std::string> received;
         while (emitted < item_limit && processed < recipe.events_per_run) {
             const auto message = opened.connection->next();
             if (!message) break;
+            if (bounded && (bytes_left -= static_cast<long long>(message->size())) < 0) {
+                run.refuse(seed.url, "jetstream_byte_limit");
+                break;
+            }
             const std::string bytes(*message);
             json::Value event;
             try {
@@ -178,16 +187,24 @@ void SourceReaders::emit_jetstream(Run& run, const Site& site, const Seed& seed)
                 run.count(site, "jetstream_malformed_events", 1);
                 continue;
             }
-            if (position < cursor) continue;
-            const auto hash = sha256_hex(bytes);
-            if (position == cursor && at_cursor.contains(hash)) continue;
             ++processed;
+            const auto hash = sha256_hex(bytes);
+            if (position < floor || (position == cursor && at_cursor.contains(hash)) || !received.insert(hash).second) {
+                run.count(site, "jetstream_overlap", 1);
+                continue;
+            }
+            if (position < cursor) run.count(site, "jetstream_late", 1);
             const auto did = event.str("did");
             std::optional<EventRecord> item;
             try {
                 if (dids.empty() || dids.contains(did)) item = bluesky_post(event, recipe, patterns);
             } catch (const std::invalid_argument&) {
                 run.count(site, "jetstream_malformed_events", 1);
+            }
+            if (item && item->withdrawn && !engine_.state_.item(state_watch, "bluesky:" + item->item_id)) {
+                // A delete has no original body to evaluate against language or topic filters.
+                run.count(site, "jetstream_unknown_withdrawal", 1);
+                item.reset();
             }
             if (!item) {
                 advance(position, hash);
@@ -203,7 +220,7 @@ void SourceReaders::emit_jetstream(Run& run, const Site& site, const Seed& seed)
                 continue;
             }
             if (engine_.options_.cancelled && engine_.options_.cancelled()) break;
-            bluesky_profile(*item, profile);
+            if (!item->withdrawn) bluesky_profile(*item, profile);
             got.response = {};
             got.response.url = item->url;
             got.response.final_url = item->url;

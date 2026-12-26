@@ -243,6 +243,11 @@ void ApiReader::read(Visit& visit, const Seed& seed) {
             auto event = row(visit, seed, rows[offset], seed.url, "API row does not match the mapping");
             if (!event) continue;
             bind_api_parent(*event, page, offset);
+            if (dedicated && !event->withdrawn) {
+                if (event->provider.is_null()) event->provider = json::Value::object();
+                event->provider.set("api_record_key", event->key);
+                event->provider.set("api_row", static_cast<long long>(offset));
+            }
             if (spec.rules().public_paths_only && !site.allows_discord_public_url(event->url)) {
                 visit.refuse(seed.url, spec.record_source + "_public_page_out_of_scope");
                 continue;

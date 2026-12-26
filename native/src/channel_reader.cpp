@@ -122,7 +122,7 @@ void SourceReaders::emit_telegram(Run& run, const Site& site, const Seed& seed) 
             }
             auto item = telegram_record(*wire, peer, recipe);
             const auto message = item.provider.integer("id");
-            if (message <= previous || (position > 0 && position != message) ||
+            if (ascii_lower(item.author.str("handle")) != channel || message <= previous || (position > 0 && position != message) ||
                 (!public_audio && item.media.has("audio_key")))
                 throw std::invalid_argument("invalid Telegram worker item checkpoint");
             const auto raw_bytes = json::dump(item.provider);

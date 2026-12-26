@@ -22,7 +22,8 @@ const Value& part(const Value& value, const std::string& key) {
     require(held);
     return *held;
 }
-long long publication(const Value& item) {
+long long source_time(const Value& item, const Value& request) {
+    if (request.str("clock") == "event") return part(item, "provider_record").integer("time_us") / 1000000;
     const auto parsed = parse_date(item.str("published_at"));
     return parsed ? static_cast<long long>(parsed->epoch) : 0;
 }
@@ -30,6 +31,34 @@ std::string proof(const Value& item) {
     return record_proof(sha256_hex(item.str("item_id")), item.integer("version"),
                         part(item, "watch").str("body_sha256"));
 }
+std::string publisher_key(const Value& item) {
+    if (auto provider = item.find("provider_record"); provider && provider->has("api_record_key"))
+        return provider->str("api_record_key");
+    if (auto thread = item.find("thread"); thread && thread->has("post_id")) return thread->str("post_id");
+    return item.str("item_id");
+}
+
+Value relationships(const Value& rows) {
+    auto links = Value::array();
+    std::set<std::string> available;
+    for (const auto& row : rows.as_array())
+        available.insert(publisher_key(part(row, "item")));
+    for (const auto& row : rows.as_array()) {
+        const auto& item = part(row, "item");
+        if (const auto* thread = item.find("thread")) {
+            for (auto edge : {"parent_id", "root_id", "quoted_id", "reposted_id"}) {
+                const auto target = thread->str(edge);
+                if (target.empty() || target == publisher_key(item)) continue;
+                links.push(fields({{"from", row.str("record_sha256")},
+                                   {"relation", edge},
+                                   {"target_sha256", sha256_hex(target)},
+                                   {"present", available.contains(target)}}));
+            }
+        }
+    }
+    return links;
+}
+
 std::string identity(const Value& item) {
     return content_digest_of(json::Array{item.str("item_id"), item.integer("version")});
 }
@@ -102,9 +131,11 @@ bool stage(State& state, const Value& request, const Value& item, const RawBody&
         save(state, id, counters);
         return false;
     };
-    auto published = publication(item);
+    // The forum reader also emits a synthetic transcript of the posts.
+    if (request.str("route") == "discussion" && watch.str("item_kind") != "forum_post") return false;
+    auto published = source_time(item, request);
     if (!Request{request}.includes(published, now))
-        return omit(!published && request.str("clock") == "published" ? "unknown_time" : "outside_window");
+        return omit(!published && request.str("clock") != "observed" ? "unknown_time" : "outside_window");
     if (counters.integer("remaining_records") <= 0) return omit("record_limit");
     auto key = identity(item);
     if (state.control_get("delegation-items:" + id, key)) return false;
@@ -116,7 +147,10 @@ bool stage(State& state, const Value& request, const Value& item, const RawBody&
         state.control_set("delegation-originals:" + id, digest, record::pack(raw.body));
         add(counters, "bytes", raw.body.size());
     }
-    auto row = fields({{"item", item}, {"observed", now}, {"request_sha256", content_digest_of(request)}});
+    auto row = fields({{"source_id", publisher_key(item)},
+                       {"item", item},
+                       {"observed", now},
+                       {"request_sha256", content_digest_of(request)}});
     row.set("record_sha256", content_digest_of(row));
     state.control_set("delegation-items:" + id, key, json::dump(row));
     add(counters, "records");
@@ -151,16 +185,35 @@ Value assemble(State& state, const Value& request, const Value& receipt) {
         row.set("citation_sha256", page(row)->sha256);
         rows.push(std::move(row));
     }
+    const auto links = relationships(rows);
+    auto gaps = Value::array();
+    if (const auto* refused = receipt.find("refusals"))
+        for (const auto& refusal : refused->as_array())
+            gaps.push(refusal.str("reason"));
+    for (const auto& relation : links.as_array())
+        if (relation.str("relation") == "parent_id" && !part(relation, "present").as_bool())
+            gaps.push("parent_unavailable");
     bool terminal = false;
     if (auto* sites = receipt.find("sites"); sites && sites->is_object())
-        for (const auto& [_, site] : sites->members())
+        for (const auto& [_, site] : sites->members()) {
             terminal |= site.integer("api_terminal_page") > 0;
-    const bool limited =
-        counters.integer("record_limit") || counters.integer("byte_limit") || counters.integer("unknown_time");
+            for (auto name : {"api_missing_fields", "api_pending_rows", "jetstream_profiles_gone",
+                              "jetstream_unknown_withdrawal", "jetstream_malformed_events"})
+                if (site.integer(name)) gaps.push(name);
+            for (auto name : {"jetstream_events", "jetstream_late", "jetstream_overlap", "api_pages", "thread_pages"})
+                if (site.integer(name)) counters.set(name, site.integer(name));
+        }
+    for (auto name : {"record_limit", "byte_limit", "unknown_time"})
+        if (counters.integer(name)) gaps.push(name);
+    if (!terminal) gaps.push(request.str("route") == "api" ? "unconfirmed_end" : "provider_window");
+    const bool limited = gaps.size() != 0;
     auto evidence = fields({{"schema", "ghimera.delegated-evidence/1"},
                             {"request", request},
                             {"request_sha256", content_digest_of(request)},
                             {"records", rows},
+                            {"relationships", links},
+                            {"omissions", gaps},
+                            {"collection_run", receipt.str("run_id")},
                             {"originals", originals},
                             {"usage", counters},
                             {"receipt_sha256", content_digest_of(receipt)},
@@ -182,6 +235,9 @@ Pages verify(const Value& evidence, const std::string& run, const Value& questio
                           {"seeds", part(question, "seeds")},
                           {"languages", question.has("languages") ? part(question, "languages") : Value::array()}});
     require(content_digest_of(intent) == p.str("question_sha256"));
+    require(evidence.str("collection_run") == p.str("collection_id") + "-0000000000000001");
+    require(relationships(part(evidence, "records")) == part(evidence, "relationships"));
+    require(evidence.str("status") == (part(evidence, "omissions").size() ? "partial" : "exhausted"));
     const auto& counters = part(evidence, "usage");
     const auto& originals = part(evidence, "originals");
     const auto& rows = part(evidence, "records").as_array();
@@ -207,12 +263,13 @@ Pages verify(const Value& evidence, const std::string& run, const Value& questio
         require(content_digest_of(row) == record && row.str("request_sha256") == evidence.str("request_sha256"));
         const auto& item = part(row, "item");
         const auto& watch = part(item, "watch");
+        require(row.str("source_id") == publisher_key(item) && watch.str("run_id") == evidence.str("collection_run"));
         require(!item.str("item_id").empty() && item.integer("version") > 0 &&
                 identities.insert(identity(item)).second);
         require(watch.str("watch_id") == "mission-" + p.str("collection_id") && watch.str("site_id") == p.str("site") &&
                 watch.str("spec_sha256") == p.str("spec_sha256"));
         require(originals.has(watch.str("body_sha256")) &&
-                Request{p}.includes(publication(item), row.integer("observed")));
+                Request{p}.includes(source_time(item, p), row.integer("observed")));
         used.insert(watch.str("body_sha256"));
         row.set("record_sha256", record);
         pages.push_back(page(row));
@@ -238,6 +295,9 @@ Value summary(const Value& evidence) {
                           {"batch_sha256", row.str("batch_sha256")}}));
     }
     out.set("records", std::move(rows));
+    out.set("relationships", part(evidence, "relationships"));
+    out.set("omissions", part(evidence, "omissions"));
+    out.set("collection_run", evidence.str("collection_run"));
     return out;
 }
 }  // namespace ghn::delegation

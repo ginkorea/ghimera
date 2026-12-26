@@ -137,10 +137,25 @@ std::optional<EventRecord> bluesky_post(const json::Value& event, const Jetstrea
     const auto& commit = field(event, "commit");
     const auto operation = commit.str("operation");
     if (event.str("kind") != "commit" || commit.str("collection") != post_collection ||
-        (operation != "create" && operation != "update")) return std::nullopt;
+        (operation != "create" && operation != "update" && operation != "delete")) return std::nullopt;
     const auto did = event.str("did");
     const auto key = commit.str("rkey");
     const auto& post = field(commit, "record");
+    if (operation == "delete" && bluesky_did(did) && record_key(key)) {
+        EventRecord tombstone;
+        tombstone.item_id = tombstone.key = "at://" + did + "/" + post_collection + "/" + key;
+        tombstone.url = url_join(recipe.canonical_origin, "/profile/" + did + "/post/" + key);
+        tombstone.title = "Withdrawn record";
+        const auto stamp = event.integer("time_us");
+        if (stamp <= 0 || stamp > 253402300799999999LL) throw std::invalid_argument("invalid withdrawal time");
+        tombstone.published = parse_date(utc_iso(static_cast<double>(stamp) / 1000000));
+        tombstone.collected_via = "watchlist";
+        tombstone.provider = json::Value::object();
+        tombstone.provider.set("time_us", stamp);
+        tombstone.provider.set("operation", "delete");
+        tombstone.withdrawn = true;
+        return tombstone;
+    }
     if (!post.is_object() || !bluesky_did(did) || !record_key(key))
         throw std::invalid_argument("Jetstream post identity is invalid");
     const auto language = first_language(post);

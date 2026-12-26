@@ -115,6 +115,7 @@ struct SourceReaders::ThreadPages {
     json::Value progress = json::Value::object();  // last: the newest page read; next: where to go on
     bool unfinished = false;
     int count = 1;
+    std::map<std::string, RawBody> originals;
     std::map<std::string, std::pair<std::string, std::string>> sources;  // post -> its page and that page's digest
 };
 
@@ -173,6 +174,8 @@ SourceReaders::ThreadPages SourceReaders::read_thread_pages(Run& run, const Site
         text = page_html(run, site, response, nullptr, nullptr);
         auto more = forum.read(text, url, site.extraction.timezone, false, &site.media);
         const auto digest = sha256_hex(response.body);
+        if (!engine_.options_.page_namespace.empty() && engine_.options_.stage_items)
+            out.originals.try_emplace(digest, RawBody{digest, response.content_type(), response.body, run.spec.record_source});
         const bool fresh_page = unseen(more.posts);
         int added = 0;
         for (auto& p : more.posts) {
@@ -691,6 +694,14 @@ void SourceReaders::emit_conversation(Run& run, const Site& site, const ForumAda
         pw.set("content_sha256", base_digest == published_digests.end() ? pd : base_digest->second);
         pw.erase("links");
         if (const auto* authored = p.find("links")) pw.set("links", *authored);
+        if (!engine_.options_.page_namespace.empty() && described) {
+            auto original = json::Value::object();
+            original.set("sha256", pw.str("body_sha256"));
+            auto found = pages.originals.find(pw.str("body_sha256"));
+            const auto& bytes = found == pages.originals.end() ? response.body : found->second.body;
+            original.set("bytes", static_cast<long long>(bytes.size()));
+            pi.find("provider_record")->set("raw", std::move(original));
+        }
         pi.set("watch", pw);
         if (auto media = media_by_post.find(k); media != media_by_post.end())
             pi.set("media_refs", std::move(media->second));
@@ -704,7 +715,16 @@ void SourceReaders::emit_conversation(Run& run, const Site& site, const ForumAda
     cs.closed = closed;
     RawBody raw{body_sha, response.content_type(), response.body, spec.record_source};
     engine_.state_.transaction([&] {
-        if (engine_.options_.stage_items) engine_.options_.stage_items(item, out, raw);
+        if (engine_.options_.stage_items) {
+            if (pages.originals.empty()) engine_.options_.stage_items(item, out, raw);
+            else {
+                engine_.options_.stage_items(item, {}, raw);
+                for (const auto& post : out) {
+                    const auto found = pages.originals.find(post.find("watch")->str("body_sha256"));
+                    engine_.options_.stage_items(post, {}, found == pages.originals.end() ? raw : found->second);
+                }
+            }
+        }
         for (const auto& [post_key, post] : updates) {
             if (auto captured = published_digests.find(post_key); captured != published_digests.end())
                 engine_.state_.control_set("media_observation", post.item_id, captured->second);
