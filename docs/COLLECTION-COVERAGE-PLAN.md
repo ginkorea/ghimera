@@ -3,8 +3,9 @@
 Approved direction for Milestones 7–12, based on revision `d1c2443`.
 The [Milestone 7 implementation goal](MILESTONE-7-GOAL.md) defines the shared acquisition baseline.
 The [Milestone 7 results and reader matrix](MILESTONE-7.md) and
-[Milestone 8 discovery results](MILESTONE-8.md), together with the
-[Milestone 9 application and API assessment](MILESTONE-9.md), supplement the
+[Milestone 8 discovery results](MILESTONE-8.md),
+[Milestone 9 application and API assessment](MILESTONE-9.md) and
+[Milestone 10 dedicated acquisition results](MILESTONE-10.md) supplement the
 [profile guide](PROFILES.md). The sequence below records the original scope.
 
 ## Goal

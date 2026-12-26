@@ -200,7 +200,7 @@ or empty string continuation ends a walk. An empty result set with a
 valid continuation can be followed. Published URL parameters and public
 tokens accept unreserved URL characters only. Treat `public_cursor = true`
 as an explicit assertion that positions may appear in research evidence.
-Leave this off for private tokens. Research rejects private pagination,
+Leave this off for private tokens. Direct research rejects private pagination,
 credentialed or metered API mappings and redirects from a public cursor
 endpoint. Use an independently approved bounded or standing collector
 for dedicated acquisition. It requires the API terms decision. Its
@@ -403,20 +403,22 @@ do not confer access.
 
 The research service enforces its own source decisions, configured hosts and
 ports, response types, per-round limits, worker restrictions and model budgets.
-Every host must be exact and belong to one site. The registry rejects dedicated
-protocols at profile compilation. Service preflight checks the actual recipe.
+For direct research each host must be exact and belong to one site.
+The registry rejects dedicated protocols in the direct seed list. Service
+preflight checks the actual recipe. An [approved delegation](DELEGATION.md)
+can add evidence from a separately scoped collection template to that run.
 
 | Input | Research contract |
 |---|---|
 | HTML item and list | Body, title, author and publication selectors. Lists also consider same-site anchors outside the article selector. Follow and pagination select leads from listings. Stop patterns exclude links and direct requests. |
 | RSS, Atom, JSON Feed, sitemap | Enable the format and MIME type in `source_feeds` and authorize that type in `research.content_types`. The source record binds the parser policy and bytes. |
 | JSON link mapping | Use `kind = "json"` with `links` and authorize `application/json`. Row identities include the relation and JSON pointer. |
-| Records and public APIs | Authorize `text/csv` or `application/json`. Mapped rows keep stable keys, source hashes and available parent IDs. A mapped API must be public, single-response and unmetered. |
+| Records and public APIs | Authorize `text/csv` or `application/json`. Mapped rows keep stable keys, source hashes and available parent IDs. Direct APIs must be public and unmetered. Public continuation tokens require explicit approval. Use delegation for metered or credentialed endpoints. |
 | Conversations | Use a thread mapping or the built-in conversation dialect. Each response retains post keys and reply references. A separate comments endpoint or restricted origin metadata needs a dedicated collector. |
 | PDF and Word | Authorize the MIME types in the service and supply `document_extraction`. A site pin must match its validated policy digest. |
 | Comments and pictures | Inline replies retain their parent and source digest. HTML, forum and mapped row media positions are evidence. Image analysis requires independent research visuals permission. Collection blob capture still requires admission. |
 | Revisit | Scheduled due times belong to standing watches. Mission rounds and research revalidation use their own budgets, checkpoints and source refresh policy. |
-| Dedicated collectors | Index windows, search seeds, ranked charts, video channels, streams, messaging, provider-specific discussion and alert protocols run in collection. Research uses its own search policy. |
+| Dedicated collectors | Research can request a fixed API, Jetstream, bare video feed, Telegram poll or mapped separate discussion through a binding. Index windows, search seeds, ranked charts and alerts remain collection-only. Research keeps its own search policy. |
 
 Use the bounded collector when a source needs explicit API authentication,
 cursor accounting, quotas, custom site cookies or site rendering. Research

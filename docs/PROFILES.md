@@ -56,6 +56,10 @@ The service builds a `configured_only` policy for the selected hosts, checks
 the existing host policy, installs the extraction mappings and seeds the question
 with the configured URLs. An event supplies no new URLs, instructions or credentials.
 The ordinary research service continues to support its existing recipes.
+For a separate comments endpoint, metered API, channel or stream, add an
+[approved delegation](DELEGATION.md) between a research profile and a
+bounded collection template. The [disabled example](../examples/delegation.toml)
+also shows how a standing watch uses the same site independently.
 
 ## Install and run
 
