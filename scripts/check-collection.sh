@@ -10,5 +10,5 @@ modules=(scripts/capabilities.py scripts/benchmark_service.py native/tests/contr
 "$python" -m ruff format --check "${modules[@]}"
 "$python" -m ruff check --select F,I native/tests/test_{control,service_command,golive_api,watch_command}.py
 "$formatter" --dry-run --Werror native/src/{coverage,site_discovery,page_collector,profile_reader,run_reports}.{cpp,hpp} \
-    native/src/runner_discovery.cpp
+    native/src/{discovery_links,discovery_frontier,extraction_review}.{cpp,hpp} native/src/runner_discovery.cpp
 "$python" scripts/capabilities.py >/dev/null

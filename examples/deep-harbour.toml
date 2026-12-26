@@ -1,0 +1,40 @@
+# Synthetic, disabled and independently approvable in each mode.
+schema = "ghimera.profiles/1"
+
+[sites.port]
+hosts = ["port.example.test"]
+follow = ['^https://port\.example\.test/story/']
+stop = ['/private/']
+robots = { crawl_delay = true }
+discovery_depth = 6
+max_pages_per_run = 4
+max_items_per_run = 2
+adaptive_revisit = { min_seconds = 300, max_seconds = 86400 }
+seeds = [
+  { kind = "list", url = "https://port.example.test/" },
+  { kind = "feed", url = "https://port.example.test/news.xml" },
+  { kind = "sitemap", url = "https://port.example.test/map.xml" },
+]
+
+[profiles.monitor]
+mode = "standing"
+enabled = false
+schedule = "*/5 * * * *"
+record_source = "web_news"
+sites = ["port"]
+
+[profiles.collect]
+mode = "mission"
+enabled = false
+record_source = "web_news"
+sites = ["port"]
+limits = { max_requests = 30, max_seconds = 180 }
+
+[profiles.study]
+mode = "research"
+enabled = false
+record_source = "web_news"
+sites = ["port"]
+intent = "Find every harbour announcement about the new terminal."
+languages = ["en", "fr"]
+limits = { max_questions = 3, max_queries_per_round = 3, max_pages_per_round = 24 }

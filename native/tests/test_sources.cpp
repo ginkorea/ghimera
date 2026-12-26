@@ -1244,6 +1244,20 @@ TEST(adaptive_revisit_tracks_successful_observations_and_resets_on_edits) {
     CHECK_EQ(measure(catalog, 1000, false).first, 6);
     CHECK_EQ(measure(catalog, 240, false).second, 420);
     CHECK_EQ(measure(catalog, 180, true).second, 240);
+    // An edit at every eligible tick should hold the interval at its minimum.
+    for (const auto* policy : {&fixed, &catalog}) {
+        const auto spec = profiles::compile(*policy).plans.at("monitor").spec;
+        Pages run;
+        run.web["https://site.test/robots.txt"] = {answer("User-agent: *\nAllow: /", "text/plain")};
+        for (int version = 1; version <= 17; ++version) {
+            run.clock += 60;
+            run.web[url] = {answer(words("Port", "The latest harbour update is number " + std::to_string(version)))};
+            Runner reader(run, run.state, run.pacer, run.decisions, run.options);
+            const auto result = reader.run(spec, "burst-" + std::to_string(version));
+            CHECK_EQ(result.items.size(), 1U);
+            if (!result.items.empty()) CHECK_EQ(result.items.front().integer("version"), version);
+        }
+    }
 }
 
 namespace {
@@ -1459,6 +1473,11 @@ TEST(depth_rotates_approved_heads_while_recovering_archive_and_new_articles) {
             run.clock += 120;
             auto head = d.answers.at(home);
             if (round % 2) {
+                const auto first = head.body.find("<link rel='sitemap'");
+                const auto length = head.body.find('>', first) - first + 1;
+                const auto moved = head.body.substr(first, length);
+                head.body.erase(first, length);
+                head.body.insert(head.body.find("</head>"), moved + moved);
                 auto at = head.body.find("<link rel='alternate'");
                 head.body.erase(at, head.body.find('>', at) - at + 1);
                 head.body.insert(head.body.find("</head>"),

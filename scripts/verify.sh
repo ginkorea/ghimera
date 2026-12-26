@@ -20,9 +20,10 @@ cmake -S native -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DPython3_EXECUT
 cmake --build "$build" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
 
 "$build/ghimera-native" profiles check examples/harbour.toml > "$build/harbour-preview.json"
+"$build/ghimera-native" profiles check examples/deep-harbour.toml > "$build/discovery-preview.json"
 case "$mode" in
     fast)
-        for group in reader_matrix research_site_pacing try_discovery harbour_originals coverage_ shared_research_readers profile_catalog profile_trigger profile_research one_page_collector page_navigation ability_plans comments mapped_row revisit mixed_index kept_pages; do
+        for group in depth_ layout_repair reader_matrix research_site_pacing try_discovery harbour_originals coverage_ shared_research_readers profile_catalog profile_trigger profile_research one_page_collector page_navigation ability_plans comments mapped_row revisit mixed_index kept_pages; do
             "$build/ghn_tests" "$group" 2>&1 | tee "$build/$group.log"
             grep -Eq '^[1-9][0-9]* tests, 0 failures' "$build/$group.log"
         done ;;
