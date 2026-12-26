@@ -1195,3 +1195,52 @@ TEST(harbour_originals_across_profiles) {
     CHECK_EQ(narrow.asked.size(), 1U);
     CHECK(narrow.sound());
 }
+
+TEST(adaptive_revisit_tracks_successful_observations_and_resets_on_edits) {
+    using namespace ghn;
+    const std::string url = "https://site.test/story";
+    auto catalog = profiles::starter("port", url, "item", "web_news");
+    auto& site = *catalog.find("sites")->find("port");
+    site.set("adaptive_revisit", fields({{"min_seconds", 60}, {"max_seconds", 240}}));
+    auto invalid = catalog;
+    invalid.find("sites")->find("port")->set("revisit_after_seconds", Array{60});
+    CHECK_THROWS(profiles::compile(invalid));
+    invalid.find("sites")->find("port")->erase("revisit_after_seconds");
+    invalid.find("sites")->find("port")->find("adaptive_revisit")->set("max_seconds", 59);
+    CHECK_THROWS(profiles::compile(invalid));
+    auto fixed = catalog;
+    fixed.find("sites")->find("port")->erase("adaptive_revisit");
+    auto measure = [&](const Value& input, int change, bool fail) {
+        const auto spec = profiles::compile(input).plans.at("monitor").spec;
+        Pages run;
+        run.web["https://site.test/robots.txt"] = {answer("User-agent: *\nAllow: /", "text/plain")};
+
+        int version = 0, observed = -1, calls = 0;
+        for (int t = 0; t <= 960; t += 60) {
+            if (t) run.clock += 60;
+            auto story = answer(words("Port", t >= change ? "The ferry now departs on Tuesday morning."
+                                                          : "The ferry departs every morning in June."));
+            if (fail && t == 180) story.truncated = true;
+            run.web[url] = {story};
+            Runner reader(run, run.state, run.pacer, run.decisions, run.options);
+            const auto result = reader.run(spec, "read-" + std::to_string(t));
+
+            for (const auto& item : result.items) {
+                CHECK_EQ(item.integer("version"), ++version);
+                if (version == 2) observed = t;
+            }
+            if (t == 180 && fail) CHECK_EQ(version, 1);
+            const int total = static_cast<int>(std::count_if(run.requests.begin(), run.requests.end(),
+                                                             [&](const auto& req) { return req.url == url; }));
+            if (observed >= 0 && t == observed + 60) CHECK_EQ(total, calls + 1);
+            calls = total;
+        }
+        CHECK_EQ(version, change <= 960 ? 2 : 1);
+        if (change <= 960) CHECK(observed >= change && observed - change <= 240);
+        return std::pair{calls, observed};
+    };
+    CHECK_EQ(measure(fixed, 1000, false).first, 17);
+    CHECK_EQ(measure(catalog, 1000, false).first, 6);
+    CHECK_EQ(measure(catalog, 240, false).second, 420);
+    CHECK_EQ(measure(catalog, 180, true).second, 240);
+}

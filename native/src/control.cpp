@@ -1926,7 +1926,10 @@ void Control::run(Value collection, Value record, std::optional<Work>& slot) {
     }
     if (mission && !watch_request_max_items) {
         spec.watch_id = "mission-" + id;
-        for (auto& site : spec.sites) site.revisit_after_seconds.clear();
+        for (auto& site : spec.sites) {
+            site.revisit_after_seconds.clear();
+            site.adaptive_revisit = {};
+        }
         if (leads) {
             for (auto& site : spec.sites) {
                 if (site.seeds.front().ranked_chart) {

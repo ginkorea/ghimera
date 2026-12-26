@@ -178,6 +178,16 @@ void read_reach(const json::Value& raw, Model& m, Site& s, const std::string& w,
     if (wanted("route")) s.via_tor = m.literal("route", "direct", {"direct", "tor"}) == "tor";
     if (wanted("render_when")) s.render_when_needed = m.literal("render_when", "always", {"always", "needed"}) == "needed";
     if (wanted("attended_browser")) s.attended_browser = m.boolean("attended_browser", false);
+    if (wanted("adaptive_revisit")) {
+        Model times(*m.get("adaptive_revisit"), w + ".adaptive_revisit");
+        auto& policy = s.adaptive_revisit;
+        policy.minimum = static_cast<int>(times.integer("min_seconds", 300, 1, 31536000));
+        policy.maximum = static_cast<int>(times.integer("max_seconds", 86400, 1, 31536000));
+        if (policy.maximum < policy.minimum || !s.revisit_after_seconds.empty() || publisher)
+            refuse(times.where(), "use ordinary pages with min_seconds <= max_seconds and no fixed revisit schedule");
+        times.finish();
+        m.put("adaptive_revisit", times.out());
+    }
     if (wanted("explore")) { s.explore = m.strs("explore"); check_patterns(s.explore, w + ".explore"); }
     if (wanted("explore_depth")) s.explore_depth = static_cast<int>(m.integer("explore_depth", 1, 1, 5));
     if (wanted("read_linked")) { s.read_linked = m.strs("read_linked"); check_patterns(s.read_linked, w + ".read_linked"); }

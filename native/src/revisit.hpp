@@ -6,6 +6,21 @@
 
 namespace ghn {
 
+struct AdaptiveRevisit {
+    int minimum = 0, maximum = 0;
+    explicit operator bool() const { return minimum > 0; }
+
+    double next(double observed, double changed) const {
+        // A change resets the interval. Silence between successful observations
+        // cannot by itself move the deadline.
+        int interval = minimum;
+        const double age = observed - changed;
+        while (interval < maximum && age >= 2.0 * interval - minimum)
+            interval = std::min(interval * 2, maximum);
+        return observed + interval;
+    }
+};
+
 // Ages are relative to first discovery. State belongs to the caller so a
 // failed request cannot consume a visit. One schedule can serve many items.
 class Revisit {

@@ -110,16 +110,45 @@ void Coverage::extracted(const std::string& url, const std::string& digest, cons
     }
 }
 
+void Coverage::schedule(const std::string& url, double due, double now) {
+    std::lock_guard lock(mutex_);
+    if (auto* row = entry(key_of(url))) {
+        row->set("adaptive_due", due <= now);
+        row->set("revisit_in_seconds", std::max(0.0, due - now));
+    }
+}
+
+void Coverage::frontier(const std::string& site, size_t pending, double oldest, double now, long long checkpoint) {
+    std::lock_guard lock(mutex_);
+    const auto id = sha256_hex(site);
+    if (frontiers_.size() == max_rows && !frontiers_.has(id)) {
+        truncated_ = true;
+        return;
+    }
+    frontiers_.set(id, fields({{"pending", static_cast<long long>(pending)},
+                               {"oldest_seconds", pending ? std::max(0.0, now - oldest) : 0.0},
+                               {"checkpoint", checkpoint}}));
+}
+
 void Coverage::merge(const Value& report) {
     std::lock_guard lock(mutex_);
     truncated_ |= flag(report, "truncated");
+    if (const auto* prior = report.find("frontiers"))
+        for (const auto& [id, detail] : prior->members()) {
+            if (frontiers_.size() < max_rows || frontiers_.has(id))
+                frontiers_.set(id, detail);
+            else
+                truncated_ = true;
+        }
     for (const auto& source : report.find("candidates")->as_array())
         if (auto* row = entry(source.str("candidate_sha256"))) {
             for (const auto& [key, field] : source.members()) {
                 if (field.is_array()) {
                     for (const auto& value : field.as_array())
                         append(*row, key.c_str(), value);
-                } else if (field.is_bool() && field.as_bool())
+                } else if (key == "adaptive_due" || key == "revisit_in_seconds")
+                    row->set(key, field);
+                else if (field.is_bool() && field.as_bool())
                     row->set(key, true);
             }
         }
@@ -157,6 +186,7 @@ Value Coverage::report(bool interrupted) const {
     }
     return fields({{"schema", "ghimera.coverage/1"},
                    {"eligible_total", {}},
+                   {"frontiers", frontiers_},
                    {"truncated", truncated_},
                    {"interrupted", interrupted},
                    {"stages", counts},

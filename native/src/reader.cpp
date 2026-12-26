@@ -49,7 +49,7 @@ constexpr ReaderKind illustrated[] = {pages, forum, rows};
 constexpr ReaderKind discussions[] = {pages, rows};
 constexpr AbilityRule abilities[] = {
     {Ability::revisit, "revisit", discover_revisits, articles,
-     [](const Site& s) { return !s.revisit_after_seconds.empty(); }, "set revisit_after_seconds",
+     [](const Site& s) { return s.adaptive_revisit || !s.revisit_after_seconds.empty(); }, "set revisit_after_seconds or adaptive_revisit",
      [](const Seed&, const Reader& reader) -> const char* {
          return reader.route == Route::site ? "needs individually addressable pages or threads" : nullptr;
      }},

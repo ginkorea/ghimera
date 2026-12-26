@@ -44,6 +44,7 @@ void validate_reader(const Site& site, const json::Value& raw, const std::string
                                                  "max_pages_per_run",
                                                  "max_items_per_run",
                                                  "revisit_after_seconds",
+                                                 "adaptive_revisit",
                                                  "follow",
                                                  "stop",
                                                  "paginate",

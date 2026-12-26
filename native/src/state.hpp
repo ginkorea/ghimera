@@ -4,6 +4,7 @@
 #pragma once
 
 #include <span>
+#include "revisit.hpp"
 #include <functional>
 #include <mutex>
 #include <optional>
@@ -38,6 +39,7 @@ struct SeenItem {
     int version = 0;
     double first_seen = 0, last_seen = 0;
     int revisits = 0;
+    double last_changed = 0;
 };
 
 struct PageValidators {
@@ -107,7 +109,8 @@ public:
                    int version, double now, bool changed, bool revisited);
     std::vector<std::string> due_revisits(const std::string& watch_id, const std::string& site_id,
                                           const std::vector<int>& ages, double now, int limit = 500,
-                                          const std::function<bool(const std::string&, const std::string&)>& eligible = {});
+                                          const std::function<bool(const std::string&, const std::string&)>& eligible = {},
+                                          AdaptiveRevisit adaptive = {});
     void touch_item(const std::string& watch_id, const std::string& key, double now, bool revisited);
     // A closed conversation is never revisited again.
     void finish_revisits(const std::string& watch_id, const std::string& key, int ages);

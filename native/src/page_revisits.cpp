@@ -19,7 +19,7 @@ std::string page_item_key(const Spec& spec, const Site& site, const std::string&
 
 PageRevisits::PageRevisits(Visit& visit, bool forum, const std::vector<State::PublisherLead>& candidates)
     : visit_(visit), schedule_(visit.site.revisit_after_seconds) {
-    if (!visit.site.revisit_after_seconds.empty() || visit.spec.publisher_articles)
+    if (visit.site.adaptive_revisit || !visit.site.revisit_after_seconds.empty() || visit.spec.publisher_articles)
         for (const auto& c : candidates) listed_.insert(std::get<0>(c));
     if (forum && visit.spec.record_source == "ptt" && !visit.site.revisit_after_seconds.empty()) {
         retry_scope_ = "ptt_revisit_retry:" + visit.spec.watch_id;
@@ -44,7 +44,7 @@ void PageRevisits::discover(std::vector<State::PublisherLead>& candidates) {
         return false;
     };
     for (const auto& url : visit_.state.due_revisits(spec.watch_id, site.site_id, site.revisit_after_seconds,
-                                                     visit_.now(), 500, from_url))
+                                                     visit_.now(), 500, from_url, site.adaptive_revisit))
         if (!listed_.count(url)) candidates.emplace_back(url, "", "");
     if (deferred) note_deferred(deferred);
 }
@@ -54,6 +54,8 @@ bool PageRevisits::fresh_discovery(const std::string& url) const {
 }
 
 bool PageRevisits::due(const SeenItem& item, double now) const {
+    if (const auto policy = visit_.site.adaptive_revisit)
+        return policy.next(item.last_seen, item.last_changed) <= now;
     return schedule_.due(item.first_seen, item.revisits, now);
 }
 

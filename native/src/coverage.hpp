@@ -16,6 +16,8 @@ public:
     void refuse(const std::string& url, const std::string& code);
     void extracted(const std::string& url, const std::string& digest, const std::string& identity, long long version,
                    bool verified = false);
+    void schedule(const std::string& url, double due, double now);
+    void frontier(const std::string& site, size_t pending, double oldest, double now, long long checkpoint);
     void merge(const json::Value& report);
     json::Value report(bool interrupted = false) const;
 
@@ -25,6 +27,7 @@ private:
 
     mutable std::mutex mutex_;
     std::map<std::string, json::Value> rows_;
+    json::Value frontiers_ = json::Value::object();
     bool truncated_ = false;
 };
 

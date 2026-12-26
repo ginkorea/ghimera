@@ -1237,9 +1237,12 @@ void Runner::site(Run& run, const Site& site) {
         const auto growth = known ? grown.find(key) : grown.end();
         bool revisit = false;
         const bool continuing_comments = pending_comments.count(key);
-        if (known && !continuing_comments && !document_refresh && !discord_refresh && !watched.count(raw_url) &&
+        if (known && !continuing_comments && !document_refresh && !discord_refresh &&
+            (!watched.count(raw_url) || site.adaptive_revisit) &&
             !revisits.fresh_discovery(raw_url)) {
             revisit = revisits.due(*known, now);
+            if (const auto policy = site.adaptive_revisit)
+                run.coverage.schedule(raw_url, policy.next(known->last_seen, known->last_changed), now);
             if (revisit && revisits.held(key)) {
                 finish_lead();  // The existing article checkpoint keeps the revisit pending.
                 revisits.note_deferred();
@@ -1316,7 +1319,7 @@ void Runner::site(Run& run, const Site& site) {
         if (!got.ok) { complete = false; continue; }
         // Forum reads are unconditional. An incomplete response must leave the saved prefix and revisit due.
         if (got.response.status == 304 && known && !forum && !continuing_comments && !publisher_link_refresh && !discord_refresh && !discovery_refresh &&
-            ((!plain_articles && !spec.publisher_articles && !spec.rules().public_paths_only) ||
+            ((!site.adaptive_revisit && !plain_articles && !spec.publisher_articles && !spec.rules().public_paths_only) ||
              (!headers.empty() && !got.response.truncated && direct_response(got.response, fetch_url)))) {
             state_.touch_item(spec.watch_id, key, pacer_.now(), revisit);
             finish_lead();
@@ -1326,7 +1329,7 @@ void Runner::site(Run& run, const Site& site) {
             continue;
         }
         if (got.response.status != 200 ||
-            ((forum || spec.publisher_articles || site.publisher_comments || spec.rules().public_paths_only || index || watch_lead ||
+            ((site.adaptive_revisit || forum || spec.publisher_articles || site.publisher_comments || spec.rules().public_paths_only || index || watch_lead ||
               discovery_refresh || plain_link_refresh) &&
              got.response.truncated)) {
             if (got.response.status == 404 || got.response.status == 410) {
@@ -1349,6 +1352,7 @@ void Runner::site(Run& run, const Site& site) {
             run.refuse(fetch_url, "content_type_unwanted", type.empty() ? "no content type" : type);
             ending.refused = "content_type_unwanted";
             // Remembered, so the same file is not downloaded again on every run.
+            if (known && site.adaptive_revisit) continue;
             if (known) state_.touch_item(spec.watch_id, key, pacer_.now(), revisit);
             else state_.save_item(spec.watch_id, key, item_identity(spec, key), url, "", "", "unwanted_type:" + type, 0, pacer_.now(), true, revisit);
             finish_lead();
@@ -1475,6 +1479,7 @@ void Runner::emit_page(Run& run, const Site& site, const std::string& key, const
                 (starts_with(kind, "a Word") && site.document_config_sha256.empty() ? "; document_config_sha256 names the document reader for it" : "");
             if (run.spec.publisher_articles) throw std::runtime_error(why);
             run.refuse(url, "binary_document", why);
+            if (known && site.adaptive_revisit) return;
             // Remembered without a version, so it is not downloaded again on every run.
             if (known && known->version) state_.touch_item(run.spec.watch_id, key, pacer_.now(), revisit);
             else state_.save_item(run.spec.watch_id, key, item_identity(run.spec, key), url, response.header("etag"),

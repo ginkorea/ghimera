@@ -257,7 +257,7 @@ void State::exec(const char* sql) {
 
 std::optional<SeenItem> State::item(const std::string& watch_id, const std::string& key) {
     std::lock_guard<std::recursive_mutex> g(mu_);
-    Stmt s(db_, "SELECT item_id, url, etag, last_modified, content_sha256, version, first_seen, last_seen, revisits"
+    Stmt s(db_, "SELECT item_id, url, etag, last_modified, content_sha256, version, first_seen, last_seen, revisits, last_changed"
                 " FROM items WHERE watch_id=? AND item_key=?");
     s.text(1, watch_id).text(2, key);
     if (!s.step()) return std::nullopt;
@@ -271,6 +271,7 @@ std::optional<SeenItem> State::item(const std::string& watch_id, const std::stri
     it.first_seen = s.col_real(6);
     it.last_seen = s.col_real(7);
     it.revisits = static_cast<int>(s.col_int(8));
+    it.last_changed = s.col_real(9);
     return it;
 }
 
@@ -328,9 +329,20 @@ void State::save_item(const std::string& watch_id, const std::string& key, const
 
 std::vector<std::string> State::due_revisits(const std::string& watch_id, const std::string& site_id,
                                              const std::vector<int>& ages, double now, int limit,
-                                             const std::function<bool(const std::string&, const std::string&)>& eligible) {
+                                             const std::function<bool(const std::string&, const std::string&)>& eligible,
+                                             AdaptiveRevisit adaptive) {
     std::lock_guard<std::recursive_mutex> g(mu_);
     std::vector<std::string> due;
+    if (adaptive) {
+        Stmt rows(db_, "SELECT item_key,url,last_seen,last_changed FROM items WHERE watch_id=? AND item_key>=?"
+                       " AND item_key<? AND last_seen<=? ORDER BY last_seen,item_key");
+        rows.text(1, watch_id).text(2, site_id + ":").text(3, site_id + ";").real(4, now - adaptive.minimum);
+        while (static_cast<int>(due.size()) < limit && rows.step()) {
+            if (adaptive.next(rows.col_real(2), rows.col_real(3)) > now) continue;
+            if (!eligible || eligible(rows.col_text(0), rows.col_text(1))) due.push_back(rows.col_text(1));
+        }
+        return due;
+    }
     if (ages.empty()) return due;
     const Revisit revisit(ages);
     Stmt s(db_, "SELECT url, first_seen, revisits, item_key FROM items WHERE watch_id=? AND item_key >= ? AND item_key < ?"
