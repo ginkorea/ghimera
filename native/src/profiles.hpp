@@ -16,6 +16,7 @@ struct Plan {
 
 struct Catalog {
     std::map<std::string, Plan> plans;
+    Value delegations = Value::object();
     Value rules = Value::object(), document;
     std::string revision;
     Value preview() const;

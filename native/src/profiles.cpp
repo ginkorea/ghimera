@@ -1,4 +1,5 @@
 #include "profiles.hpp"
+#include "delegation.hpp"
 #include "extraction_review.hpp"
 
 #include <filesystem>
@@ -196,7 +197,9 @@ Value Plan::summary() const {
 Value Catalog::preview() const {
     auto profiles = Value::object();
     for (const auto& [id, plan] : plans) profiles.set(id, plan.summary());
-    return fields({{"schema", "ghimera.profile-preview/1"}, {"profiles", profiles}, {"triggers", rules}});
+    auto view = fields({{"schema", "ghimera.profile-preview/1"}, {"profiles", profiles}, {"triggers", rules}});
+    if (delegations.size()) view.set("delegations", delegations);
+    return view;
 }
 
 Catalog compile(const Value& document) {
@@ -269,6 +272,11 @@ Catalog compile(const Value& document) {
     }
     if (auto triggers = top.get("triggers"))
         for (const auto& [id, raw] : table(triggers, "triggers").members()) catalog.rules.set(id, rule(id, raw, catalog));
+    if (auto bindings = top.get("delegations"))
+        for (const auto& [id, raw] : table(bindings, "delegations").members()) {
+            name(id, "delegations");
+            catalog.delegations.set(id, delegation::validate(catalog, id, raw));
+        }
     top.finish();
     return catalog;
 }

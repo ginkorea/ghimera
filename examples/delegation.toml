@@ -1,0 +1,67 @@
+schema = "ghimera.profiles/1"
+
+[sites.direct]
+hosts = ["example.org"]
+seeds = [{kind = "item", url = "https://example.org/overview"}]
+
+[sites.port]
+hosts = ["example.org"]
+max_pages_per_run = 16
+max_items_per_run = 32
+
+[[sites.port.seeds]]
+kind = "api"
+url = "https://example.org/notices"
+records = {path = "results", id = "{id}", title = "{title}", published = "date"}
+[sites.port.seeds.api]
+pagination = "next"
+cursor_path = "next"
+cursor_parameter = "after"
+credential_env = "GHIMERA_TEST_API_KEY"
+credential_header = "X-API-Key"
+quota_scope = "notices"
+request_units = 2
+daily_units = 10
+reserve_units = 2
+max_stale_pages = 2
+children_path = "replies"
+max_children = 20
+
+[profiles.monitor]
+enabled = false
+mode = "standing"
+record_source = "web_news"
+schedule = "*/10 * * * *"
+sites = ["port"]
+
+[profiles.collect]
+enabled = false
+mode = "mission"
+record_source = "web_news"
+sites = ["port"]
+limits = {max_requests = 48, max_seconds = 30}
+
+[profiles.study]
+enabled = false
+mode = "research"
+record_source = "web_news"
+sites = ["direct"]
+intent = "Collect every harbour bureau report on new ports."
+languages = ["en"]
+limits = {max_questions = 3, max_queries_per_round = 3, max_pages_per_round = 32}
+
+[delegations.notices]
+caller = "study"
+template = "collect"
+enabled = false
+approval = ""
+clock = "published"
+from = 1767225600
+until = 1767312000
+expires_at = 1893456000
+max_requests = 2
+max_units = 4
+max_bytes = 131072
+max_records = 16
+max_seconds = 30
+max_concurrent = 1

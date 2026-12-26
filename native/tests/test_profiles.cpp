@@ -1,3 +1,4 @@
+#include "delegation.hpp"
 #include "profiles.hpp"
 #include "coverage.hpp"
 #include "registry.hpp"
@@ -309,4 +310,36 @@ TEST(coverage_uses_recorded_research_limits_without_exposing_ledger_text) {
     CHECK(text.find("terms_refused") != std::string::npos);
     result.find("harvest")->erase("receipt");
     CHECK_THROWS(research_coverage(result, false));
+}
+
+TEST(delegation_requires_independent_review_and_only_narrows) {
+    auto raw = profiles::read(std::string(GHN_FIXTURES) + "/../../../examples/delegation.toml");
+    auto bind = [&] { return delegation::bind(profiles::compile(raw), "policy", fields({{"study", "plan"}})); };
+    auto rule = raw.find("delegations")->find("notices");
+    auto selection = fields({{"binding", "notices"}});
+    auto resolve = [&] { return delegation::resolve(bind(), "study", selection, "question", 1800000000); };
+    CHECK_THROWS(resolve());
+    rule->set("approval", bind().find("notices")->str("required_approval"));
+    rule->set("enabled", true);
+    CHECK_THROWS(resolve());
+    for (auto id : {"collect", "study"}) raw.find("profiles")->find(id)->set("enabled", true);
+    CHECK_THROWS(resolve());
+    rule->set("approval", bind().find("notices")->str("required_approval"));
+    auto request = resolve();
+    CHECK(request.includes(1767225600, 0));
+    CHECK(!request.includes(1767312000, 0));
+    CHECK(!request.approved(bind(), 1893456000));
+    CHECK_THROWS(delegation::resolve(bind(), "collect", selection, "question", 1800000000));
+    selection.set("max_units", 2);
+    CHECK_EQ(resolve().parameters.integer("max_requests"), 1);
+    selection.set("from", 1767225599);
+    CHECK_THROWS(resolve());
+    selection.erase("from");
+    selection.set("url", "https://elsewhere.test");
+    CHECK_THROWS(resolve());
+    selection.erase("url");
+    rule->set("max_records", 17);
+    CHECK_THROWS(resolve());
+    rule->set("template", "study");
+    CHECK_THROWS(bind());
 }

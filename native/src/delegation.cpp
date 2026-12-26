@@ -1,0 +1,124 @@
+#include "delegation.hpp"
+
+#include "record_json.hpp"
+#include "strict.hpp"
+
+namespace ghn::delegation {
+namespace {
+using strict::refuse;
+constexpr long long last_second = 253402300799LL;
+
+const profiles::Plan& require(const profiles::Catalog& catalog, strict::Model& m, const std::string& field,
+                              const std::string& mode) {
+    const auto id = m.str(field, "", true);
+    const auto found = catalog.plans.find(id);
+    if (found == catalog.plans.end() || found->second.mode != mode)
+        refuse(m.where() + "." + field, "select an installed " + mode + " profile");
+    return found->second;
+}
+}  // namespace
+
+Value validate(const profiles::Catalog& catalog, const std::string& name, const Value& raw) {
+    strict::Model m(raw, "delegations." + name);
+    const auto& caller = require(catalog, m, "caller", "research");
+    const auto& target = require(catalog, m, "template", "mission");
+    const auto& spec = target.spec;
+    if (spec.sites.size() != 1 || spec.sites.front().seeds.size() != 1)
+        refuse(m.where(), "select one dedicated site and one fixed seed per binding");
+    const auto& site = spec.sites.front();
+    const auto& seed = site.seeds.front();
+    if (site.hosts.empty() || site.grounding || seed.elsewhere || !seed.api)
+        refuse(m.where(), "expected a fixed API endpoint");
+    if (m.boolean("enabled", false) && (!target.enabled || !caller.enabled))
+        refuse(m.where(), "disable delegation before retiring a profile");
+    m.str("approval", "");
+    m.integer("expires_at", 0, 1, last_second);
+    m.literal("clock", "published", {"published", "observed"});
+    if (m.get("lookback_seconds"))
+        m.integer("lookback_seconds", 0, 1, 31536000);
+    else {
+        auto from = m.integer("from", 0, 1, last_second - 1);
+        m.integer("until", 0, from + 1, last_second);
+    }
+    auto requests =
+        m.integer("max_requests", 0, 1,
+                  std::min(target.limits.integer("max_requests"), caller.limits.integer("max_pages_per_round") - 1));
+    m.integer("max_seconds", 0, 1, target.limits.integer("max_seconds"));
+    m.integer("max_records", 0, 1, 5000);
+    m.integer("max_bytes", 0, requests, 16777216);
+    m.integer("max_concurrent", 1, 1, 32);
+    const auto units = seed.api->request_units;
+    m.integer("max_units", 0, units, requests * units);
+    m.finish();
+    auto out = m.out();
+    out.set("binding", name);
+    out.set("site", site.site_id);
+    out.set("site_sha256", target.sites.str(site.site_id));
+    out.set("spec_sha256", spec.digest);
+    out.set("route", seed.kind);
+    out.set("unit_cost", units);
+    out.set("caller_revision", caller.revision);
+    out.set("template_revision", target.revision);
+    out.set("question_sha256", ai::content_digest_of(*caller.research.find("request")));
+    return out;
+}
+
+Value bind(const profiles::Catalog& catalog, const std::string& deployment, const Value& policies) {
+    auto result = catalog.delegations;
+    for (auto& [id, rule] : result.members()) {
+        rule.set("deployment", deployment);
+        rule.set("research_sha256", policies.str(rule.str("caller")));
+        auto reviewed = rule;
+        reviewed.erase("enabled");
+        reviewed.erase("approval");
+        rule.set("required_approval", ai::content_digest_of(reviewed));
+    }
+    return result;
+}
+
+std::string Request::id() const {
+    return ai::content_digest_of(parameters);
+}
+bool Request::approved(const Value& bindings, long long now) const {
+    const auto* rule = bindings.find(parameters.str("binding"));
+    return rule && rule->find("enabled")->as_bool() && now < rule->integer("expires_at") &&
+           parameters.str("approval") == rule->str("required_approval") &&
+           parameters.str("approval") == rule->str("approval") && parameters.str("caller") == rule->str("caller");
+}
+
+bool Request::includes(long long published, long long observed) const {
+    auto time = parameters.str("clock") == "published" ? published : observed;
+    return time >= parameters.integer("from") && time < parameters.integer("until");
+}
+
+Request resolve(const Value& bindings, const std::string& caller, const Value& selection, const std::string& key,
+                long long now) {
+    strict::Model m(selection, "delegation");
+    auto name = m.str("binding", "", true);
+    const auto* rule = bindings.find(name);
+    if (!rule || rule->str("caller") != caller || !Request{*rule}.approved(bindings, now))
+        refuse(m.where(), "binding unavailable or renewal required");
+    auto p = *rule;
+    p.erase("enabled");
+    p.erase("required_approval");
+    if (p.has("lookback_seconds")) {
+        p.set("from", now - p.integer("lookback_seconds"));
+        p.set("until", now);
+    }
+    auto from = m.integer("from", p.integer("from"), p.integer("from"), p.integer("until") - 1);
+    p.set("from", from);
+    p.set("until", m.integer("until", p.integer("until"), from + 1, p.integer("until")));
+    for (auto limit : {"max_requests", "max_seconds", "max_bytes", "max_records", "max_units"})
+        p.set(limit, m.integer(limit, p.integer(limit), 1, p.integer(limit)));
+    p.set("max_requests", std::min(p.integer("max_requests"), p.integer("max_units") / p.integer("unit_cost")));
+    if (!p.integer("max_requests") || p.integer("max_bytes") < p.integer("max_requests"))
+        refuse(m.where(), "insufficient budget for provider attempt");
+    m.finish();
+    p.set("schema", "ghimera.delegation/1");
+    p.set("admitted_at", now);
+    p.set("deadline", std::min<long long>(now + p.integer("max_seconds"), p.integer("expires_at")));
+    p.set("run_id", sha256_hex("research:" + key).substr(0, 32));
+    p.set("collection_id", sha256_hex("delegation:" + key).substr(0, 32));
+    return {std::move(p)};
+}
+}  // namespace ghn::delegation
