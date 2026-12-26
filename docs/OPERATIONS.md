@@ -122,6 +122,127 @@ score, link, content and stopping policies. Its site depth also bounds
 acquisition. Confirm the research recipe authorizes the feed formats, MIME
 types and sufficient link fan-out. No discovery result confers approval.
 
+## Collect a dynamic listing or public API
+
+Start with a feed, public structured endpoint or static listing if it covers
+the required records. Check both identities and edits against a saved sample.
+A nonempty response tells you only that some material was available. Use
+complementary seeds when each contributes different material.
+
+[application.toml](../examples/application.toml) shares a list and a feed
+across three disabled profiles. The browser must be enabled separately.
+Use a sealed `devtools` policy under `--browser`, exact hosts and an
+independent public-site decision that honors robots. This browser contract
+retains its existing access restrictions. It leaves the standing default
+and recorded exceptions for other routes unchanged. Research also needs
+its own browser policy, approved feed types and extraction profile.
+
+```sh
+ghimera-native profiles check examples/application.toml
+ghimera-native profiles check examples/public-pages.toml
+ghimera-native try examples/application.toml --profile monitor --json \
+  --replay "$fixture" --browser "$policy" --items 32 --pages 2
+```
+
+A replay directory contains `index.jsonl` and `bodies/`. To generate the
+synthetic application and run the entire preview, delivery and restart
+check locally, set `CHIMERA_TEST_BROWSER` to an installed Chromium
+executable and run the following command with bubblewrap installed.
+
+```sh
+python native/tests/control_application.py gate-work/build/ghimera-native
+```
+
+### Choose the browser action
+
+Use one list seed. Other seeds on this site may be feeds. The configured
+action applies only at the list address. Direct articles, feed responses
+and other listing addresses do not inherit it. A `complete` selector
+asserts that the original HTML is sufficient when the marker matches.
+Choose a marker specific to a complete inventory. Omit it to always
+traverse the listing. When a structured endpoint supplies everything,
+use the API profile alone and omit the browser dependency.
+
+| Dynamic setting | Meaning |
+| --- | --- |
+| `action = "load_more"` and `control` | Activate one visible button outside a form. A disabled button after settlement signals exhaustion. A missing or unsafe button leaves a gap. |
+| `action = "scroll"` | Advance 85% of a document viewport, or specify `container` for an inner scroll area. |
+| `rows` | CSS selector for anchors or rows containing a primary anchor. Defaults to `a[href]`. Keep `follow` and `stop` specific to the desired targets. |
+| `frame` and `shadow` | Select one accessible inline `srcdoc` frame and one open shadow host. Their links go through normal admission. Network-loaded frame documents and closed roots are outside this contract. |
+| `wait_ms` and `settle_ms` | Bound each wait and set the quiet period after changes. Settle must fit within the wait. A busy control can time out. |
+| `max_actions`, `max_idle` and `max_rows` | Cap attempted actions, consecutive actions yielding no new link versions and retained versions. Defaults are 10, 2 and 1,000. Browser byte, resource and time limits still apply. |
+
+A row version uses the resolved target and visible link text. The trace also
+holds row HTML, context, action order and observation times. Rendered links
+are projected into the listing for the shared reader. Original response
+bytes and the projected observation have separate hashes. Article versions
+use the article's own evidence. The engine can observe a label change
+without treating it as a new article. Choose revisit settings for edits
+that leave listing labels untouched.
+
+### Configure an approved API walk
+
+[public-pages.toml](../examples/public-pages.toml) maps records from
+`results`, collects nested `replies` with the same mapping, and preserves
+parent IDs. Set `max_children` for a per-response expansion cap. The
+`cursor_path` names the **published next position**. The collector never
+guesses a next page from a page length.
+
+| `pagination` | Value at `cursor_path` |
+| --- | --- |
+| `cursor` | Opaque string, the existing default |
+| `page` | Positive integer |
+| `offset` | Nonnegative integer |
+| `next` | Relative or absolute link at the configured HTTPS endpoint with the same fixed query and one appended `cursor_parameter` |
+
+Keep the continuation parameter out of the seed URL. A missing, null
+or empty string continuation ends a walk. An empty result set with a
+valid continuation can be followed. Published URL parameters and public
+tokens accept unreserved URL characters only. Treat `public_cursor = true`
+as an explicit assertion that positions may appear in research evidence.
+Leave this off for private tokens. Research rejects private pagination,
+credentialed or metered API mappings and redirects from a public cursor
+endpoint. Use an independently approved bounded or standing collector
+for dedicated acquisition. It requires the API terms decision. Its
+checkpoint can resume a saved page without another request. HTTP 410 or
+a configured cursor expiry resets to the approved seed on a later poll.
+
+Set `max_stale_pages` to stop successive empty or repeated result sets.
+The comparison uses up to 100 recent page signatures within the current
+walk. Unchanged results from an earlier poll can lead to a changed record
+farther down the next walk. Size API pages to fit extraction, child,
+item and journal limits. A research page that cannot fit its public
+record set is refused. Research also applies independent depth, scoring,
+link and round limits. Ensure `scoring.max_links` and `max_links_per_page`
+both cover the intended fan-out.
+
+### Inspect progress
+
+Use the [coverage endpoints](#inspect-acquisition-coverage) and the
+saved preview. `route_static` identifies marker-based completion and
+`route_chromium` identifies rendered acquisition. Inspect
+`dynamic_exhausted` separately from `dynamic_no_progress`,
+`dynamic_missing_control`, `dynamic_busy`, `dynamic_action_limit` and
+`dynamic_row_limit`. Only the first records a positive end signal.
+An observed end signal cannot establish total site size.
+
+Watch and mission reports expose applicable counts under
+`acquisition.<site>`, including browser actions, retained versions, API
+pages and pending rows. Inspect `api_cursor_reset`, `api_cursor_exhausted`,
+`api_no_progress` and `api_page_unreadable` before resuming. A research
+`scoring_limit` identifies a link omitted before ranking. A
+`record_link_limit` identifies a structured document with omitted links.
+A sealed answer can leave eligible material unexplored.
+
+The private watch database contains dynamic checkpoints and original
+and rendered evidence. Keep it with the rest of the deployment backup.
+Protect it like the source content. A browser restart charges replay
+against the action ceiling. A changed original at a pinned checkpoint
+is refused. A later poll can report `dynamic_source_changed`.
+`dynamic_replay_changed` records a different initial rendered state.
+Use a new approved run for additional budget. Avoid deleting progress
+rows to force a retry.
+
 ## Check a layout repair offline
 
 Inspect `missing_body`, other `missing_*` fields, `empty_body` and

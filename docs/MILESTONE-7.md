@@ -41,11 +41,11 @@ can use a separate approved bounded mission. No mission launches implicitly.
 | Seed | Standing | Bounded | Research | Requirements or reason for a dedicated collector |
 | --- | --- | --- | --- | --- |
 | `item` | Yes | Yes | Yes | HTML, mapped thread or approved document |
-| `list` | Yes | Yes | Yes | Follow, pagination, exclusion and link limits apply |
+| `list` | Yes | Yes | Yes | Follow, pagination and exclusions apply. [Sealed dynamic listings](MILESTONE-9.md) added in M9 |
 | `feed` | Yes | Yes | Yes | Authorize RSS, Atom or JSON Feed and matching MIME types |
 | `sitemap` | Yes | Yes | Yes | Authorize XML sitemap format and MIME type |
 | `records` | Yes | Yes | Yes | Mapped CSV or JSON and matching MIME type |
-| `api` | Yes | Yes | Yes | Research accepts a public, single-response, unmetered mapping |
+| `api` | Yes | Yes | Yes | Public unmetered mappings, including [opt-in public pagination since M9](MILESTONE-9.md) |
 | `json` | Yes | Yes | Yes | JSON link mapping and approved `application/json` |
 | `index` | Yes | Yes | Dedicated | Index windows and pointer traversal |
 | `search` | Yes | Yes | Dedicated | Publisher search recipe. Research owns its search policy |

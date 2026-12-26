@@ -31,6 +31,37 @@ The listing supplies article URLs. Exclusions take precedence over matches.
 The collector revisits each accepted article at ages of one hour and one day.
 Use an `item` seed for a known URL. For a supported feed, use a `feed` seed.
 For structured data, see [JSON APIs](COLLECTION-API.md#json-api-seeds).
+For [dynamic listings and paginated API records](OPERATIONS.md#collect-a-dynamic-listing-or-public-api),
+select one of the two shared routes below.
+
+| Route | Watch | Bounded | Research | Scope |
+| --- | --- | --- | --- | --- |
+| `list` + `dynamic` | Yes | Yes | Yes | Approved sealed Chromium, one list, optional feed seeds, linked articles |
+| `api` + public continuation | Yes | Yes | Yes | Fixed endpoint, read-only GET, declared public parameter and row mapping |
+| `api` + private continuation, credentials or quota | Yes | Yes | Dedicated collector required | Preserve API terms, quota and credential isolation |
+
+### Extend traversal
+
+For a new site start with [the application](../examples/application.toml)
+or [the notices API](../examples/public-pages.toml). Keep the endpoint,
+navigation and mapping in the site. Give the three profiles separate
+approvals and budgets. Try the saved preview before activation.
+
+For another published position format, extend the typed API recipe and
+`api_page.cpp`. Keep outbound addresses constructed from the approved
+seed in `api.cpp`. Use `rows_reader.cpp` for persistent row commits and
+`profile_reader.cpp` for reading the same bytes again from a research
+journal. Test valid, repeated, altered, empty, expired and truncated
+pages. Include parents and the source digest in the assertions.
+
+For another read-only browser action, extend the fixed action set in
+`spec.cpp` and the isolated collector in `dynamic.cpp`. Keep configuration
+values as data arguments. The sealed transport owns request interception,
+resource limits and cleanup. Add a real Chromium fixture which changes
+the same nodes without changing their count, then interrupt after the
+first saved observation. Verify evidence and delivery using
+`native/tests/control_application.py`. A new site using an existing
+action needs no changes to the engine.
 
 ## Choose how to run it
 

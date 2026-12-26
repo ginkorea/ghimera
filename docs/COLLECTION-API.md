@@ -542,6 +542,12 @@ Start the daemon with `--mission-media-admissions` to use a separate snapshot fo
 
 ## JSON API seeds
 
+See [approved read-only pagination](OPERATIONS.md#configure-an-approved-api-walk)
+for published next links, numeric page and offset positions, nested replies
+and public research continuations. The application example and
+[coverage guide](OPERATIONS.md#inspect-progress) describe the optional
+`acquisition` counters on the run coverage route.
+
 An `api` seed in a `ghimera.watch/2` recipe polls a documented HTTPS API in a standing run or an initial mission run. Its endpoint needs a source decision with `robots = "api_terms"`. Configure the endpoint and field mapping in the private recipe. For example, a page of replies can carry its publisher, thread IDs, and links into the ordinary feed record.
 
 ```toml

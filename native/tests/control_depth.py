@@ -135,7 +135,9 @@ def exercise(binary, root, fixture=prepare, extra=()):
 
     def coverage(collection, run):
         route = f"collections/{collection}/runs/{run}"
-        result = wait_until(lambda: request(sock, route), lambda row: "receipt" in row, timeout=40)
+        result = wait_until(
+            lambda: request(sock, route), lambda row: "receipt" in row, timeout=40 if extra else 10
+        )
         assert result["state"] == "completed", result["state"]
         return request(sock, route + "/coverage")
 
