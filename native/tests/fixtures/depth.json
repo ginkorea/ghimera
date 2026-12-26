@@ -1,0 +1,25 @@
+{
+  "origin": "https://example.org/",
+  "seeds": {"feed": 9, "sitemap": 9, "list": 1},
+  "originals": {
+    "story/head": ["start", "f1.xml", "s1.xml"],
+    "story/feed": ["f9.xml"],
+    "story/map": ["s9.xml"],
+    "story/nested": ["leaf.xml"],
+    "story/section": ["section"],
+    "story/old": ["archive/2020"],
+    "story/number": ["archive?page=2"],
+    "story/cursor": ["archive?cursor=b3BhY2U"],
+    "story/header": ["start"],
+    "story/ko": ["start"],
+    "story/edition": ["start"]
+  },
+  "required": ["title", "text", "source_sha256"],
+  "canonical_claim": {"story/edition": "story/head"},
+  "exhaustive": {"pages": 64, "items": 32, "requests": 96, "depth": 6},
+  "limited": {"pages": 4, "items": 2, "rounds": 32, "max_fresh_lag_rounds": 3},
+  "timing": {"min_seconds": 60, "max_seconds": 240, "duration": 960, "fixed_seconds": 60, "max_detection_seconds": 240},
+  "traps": ["repeated_content", "calendar", "cursor_cycle", "sitemap_cycle", "truncated_response", "expired_cursor"],
+  "denied": {"https://other.test/feed": "out_of_scope", "archive?token=private": "unsafe_query", "private": "navigation_excluded"},
+  "holdout": {"path": "bulletin", "body": "main", "language": "fr", "text": "Le nouveau quai ouvre ce matin dans le port de la ville."}
+}
