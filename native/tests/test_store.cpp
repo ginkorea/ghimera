@@ -1120,3 +1120,29 @@ TEST(native_safetensors_score_pytorch_checkpoints_and_replay_without_weights) {
     }
 }
 #endif
+
+TEST(native_rank_policy_preview_preserves_files_and_budgets_and_requires_approval) {
+    for (bool onnx : {true,false}) {
+        const auto file = std::string(GHN_FIXTURES) + "/../../../examples/offline-reranking" +
+            (onnx ? "-onnx.toml" : ".toml");
+        const auto before = read_file(file);
+        const auto original = read_rerank_policy(toml_to_json(before),"policy");
+        std::vector<std::string> args{"native-policy",file,"--memory-mb","1024","--bubblewrap","/usr/bin/bwrap"};
+        if (!onnx) args.insert(args.end(),{"--tokenizer","tokenizer.json","--pad-id","0","--pad-token","[PAD]"});
+        std::ostringstream result;
+        CHECK_EQ(store_command(args,result),0);
+        const auto parsed = toml_to_json(result.str());
+        CHECK(parsed.has("reranking"));
+        const auto proposal = read_rerank_policy(*parsed.find("reranking"),"policy");
+        CHECK_EQ(proposal.runtime,std::string(onnx ? "native_onnx_tokenizers/1" : "native_safetensors/1"));
+        CHECK(!proposal.record.has("worker_python"));
+        CHECK(*original.record.find("artifacts") == *proposal.record.find("artifacts"));
+        CHECK_EQ(proposal.max_pairs,original.max_pairs);
+        CHECK_EQ(proposal.max_input_chars,original.max_input_chars);
+        CHECK_EQ(proposal.max_pair_tokens,original.max_pair_tokens);
+        CHECK_EQ(proposal.timeout_seconds,original.timeout_seconds);
+        CHECK_EQ(read_file(file),before);
+        CHECK(!(original == proposal));
+        if (onnx) CHECK(*original.record.find("onnx")->find("input_bindings") == *proposal.record.find("onnx")->find("input_bindings"));
+    }
+}

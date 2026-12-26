@@ -5,6 +5,7 @@
 #include <set>
 
 #include "ai_client.hpp"
+#include "local_rerank.hpp"
 #include "spec.hpp"
 #include "util.hpp"
 
@@ -15,6 +16,9 @@ using json::Value;
 
 constexpr char kUsage[] =
     "usage: ghimera-native store ACTION STORE_FILE ...      (STORE_FILE: the settings of a store, like examples/corpus.toml)\n"
+    "  native-policy FILE --bubblewrap PATH --memory-mb N [--tokenizer FILE --pad-id N --pad-token TOKEN]\n"
+    "                                             preview a new native [reranking] policy for approval\n"
+    "  check-ranker FILE                          prepare the declared local ranker without opening a store\n"
     "  create STORE_FILE                          make the empty store at its directory\n"
     "  add STORE_FILE HARVEST...                  keep the accepted pages of finished runs (their JSON files)\n"
     "  find STORE_FILE [options] WORDS...         search it, by meaning and by words together\n"
@@ -38,6 +42,12 @@ Value load(const std::string& path) {
 void show(std::ostream& out, const Value& value) { out << json::dump(value) << "\n"; }
 
 std::string toml(const Value& value) {
+    if (value.is_object()) {
+        std::string table;
+        for (const auto& [name, item] : value.members())
+            table += (table.empty() ? "" : ", ") + name + " = " + toml(item);
+        return "{" + table + "}";
+    }
     if (!value.is_array()) return value.is_string() ? json::quote(value.as_string()) : json::dump(value);
     std::string out;
     for (const auto& one : value.as_array()) out += (out.empty() ? "" : ", ") + toml(one);
@@ -49,6 +59,44 @@ void write_table(std::ostream& out, const std::string& name, const Value& table)
     for (const auto& [key, value] : table.members()) if (!value.is_object()) out << key << " = " << toml(value) << "\n";
     out << "\n";
     for (const auto& [key, value] : table.members()) if (value.is_object()) write_table(out, name + "." + key, value);
+}
+
+// A proposed policy gets a new identity. No journal, approval or model is rewritten.
+Value native_policy(const RerankPolicy& old, const std::map<std::string,std::string>& options) {
+    const auto option = [&](const std::string& key) -> const std::string& {
+        if (!options.contains(key)) throw CorpusError("native-policy requires " + key);
+        return options.at(key);
+    };
+    const auto number = [&](const std::string& key) {
+        const auto& s = option(key);
+        if (s.empty() || s.size() > 10 || s.find_first_not_of("0123456789") != std::string::npos)
+            throw CorpusError(key + " needs a nonnegative integer");
+        return std::stoll(s);
+    };
+    auto raw = old.record;
+    if (raw.has("bubblewrap")) throw CorpusError("policy already uses a native runtime");
+    for (const auto* field : {"worker_python","cleanup_timeout_seconds","max_diagnostic_bytes","transformers_version","torch_version"})
+        raw.erase(field);
+    raw.set("schema","ghimera.offline-reranking/3");
+    raw.set("bubblewrap",option("--bubblewrap"));
+    raw.set("max_memory_mb",number("--memory-mb"));
+    raw.set("max_workers",1);
+    raw.set("interop_threads",1);
+    if (raw.has("onnx")) {
+        if (options.size() != 2) throw CorpusError("ONNX preserves its existing tokenizer and padding");
+        raw.set("runtime",kJsonRank);
+        auto& graph = *raw.find("onnx");
+        graph.erase("numpy_version");
+        graph.erase("onnx_version");
+        graph.set("schema","ghimera.native-onnx/1");
+        graph.set("tokenizers_version","0.23.2");
+        graph.set("log_severity",4);
+    } else {
+        raw.set("runtime",kWeightsRank);
+        raw.set("safetensors",object({{"tokenizer_file",option("--tokenizer")},{"pad_token",option("--pad-token")},
+                                      {"pad_id",number("--pad-id")},{"tokenizers_version","0.23.2"}}));
+    }
+    return read_rerank_policy(raw,"reranking").record;
 }
 
 // Both rankings alike, over everything the store may hold.
@@ -84,6 +132,7 @@ int run(const std::vector<std::string>& args, std::ostream& out, const std::func
     std::map<std::string, std::string> options;
     std::vector<std::string> languages;
     static const std::map<std::string, std::set<std::string>> known{{"create", {}}, {"add", {}}, {"recall", {}}, {"show", {}}, {"status", {}}, {"check", {}}, {"lost", {}},
+        {"native-policy", {"--memory-mb","--bubblewrap","--tokenizer","--pad-id","--pad-token"}}, {"check-ranker",{}},
         {"binding", {}}, {"find", {"--words", "--top", "--language", "--retrieval", "--record"}}, {"decide", {"--by", "--reason"}}};
     if (!known.count(action)) throw Usage{};
     for (size_t i = 2; i < args.size(); ++i) {
@@ -98,6 +147,17 @@ int run(const std::vector<std::string>& args, std::ostream& out, const std::func
     const size_t least = action == "add" || action == "find" || action == "show" || action == "decide" ? 1 : action == "recall" ? 2 : 0;
     const bool many = action == "add" || action == "find" || action == "recall";
     if (rest.size() < least || (!many && rest.size() > least)) throw Usage{};
+
+    if (action == "native-policy" || action == "check-ranker") {
+        const auto file = load(args[1]);
+        const auto policy = read_rerank_policy(file.has("reranking") ? *file.find("reranking") : file, "reranking");
+        if (action == "native-policy") write_table(out, "reranking", native_policy(policy,options));
+        else {
+            make_reranker(policy)->prepare();
+            show(out,object({{"ok",true},{"runtime",policy.runtime},{"model_id",policy.model_id},{"revision",policy.revision}}));
+        }
+        return 0;
+    }
 
     Corpus store(load_corpus_config(args[1]), action == "create");
     const auto& config = store.config();
