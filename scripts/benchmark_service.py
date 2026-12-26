@@ -87,14 +87,23 @@ def measure(binary, workers, count, monitor, limits=False, idle=0):
             cpu, peak, writes = usage(proc.pid)
             after_calls, after_chars = write_calls(proc.pid)
             stored = sum(p.stat().st_size for p in (f.root / "state").rglob("*") if p.is_file())
-            for job in jobs:
-                f.items(job)
+            # Inspect completed receipts after the timed interval. The two replay pages
+            # have fixed bodies. Robots requests remain part of the host counters.
+            requests = page_bytes = 0
+            for i, job in enumerate(jobs):
+                receipt = f.items(job)
+                requests += sum(host["requests"] for host in receipt["hosts"])
+                name = f.names[i % len(f.names)]
+                for page in ("plain", f"held-{name}"):
+                    page_bytes += (f.root / "bodies" / f"{name}-{page}").stat().st_size
             return dict(
                 binary=binary,
                 concurrency=workers,
                 monitor=monitor,
                 limits=limits,
                 missions=count,
+                requests=requests,
+                fixture_page_bytes=page_bytes,
                 idle_seconds=idle,
                 idle_cpu_seconds=idle_cpu,
                 p95_submit_ms=sorted(latencies)[math.ceil(0.95 * count) - 1],

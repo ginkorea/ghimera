@@ -1,0 +1,38 @@
+# Synthetic catalog for offline review. Operator approvals and research policy live separately.
+schema = "ghimera.profiles/1"
+
+[sites.harbour]
+hosts = ["harbour.example.test"]
+follow = ['^https://harbour\.example\.test/']
+robots = { crawl_delay = true }
+max_pages_per_run = 8
+seeds = [
+  { kind = "list", url = "https://harbour.example.test/" },
+  { kind = "feed", url = "https://harbour.example.test/news.xml" },
+  { kind = "feed", url = "https://harbour.example.test/updates.xml" },
+  { kind = "feed", url = "https://harbour.example.test/news.json" },
+  { kind = "sitemap", url = "https://harbour.example.test/map.xml" },
+]
+
+[profiles.monitor]
+enabled = false
+mode = "standing"
+record_source = "web_news"
+sites = ["harbour"]
+schedule = "0 * * * *"
+
+[profiles.collect]
+enabled = false
+mode = "mission"
+record_source = "web_news"
+sites = ["harbour"]
+limits = { max_requests = 20, max_seconds = 120 }
+
+[profiles.study]
+enabled = false
+mode = "research"
+record_source = "web_news"
+sites = ["harbour"]
+intent = "Collect every harbour bureau report on new ports."
+languages = ["en"]
+limits = { max_questions = 3, max_queries_per_round = 3, max_pages_per_round = 12 }

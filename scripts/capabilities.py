@@ -38,12 +38,41 @@ def native_tests(cell):
 def check_boundaries():
     # Operational policies must stay usable without individual acquisition engines.
     forbidden = {"runner", "control", "research", "browser", "worker", "pages", "profiles"}
-    for name in ("resources", "operations", "maintenance"):
+    boundaries = {
+        "resources": forbidden,
+        "operations": forbidden,
+        "maintenance": forbidden,
+        "coverage": forbidden,
+        "run_reports": forbidden,
+        "page_collector": forbidden - {"pages"},
+        "site_discovery": forbidden - {"profiles"},
+    }
+    for name, excluded in boundaries.items():
         for extension in ("cpp", "hpp"):
             source = ROOT / "native/src" / f"{name}.{extension}"
             imports = set(re.findall(r'^#include "([^"]+)\.hpp"', source.read_text(), re.M))
-            if imports & forbidden:
-                raise ValueError(f"{source.name} depends directly on {imports & forbidden}")
+            if imports & excluded:
+                raise ValueError(f"{source.name} depends directly on {imports & excluded}")
+
+    # Generic acquisition routes through the registry. Provider identifiers stay in
+    # the protocol adapters and compatibility checks.
+    literal = re.compile(
+        r'\brecord_source\s*(?:==|!=)\s*"|"[^"\n]*"\s*(?:==|!=)\s*\w*\.?record_source\b'
+    )
+    for name in (
+        "runner",
+        "runner_discovery",
+        "runner_pages",
+        "profile_reader",
+        "profiles",
+        "page_collector",
+        "site_discovery",
+        "coverage",
+        "run_reports",
+    ):
+        source = ROOT / "native/src" / f"{name}.cpp"
+        if literal.search(source.read_text()):
+            raise ValueError(f"{source.name} dispatches on a literal record source")
 
 
 ONNX_CASES = {
