@@ -19,7 +19,7 @@ import time
 import tomllib
 from pathlib import Path
 
-from test_control import request, wait_until
+from control_fixtures import request, wait_until
 
 TOKEN = "fixture-owner"
 TARGET = 'schema = "ghimera.delivery-target/1"\nid = "far_side"\nrevision = "1"\n'

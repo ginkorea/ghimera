@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 import test_watch_command as watch_command  # noqa: E402
-from test_control import UnixConnection, request, service, wait_until  # noqa: E402
+from control_fixtures import UnixConnection, request, service, wait_until  # noqa: E402
 from test_watch_command import DECISIONS, bench, settled  # noqa: E402
 
 

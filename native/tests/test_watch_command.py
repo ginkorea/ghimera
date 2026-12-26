@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_control import request, service, wait_until  # noqa: E402
+from control_fixtures import request, service, wait_until  # noqa: E402
 
 DECISIONS = '''schema = "ghimera.decisions/1"
 [[decision]]
