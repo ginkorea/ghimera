@@ -211,15 +211,39 @@ std::string refusal(AttendedBrowser& browser, const std::string& url, BrowserAdm
 
 }  // namespace
 
-TEST(chromium_runs_a_pages_scripts_with_no_network_of_its_own) {
-    if (!installed(true)) return;
-    const auto dir = temp_dir();
+static Value sealed_policy(const std::string& dir) {
     Value policy = fields({{"schema", "chimera.browser/1"}, {"engine", "devtools"}, {"executable", chromium()}, {"executable_sha256", sha256_hex(read_file(chromium()))},
         {"isolator", "/usr/bin/bwrap"}, {"work_directory", dir + "/work"}, {"sandbox_work_directory", "/run/ghimera"}, {"max_workers", 1}, {"timeout_seconds", 30},
         {"cleanup_timeout_seconds", 5}, {"max_input_bytes", 1000000}, {"max_rendered_bytes", 1000000}, {"max_protocol_bytes", 8000000}, {"max_diagnostic_bytes", 32000},
         {"max_resources", 20}, {"resource_types", json::Array{"script", "stylesheet", "fetch", "xhr"}},
         {"resource_content_types", json::Array{"text/javascript", "application/json", "text/css"}}, {"ready_selector", "#ready"}, {"settle_seconds", 0.3},
         {"viewport_width", 1280}, {"viewport_height", 800}});
+    return policy;
+}
+
+TEST(chromium_initial_application_snapshot_sees_just_the_first_two_slots) {
+    if (!installed(true)) return;
+    auto policy = sealed_policy(temp_dir());
+    policy.set("ready_selector", "#stream a[href]");
+    SealedBrowser browser(policy);
+    Response page;
+    page.url = page.final_url = "https://example.org/start";
+    page.status = 200;
+    page.headers["content-type"] = "text/html; charset=utf-8";
+    page.body = read_file(std::string(GHN_FIXTURES) + "/application.html");
+    const auto scope = [](const auto& url) { return starts_with(url, "https://example.org/"); };
+    const auto refused = [](const auto&, long long) -> std::optional<Response> { CHECK(false); return {}; };
+    const auto made = browser.render(page, scope, refused, 3, 30);
+    const auto html = record::unpack(made.str("html"));
+    CHECK(html.find("Bureau port notice 1</a>") != std::string::npos);
+    CHECK(html.find("Bureau port notice 2</a>") != std::string::npos);
+    CHECK(html.find("Bureau port notice 3</a>") == std::string::npos);
+}
+
+TEST(chromium_runs_a_pages_scripts_with_no_network_of_its_own) {
+    if (!installed(true)) return;
+    const auto dir = temp_dir();
+    auto policy = sealed_policy(dir);
     SealedBrowser browser(policy);
     Response page;
     page.url = page.final_url = "https://site.test/a";
