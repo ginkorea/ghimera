@@ -31,6 +31,7 @@ case "$mode" in
         export CTEST_PARALLEL_LEVEL=${CTEST_PARALLEL_LEVEL:-3}
         ctest --test-dir "$build" --no-tests=error --output-on-failure
         inventory=(--test-log "$build/Testing/Temporary/LastTest.log")
+        if grep -qx 'GHN_TOKENIZERS:BOOL=ON' "$build/CMakeCache.txt"; then inventory+=(--tokenizers); fi
         if grep -qx 'GHN_ONNX:BOOL=ON' "$build/CMakeCache.txt"; then inventory+=(--onnx); fi
         "$python" scripts/capabilities.py "${inventory[@]}" > "$build/capabilities.json"
         if [[ "$mode" == release ]]; then

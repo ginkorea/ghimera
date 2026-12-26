@@ -51,8 +51,15 @@ ONNX_CASES = {
     "B29": "onnx_layout_and_table_inference_survive_the_document_sandbox",
     "B30": "onnx_rapidocr_detects_synthetic_ink_and_respects_pdf_text",
     "B31": "onnx_region_modes_select_tesseract_boxes",
+    "D20": "native_research_runs_only_the_approved_standard_document_pipeline",
     "C41": "onnx_ranker_checks_the_declared_pairs_and_replays_without_the_files",
     "C43": "onnx_ranker_checks_the_declared_pairs_and_replays_without_the_files",
+}
+
+
+TOKENIZER_CASES = {
+    "C41": "native_tokenizer_json_keeps_full_bpe_pairs_and_unicode_normalization",
+    "C42": "native_safetensors_score_pytorch_checkpoints_and_replay_without_weights",
 }
 
 
@@ -63,7 +70,11 @@ def inventory():
         if not re.match(r"^\| [A-Z]\d+ ", line):
             continue
         key, label, status, cpp, tests, py, pytest = map(str.strip, line.split("|")[1:-1])
-        if key in rows or status not in {"C++", "Partly", "Python only", "Needs a library"}:
+        if (
+            key not in BASELINE
+            or key in rows
+            or status not in {"C++", "Partly", "Python only", "Needs a library"}
+        ):
             raise ValueError(f"invalid or repeated capability {key}")
         if not label or py == "-" or pytest == "no test":
             raise ValueError(f"{key} needs a description, Python implementation and test")
@@ -80,11 +91,21 @@ def inventory():
     for key, case in ONNX_CASES.items():
         source = "test_store" if key.startswith("C") else "test_page_inference"
         rows[key]["onnx_tests"] = native_tests(f"{source}.cpp: `{case}`")
+    for key, case in TOKENIZER_CASES.items():
+        rows[key]["tokenizer_tests"] = native_tests(f"test_store.cpp: `{case}`")
+        rows[key]["native_adapter"] = "native/tokenizers/src/lib.rs"
+        if not (ROOT / rows[key]["native_adapter"]).is_file():
+            raise ValueError(f"missing native tokenizer for {key}")
+    rows["C41"]["build"] = "GHN_ONNX plus GHN_TOKENIZERS for tokenizer JSON"
+    rows["C42"]["build"] = "GHN_TOKENIZERS"
+    rows["C42"]["direct_artifacts"] = ["bert", "roberta", "xlm-roberta"]
+    rows["C42"]["contract"] = "single-logit safetensors, F32/F16/BF16, absolute positions"
+    rows["A15"]["scope"] = "Native status and hold evidence only. Python retains gateway recovery."
     # A status downgrade must be reviewed separately from a documentation edit.
     expected = {
-        "Python only": {"A15"},
-        "Partly": {"C41", "D20"},
-        "Needs a library": {"C42"},
+        "Python only": set(),
+        "Partly": {"A15"},
+        "Needs a library": set(),
     }
     for status, keys in expected.items():
         actual = {key for key, row in rows.items() if row["status"] == status}
@@ -100,13 +121,29 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--test-log", type=Path, help="require a passing result per native case")
     parser.add_argument("--onnx", action="store_true", help="also require the optional CPU graphs")
+    parser.add_argument(
+        "--tokenizers",
+        action="store_true",
+        help="require direct checkpoint tests and applicable ONNX JSON tests",
+    )
+    parser.add_argument(
+        "--full-native",
+        action="store_true",
+        help="fail unless every capability is fully native and tested",
+    )
     args = parser.parse_args()
-    if args.onnx and not args.test_log:
-        parser.error("--onnx requires --test-log")
+    if (args.onnx or args.tokenizers or args.full_native) and not args.test_log:
+        parser.error("build-specific checks require --test-log")
+    if args.full_native and not (args.onnx and args.tokenizers):
+        parser.error("--full-native requires --onnx --tokenizers")
     data = inventory()
     if args.test_log:
         seen = set(re.findall(r"^ok +([A-Za-z0-9_]+)$", args.test_log.read_text(), re.M))
         required = {test["case"] for row in data.values() for test in row["native_tests"]}
+        if args.tokenizers:
+            required.add(TOKENIZER_CASES["C42"])
+            if args.onnx:
+                required.add(TOKENIZER_CASES["C41"])
         if args.onnx:
             required.update(ONNX_CASES.values())
             required.add("onnx_checks_pins_and_shapes_and_uses_image_values")
@@ -114,4 +151,8 @@ if __name__ == "__main__":
                 raise SystemExit("Install missing ONNX qualification dependencies")
         if required - seen:
             raise SystemExit(f"Missing passing native tests: {sorted(required - seen)}")
+    if args.full_native:
+        incomplete = [key for key, row in data.items() if row["status"] != "C++"]
+        if incomplete:
+            raise SystemExit(f"Native coverage incomplete: {', '.join(incomplete)}")
     print(json.dumps(data, ensure_ascii=False, indent=2))
