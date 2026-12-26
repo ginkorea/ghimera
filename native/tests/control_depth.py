@@ -158,6 +158,9 @@ def exercise(binary, root, fixture=prepare, extra=()):
             )
             report = coverage(start["id"], start["active_run"])
             if extra:
+                counts = report["acquisition"]["port"]
+                assert counts["dynamic_actions"] == 6 and counts["dynamic_versions"] == 15
+                assert counts["browser_rendered"] == 1
                 assert report["stages"]["dynamic_exhausted"] == 1
                 assert report["stages"]["multiple_origins"] == 1
             delivery = report["delivery"]

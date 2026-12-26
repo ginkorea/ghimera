@@ -2007,6 +2007,10 @@ document.querySelector('main').onscroll=()=>{
                 app.expected.insert(url);
             }
         }
+        const auto changed_url = app.root + "story/3";
+        const auto revision = answer(
+            words("Revised bureau report 3", "The harbour bureau lead said the ports open in summer after a delay."));
+        catalog.find("sites")->find("port")->set("revisit_after_seconds", Array{60});
         const auto plans = profiles::compile(catalog).plans;
         const auto& study = plans.at("study");
         auto policy = sealed_policy(temp_dir());
@@ -2043,9 +2047,24 @@ document.querySelector('main').onscroll=()=>{
             CHECK(run.requests.size() <= 48);
             for (const auto& req : run.requests)
                 CHECK(app.pages.contains(req.url));
+            if (!alternate) {
+                run.clock += 120;
+                run.web[changed_url] = {revision};
+                const auto edited = engine.run(plan.spec, mode + "-edit");
+                CHECK_EQ(edited.items.size(), 1U);
+                if (!edited.items.empty()) {
+                    const auto& row = edited.items.front();
+                    CHECK_EQ(row.str("url"), changed_url);
+                    CHECK_EQ(row.integer("version"), app.inventory.find("edits")->integer("3"));
+                    CHECK_EQ(row.find("watch")->str("body_sha256"), sha256_hex(revision.body));
+                }
+                CHECK(run.requests.size() <= 48);
+            }
         }
-        for (const bool narrow : {false, true}) {
-            if (alternate && narrow) continue;
+        for (const std::string objective : {"all", "edit", "narrow"}) {
+            if (alternate && objective != "all") continue;
+            if (objective == "edit") app.pages[changed_url] = revision;
+            const bool narrow = objective == "narrow";
             SourceJobs job;
             job.answers = app.pages;
             application_research(job, study.research);
@@ -2175,6 +2194,17 @@ robots="api_terms"
     run.web[endpoint + "?after=two"] = {page("", "three")};
     run.web[endpoint + "?after=three"] = {page("", "four")};
     CHECK(holds(json::dump(engine.run(spec, "stale").receipt), "api_no_progress"));
+    SourceJobs stale;
+    for (const auto& [url, pages] : run.web)
+        stale.answers[url] = pages.front();
+    application_research(stale, plans.at("study").research);
+    const auto outcome = stale.run(stale.job());
+    CHECK_EQ(outcome, 0);
+    if (outcome == 0) {
+        CHECK(stale.sound());
+        CHECK(std::ranges::find(stale.asked, endpoint + "?after=four") == stale.asked.end());
+        CHECK(holds(json::dump(research_coverage(stale.sealed().result, false)), "record_link_limit"));
+    }
     CHECK_EQ(run.requests.size(), 3U);
     run.web[endpoint] = {page("east", "two")};
     run.web[endpoint + "?after=two"] = {page("west", "two")};

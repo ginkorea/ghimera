@@ -166,7 +166,8 @@ void select_leads(const Site& site, KeptPage& page, const std::set<std::string>&
 
 // Interpret the original response, including when replayed from a checkpoint.
 // This adapter owns no transport, scheduler, model or persistent state.
-bool read_rows(const Site& site, const RunnerPages::Settings& settings, const std::string& type, KeptPage& page) {
+bool read_rows(const Site& site, const RunnerPages::Settings& settings, const std::string& type, KeptPage& page,
+               const ApiProgress& progress) {
     const auto* seed = seed_at(site, page.url);
     const bool records = seed && seed->records;
     const bool listing = seed && seed->kind == "json";
@@ -208,6 +209,7 @@ bool read_rows(const Site& site, const RunnerPages::Settings& settings, const st
             fields({{"id", id}, {"text", text}, {"source_sha256", page.sha256}, {"parents", parents}, {"url", url}}));
     };
     std::string encoding = "utf-8", next_page;
+    bool deferred = false;
     if (listing) {
         if (type != "application/json") throw PageRefused("content_type_unwanted", "the mapped API requires JSON");
         auto list = read_api_listing(page.raw, page.url, seed->links);
@@ -231,7 +233,11 @@ bool read_rows(const Site& site, const RunnerPages::Settings& settings, const st
         size_t offset = 0;
         for (const auto& row : batch.rows) {
             const auto index = offset++;
-            if (rows.size() == limit) break;
+            if (rows.size() == limit) {
+                if (seed->api && seed->api->public_cursor)
+                    throw PageRefused("bound_exceeded", "API page exceeds the approved row limit");
+                break;
+            }
             if (record_missing(row, mapping)) continue;
             auto item = read_record(row, mapping, zone, seed->url);
             bind_api_parent(item, batch, index);
@@ -244,6 +250,10 @@ bool read_rows(const Site& site, const RunnerPages::Settings& settings, const st
                 link(item.url, item.title);
             for (const auto& url : item.links)
                 link(url, item.title);
+        }
+        if (!next_page.empty() && progress && !progress(batch.rows)) {
+            deferred = true;
+            ++omitted;
         }
     } else {
         if (site.thread && site.thread->json ? type != "application/json"
@@ -302,8 +312,8 @@ bool read_rows(const Site& site, const RunnerPages::Settings& settings, const st
          {"raw_markdown_sha256", sha256_hex(page.text)},
          {"omitted_links", omitted}});
     select_leads(site, page);
-    if (!next_page.empty() && next_page != page.url && max_links && !stopped(site, next_page)) {
-        std::erase_if(page.links, [&](const auto& link) { return link.url == next_page; });
+    if (!next_page.empty()) std::erase_if(page.links, [&](const auto& link) { return link.url == next_page; });
+    if (!deferred && !next_page.empty() && next_page != page.url && max_links && !stopped(site, next_page)) {
         page.links.insert(page.links.begin(), {next_page, "", 0});
         const auto cap =
             site.max_links_per_page ? std::min(max_links, static_cast<size_t>(site.max_links_per_page)) : max_links;

@@ -71,6 +71,7 @@ private:
     RunnerOptions options_;
     Settings settings_;
     std::mutex mu_;
+    std::map<std::string,json::Value> api_walks_;  // one question, keyed by approved endpoint
     std::multimap<std::string, Item> read_;  // by address and digest
     long long runs_ = 0;
 };

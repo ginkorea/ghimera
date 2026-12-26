@@ -5,8 +5,10 @@ import hashlib
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from control_depth import digest, exercise
@@ -88,7 +90,36 @@ def check_records(root):
     assert len(seen) == 3, seen
 
 
-def main(binary):
+def preview(binary, root, policy, recipe):
+    start = time.monotonic()
+    proc = subprocess.run(
+        [
+            binary,
+            "try",
+            str(recipe),
+            "--replay",
+            str(root),
+            "--json",
+            "--items",
+            "32",
+            "--pages",
+            "2",
+            "--browser",
+            str(policy),
+            "--decisions",
+            str(root / "decisions.toml"),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    result = json.loads(proc.stdout)
+    print(recipe.name, "items", len(result["items"]), "seconds", round(time.monotonic() - start, 3))
+    return result
+
+
+def main(binary, baseline=None):
     executable = os.getenv("CHIMERA_TEST_BROWSER")
     isolator = os.getenv("CHIMERA_TEST_ISOLATOR", "/usr/bin/bwrap")
     if not executable or not Path(isolator).is_file():
@@ -126,8 +157,24 @@ viewport_height = 800
 """)
         exercise(binary, root, prepare, ["--browser", str(policy)])
         check_records(root)
+        recipe = root / "port.toml"
+        if baseline:
+            # The previous engine can render a listing once, without typed actions.
+            legacy = root / "legacy.toml"
+            legacy.write_text(recipe.read_text().split("[sites.dynamic]")[0])
+            snapshot = preview(baseline, root, policy, legacy)
+            assert len(snapshot["items"]) == 4
+            limited = root / "limited.toml"
+            limited.write_text(recipe.read_text().replace("max_actions = 10", "max_actions = 2"))
+            assert len(preview(binary, root, policy, limited)["items"]) == 8
+        result = preview(binary, root, policy, recipe)
+        assert len(result["items"]) == 16 and len(result["links"]) == 15
+        assert result["dynamic"] == [
+            {"site": "port", "actions": 6, "versions": 15, "stop": "exhausted"}
+        ]
+        assert {link.get("context") for link in result["links"]} >= {"frame", "shadow"}
         print("Verified dynamic deliveries, restart and rendered evidence")
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(*sys.argv[1:])

@@ -126,11 +126,33 @@ json::Value dynamic_evidence(const std::string& html, const std::string& source)
     if (trace.str("schema") != "ghimera.dynamic/1" || trace.str("source_sha256") != source ||
         trace.str("stop").empty() || !trace.has("batches") || !trace.has("versions"))
         throw std::invalid_argument("invalid dynamic observation trace");
+    std::set<std::string> versions;
+    for (const auto& row : trace.find("versions")->as_array())
+        if (!versions.insert(sha256_hex(row.str("url") + "\n" + row.str("text"))).second)
+            throw std::invalid_argument("duplicate dynamic version");
+    std::set<std::string> seen;
+    long long action = 0;
+    for (const auto& batch : trace.find("batches")->as_array()) {
+        const auto n = batch.integer("action", -1);
+        if (n < action || n > trace.integer("actions") || !batch.has("observed") || !batch.has("at_ms"))
+            throw std::invalid_argument("invalid dynamic action order");
+        action = n;
+        const auto before = seen.size();
+        for (const auto& key : batch.find("observed")->as_array())
+            seen.insert(key.as_string());
+        if (batch.integer("new", -1) != static_cast<long long>(seen.size() - before))
+            throw std::invalid_argument("dynamic batch yield mismatch");
+    }
+    if (seen != versions) throw std::invalid_argument("dynamic evidence mismatch");
     return trace;
 }
 
+std::string DynamicCapture::key(const std::string& scope, const std::string& url) {
+    return sha256_hex(scope + "\n" + url);
+}
+
 bool DynamicCapture::attach(State& state, const std::string& scope, const std::string& url, const std::string& body) {
-    const auto key = sha256_hex(scope + "\n" + url);
+    const auto key = DynamicCapture::key(scope, url);
     source = sha256_hex(body);
     bool gap = false;
     if (auto saved = state.control_get("dynamic", key)) {
@@ -198,6 +220,8 @@ std::string collect_dynamic(Devtools& browser, const std::string& session, const
     for (const auto& row : trace.find("versions")->as_array())
         project(row);
     if (resume) {
+        if (trace.find("batches")->size() >= static_cast<size_t>(2 * p.max_actions + 2))
+            throw GhimeraRefused("bound_exceeded", "dynamic replay limit reached");
         trace.set("resumed", true);
         if (trace.str("initial_sha256") != sha256_hex(initial)) trace.set("initial_changed", true);
     }
@@ -230,12 +254,12 @@ std::string collect_dynamic(Devtools& browser, const std::string& session, const
         if (batch.find("overflow")->as_bool()) stop = "batch_limit";
         for (auto& row : batch.find("rows")->as_array()) {
             previous.emplace_back(row.str("url") + "\n" + row.str("text"));
-            const auto digest = sha256_hex(json::dump(row));
-            observed.emplace_back(digest);
-            if (identities.size() >= static_cast<size_t>(p.max_rows)) {
+            const auto identity = sha256_hex(row.str("url") + "\n" + row.str("text"));
+            if (identities.size() >= static_cast<size_t>(p.max_rows) && !identities.contains(identity)) {
                 stop = "row_limit";
                 break;
             }
+            observed.emplace_back(identity);
             if (project(row)) trace.find("versions")->push(std::move(row));
         }
         args.set("previous", std::move(previous));

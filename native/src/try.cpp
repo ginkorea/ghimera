@@ -33,6 +33,7 @@
 #include "url.hpp"
 #include "util.hpp"
 #include "sealed_browser.hpp"
+#include "dynamic.hpp"
 #include "attended.hpp"
 #include "worker.hpp"
 
@@ -547,9 +548,32 @@ int try_command(const std::vector<std::string>& arguments, std::ostream& out, st
                     links.push_back(ai::fields({{"from", display(url)}, {"url", shown}, {"label", py_prefix(label, 200)}}));
             }
         }
+        auto observations = json::Value::array();
+        for (const auto& site : spec.sites) {
+            if (!site.dynamic) continue;
+            for (const auto& seed : site.seeds) {
+                if (seed.kind != "list") continue;
+                const auto key = DynamicCapture::key("\n"+spec.watch_id+"\n"+site.site_id, seed.url);
+                const auto saved = state.control_get("dynamic",key);
+                if (!saved) continue;
+                const auto checkpoint = json::parse(*saved);
+                const auto& trace = *checkpoint.find("trace");
+                observations.push(ai::fields({{"site",site.site_id},{"actions",trace.integer("actions")},
+                    {"versions",trace.find("versions")->size()},{"stop",trace.str("stop","interrupted")}}));
+                for (const auto& row : trace.find("versions")->as_array()) {
+                    if (links.size() >= 200) break;
+                    const auto target = display(row.str("url"));
+                    if (!target.empty() && seen.insert(target).second)
+                        links.push_back(ai::fields({{"from",display(seed.url)},{"url",target},
+                            {"label",py_prefix(row.str("text"),200)},{"context",row.str("context")}}));
+                }
+            }
+        }
         for (const auto& refusal : result.receipt.find("refusals")->as_array()) errors.push_back(refusal.str("reason"));
-        out << json::dump(ai::fields({{"schema", "ghimera.site-preview/1"}, {"items", rows}, {"links", links}, {"refusals", errors},
-                                      {"coverage", *result.receipt.find("coverage")}})) << "\n";
+        auto preview = ai::fields({{"schema", "ghimera.site-preview/1"}, {"items", rows}, {"links", links},
+                                   {"refusals", errors}, {"coverage", *result.receipt.find("coverage")}});
+        if (observations.size()) preview.set("dynamic", std::move(observations));
+        out << json::dump(preview) << "\n";
         return rows.empty() ? 1 : 0;
     }
     out << spec.title << "\n" << (saved ? "Read from saved pages." : "Read from the live site.") << " Nothing was stored or sent.\n";

@@ -9,6 +9,7 @@ class State;
 
 struct DynamicCapture {
     explicit DynamicCapture(const DynamicPolicy& rules) : policy(rules) {}
+    static std::string key(const std::string& scope, const std::string& url);
     bool attach(State& state, const std::string& scope, const std::string& url, const std::string& body);
     const DynamicPolicy& policy;
     json::Value trace;

@@ -237,6 +237,8 @@ Value run_job(const Value& raw, const JobOptions& options, const std::function<b
         settings.record_source = options.source;
         settings.extraction_sha256 = record::digest(*recipe.record.find("extraction"));
         if (recipe.journal) settings.max_row_bytes = recipe.journal->max_record_bytes;
+        if (std::ranges::any_of(settings.readers, [](const auto& reader) { return reader.second.dynamic.has_value(); }))
+            how_read.page_namespace = "research:" + sha256_hex(out + "\n" + run_id);
         tools->give(how_read, settings);
         ai::RunnerPages pages(world.net ? *world.net : *curl, state, pacer, decisions, how_read, std::move(settings));
         tools->files->over(pages);

@@ -235,6 +235,17 @@ Value collection_coverage(const Value& run) {
     out.set("observed", receipt && receipt->has("coverage"));
     if (!receipt) return out;
     out.set("spec_sha256", receipt->str("spec_sha256"));
+    auto activity = Value::object();
+    if (const auto* sites = receipt->find("sites"); sites && sites->is_object())
+        for (const auto& [id, counts] : sites->members()) {
+            auto metrics = Value::object();
+            for (const char* name :
+                 {"dynamic_actions", "dynamic_versions", "browser_rendered", "api_pages", "api_continuations",
+                  "api_pending_rows", "api_walk_stopped", "api_terminal_page", "api_missing_fields"})
+                if (counts.has(name)) metrics.set(name, counts.integer(name));
+            if (metrics.size()) activity.set(id, std::move(metrics));
+        }
+    if (activity.size()) out.set("acquisition", std::move(activity));
     if (const auto* feed = receipt->find("feed")) {
         std::map<std::string, std::string> delivered;
         auto verified = Value::array();
@@ -337,6 +348,9 @@ Value research_coverage(const Value& result, bool queued) {
         if (!doc.has("extracted") || !doc.find("extracted")->has("links") || !doc.has("duplicate_urls"))
             throw std::invalid_argument("missing document relationships");
         const auto& extracted = *doc.find("extracted");
+        if (const auto* parse = extracted.find("extraction");
+            parse && parse->str("parser_revision") == "ghimera-native/records" && parse->integer("omitted_links") > 0)
+            log.refuse(url, "record_link_limit");
         if (const auto* feed = extracted.find("source_feed"); feed && feed->is_object())
             log.mark(url, feed->str("format") == "sitemap" ? "reader_sitemap" : "reader_feed");
         else if (const auto* html = extracted.find("extraction"); html && html->is_object() && archive_path(url))

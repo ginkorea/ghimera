@@ -15,6 +15,7 @@
 #include "pace.hpp"
 #include "policy.hpp"
 #include "profile_reader.hpp"
+#include "api_page.hpp"
 #include "media.hpp"
 #include "record_json.hpp"
 #include "record_shapes.hpp"
@@ -205,6 +206,14 @@ public:
         answer.transport = transport_of(request);
         for (const auto& policy : pages_.settings_.sessions)
             if (session_permits(policy, request.url)) answer.session = session_use(policy, request.url);
+        if (!answer.session.is_null()) {
+            const auto reader = pages_.settings_.readers.find(url_host(request.url));
+            if (reader != pages_.settings_.readers.end()) {
+                const auto* seed = seed_at(reader->second, request.url);
+                if (reader->second.dynamic || (seed && seed->api && seed->api->public_cursor))
+                    throw GhimeraRefused("out_of_scope","public acquisition cannot use a source session");
+            }
+        }
         if (!answer.session.is_null())
             for (const auto& [name, variable] : bound_credentials().sources.at(answer.session.str("session_id"))) {
                 auto secret = read_api_secret(variable);
@@ -445,6 +454,7 @@ Spec RunnerPages::spec(const std::string& url, const Scope& scope, long long max
         if (seed && seed->kind == "list") {
             if (!options_.browser || tabbed) throw PageRefused("out_of_scope", "dynamic listing requires a sealed browser");
             auto& listing = parsed.sites.front();
+            parsed.digest = sha256_hex(parsed.digest + "\n" + settings_.extraction_sha256);
             listing.dynamic = reader->second.dynamic;
             listing.render_when_needed = false;
         }
@@ -606,7 +616,15 @@ void RunnerPages::read(KeptPage& page) {
     const auto* seed = site ? seed_at(*site, page.url) : nullptr;
     if (site) {
         try {
-            if (read_rows(*site, settings_, type, page)) return;
+            const auto proceed = [&](const json::Array& rows) {
+                if (!seed || !seed->api || !seed->api->public_cursor) return true;
+                std::lock_guard lock(mu_);
+                auto& walk = api_walks_.try_emplace(seed->url,json::Value::object()).first->second;
+                const auto pages = walk.integer("pages")+1;
+                walk.set("pages",pages);
+                return pages < site->max_pages_per_run && !api_stalled(walk, rows, seed->api->max_stale_pages);
+            };
+            if (read_rows(*site, settings_, type, page, proceed)) return;
         } catch (const PageRefused&) { throw; }
         catch (const std::exception& e) { throw PageRefused("extraction_failed", refusal_detail(e.what())); }
     }

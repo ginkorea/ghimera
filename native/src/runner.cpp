@@ -960,6 +960,12 @@ Runner::RenderedPage Runner::render_page(Run& run, const Site& site, const Respo
             result.set("resources_refused", std::count_if(files.begin(), files.end(), [](const auto& file) { return record::given(file, "refusal"); }));
             if (run.browser_log) run.browser_log->rendered(response.final_url, made, seconds - time_left());
         } catch (const GhimeraRefused& e) {
+            if (site.dynamic && (e.code()=="paywall" || e.code()=="login_wall" || e.code()=="challenge_not_solved")) {
+                const auto host = url_host(response.final_url);
+                pacer_.blocked(host,site.pace.value_or(run.spec.pace),e.code(),response.status);
+                run.put(host,"blocked",e.code());
+                run.refuse(response.final_url,"blocked",e.code());
+            }
             if (run.browser_log) run.browser_log->render_refused(response.final_url, e.code(), e.detail(), seconds - time_left());
             throw;
         }

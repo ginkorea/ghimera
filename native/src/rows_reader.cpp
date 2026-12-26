@@ -260,25 +260,9 @@ void ApiReader::read(Visit& visit, const Seed& seed) {
             return;
         }
         const bool terminal = next.empty();
-        if (api.max_stale_pages && !next.empty()) {
-            // Re-reading a familiar first page is progress in a new walk. A newer
-            // version may still be on a later page after a boundary shift or reset.
-            if (!progress.has("recent")) progress.set("recent", json::Value::array());
-            auto& recent = progress.find("recent")->as_array();
-            const auto signature = sha256_hex(canonical_bytes(rows));
-            const bool repeated = rows.empty() || std::ranges::any_of(recent, [&](const auto& digest) {
-                return digest.as_string() == signature;
-            });
-            if (!repeated) {
-                if (recent.size() >= 100) recent.erase(recent.begin());
-                recent.emplace_back(signature);
-            }
-            const auto stale = repeated ? progress.integer("stale") + 1 : 0;
-            progress.set("stale", stale);
-            if (stale >= api.max_stale_pages) {
-                visit.refuse(seed.url, "api_no_progress", "successive empty or repeated result sets");
-                next.clear();
-            }
+        if (!terminal && api_stalled(progress, rows, api.max_stale_pages)) {
+            visit.refuse(seed.url, "api_no_progress", "successive empty or repeated result sets");
+            next.clear();
         }
         const auto next_key = next.empty() ? "" : sha256_hex(next);
         if (!next.empty() && (next == cursor || seen.count(next_key) || seen.size() >= 10000)) {

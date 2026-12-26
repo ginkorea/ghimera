@@ -8,5 +8,7 @@ void install_reader(RunnerPages::Settings&, const json::Value& profile, const js
 const Seed* seed_at(const Site&, const std::string& url);
 bool stopped(const Site&, const std::string& url);
 void select_leads(const Site&, KeptPage&, const std::set<std::string>& navigation_links = {});
-bool read_rows(const Site&, const RunnerPages::Settings&, const std::string& type, KeptPage&);
+using ApiProgress = std::function<bool(const json::Array&)>;
+bool read_rows(const Site&, const RunnerPages::Settings&, const std::string& type, KeptPage&,
+               const ApiProgress& progress = {});
 }  // namespace ghn::ai
