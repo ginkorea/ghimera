@@ -452,7 +452,8 @@ std::optional<KeptPage> Collection::page(const Scope& given, const std::string& 
         if (const auto cited = cited_.find(url); cited != cited_.end()) scope = cited->second.scope, hops = cited->second.hops, origin = cited->second.origin;
     }
     if (depth > scope.max_depth) throw PageRefused("out_of_scope", "link depth " + std::to_string(depth) + " exceeds max_depth=" + std::to_string(scope.max_depth));
-    if (!ports_.source.within_depth(url,depth)) throw PageRefused("out_of_scope", "site discovery depth exhausted");
+    const int site_depth = ports_.source.discovery_depth(url);
+    if (site_depth && depth > site_depth) throw PageRefused("out_of_scope", "site discovery depth exhausted");
     if (!ports_.source.owns(url) && !scope.permits(url)) throw PageRefused("out_of_scope", "host, port or content scope does not permit this URL");
     still_wanted();
     auto page = fetch(url, scope, depth);
@@ -486,7 +487,7 @@ std::optional<KeptPage> Collection::page(const Scope& given, const std::string& 
         ranked = ports_.scorer.score(question_, page, ports_.log, spend_);
     }
     // A bounded audit of ranked omissions keeps scoring decisions visible on replay.
-    for (size_t i=0, reported=0; i<ranked.size(); ++i) {
+    for (size_t i = 0, reported = 0; site_depth && i < ranked.size(); ++i) {
         const auto& candidate = ranked[i];
         if (i < static_cast<size_t>(rules_.max_links_per_page) && candidate.score >= rules_.min_link_score) continue;
         if (reported++ == 256) {

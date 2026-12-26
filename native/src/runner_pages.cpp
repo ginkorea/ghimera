@@ -391,12 +391,14 @@ Spec RunnerPages::spec(const std::string& url, const Scope& scope, long long max
     auto site = json::Value::object();
     auto extraction = settings_.extraction;
     std::string site_id = "page";  // the health of a host's own selectors is counted under it
-    if (const auto profile = settings_.profiles.find(host); profile != settings_.profiles.end())
-        for (const auto& [key, value] : profile->second.members())
+    if (const auto profile = settings_.profiles.find(host); profile != settings_.profiles.end()) {
+        for (const auto& [key, value] : profile->second.members()) {
             if (key == "site_id") site_id = value.as_string();
             else if (key == "comments") site.set(key, value);
             else if (key == "language" || key == "timezone") extraction.set(key, value);
             else extraction.set(key, value.is_string() ? json::Value(json::Array{value}) : value);
+        }
+    }
     for (const auto& [key, value] : std::initializer_list<json::Member>{{"site_id", site_id}, {"hosts", strings(hosts)}, {"seeds", json::Array{fields({{"url", url}, {"kind", "item"}})}},
                                                                         {"extraction", extraction}, {"content_types", strings(scope.content_types)}}) site.set(key, value);
     if (reader != settings_.readers.end()) {
@@ -562,10 +564,9 @@ RunnerPages::Item RunnerPages::read_again(const KeptPage& page) {
     return found;
 }
 
-bool RunnerPages::within_depth(const std::string& url, long long depth) const {
+int RunnerPages::discovery_depth(const std::string& url) const {
     const auto reader = settings_.readers.find(url_host(url));
-    return reader == settings_.readers.end() || !reader->second.discovery_depth ||
-           depth <= reader->second.discovery_depth;
+    return reader == settings_.readers.end() ? 0 : reader->second.discovery_depth;
 }
 
 void RunnerPages::read(KeptPage& page) {

@@ -35,6 +35,9 @@ public:
 
     KeptPage fetch(const std::string& url, const Scope& scope, StepLog& log, RunSpend& spend) override;
     void read(KeptPage& page) override;
+    int discovery_depth(const std::string& url) const override {
+        return pages_ && !owns(url) ? pages_->discovery_depth(url) : 0;
+    }
     bool owns(const std::string& url) const override { return local_.contains(url); }
     // Its pictures that matter to the question, once the page itself is judged. `models` writes the calls down first.
     void look(KeptPage& page, const Question& question, const Scope& scope, AiRole& judge, StepLog& log, RunSpend& spend, ModelLog* models = nullptr);

@@ -64,7 +64,7 @@ public:
     // Gets the page: address, bytes and digest. Its requests are logged and counted here.
     virtual KeptPage fetch(const std::string& url, const Scope& scope, StepLog& log, RunSpend& spend) = 0;
     virtual void read(KeptPage& page) = 0;  // its text, links and `parse`
-    virtual bool within_depth(const std::string&, long long) const { return true; }
+    virtual int discovery_depth(const std::string&) const { return 0; }
     virtual bool owns(const std::string&) const { return false; }  // an address of its own, which no scope is asked about
 };
 

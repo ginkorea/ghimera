@@ -47,7 +47,7 @@ public:
     RunnerPages(Transport& net, State& state, Pacer& pacer, const Decisions& decisions, RunnerOptions options, Settings settings);
     KeptPage fetch(const std::string& url, const Scope& scope, StepLog& log, RunSpend& spend) override;
     void read(KeptPage& page) override;
-    bool within_depth(const std::string& url, long long depth) const override;
+    int discovery_depth(const std::string& url) const override;
     // A picture of a page, under the same decisions, robots.txt and pacing. Throws AiError.
     Response picture(const std::string& url, const Scope& scope, long long max_bytes, StepLog& log, RunSpend& spend);
 
