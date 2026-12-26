@@ -249,7 +249,8 @@ TEST(jetstream_keyword_minimization_matches_incumbent_casefold_and_place_rules) 
              "&wantedDids=did:web:example.test%253A443:user&cursor=6");
 }
 
-TEST(curl_websocket_reassembles_text_and_bounds_message_size) {
+namespace {
+void websocket_session(bool silent) {
     CurlTransport transport;
     if (!transport.text_streams()) return;
     transport.allow_private_for_tests(true);
@@ -288,14 +289,14 @@ TEST(curl_websocket_reassembles_text_and_bounds_message_size) {
             const auto accept_key = base64_encode(std::string(reinterpret_cast<char*>(digest.data()), digest.size()));
             auto reply = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                          "Sec-WebSocket-Accept: " + accept_key + "\r\n\r\n";
-            reply += "\x01\x02" "he" "\x89\x01" "?" "\x80\x03" "llo" "\x81\x09" "oversized";
+            if (!silent) reply += "\x01\x02" "he" "\x89\x01" "?" "\x80\x03" "llo" "\x81\x09" "oversized";
             for (size_t offset = 0; offset < reply.size();) {
                 const auto sent = send(peer, reply.data() + offset, reply.size() - offset, MSG_NOSIGNAL);
                 if (sent <= 0) break;
                 offset += sent;
             }
         }
-        shutdown(peer, SHUT_WR);
+        if (!silent) shutdown(peer, SHUT_WR);
         // Let automatic pong finish before closing the read side.
         while (recv(peer, block.data(), block.size(), 0) > 0) {}
         close(peer);
@@ -304,11 +305,19 @@ TEST(curl_websocket_reassembles_text_and_bounds_message_size) {
     request.url = "http://127.0.0.1:" + std::to_string(ntohs(address.sin_port)) + "/subscribe";
     request.connect_seconds = request.idle_seconds = 2;
     request.max_message_bytes = 8;
+    if (silent) request.duration_seconds = 0.15;
     int attempts = 0;
     request.request_time = [&] { ++attempts; return 2.0; };
     auto stream = transport.open_text_stream(request);
     CHECK(stream.status == 101 && stream.connection);
     if (!stream.connection) return;
+    if (silent) {
+        const auto begin = std::chrono::steady_clock::now();
+        CHECK(!stream.connection->next());
+        CHECK(std::chrono::steady_clock::now() - begin < std::chrono::seconds(1));
+        CHECK_EQ(attempts, 1);
+        return;
+    }
     CHECK(stream.connection->next() == "hello");
     bool refused = false;
     try { stream.connection->next(); }
@@ -316,3 +325,8 @@ TEST(curl_websocket_reassembles_text_and_bounds_message_size) {
     CHECK(refused);
     CHECK(attempts == 1);
 }
+}  // namespace
+
+TEST(curl_websocket_reassembles_text_and_bounds_message_size) { websocket_session(false); }
+
+TEST(delegation_silent_websocket_stops_at_deadline_before_idle_timeout) { websocket_session(true); }

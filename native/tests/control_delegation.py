@@ -96,7 +96,7 @@ def approve(f, file, catalog):
 def returned(f, job):
     route = "delegations/" + job["run_id"]
     result = wait_until(
-        lambda: request(f.sock, route), lambda r: r["phase"] != "collecting", timeout=40
+        lambda route=route: request(f.sock, route), lambda r: r["phase"] != "collecting", timeout=40
     )
     if result["phase"] != "accepted":
         print(
@@ -148,6 +148,62 @@ def returned(f, job):
     return evidence, harvest
 
 
+def blocked_page(f):
+    path = (
+        f.root
+        / "bodies"
+        / json.loads((f.root / "index.jsonl").read_text().splitlines()[-1])["body"]
+    )
+    saved = path.with_suffix(".saved")
+    path.rename(saved)
+    os.mkfifo(path, 0o600)
+    return path, saved
+
+
+def revoke(binary):
+    with research_fixture(binary) as (f, server, base):
+        catalog, file, options = setup(f, server, base)
+        rule = catalog["delegations"]["notices"]
+        rule.update(max_units=2)
+        _, catalog["sites"]["port"] = alternate(f, rule)
+        file.write_text(json.dumps(catalog))
+        path, saved = blocked_page(f)
+        with f.running(*options):
+            approve(f, file, catalog)
+            start = "profiles/study/start"
+            payload = dict(
+                revision=request(f.sock, "profiles/study")["revision"],
+                idempotency_key="blocked",
+                delegation=dict(binding="notices"),
+            )
+            job = request(f.sock, start, payload, 202)
+            route = "delegations/" + job["run_id"]
+            pending = wait_until(
+                lambda: request(f.sock, route), lambda r: r.get("unsettled_attempt") == 2
+            )
+            assert pending["usage"]["records"] == 1
+            rule.update(enabled=False, max_records=24)
+            file.write_text(json.dumps(catalog))
+            preview = request(f.sock, "catalog/preview", {})
+            request(
+                f.sock, "catalog/activate", dict(base=preview["base"], review=preview["review"])
+            )
+            request(f.sock, start, dict(payload, idempotency_key="revoked"), 409)
+            # Release the in-flight replay read after activation. The new grant cannot apply.
+            with path.open("r+b", buffering=0) as pipe:
+                pipe.write(saved.read_bytes())
+            result = wait_until(lambda: request(f.sock, route), lambda r: r["phase"] == "cancelled")
+            assert result["request"]["max_records"] == 16 and "return" not in result
+        saved.replace(path)
+        with f.running(*options):
+            assert request(f.sock, route)["phase"] == "cancelled"
+            assert not (f.root / "research" / (job["run_id"] + ".output")).exists()
+            assert (
+                request(f.sock, "profiles")["delegations"]["notices"]["required_approval"]
+                != rule["approval"]
+            )
+
+
 def metered(binary, *, interrupt=False):
     with (
         research_fixture(binary) as (f, server, base),
@@ -159,14 +215,7 @@ def metered(binary, *, interrupt=False):
             catalog["profiles"]["study"]["limits"]["max_pages_per_round"] = 4
             catalog["delegations"]["notices"].update(max_requests=3, max_units=6)
             # Block inside the second provider attempt, after its durable reservation.
-            path = (
-                f.root
-                / "bodies"
-                / json.loads((f.root / "index.jsonl").read_text().splitlines()[-1])["body"]
-            )
-            saved = path.with_suffix(".saved")
-            path.rename(saved)
-            os.mkfifo(path, 0o600)
+            path, saved = blocked_page(f)
 
         def assess(prompt):
             cited = [
@@ -190,6 +239,17 @@ def metered(binary, *, interrupt=False):
             )
             request(f.sock, start, payload, 409)
             approve(f, file, catalog)
+            preview = dict(revision=payload["revision"], delegation=payload["delegation"])
+            proposed = request(f.sock, "profiles/study/preview", preview)
+            assert proposed["route"] == "api" and "collection_id" not in proposed
+            for change in (
+                {"binding": "unknown"},
+                {"until": proposed["until"] + 1},
+                {"max_requests": proposed["max_requests"] + 1},
+                {"fields": ["secret"]},
+            ):
+                invalid = dict(preview, delegation={**payload["delegation"], **change})
+                request(f.sock, "profiles/study/preview", invalid, 409)
             with concurrent.futures.ThreadPoolExecutor(4) as pool:
                 jobs = list(pool.map(lambda _: request(f.sock, start, payload, 202), range(4)))
             assert jobs.count(jobs[0]) == 4
@@ -248,6 +308,31 @@ def metered(binary, *, interrupt=False):
             )
             assert "synthetic-api-secret" not in json.dumps(evidence)
             assert evidence["status"] == "exhausted"
+            if not interrupt:
+                narrow = dict(
+                    payload,
+                    idempotency_key="narrow",
+                    delegation=dict(binding="notices", max_records=1),
+                )
+                limited, _ = returned(f, request(f.sock, start, narrow, 202))
+                assert limited["usage"]["requests"] == 1 and len(limited["records"]) == 1
+                assert "record_limit" in limited["omissions"] and limited["status"] == "partial"
+                assert limited["records"][0]["source_id"] == "A"
+                mixed = json.loads(
+                    (f.root / "research" / (jobs[0]["run_id"] + ".output/result.json")).read_text()
+                )
+                mixed["harvest"]["delegation"] = limited
+                path = f.root / "substitution.json"
+                path.write_text(json.dumps(mixed))
+                check = [
+                    f.binary,
+                    "research",
+                    "--bindings",
+                    str(f.root / "names.json"),
+                    "--check",
+                    str(path),
+                ]
+                assert subprocess.run(check, capture_output=True).returncode == 1
 
 
 def decision(f, source, host, name, robots="api_terms"):
@@ -452,6 +537,109 @@ def alternate(f, rule):
     )
 
 
+def provider_boundary(binary, status):
+    """A terminal, empty window is different from losing the provider cursor."""
+    with research_fixture(binary) as (f, server, base):
+        catalog, file, options = setup(f, server, base)
+        rule = catalog["delegations"]["notices"]
+        rule.update(max_units=2)
+        _, catalog["sites"]["port"] = alternate(f, rule)
+        if status != 200:
+            index = f.root / "index.jsonl"
+            lines = index.read_text().splitlines()
+            last = json.loads(lines[-1])
+            last["status"] = status
+            lines[-1] = json.dumps(last)
+            index.write_text("\n".join(lines) + "\n")
+        file.write_text(json.dumps(catalog))
+        with f.running(*options):
+            approve(f, file, catalog)
+            selection = dict(binding="notices")
+            if status == 200:
+                selection["from"] = rule["from"] + 1
+            job = request(
+                f.sock,
+                "profiles/study/start",
+                dict(
+                    revision=request(f.sock, "profiles/study")["revision"],
+                    idempotency_key="edge",
+                    delegation=selection,
+                ),
+                202,
+            )
+            result = wait_until(
+                lambda: request(f.sock, "delegations/" + job["run_id"]),
+                lambda r: r["phase"] != "collecting",
+            )
+            assert result["phase"] == "accepted", result
+            data = result["return"]
+            assert data["usage"]["requests"] == data["usage"]["units"] == 2
+            if status == 200:
+                assert (
+                    data["records"] == []
+                    and data["status"] == "exhausted"
+                    and not data["unknown_total"]
+                ), data
+            else:
+                assert (
+                    len(data["records"]) == 1
+                    and data["unknown_total"]
+                    and data["status"] == "partial"
+                ), data
+                if status == 410:
+                    assert "api_cursor_reset" in data["omissions"], data
+                else:
+                    assert {"api_request_limit", "api_throttled"} <= set(data["omissions"]), data
+                    assert "api_quota_deferred" not in data["omissions"]
+
+
+def concurrent_callers(binary):
+    with research_fixture(binary) as (f, server, base):
+        catalog, file, options = setup(f, server, base)
+        rule = catalog["delegations"]["notices"]
+        rule.update(max_units=2)
+        _, catalog["sites"]["port"] = alternate(f, rule)
+        catalog["profiles"]["other"] = dict(
+            catalog["profiles"]["study"], intent="Collect all Eastern harbour notices."
+        )
+        catalog["delegations"]["other"] = dict(rule, caller="other")
+        file.write_text(json.dumps(catalog))
+        with f.running(*options):
+            approve(f, file, catalog)
+            plans = request(f.sock, "profiles")["profiles"]
+
+            def launch(name):
+                payload = dict(revision=plans[name]["revision"], idempotency_key="shared")
+                if name == "monitor":
+                    payload.update(run_now=True)
+                else:
+                    payload.update(
+                        delegation=dict(binding="notices" if name == "study" else "other")
+                    )
+                return request(f.sock, "profiles/" + name + "/start", payload, 202)
+
+            with concurrent.futures.ThreadPoolExecutor(3) as pool:
+                watch, first, other = pool.map(launch, ("monitor", "study", "other"))
+            assert first["run_id"] != other["run_id"]
+            for job in (first, other):
+                route = "delegations/" + job["run_id"]
+                result = wait_until(
+                    lambda route=route: request(f.sock, route), lambda r: r["phase"] != "collecting"
+                )
+                assert result["phase"] == "accepted", result
+                assert result["usage"]["units"] == result["usage"]["records"] == 2
+            state = wait_until(
+                lambda: request(f.sock, "collections/" + watch["id"]),
+                lambda w: "active_run" not in w,
+            )
+            assert state["run_count"] == 1
+            check_inventory(alternate, read_items(f.root / "out"))
+            with sqlite3.connect(f.root / "state/watch-state.sqlite3") as db:
+                assert db.execute(
+                    "SELECT value FROM native_control WHERE kind='api_quota_units'"
+                ).fetchall() == [("6",)]
+
+
 def check_inventory(fixture, rows):
     assert len(rows) == len({(r["item_id"], r["version"]) for r in rows})
     if fixture is channel:
@@ -575,7 +763,22 @@ def dedicated(binary, fixture):
 
 
 if __name__ == "__main__":
-    cases = sys.argv[2:] or ["metered", "channel", "stream", "discussion", "session", "alternate"]
+    cases = sys.argv[2:] or [
+        "metered",
+        "edges",
+        "revoke",
+        "channel",
+        "stream",
+        "discussion",
+        "session",
+        "alternate",
+    ]
+    if "edges" in cases:
+        for status in (200, 410, 429):
+            provider_boundary(sys.argv[1], status)
+        concurrent_callers(sys.argv[1])
+    if "revoke" in cases:
+        revoke(sys.argv[1])
     if "metered" in cases:
         metered(sys.argv[1])
         metered(sys.argv[1], interrupt=True)

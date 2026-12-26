@@ -71,6 +71,7 @@ namespace {
 constexpr double kRobotsRetry = 300.0;  // an unreachable or throttled robots.txt is asked again soon
 
 class ApiQuotaUnavailable : public std::exception {};
+class ApiRequestLimit : public std::exception {};
 
 std::string trim300(const std::string& s) { return py_prefix(s, 300); }
 
@@ -466,7 +467,12 @@ bool Runner::paced(Run& run, const Site& site, const std::string& url, const Hea
     if (api_seed) {
         reserve = [&] {
             api_attempt_at = pacer_.now();
-            if (!reserve_api_units(state_, *api_seed->api, api_attempt_at, options_.debit_api)) throw ApiQuotaUnavailable();
+            std::function<bool()> debit;
+            if (options_.debit_api) debit = [&] {
+                if (!options_.debit_api()) throw ApiRequestLimit();
+                return true;
+            };
+            if (!reserve_api_units(state_, *api_seed->api, api_attempt_at, debit)) throw ApiQuotaUnavailable();
         };
     }
     if (public_scope || !options_.page_namespace.empty()) {
@@ -531,6 +537,9 @@ bool Runner::paced(Run& run, const Site& site, const std::string& url, const Hea
                 run.refuse(report_url, "api_quota_deferred", "provider reported its daily quota exhausted");
                 return false;
             }
+        } catch (const ApiRequestLimit&) {
+            run.refuse(report_url, "api_request_limit", "approved request allowance or deadline reached");
+            return false;
         } catch (const ApiQuotaUnavailable&) {
             run.refuse(report_url, "api_quota_deferred", "quota reserved or exhausted for this day");
             return false;
@@ -579,7 +588,10 @@ bool Runner::paced(Run& run, const Site& site, const std::string& url, const Hea
         if (std::find(pace.throttle_statuses.begin(), pace.throttle_statuses.end(), response.status) != pace.throttle_statuses.end()) {
             double waited = pacer_.throttled(host, pace, attempt, response.header("retry-after"));
             run.add(host, "throttled");
-            if (attempt < pace.max_retries) continue;
+            if (attempt < pace.max_retries) {
+                if (api_seed && options_.debit_api) run.count(site, "api_throttled");
+                continue;
+            }
             run.refuse(report_url, "throttled", "HTTP " + std::to_string(response.status) + "; cooled " + std::to_string(static_cast<long>(waited)) + "s");
             if (!original) return false;
             out = std::move(response);

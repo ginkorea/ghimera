@@ -17,7 +17,7 @@ using ai::fields;
 void require(bool ok) {
     if (!ok) throw std::invalid_argument("delegated evidence mismatch");
 }
-const Value& part(const Value& value, const std::string& key) {
+const Value& part(const Value& value, const char* key) {
     auto* held = value.find(key);
     require(held);
     return *held;
@@ -140,20 +140,30 @@ bool stage(State& state, const Value& request, const Value& item, const RawBody&
     auto key = identity(item);
     if (state.control_get("delegation-items:" + id, key)) return false;
     auto digest = watch.str("body_sha256");
-    bool fresh = !state.control_get("delegation-originals:" + id, digest);
-    if (fresh) {
-        require(sha256_hex(raw.body) == digest);
-        if (static_cast<long long>(raw.body.size()) > counters.integer("remaining_bytes")) return omit("byte_limit");
-        state.control_set("delegation-originals:" + id, digest, record::pack(raw.body));
-        add(counters, "bytes", raw.body.size());
-    }
     auto row = fields({{"source_id", publisher_key(item)},
                        {"item", item},
                        {"observed", now},
                        {"request_sha256", content_digest_of(request)}});
     row.set("record_sha256", content_digest_of(row));
-    state.control_set("delegation-items:" + id, key, json::dump(row));
+    const auto text = json::dump(row);
+    const bool fresh = !state.control_get("delegation-digests:" + id, digest);
+    // Reserve the encoded original once and room for two proof hashes and up to four relationships per row.
+    const auto charge = static_cast<long long>(text.size() + 1280 + (fresh ? (raw.body.size() + 2) / 3 * 4 + 72 : 0));
+    if (request.has("handoff_bytes") &&
+        counters.integer("encoded_budget_used") + charge > request.integer("handoff_bytes"))
+        return omit("handoff_limit");
+    if (fresh) {
+        require(sha256_hex(raw.body) == digest);
+        if (static_cast<long long>(raw.body.size()) > counters.integer("remaining_bytes")) return omit("byte_limit");
+        state.control_set("delegation-originals:" + id, digest, record::pack(raw.body));
+        state.control_set("delegation-digests:" + id, digest, std::to_string(raw.body.size()));
+        add(counters, "bytes", raw.body.size());
+    }
+    add(counters, "encoded_budget_used", charge);
+    state.control_set("delegation-items:" + id, key, text);
     add(counters, "records");
+    if (counters.integer("records") == request.integer("max_records"))
+        state.control_set("delegation-full", "mission-" + id, "1");
     save(state, id, counters);
     return true;
 }
@@ -200,10 +210,12 @@ Value assemble(State& state, const Value& request, const Value& receipt) {
             for (auto name : {"api_missing_fields", "api_pending_rows", "jetstream_profiles_gone",
                               "jetstream_unknown_withdrawal", "jetstream_malformed_events"})
                 if (site.integer(name)) gaps.push(name);
-            for (auto name : {"jetstream_events", "jetstream_late", "jetstream_overlap", "api_pages", "thread_pages"})
+            if (site.integer("api_throttled") && !terminal) gaps.push("api_throttled");
+            for (auto name : {"api_throttled", "jetstream_events", "jetstream_late", "jetstream_overlap", "api_pages",
+                              "thread_pages"})
                 if (site.integer(name)) counters.set(name, site.integer(name));
         }
-    for (auto name : {"record_limit", "byte_limit", "unknown_time"})
+    for (auto name : {"record_limit", "byte_limit", "unknown_time", "handoff_limit"})
         if (counters.integer(name)) gaps.push(name);
     if (!terminal) gaps.push(request.str("route") == "api" ? "unconfirmed_end" : "provider_window");
     const bool limited = gaps.size() != 0;
@@ -231,6 +243,8 @@ Pages verify(const Value& evidence, const std::string& run, const Value& questio
             content_digest_of(copy) == evidence.str("sha256"));
     require(content_digest_of(p) == evidence.str("request_sha256") && p.str("run_id") == run &&
             p.str("approval").size() == 64);
+    for (auto field : {"admitted_at", "deadline", "from", "until", "expires_at"})
+        require(p.integer(field) > 0 && p.integer(field) <= 253402300799LL);
     const auto& grant = part(p, "grant");
     require(content_digest_of(grant) == p.str("approval"));
     for (const auto& [key, value] : grant.members()) {
@@ -241,10 +255,11 @@ Pages verify(const Value& evidence, const std::string& run, const Value& questio
         else if (key == "until")
             require(p.integer(key) <= value.as_int());
         else
-            require(part(p, key) == value);
+            require(p.has(key) && *p.find(key) == value);
     }
     if (grant.has("lookback_seconds"))
-        require(p.integer("from") >= p.integer("admitted_at") - grant.integer("lookback_seconds") &&
+        require(grant.integer("lookback_seconds") > 0 && grant.integer("lookback_seconds") <= 31536000 &&
+                p.integer("from") >= p.integer("admitted_at") - grant.integer("lookback_seconds") &&
                 p.integer("until") <= p.integer("admitted_at"));
     require(p.integer("from") < p.integer("until") && p.integer("deadline") <= p.integer("expires_at") &&
             p.integer("deadline") > p.integer("admitted_at") &&
@@ -261,6 +276,9 @@ Pages verify(const Value& evidence, const std::string& run, const Value& questio
             counters.integer("requests") <= 10000);
     const auto& originals = part(evidence, "originals");
     const auto& rows = part(evidence, "records").as_array();
+    if (p.has("handoff_bytes"))
+        require(counters.integer("encoded_budget_used") >= 0 &&
+                counters.integer("encoded_budget_used") <= p.integer("handoff_bytes"));
     require(counters.integer("records") == static_cast<long long>(rows.size()) &&
             counters.integer("units") == counters.integer("requests") * p.integer("unit_cost"));
     for (auto field : {"requests", "units", "records", "bytes"})

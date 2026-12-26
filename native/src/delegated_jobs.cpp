@@ -23,6 +23,15 @@ void settle(State& state, const std::string& run, const std::string& phase, cons
     if (!result.is_null()) status.set("return", result);
     state.transaction([&] {
         put(state, "delegation-status", run, status);
+        if (phase == "accepted") {
+            // The immutable research request and the private mission both own the bytes now.
+            const auto id = load(state, "delegation-requests", run).str("collection_id");
+            for (auto prefix : {"delegation-items:", "delegation-originals:", "delegation-digests:"})
+                state.control_clear(prefix + id);
+            state.control_erase("delegation-full", "mission-" + id);
+            state.control_erase("delegation-owner", "mission-" + id);
+            state.control_erase("provider-inflight", "mission-" + id);
+        }
         state.control_erase("delegation-pending", run);
     });
 }

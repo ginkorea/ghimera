@@ -166,6 +166,10 @@ void ApiReader::read(Visit& visit, const Seed& seed) {
         const auto cursor = progress.str("cursor");
         Response& response = got.response;
         if (!progress.has("body")) {
+            if (dedicated && state.control_get("delegation-full", spec.watch_id)) {
+                visit.refuse(seed.url, "record_limit");
+                return;
+            }
             // The request remains on the configured HTTPS endpoint. Headers are never sent on a redirect.
             if (!visit.ask(seed, api_url(seed, cursor), credential->headers, got)) return;
             if (!cursor.empty() && api_cursor_expired(api, response.status, response.body)) {

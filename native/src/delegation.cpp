@@ -8,12 +8,11 @@ namespace {
 using strict::refuse;
 constexpr long long last_second = 253402300799LL;
 
-const profiles::Plan& require(const profiles::Catalog& catalog, strict::Model& m, const std::string& field,
-                              const std::string& mode) {
+const profiles::Plan& require(const profiles::Catalog& catalog, strict::Model& m, const char* field, const char* mode) {
     const auto id = m.str(field, "", true);
     const auto found = catalog.plans.find(id);
     if (found == catalog.plans.end() || found->second.mode != mode)
-        refuse(m.where() + "." + field, "select an installed " + mode + " profile");
+        refuse(m.where() + "." + field, std::string("select an installed ") + mode + " profile");
     return found->second;
 }
 }  // namespace
@@ -58,6 +57,9 @@ Value validate(const profiles::Catalog& catalog, const std::string& name, const 
     m.finish();
     auto out = m.out();
     out.set("binding", name);
+    out.set("operation", "read");
+    out.set("research_fields", json::Array{"title", "text", "language", "version_locator"});
+    out.set("archive", "records_and_original_responses");
     out.set("site", site.site_id);
     out.set("site_sha256", target.sites.str(site.site_id));
     out.set("spec_sha256", spec.digest);

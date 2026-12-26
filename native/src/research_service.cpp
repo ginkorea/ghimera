@@ -584,6 +584,11 @@ Value RunService::submit_profile(const profiles::Plan& plan, const std::string& 
     return enqueue(held->second, held->first, key, approved);
 }
 
+long long RunService::input_room(const profiles::Plan& plan) const {
+    const auto held = prepare(plan);
+    return most_input_ - static_cast<long long>(record::text(held->second).size());
+}
+
 Value RunService::submit_delegated(const profiles::Plan& plan, const std::string& key, const std::string& approved, const Value& evidence) {
     need(!key.empty() && !approved.empty() && preview(plan) == approved, "research policy changed");
     const auto& p = *evidence.find("request");

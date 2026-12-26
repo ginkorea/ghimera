@@ -481,7 +481,7 @@ private:
         try { return delegation::bind(catalog, trigger_policy(), research_policies); }
         catch (const std::exception&) { return Value::object(); }
     }
-    Value delegate(const std::string& caller, const Value& selection, const std::string& key);
+    Value delegate(const std::string& caller, Value selection, const std::string& key);
     std::string queue_refusal() {
         if (settings.resources) {
             auto reason = settings.resources->pressure_reason();
@@ -933,12 +933,29 @@ void Control::process_events() {
     if (rules.size() == 0) pending_events = !state.control_list("trigger-pending", "", 1).empty();
 }
 
-Value Control::delegate(const std::string& caller, const Value& selection, const std::string& key) {
+Value Control::delegate(const std::string& caller, Value selection, const std::string& key) {
+    const auto& plan = catalog.plans.at(caller);
+    if (plan.research.has("delegation")) {
+        const auto installed = plan.research.str("delegation");
+        if (!selection.is_object() || (selection.has("binding") && selection.str("binding") != installed))
+            throw BadRequest(409, "delegation_binding_pinned");
+        selection.set("binding", installed);
+    }
     delegation::Request request;
     try {
         request = delegation::resolve(bindings(), caller, selection, key, static_cast<long long>(now_seconds()));
         if (settings.runs->preview(catalog.plans.at(caller)) != request.parameters.str("research_sha256"))
             throw BadRequest(409, "research_policy_changed");
+        // Account for the outer request, approval, usage and bounded status fields separately from rows.
+        const auto room = settings.runs->input_room(plan) - static_cast<long long>(json::dump(request.parameters).size()) - 8192;
+        if (room <= 0) throw BadRequest(409, "research_command_input_too_small");
+        request.parameters.set("handoff_bytes", room);
+        if (key.empty()) {
+            auto preview = request.parameters;
+            preview.erase("run_id");
+            preview.erase("collection_id");
+            return preview;
+        }
         delegation::admit(state, request, key);
     } catch (const SpecError&) { throw BadRequest(409, "delegation_outside_approval"); }
     catch (const std::length_error&) { throw BadRequest(409, "delegation_capacity"); }
@@ -1035,6 +1052,10 @@ std::pair<int, Value> Control::profile_request(const Request& req, const std::ve
         state.transaction([&] { result = register_plan(p[3], plan); });
         return {201, result};
     }
+    if (p[4] == "preview" && plan.mode == "research") {
+        fields(body, {"revision", "delegation"});
+        return {200, delegate(p[3], body.has("delegation") ? *body.find("delegation") : Value::object(), "")};
+    }
     if (p[4] != "start") throw BadRequest(404, "unknown_route");
     fields(body, {"revision", "idempotency_key", "run_now", "delegation"});
     if (body.has("delegation") && plan.mode != "research") throw BadRequest(400, "invalid_delegation_caller");
@@ -1048,12 +1069,6 @@ std::pair<int, Value> Control::profile_request(const Request& req, const std::ve
         Value result;
         if (plan.mode == "research") {
             auto selection = body.has("delegation") ? *body.find("delegation") : Value::object();
-            if (plan.research.has("delegation")) {
-                const auto installed = plan.research.str("delegation");
-                if (!selection.is_object() || (selection.has("binding") && selection.str("binding") != installed))
-                    throw BadRequest(409, "delegation_binding_pinned");
-                selection.set("binding", installed);
-            }
             if (body.has("delegation") || plan.research.has("delegation")) {
                 result = delegate(p[3], selection, key);
                 admission.set("request_sha256", result.str("request_sha256"));
