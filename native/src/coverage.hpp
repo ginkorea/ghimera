@@ -14,8 +14,8 @@ public:
     void lead(const std::string& url, const std::string& parent, const std::string& digest);
     void mark(const std::string& url, const std::string& stage);
     void refuse(const std::string& url, const std::string& code);
-    void extracted(const std::string& url, const std::string& digest, const std::string& identity,
-                   long long version, bool verified = false);
+    void extracted(const std::string& url, const std::string& digest, const std::string& identity, long long version,
+                   bool verified = false);
     void merge(const json::Value& report);
     json::Value report(bool interrupted = false) const;
 

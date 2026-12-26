@@ -16,8 +16,8 @@ public:
     explicit PageNavigation(const Site& site);
     bool stopped(const std::string& url) const;
     bool selected(const std::string& url) const;
-    Target classify(const Seed& seed, const std::string& base, const std::string& link,
-                    const std::string& text, bool publisher, bool durable) const;
+    Target classify(const Seed& seed, const std::string& base, const std::string& link, const std::string& text,
+                    bool publisher, bool durable) const;
 
 private:
     const Site& site_;
@@ -33,9 +33,8 @@ public:
         : spec_(spec), site_(site), parser_(parser) {}
 
     FeedRead discover(const Seed& seed, const Response& response, const std::string& rendered) const;
-    Extracted article(const Response& response, const std::string* rendered,
-                      const std::string& link_text, const std::string& date_hint,
-                      bool drifted, const FieldMemory* fields) const;
+    Extracted article(const Response& response, const std::string* rendered, const std::string& link_text,
+                      const std::string& date_hint, bool drifted, const FieldMemory* fields) const;
 
 private:
     const Spec& spec_;

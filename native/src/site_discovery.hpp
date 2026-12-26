@@ -11,8 +11,8 @@ struct PublishedSources {
     std::vector<std::string> feeds, sitemaps;
 };
 
-PublishedSources discover_sources(const std::string& url, const Response& response,
-                                  const Response* robots_file, const RobotsRules& robots);
+PublishedSources discover_sources(const std::string& url, const Response& response, const Response* robots_file,
+                                  const RobotsRules& robots);
 
 namespace profiles {
 

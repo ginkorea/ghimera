@@ -37,11 +37,13 @@ std::string category(const std::string& code) {
     if (code == "content_type_unwanted" || code == "binary_document" || code.starts_with("unsupported"))
         return "unsupported";
     if (code == "robots_wait" || code.ends_with("_deferred")) return "deferred";
-    if (code.ends_with("_limit") || code == "seeds_skipped" || code == "bound_exceeded" || code == "budget_exhausted") return "budget";
+    if (code.ends_with("_limit") || code == "seeds_skipped" || code == "bound_exceeded" || code == "budget_exhausted")
+        return "budget";
     if (code == "cancelled" || code == "interrupted") return "interrupted";
-    if (code.starts_with("terms_") || code.starts_with("robots_") || code.ends_with("_excluded") || code.ends_with("_refused") ||
-        code.ends_with("out_of_scope") || code == "port_not_allowed" || code == "blocked" ||
-        code == "challenge_not_solved") return "policy";
+    if (code.starts_with("terms_") || code.starts_with("robots_") || code.ends_with("_excluded") ||
+        code.ends_with("_refused") || code.ends_with("out_of_scope") || code == "port_not_allowed" ||
+        code == "blocked" || code == "challenge_not_solved")
+        return "policy";
     return "failed";
 }
 }  // namespace
@@ -59,8 +61,10 @@ void Coverage::append(Value& row, const char* key, const Value& value) {
     if (!row.has(key)) row.set(key, Value::array());
     auto& values = row.find(key)->as_array();
     if (std::ranges::find(values, value) != values.end()) return;
-    if (values.size() < max_related) values.push_back(value);
-    else truncated_ = true;
+    if (values.size() < max_related)
+        values.push_back(value);
+    else
+        truncated_ = true;
 }
 
 void Coverage::lead(const std::string& url, const std::string& parent, const std::string& digest) {
@@ -95,8 +99,11 @@ void Coverage::extracted(const std::string& url, const std::string& digest, cons
     std::lock_guard lock(mutex_);
     if (auto* row = entry(key)) {
         row->set("extracted", true);
-        append(*row, "records", fields({{"identity_sha256", sha256_hex(identity)}, {"version", version},
-                                       {"source_sha256", digest}, {"verified", verified}}));
+        append(*row, "records",
+               fields({{"identity_sha256", sha256_hex(identity)},
+                       {"version", version},
+                       {"source_sha256", digest},
+                       {"verified", verified}}));
     }
 }
 
@@ -107,8 +114,10 @@ void Coverage::merge(const Value& report) {
         if (auto* row = entry(source.str("candidate_sha256"))) {
             for (const auto& [key, field] : source.members()) {
                 if (field.is_array()) {
-                    for (const auto& value : field.as_array()) append(*row, key.c_str(), value);
-                } else if (field.is_bool() && field.as_bool()) row->set(key, true);
+                    for (const auto& value : field.as_array())
+                        append(*row, key.c_str(), value);
+                } else if (field.is_bool() && field.as_bool())
+                    row->set(key, true);
             }
         }
 }
@@ -123,18 +132,29 @@ Value Coverage::report(bool interrupted) const {
         for (const auto& [name, field] : row.members())
             if (field.is_bool() && field.as_bool()) counts.set(name, counts.integer(name) + 1);
         std::string outcome = "unresolved";
-        if (row.has("extracted")) outcome = "extracted";
-        else if (row.has("unchanged")) outcome = "unchanged";
-        else if (row.has("known")) outcome = "known";
-        else if (row.has("duplicate")) outcome = "duplicate";
-        else if (row.has("reasons")) outcome = row.find("reasons")->as_array().back().str("category");
-        else if (row.has("parsed")) outcome = "parsed";
-        else if (interrupted) outcome = "interrupted";
+        if (row.has("extracted"))
+            outcome = "extracted";
+        else if (row.has("unchanged"))
+            outcome = "unchanged";
+        else if (row.has("known"))
+            outcome = "known";
+        else if (row.has("duplicate"))
+            outcome = "duplicate";
+        else if (row.has("reasons"))
+            outcome = row.find("reasons")->as_array().back().str("category");
+        else if (row.has("parsed"))
+            outcome = "parsed";
+        else if (interrupted)
+            outcome = "interrupted";
         row.set("outcome", outcome);
         candidates.push(std::move(row));
     }
-    return fields({{"schema", "ghimera.coverage/1"}, {"eligible_total", {}}, {"truncated", truncated_},
-                   {"interrupted", interrupted}, {"stages", counts}, {"candidates", candidates}});
+    return fields({{"schema", "ghimera.coverage/1"},
+                   {"eligible_total", {}},
+                   {"truncated", truncated_},
+                   {"interrupted", interrupted},
+                   {"stages", counts},
+                   {"candidates", candidates}});
 }
 
 void merge_coverage(Value& current, const Value& earlier) {
@@ -165,13 +185,17 @@ Value collection_coverage(const Value& run) {
             for (const auto& batch : batches->as_array()) {
                 if (const auto* proofs = batch.find("verified_records"))
                     for (const auto& proof : proofs->as_array()) {
-                        if (delivered.size() == max_rows) out.set("truncated", true);
-                        else delivered.emplace(proof.as_array().at(0).as_string(), proof.as_array().at(1).as_string());
+                        if (delivered.size() == max_rows)
+                            out.set("truncated", true);
+                        else
+                            delivered.emplace(proof.as_array().at(0).as_string(), proof.as_array().at(1).as_string());
                     }
                 if (const auto* objects = batch.find("keys"))
                     for (const auto& object : objects->as_array()) {
-                        if (verified.size() == max_rows) out.set("truncated", true);
-                        else verified.push(object.str("sha256"));
+                        if (verified.size() == max_rows)
+                            out.set("truncated", true);
+                        else
+                            verified.push(object.str("sha256"));
                     }
             }
         for (auto& row : out.find("candidates")->as_array())
@@ -184,7 +208,8 @@ Value collection_coverage(const Value& run) {
                         record.set("batch_sha256", it->second);
                     }
                 }
-        out.set("delivery", fields({{"written", feed->integer("written")}, {"pending", flag(*feed, "delivery_pending")},
+        out.set("delivery", fields({{"written", feed->integer("written")},
+                                    {"pending", flag(*feed, "delivery_pending")},
                                     {"verified_batches", verified}}));
     }
     return out;
@@ -217,8 +242,7 @@ Value research_coverage(const Value& result, bool queued) {
     }
     for (const auto& doc : harvest->find("documents")->as_array()) {
         const auto url = doc.str("url"), digest = doc.str("sha256");
-        if (sha256_hex(record::unpack(doc.str("raw"))) != digest)
-            throw std::invalid_argument("source digest mismatch");
+        if (sha256_hex(record::unpack(doc.str("raw"))) != digest) throw std::invalid_argument("source digest mismatch");
         log.extracted(url, digest, url, 1, true);
         for (const auto& link : doc.find("extracted")->find("links")->as_array())
             log.lead(link.str("url"), url, digest);
