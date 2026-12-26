@@ -109,10 +109,79 @@ std::string artifact(const RerankPolicy& policy, const char* field) {
     throw CorpusError("undeclared reranking artifact");
 }
 
-class SequenceModel final : public PairModel {
+struct Pair {
+    Tokens ids, types;
+};
+
+#ifdef GHN_TOKENIZERS
+extern "C" {
+void* ghn_tokenizer_open(const char*, size_t, const char*, size_t, uint32_t);
+void ghn_tokenizer_close(void*);
+size_t ghn_tokenizer_pair(const void*, const char*, size_t, const char*, size_t, int64_t*, int64_t*, size_t);
+}
+#endif
+
+class TokenizedModel : public PairModel {
+    std::optional<WordPiece> vocab_;
+#ifdef GHN_TOKENIZERS
+    std::unique_ptr<void, decltype(&ghn_tokenizer_close)> tokenizer_{nullptr, ghn_tokenizer_close};
+#endif
+    size_t limit_;
+protected:
+    explicit TokenizedModel(const RerankPolicy& policy) : limit_(policy.max_pair_tokens) {
+        const auto bytes = artifact(policy, "tokenizer_file");
+        const auto& config = required(policy.record, "onnx");
+        const auto pad = config.str("pad_token");
+        const auto index = config.integer("pad_id");
+        if (policy.runtime == kNativeRank) {
+            vocab_.emplace(bytes);
+            if (vocab_->id(pad) != index) throw CorpusError("the padding id differs from the vocabulary");
+        } else {
+#ifdef GHN_TOKENIZERS
+            if (index <= UINT32_MAX)
+                tokenizer_.reset(ghn_tokenizer_open(bytes.data(), bytes.size(), pad.data(), pad.size(), index));
+            if (!tokenizer_) throw CorpusError("invalid tokenizer JSON or padding id");
+#else
+            throw CorpusError("tokenizer JSON needs a build with GHN_TOKENIZERS");
+#endif
+        }
+    }
+
+    Pair encode(const std::string& query, const std::string& text) const {
+        Pair pair;
+        if (vocab_) {
+            pair.ids = vocab_->encode(query);
+            pair.ids.insert(pair.ids.begin(), vocab_->id("[CLS]"));
+            pair.ids.push_back(vocab_->id("[SEP]"));
+            pair.types.resize(pair.ids.size());
+            const auto tail = vocab_->encode(text);
+            pair.ids.insert(pair.ids.end(), tail.begin(), tail.end());
+            pair.ids.push_back(vocab_->id("[SEP]"));
+            pair.types.resize(pair.ids.size(), 1);
+        } else {
+#ifdef GHN_TOKENIZERS
+            pair.ids.resize(limit_);
+            pair.types.resize(limit_);
+            auto n = ghn_tokenizer_pair(tokenizer_.get(), query.data(), query.size(), text.data(), text.size(),
+                                        pair.ids.data(), pair.types.data(), limit_);
+            if (!n || n > limit_) throw CorpusError("invalid pair or over reranking.max_pair_tokens");
+            pair.ids.resize(n);
+            pair.types.resize(n);
+#endif
+        }
+        return pair;
+    }
+
+    std::vector<long long> token_lengths(const std::string& query, const std::vector<std::string>& texts) override {
+        std::vector<long long> lengths;
+        for (const auto& text : texts) lengths.push_back(static_cast<long long>(encode(query, text).ids.size()));
+        return lengths;
+    }
+};
+
+class SequenceModel final : public TokenizedModel {
     Ort::Env env_{ORT_LOGGING_LEVEL_FATAL, "ghimera-ranking"};
     Ort::Session session_{nullptr};
-    WordPiece words_;
     Value config_;
     std::vector<std::pair<std::string, std::string>> inputs_;
 
@@ -143,11 +212,9 @@ class SequenceModel final : public PairModel {
 
 public:
     explicit SequenceModel(const RerankPolicy& policy)
-        : words_(artifact(policy, "tokenizer_file")), config_(required(policy.record, "onnx")) {
+        : TokenizedModel(policy), config_(required(policy.record, "onnx")) {
         if (config_.str("onnxruntime_version") != OrtGetApiBase()->GetVersionString())
             throw CorpusError("ONNX Runtime version differs from the approved version");
-        if (words_.id(config_.str("pad_token")) != config_.integer("pad_id"))
-            throw CorpusError("the padding id differs from the vocabulary");
         const auto bytes = artifact(policy, "model_file");
         require_standalone_model(bytes, config_.integer("max_graph_depth"), config_.integer("max_graph_messages"));
         Ort::SessionOptions options;
@@ -162,23 +229,12 @@ public:
         contract();
     }
 
-    std::vector<long long> token_lengths(const std::string& query, const std::vector<std::string>& texts) override {
-        const size_t prefix = words_.encode(query).size() + 3;
-        std::vector<long long> lengths;
-        for (const auto& text : texts) lengths.push_back(static_cast<long long>(prefix + words_.encode(text).size()));
-        return lengths;
-    }
-
     std::vector<double> predict(const std::string& query, const std::vector<std::string>& texts) override {
-        Tokens head = words_.encode(query);
-        head.insert(head.begin(), words_.id("[CLS]"));
-        head.push_back(words_.id("[SEP]"));
         size_t width = 0;
-        std::vector<Tokens> tails;
+        std::vector<Pair> pairs;
         for (const auto& text : texts) {
-            auto& tail = tails.emplace_back(words_.encode(text));
-            tail.push_back(words_.id("[SEP]"));
-            width = std::max(width, head.size() + tail.size());
+            pairs.push_back(encode(query, text));
+            width = std::max(width, pairs.back().ids.size());
         }
         Ort::AllocatorWithDefaultOptions allocator;
         const int64_t shape[] = {static_cast<int64_t>(texts.size()), static_cast<int64_t>(width)};
@@ -189,16 +245,14 @@ public:
             auto& tensor = values.emplace_back(Ort::Value::CreateTensor<int64_t>(allocator, shape, 2));
             auto* row = tensor.GetTensorMutableData<int64_t>();
             const auto pad = source == "ids" ? config_.integer("pad_id") : source == "type_ids" ? config_.integer("pad_type_id") : 0;
-            for (const auto& tail : tails) {
-                const size_t n = head.size() + tail.size();
+            for (const auto& pair : pairs) {
+                const size_t n = pair.ids.size();
                 std::fill_n(row, width, pad);
                 auto* first = row + (config_.str("padding_direction") == "left" ? width - n : 0);
-                if (source == "ids") {
-                    std::copy(head.begin(), head.end(), first);
-                    std::copy(tail.begin(), tail.end(), first + head.size());
-                } else {
-                    std::fill_n(first, head.size(), source == "type_ids" ? 0 : 1);
-                    std::fill_n(first + head.size(), tail.size(), 1);
+                if (source == "attention_mask") std::fill_n(first, n, 1);
+                else {
+                    const auto& values = source == "ids" ? pair.ids : pair.types;
+                    std::copy(values.begin(), values.end(), first);
                 }
                 row += width;
             }
@@ -262,7 +316,7 @@ int rank_helper(const std::vector<std::string>& args) {
         try {
             if (op == "prepare" && !model) {
                 policy = read_rerank_policy(required(row, "policy"), "reranking");
-                if (policy.runtime != kNativeRank) throw CorpusError("wrong reranking runtime");
+                if (policy.runtime != kNativeRank && policy.runtime != kJsonRank) throw CorpusError("wrong reranking runtime");
                 model = std::make_unique<SequenceModel>(policy);
                 return Value::object();
             }

@@ -1004,3 +1004,46 @@ TEST(onnx_ranker_checks_the_declared_pairs_and_replays_without_the_files) {
     CHECK(run.unanswered().empty());
 }
 #endif
+
+#if defined(GHN_TOKENIZERS) && defined(GHN_ONNX)
+TEST(native_tokenizer_json_keeps_full_bpe_pairs_and_unicode_normalization) {
+    const auto root = scratch(), files = root + "/model";
+    const auto fixtures = std::string(GHN_FIXTURES) + "/page-models/";
+    make_dirs(files);
+    auto raw = toml_to_json(read_file(fixtures + "ranking.toml"));
+    raw.set("work_directory", root + "/worker");
+    raw.set("model_directory", files);
+    raw.set("runtime", "native_onnx_tokenizers/1");
+    auto& config = *raw.find("onnx");
+    config.set("onnxruntime_version", docs::inference_version());
+    config.set("tokenizer_file", "tokenizer.json");
+    config.set("tokenizers_version", "0.23.2");
+    const auto tokenizer = read_file(fixtures + "tokenizer.json");
+    write_file_atomic(files + "/tokenizer.json", tokenizer);
+    std::filesystem::copy_file(fixtures + "rank.onnx", files + "/rank.onnx");
+    auto& file = raw.find("artifacts")->as_array().at(1);
+    file.set("path", "tokenizer.json");
+    file.set("sha256", sha256_hex(tokenizer));
+    const auto policy = read_rerank_policy(raw, "reranking");
+    CHECK(record::read("OfflineRerankingConfig", policy.record) == policy.record);
+    const std::vector<RerankCandidate> rows{{1,"one",sha256_hex("ＰＯＲＴs"),"ＰＯＲＴs","en",1},
+                                            {2,"two",sha256_hex("port"),"port","en",1}};
+    auto model = make_reranker(policy);
+    model->prepare();
+    const auto request = rerank_request(policy, "c", sha256_hex("config"), 1, "port", rows);
+    const auto result = model->score(request);
+    const auto& scores = result.find("scores")->as_array();
+    CHECK_EQ(scores.at(0).integer("pair_tokens"), 6);
+    CHECK_EQ(scores.at(0).find("logit")->as_number(), 22.0);
+    CHECK_EQ(scores.at(1).find("logit")->as_number(), 14.0);
+    CHECK(model->score(request) == result);
+    CHECK_THROWS(model->score(rerank_request(policy, "c", sha256_hex("config"), 1, std::string(270,'s'), rows)));
+    model.reset();
+    write_file_atomic(files + "/tokenizer.json", "invalid");
+    CHECK_THROWS(make_reranker(policy)->prepare());
+    file.set("sha256", sha256_hex("invalid"));
+    CHECK_THROWS(make_reranker(read_rerank_policy(raw, "policy"))->prepare());
+    config.set("tokenizers_version", "other");
+    CHECK_THROWS(read_rerank_policy(raw, "policy"));
+}
+#endif

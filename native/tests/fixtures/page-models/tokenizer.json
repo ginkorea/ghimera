@@ -1,0 +1,15 @@
+{
+  "version": "1.0",
+  "truncation": {"direction":"Right","max_length":4,"strategy":"LongestFirst","stride":0},
+  "padding": null,
+  "added_tokens": [],
+  "normalizer": {"type":"Sequence","normalizers":[{"type":"NFKC"},{"type":"Lowercase"}]},
+  "pre_tokenizer": {"type":"WhitespaceSplit"},
+  "post_processor": {"type":"BertProcessing","sep":["[SEP]",3],"cls":["[CLS]",2]},
+  "decoder":null,
+  "model": {
+    "type":"BPE","dropout":null,"unk_token":"[UNK]",
+    "vocab":{"[PAD]":0,"[UNK]":1,"[CLS]":2,"[SEP]":3,"p":4,"o":5,"r":6,"t":7,"s":8,"po":9,"rt":10,"port":11},
+    "merges":[["p","o"],["r","t"],["po","rt"]]
+  }
+}

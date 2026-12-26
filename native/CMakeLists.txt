@@ -50,6 +50,22 @@ target_include_directories(ghn_core PUBLIC src)
 target_link_libraries(ghn_core PUBLIC PkgConfig::LIBXML2 PkgConfig::SQLITE3 PkgConfig::PCRE2 PkgConfig::ZLIB
   PkgConfig::OPENSSL PkgConfig::MINIZIP Threads::Threads ${CMAKE_DL_LIBS})
 
+option(GHN_TOKENIZERS "Build the optional native Hugging Face Tokenizers adapter" OFF)
+if(GHN_TOKENIZERS)
+  find_program(CARGO_EXECUTABLE cargo REQUIRED)
+  set(tokenizer_source "${CMAKE_CURRENT_SOURCE_DIR}/tokenizers")
+  set(tokenizer_target "${CMAKE_CURRENT_BINARY_DIR}/tokenizers")
+  set(tokenizer_lib "${tokenizer_target}/release/libghimera_tokenizers.a")
+  add_custom_command(OUTPUT "${tokenizer_lib}"
+    COMMAND "${CARGO_EXECUTABLE}" build --release --locked --manifest-path "${tokenizer_source}/Cargo.toml"
+            --target-dir "${tokenizer_target}"
+    DEPENDS tokenizers/Cargo.toml tokenizers/Cargo.lock tokenizers/src/lib.rs VERBATIM)
+  add_custom_target(ghn_tokenizers DEPENDS "${tokenizer_lib}")
+  add_dependencies(ghn_core ghn_tokenizers)
+  target_link_libraries(ghn_core PRIVATE "${tokenizer_lib}")
+  set_property(SOURCE src/local_rerank.cpp tests/test_store.cpp APPEND PROPERTY COMPILE_DEFINITIONS GHN_TOKENIZERS)
+endif()
+
 option(GHN_ONNX "Enable pinned CPU ONNX models in sealed PDF and reranking workers" OFF)
 if(GHN_ONNX)
   find_path(GHN_ONNX_HEADERS onnxruntime_cxx_api.h PATH_SUFFIXES onnxruntime REQUIRED)

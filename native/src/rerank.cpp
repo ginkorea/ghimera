@@ -24,11 +24,12 @@ bool artifact_path(const std::string& path) {
     return kinds.count(std::filesystem::path(path).extension().string());
 }
 
-json::Value read_onnx(const json::Value& raw, const std::string& where, std::string& model, std::string& tokenizer, bool native) {
+json::Value read_onnx(const json::Value& raw, const std::string& where, std::string& model, std::string& tokenizer, bool native, bool vocab) {
     Fields m(raw, where);
     if (native) {
         m.one_of("schema", {"ghimera.native-onnx/1"});
         m.filled("onnxruntime_version");
+        if (!vocab) m.one_of("tokenizers_version", {"0.23.2"});
     } else {
         m.one_of("schema", {"ghimera.onnx-reranking-runtime/1"});
         for (const auto* key : {"onnx_version", "onnxruntime_version", "tokenizers_version", "numpy_version"}) m.filled(key);
@@ -36,8 +37,8 @@ json::Value read_onnx(const json::Value& raw, const std::string& where, std::str
     model = m.text("model_file");
     tokenizer = m.text("tokenizer_file");
     if (!artifact_path(model) || !ends_with(model, ".onnx")) refuse(where + ".model_file", "is a .onnx file in model_directory");
-    if (!artifact_path(tokenizer) || !ends_with(tokenizer, native ? ".txt" : ".json"))
-        refuse(where + ".tokenizer_file", native ? "is a WordPiece vocabulary .txt in model_directory" : "is a .json file in model_directory");
+    if (!artifact_path(tokenizer) || !ends_with(tokenizer, vocab ? ".txt" : ".json"))
+        refuse(where + ".tokenizer_file", vocab ? "is a WordPiece vocabulary .txt in model_directory" : "is a .json file in model_directory");
     m.one_of("provider", {"CPUExecutionProvider"});
     auto bindings = json::Value::array();
     std::set<std::string> names, sources;
@@ -87,7 +88,8 @@ RerankPolicy read_rerank_policy(const json::Value& raw, const std::string& where
     const auto schema = m.one_of("schema", {"ghimera.offline-reranking/1", "ghimera.offline-reranking/2", "ghimera.offline-reranking/3"});
     const bool native = schema == "ghimera.offline-reranking/3";
     const bool onnx = native || schema == "ghimera.offline-reranking/2";
-    p.runtime = m.one_of("runtime", {native ? kNativeRank : onnx ? kOnnx : kTransformers});
+    p.runtime = native ? m.one_of("runtime", {kNativeRank, kJsonRank})
+                       : m.one_of("runtime", {onnx ? kOnnx : kTransformers});
     p.model_id = m.filled("model_id");
     p.revision = m.filled("revision");
     m.one_of("score_semantics", {"single_relevance_logit"});
@@ -149,7 +151,7 @@ RerankPolicy read_rerank_policy(const json::Value& raw, const std::string& where
         refuse(where + ".max_pairs", "is at least batch_size, max_passages_per_document and max_source_documents");
     if (onnx) {
         std::string model, tokenizer;
-        m.put("onnx", read_onnx(m.need("onnx"), where + ".onnx", model, tokenizer, native));
+        m.put("onnx", read_onnx(m.need("onnx"), where + ".onnx", model, tokenizer, native, p.runtime == kNativeRank));
         if (roles != std::map<std::string, std::string>{{model, "model"}, {tokenizer, "tokenizer"}})
             refuse(where + ".artifacts", "lists onnx.model_file and onnx.tokenizer_file and nothing else");
     } else {
@@ -285,7 +287,7 @@ json::Value score_pairs(const RerankRequest& request, PairModel& model) {
 }
 
 std::unique_ptr<PassageReranker> make_reranker(const RerankPolicy& policy) {
-    if (policy.runtime == kNativeRank) return local_reranker(policy);
+    if (policy.runtime == kNativeRank || policy.runtime == kJsonRank) return local_reranker(policy);
     throw CorpusError(policy.runtime == kOnnx
         ? "reranking.runtime onnx_sequence_classification/1 needs ONNX Runtime and its exact Python tokenizer integration. Native exports require explicit approval under schema /3"
         : "reranking.runtime transformers_sequence_classification/1 needs PyTorch and Transformers, which have no C++ form here; "
