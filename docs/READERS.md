@@ -34,6 +34,9 @@ For structured data, see [JSON APIs](COLLECTION-API.md#json-api-seeds).
 
 ## Choose how to run it
 
+Check the [three-mode matrix](MILESTONE-7.md#compatibility-matrix) for
+supported seed types, ability differences and required approvals.
+
 - **Standing watch.** Use the schedule in the recipe. Follow [the deployment guide](GOLIVE.md)
   for a trial, approvals and rollback.
 - **Private collection.** Register the same installed recipe in mission mode with

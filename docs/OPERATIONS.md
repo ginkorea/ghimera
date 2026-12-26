@@ -54,6 +54,85 @@ Saved previews accept `--pages N` (1–200, default 3) and `--items N`
 articles, refusals and omissions before enabling the profile through the
 normal catalog review process.
 
+## Inspect acquisition coverage
+
+The [harbour catalog](../examples/harbour.toml) has one site and three
+disabled profiles. The following commands run entirely on local files.
+They do not install the catalog or start a service.
+
+```sh
+work=$(mktemp -d)
+root=https://harbour.example.test
+ghimera-native profiles check examples/harbour.toml
+cat > "$work/home.html" <<'HTML'
+<html><head><title>Harbour</title>
+<link rel="alternate" type="application/rss+xml" href="/news.xml">
+<link rel="alternate" type="application/atom+xml" href="/updates.xml">
+<link rel="alternate" type="application/feed+json" href="/news.json">
+</head><body><a href="/quay">Quay</a></body></html>
+HTML
+printf 'User-agent: *\nAllow: /\nSitemap: %s/map.xml\n' "$root" > "$work/robots.txt"
+cat > "$work/news.xml" <<XML
+<rss version="2.0"><channel><title>Port</title>
+<item><link>$root/bridge</link></item>
+<item><link>$root/quay</link></item></channel></rss>
+XML
+cat > "$work/updates.xml" <<XML
+<feed xmlns="http://www.w3.org/2005/Atom"><entry><link href="$root/rail"/></entry></feed>
+XML
+cat > "$work/news.json" <<'JSON'
+{"version":"https://jsonfeed.org/version/1.1","title":"Ferries","items":[{"id":"1","url":"/ferry"}]}
+JSON
+cat > "$work/map.xml" <<XML
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>$root/dock</loc></url></urlset>
+XML
+set -- --page "$root/=$work/home.html"
+for name in robots.txt news.xml updates.xml news.json map.xml; do
+  set -- "$@" --page "$root/$name=$work/$name"
+done
+for name in quay bridge rail ferry dock; do
+  printf '<title>Port %s</title><article>The %s opens tomorrow morning after a year of work.</article>' \
+    "$name" "$name" > "$work/$name.html"
+  set -- "$@" --page "$root/$name=$work/$name.html"
+done
+ghimera-native try examples/harbour.toml --profile monitor --json --pages 8 --items 5 "$@" > "$work/preview.json"
+```
+
+Expect five distinct items. The quay row in `coverage.candidates` has two
+parents. To locate it, compute `printf %s "$root/quay" | sha256sum` and
+match the digest against `candidate_sha256`. The report uses the exact
+address after removing its fragment. Never forward the entire preview
+as a redacted report. Its sibling fields contain source content and URLs.
+
+For service runs, use the existing authenticated API client. Substitute
+the collection and run identifiers from the service. The research run
+identifier belongs to the research service.
+
+```sh
+ghimera-native profiles api "$socket" "/v1/collections/$collection/runs/$run/coverage"
+ghimera-native profiles api "$socket" "/runs/$research_run/coverage"
+```
+
+Both GET routes return `ghimera.coverage/1`. They do not contact sources.
+A saved checkpoint can provide interim collection results. A research
+report requires a sealed archive for document inspection. An older receipt
+without coverage or a run with no saved results returns `observed=false`.
+No eligible inventory size is inferred from these reports.
+
+| Field | How to use it |
+| --- | --- |
+| `stages`, `outcomes` | Count observed addresses. Stage totals can overlap. Each displayed candidate has one outcome. Review its reasons even after a successful retry. |
+| `parents` | Connect an address to the digest of a listing, feed or sitemap. A published address with no acquisition decision remains a proposal. |
+| `records` | Match identity digest, version and source digest. Research verifies retained bytes. A collection record with `batch_sha256` matched a verified batch readback. Absence of proof is inconclusive. |
+| `delivery` | Check pending work and batch digests when present. Research queue admission establishes handoff only. Use delivery receipts for final destination status. |
+| `stop`, `collection_stop` | Distinguish the research objective's stopping reason from the acquisition stop. Check approved limits and minimum link score before diagnosing missing pages. |
+| `truncated` | Inspect the original, access-controlled run records for further detail. Reports retain up to 256 address rows, eight parents, eight versions and eight reasons per address. |
+
+Treat address hashes as sensitive correlation data. They remove raw
+addresses from the report but can be matched against known inputs.
+Never use these diagnostics to authorize a fetch or replay an uncertain
+delivery. See [trace and reconcile](#trace-and-reconcile).
+
 ## Create a site and inspect the output
 
 Run `ghimera-native profiles init` for prompts. The equivalent noninteractive
@@ -105,7 +184,7 @@ protocols at profile compilation. Service preflight checks the actual recipe.
 
 | Input | Research contract |
 |---|---|
-| HTML item and list | Body, title, author and publication selectors. A list uses its body for candidate links. Follow and pagination select leads from listings. Stop patterns exclude links and direct requests. |
+| HTML item and list | Body, title, author and publication selectors. Lists also consider same-site anchors outside the article selector. Follow and pagination select leads from listings. Stop patterns exclude links and direct requests. |
 | RSS, Atom, JSON Feed, sitemap | Enable the format and MIME type in `source_feeds` and authorize that type in `research.content_types`. The source record binds the parser policy and bytes. |
 | JSON link mapping | Use `kind = "json"` with `links` and authorize `application/json`. Row identities include the relation and JSON pointer. |
 | Records and public APIs | Authorize `text/csv` or `application/json`. Mapped rows keep stable keys, source hashes and available parent IDs. A mapped API must be public, single-response and unmetered. |

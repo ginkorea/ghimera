@@ -2,7 +2,7 @@
 
 Approved direction for Milestones 7–12, based on revision `d1c2443`.
 Start with the [Milestone 7 implementation goal](MILESTONE-7-GOAL.md).
-The [reader matrix](OPERATIONS.md#research-coverage) and
+The [Milestone 7 results and reader matrix](MILESTONE-7.md) and
 [profile guide](PROFILES.md) describe current behavior. The milestones
 below describe planned work.
 
@@ -45,24 +45,23 @@ distinguishable from originals. Research can direct acquisition and consume
 its results. This roadmap adds no new post-processing services, model tasks
 or dependencies for content transformation.
 
-## Start with the incompatibility we reproduced
+## Milestone 7 starting point
 
 The synthetic harbour landing page led to one article via HTML, one via
 RSS and one via the published sitemap. Discovery and replay recovered
 three instead of one. A second fixture recovered five distinct articles
 across HTML, RSS, Atom, JSON Feed and a sitemap, with a duplicate lead.
 
-[Discovery](../native/src/site_discovery.cpp) currently produces a disabled
+[Discovery](../native/src/site_discovery.cpp) produced a disabled
 standing profile. In a temporary catalog I attached a bounded profile to
 that same site and both profiles passed `profiles check`. Adding research
 failed with `profiles.investigate.harbour.robots: cannot be applied by the
 research page reader`. Removing the robots field from the temporary copy
 isolated the conflict. The generated site requests crawl delay. The
-[research compiler](../native/src/profiles.cpp) rejects the entire table.
+[research compiler](../native/src/profiles.cpp) rejected the entire table.
 
-The first change must preserve the setting and enforce it through the
-actual research acquisition path. Accepting the field without applying it
-would hide the defect. Profile validation alone does not prove execution.
+The [runtime regression](../native/tests/test_sources.cpp) now verifies
+that the setting survives compilation and controls actual research pacing.
 
 ## One acquisition engine, three independent callers
 
