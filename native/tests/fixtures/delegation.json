@@ -1,0 +1,18 @@
+{
+  "window": {"from": 1767225600, "until": 1767312000, "clock": "published", "semantics": "[from,until)"},
+  "api": {
+    "pages": [["before", "A", "A1", "B"], ["B", "A-edit", "after"]],
+    "versions": ["A:1", "A1:1", "B:1", "A:2"],
+    "parents": {"A1": "A"},
+    "excluded": ["before", "after"],
+    "publication": {"before": "2025-12-31T23:59:59Z", "A": "2026-01-01T00:00:00Z", "A1": "2026-01-01T02:00:00Z", "B": "2026-01-01T23:59:59Z", "A-edit": "2026-01-01T00:00:00Z", "after": "2026-01-02T00:00:00Z"},
+    "requests": 2, "units": 4, "reserve": 2, "daily": 10
+  },
+  "stream": {"actor": "did:plc:synthetic", "events": ["k1", "k1", "k2", "k1-edit", "k2-delete"], "eligible": ["k1", "k2", "k1-edit", "k2-delete"]},
+  "channel": {"published": ["film-one", "film-two"], "session": [101, 102], "excluded": [99]},
+  "comments": {"parent": "article", "eligible": ["root", "reply"], "parents": {"reply": "root"}},
+  "holdout": {"path": "items.posts", "cursor": "meta.next", "expected": ["north", "south"]},
+  "limits": {"max_requests": 8, "max_seconds": 60, "max_bytes": 131072, "max_records": 16, "max_concurrent": 1, "max_watch_lag_polls": 3},
+  "denied": ["unknown", "disabled", "wrong_caller", "wrong_revision", "expired", "revoked", "recursive", "conflict", "tampered_digest", "substituted_return", "excess_budget"],
+  "interrupt": ["admission", "reservation", "provider", "evidence", "cursor", "handoff", "citation", "delivery"]
+}
