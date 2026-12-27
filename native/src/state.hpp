@@ -323,6 +323,7 @@ private:
     std::recursive_mutex mu_;
     std::string wal_path_;
     bool pinned_ = false;
+    double next_request_cleanup_ = 0;
 };
 
 }  // namespace ghn

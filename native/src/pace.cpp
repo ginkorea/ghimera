@@ -138,8 +138,11 @@ Pacer::Slot::Slot(Pacer& p, const std::string& host, const Pace& pace, const std
                 }
                 p_.rate_next_ = p_.clock_() + 1.0 / p_.rate_;
             }
-            if (authorize) authorize();
-            p_.state_.record_request(host_, p_.clock_());
+            // A host start and the local debits authorizing it share one durable boundary.
+            p_.state_.transaction([&] {
+                if (authorize) authorize();
+                p_.state_.record_request(host_, p_.clock_());
+            });
             if (pace_.host_requests > 1) p_.push_back(host_, p_.clock_() + p_.random(pace_.min_delay, pace_.max_delay));
         } catch (...) {
             p_.release_global();

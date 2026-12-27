@@ -475,6 +475,21 @@ bool Runner::paced(Run& run, const Site& site, const std::string& url, const Hea
             if (!reserve_api_units(state_, *api_seed->api, api_attempt_at, debit)) throw ApiQuotaUnavailable();
         };
     }
+    if (options_.request_time && !attended) {
+        // Debit the first hop with its pacing entry. A redirect consumes a new
+        // allowance and the transport's first timeout includes time spent committing.
+        reserve = [&, provider = std::move(reserve), debit = req.request_time] {
+            if (provider) provider();
+            const auto start = std::chrono::steady_clock::now();
+            const auto seconds = debit();
+            if (!(seconds >= 0.001)) throw HostUnavailable(host, "acquisition_stopped");
+            req.request_time = [first = true, start, seconds, debit]() mutable {
+                if (!first) return debit();
+                first = false;
+                return seconds - std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+            };
+        };
+    }
     if (public_scope || !options_.page_namespace.empty()) {
         auto initial = url_split(url);
         const bool anywhere = site.elsewhere && robots_txt;

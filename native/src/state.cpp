@@ -439,9 +439,14 @@ void State::record_request(const std::string& host, double now) {
     Stmt a(db_, "INSERT INTO requests (host, at) VALUES (?, ?)");
     a.text(1, host).real(2, now);
     a.step();
-    Stmt b(db_, "DELETE FROM requests WHERE at < ?");
-    b.real(1, now - 7200.0);
-    b.step();
+    // Expiration needs a scan across hosts. The rolling hourly cap itself
+    // uses the host/time index and remains exact between sweeps.
+    if (now >= next_request_cleanup_ || now + 60 < next_request_cleanup_) {
+        Stmt b(db_, "DELETE FROM requests WHERE at < ?");
+        b.real(1, now - 7200.0);
+        b.step();
+        next_request_cleanup_ = now + 60;
+    }
 }
 
 int State::requests_since(const std::string& host, double since) {

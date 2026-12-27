@@ -556,6 +556,33 @@ TEST(retained_publisher_comment_scans_have_independent_due_times) {
     CHECK_EQ(reopened.due_publisher_comment_pages(scope, 110, 2).at(1).retained_id, first);
 }
 
+TEST(pace_commits_debits_and_starts_together_before_network) {
+    const auto dir = temp_dir();
+    State state(dir);
+    State observer(dir, false, true);
+    double now = 10000;
+    Pacer pacer(state, 2, [&] { return now; }, [&](double s) { now += s; }, 7);
+    Pace pace;
+    const auto allow = [&] {
+        state.transaction([&] { state.control_set("mission_requests", "test", "1"); });
+        CHECK(!observer.control_get("mission_requests", "test"));
+    };
+    CHECK_THROWS(Pacer::Slot refused(pacer, "feed.example", pace, {}, [&] {
+        allow();
+        throw HostUnavailable("feed.example", "acquisition_stopped");
+    }));
+    CHECK(!state.control_get("mission_requests", "test"));
+    CHECK_EQ(state.requests_since("feed.example", 0), 0);
+    {
+        Pacer::Slot admitted(pacer, "feed.example", pace, {}, allow);
+        CHECK_EQ(observer.control_get("mission_requests", "test").value(), std::string("1"));
+        CHECK_EQ(observer.requests_since("feed.example", 0), 1);
+    }
+    now += 7201;
+    Pacer::Slot later(pacer, "independent.example", pace);
+    CHECK_EQ(observer.requests_since("feed.example", 0), 0);
+}
+
 TEST(pace_caps_cools_persists_and_defers) {
     std::string dir = temp_dir();
     double clock = 1000.0;
