@@ -1,0 +1,38 @@
+{
+  "baseline": "28e498a",
+  "originals": "artifacts/inventory.json",
+  "delegation": "delegation.json",
+  "imports": [
+    {"rows": 4000, "sha256": "105c3ec75e3057c6c7f76db353743492d6c92fe183a73e6f9ab120ebcc8f8b95"},
+    {"rows": 12000, "sha256": "9c704e680ce73678d19ea45fbd6d7a822cf3cdea07615a313ba97eb0146ecb62", "held_out": true}
+  ],
+  "row": {"key": "decimal i from 0 through rows - 1", "value": "Port {i}", "line": "i + 1", "version": 1, "occurrences": 1, "deliveries": 1},
+  "film": {
+    "bytes": 16778478, "sha256": "518ca30b1fd910d6c2717fe4efb2d3cbf22907e1fc6e60193cea265d5a464499",
+    "etag": "\"movie\"", "offsets": [0, 8388608, 16777216],
+    "retry_after_interruption": [8388608], "deliveries_per_mode": 1, "objects": 1
+  },
+  "authority": {
+    "grants": ["retain_original", "deliver_original", "research_original"],
+    "revisions": ["approved", "revoked", "reapproved"],
+    "stale_restore": "refuse", "uncertain_delivery": "hold_until_reconciled",
+    "replay_requests": 0, "unauthorized_requests": 0, "duplicate_admissions": 0
+  },
+  "burst": {
+    "cycles": 3, "research_workers": 1, "slots": 20, "overflow_status": 409,
+    "units": 80, "private_records": 40, "watch_versions": 21, "replayed_units": 0,
+    "parents": 0, "rows_per_study": 2, "drain_seconds": 240
+  },
+  "mixed": {
+    "seconds": 86400, "max_rss_kib": 262144, "max_fds": 128, "max_queued": 12,
+    "max_active": 3, "max_watch_polls": 3, "max_unexplained_losses": 0,
+    "independent_before_release": true, "shared_pacing": true
+  },
+  "faults": [
+    "write", "sync", "publish", "checkpoint", "sqlite_commit", "provider_debit",
+    "return", "delivery", "ack", "enospc", "edquot", "efbig", "lock_contention",
+    "worker_exit", "provider_timeout", "receiver_outage", "sigkill", "shutdown",
+    "partial_transfer", "changed_validator", "missing_object", "same_length_substitution",
+    "interrupted_maintenance", "post_snapshot_revocation", "stale_receipt", "stale_quota"
+  ]
+}
