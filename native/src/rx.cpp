@@ -30,10 +30,10 @@ std::string translate(const std::string& p) {
     return out;
 }
 
-pcre2_code* compile(const std::string& pattern, bool icase, std::string* error) {
+pcre2_code* compile(const std::string& pattern, bool icase, std::string* error, Regex::Input input) {
     int code = 0;
     PCRE2_SIZE offset = 0;
-    uint32_t options = PCRE2_UTF | PCRE2_UCP | PCRE2_MATCH_INVALID_UTF;
+    uint32_t options = input == Regex::Input::unicode ? PCRE2_UTF | PCRE2_UCP | PCRE2_MATCH_INVALID_UTF : 0;
     if (icase) options |= PCRE2_CASELESS;
     std::string translated = translate(pattern);
     pcre2_code* re = pcre2_compile(reinterpret_cast<PCRE2_SPTR>(translated.data()), translated.size(), options,
@@ -57,14 +57,14 @@ std::optional<std::string> RxMatch::named(const std::string& name) const {
 
 void check_pattern(const std::string& python_pattern) {
     std::string error;
-    pcre2_code* re = compile(python_pattern, false, &error);
+    pcre2_code* re = compile(python_pattern, false, &error, Regex::Input::unicode);
     if (!re) throw std::invalid_argument("does not compile: " + error);
     pcre2_code_free(re);
 }
 
-Regex::Regex(const std::string& python_pattern, bool ignore_case) : pattern_(python_pattern) {
+Regex::Regex(const std::string& python_pattern, bool ignore_case, Input input) : pattern_(python_pattern) {
     std::string error;
-    pcre2_code* re = compile(python_pattern, ignore_case, &error);
+    pcre2_code* re = compile(python_pattern, ignore_case, &error, input);
     if (!re) throw std::invalid_argument("pattern " + python_pattern + " does not compile: " + error);
     code_ = re;
     uint32_t count = 0, entry = 0;

@@ -2,12 +2,32 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <set>
 #include <vector>
 
 #include "util.hpp"
 
 namespace ghn {
+
+std::string percent_decoded(const std::string& text) {
+    std::string out;
+    size_t start = 0;
+    for (auto i = text.find('%'); i != text.npos && i + 2 < text.size(); i = text.find('%', i + 1)) {
+        const auto* pair = text.data() + i + 1;
+        unsigned byte = 0;
+        const auto decoded = std::from_chars(pair, pair + 2, byte, 16);
+        if (decoded.ec != std::errc{} || decoded.ptr != pair + 2) continue;
+        if (!start) out.reserve(text.size());
+        out.append(text, start, i - start);
+        out.push_back(static_cast<char>(byte));
+        i += 2;
+        start = i + 1;
+    }
+    if (!start) return text;
+    out.append(text, start);
+    return out;
+}
 
 Url url_split(const std::string& url) {
     Url u;

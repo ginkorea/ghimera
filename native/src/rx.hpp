@@ -18,7 +18,8 @@ struct RxMatch {
 
 class Regex {
 public:
-    explicit Regex(const std::string& python_pattern, bool ignore_case = false);
+    enum class Input { unicode, bytes };
+    explicit Regex(const std::string& python_pattern, bool ignore_case = false, Input input = Input::unicode);
     ~Regex();
     Regex(const Regex&) = delete;
     Regex& operator=(const Regex&) = delete;

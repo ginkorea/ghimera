@@ -24,16 +24,6 @@ std::vector<std::string> texts(const Value* list) {
     return out;
 }
 
-std::string percent_decoded(const std::string& text) {
-    std::string out;
-    for (size_t i = 0; i < text.size(); ++i) {
-        const auto digit = [&](size_t at) { return at < text.size() && std::isxdigit(static_cast<unsigned char>(text[at])); };
-        if (text[i] == '%' && digit(i + 1) && digit(i + 2)) out += static_cast<char>(std::stoi(text.substr(i + 1, 2), nullptr, 16)), i += 2;
-        else out += text[i];
-    }
-    return utf8_sanitize(out);
-}
-
 std::string trimmed_right(const std::string& text) {
     const auto whole = "|" + text;
     return py_strip(whole).substr(1);
@@ -179,7 +169,7 @@ std::string scoring_anchor(const std::string& url, const std::string& title, con
     if (!bare.empty() && bare != host && bare != "https://" + host && bare != "http://" + host) return title;
     static const Regex breaks(R"([/_.+\-%=?&]+)"), digits(R"(\A\p{Nd}+\z)");
     std::vector<std::string> words;
-    const auto path = percent_decoded(url_split(url).path);
+    const auto path = utf8_sanitize(percent_decoded(url_split(url).path));
     size_t start = 0;
     const auto take = [&](size_t end) {
         const auto word = path.substr(start, end - start);

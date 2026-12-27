@@ -4,6 +4,7 @@
 #include <set>
 #include <string_view>
 
+#include "browser_records.hpp"
 #include "corpus.hpp"
 #include "delegated_evidence.hpp"
 #include "private_store.hpp"
@@ -31,8 +32,25 @@ void check_material(const Value& doc, const Manifest& m) {
                 !record::given(doc, "source_session") && !record::given(doc, "source_refresh") &&
                 !record::given(doc, "challenge_use") && !record::given(part(doc, "verdict"), "model_call"),
             "private_source_context");
-    if (const auto* images = doc.find("images"))
+    if (const auto* images = doc.find("images")) {
         require(!images->size() || m.approval.media, "media_disclosure_denied");
+        for (const auto& image : images->as_array())
+            OriginalDisclosure{}.accept(record::unpack(image.str("raw")));
+    }
+    OriginalDisclosure{}.accept(record::unpack(doc.str("raw")));
+    if (record::given(doc, "rendered")) {
+        const auto& render = part(doc, "rendered");
+        require(render.str("source_sha256") == doc.str("sha256") && render.str("source_url") == doc.str("url"),
+                "render_mismatch");
+        browser::check_render(render);
+        OriginalDisclosure{}.accept(record::unpack(render.str("html")));
+        for (const auto& resource : part(render, "resources").as_array()) {
+            require(!record::given(resource, "source_session"), "private_source_context");
+            if (record::given(resource, "transport"))
+                require(!record::given(part(resource, "transport"), "proxy_endpoint"), "private_locator");
+            OriginalDisclosure{}.accept(record::unpack(resource.str("body")));
+        }
+    }
     if (const auto* transport = doc.find("transport"))
         require(!record::given(*transport, "proxy_endpoint"), "private_locator");
     if (const auto* occurrences = doc.find("occurrences"))
@@ -206,12 +224,16 @@ Counts inspect(const Manifest& m, Value parcel, const Locate& locate) {
         if (member) {
             require(m.objects.back() == *member, "reference_mismatch");
             auto file = locate(*member);
+            OriginalDisclosure disclosure;
             require(file.filename() == member->sha256 &&
-                        read_member(file, member->bytes, [](auto) {}) == member->sha256,
+                        read_member(file, member->bytes, [&](auto block) { disclosure.accept(block); }) ==
+                            member->sha256,
                     "reference_mismatch");
             root = file.parent_path();
             ++counts.originals;
         }
+        for (const auto& [_, original] : part(*evidence, "originals").members())
+            OriginalDisclosure{}.accept(record::unpack(original.as_string()));
         auto extra = delegation::verify(*evidence, m.subject, intent, root.c_str());
         counts.originals += part(*evidence, "originals").size();
         counts.relationships += part(*evidence, "relationships").size();

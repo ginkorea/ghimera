@@ -8,32 +8,10 @@
 #include "media.hpp"
 #include "private_store.hpp"
 #include "record_json.hpp"
-#include "rx.hpp"
 
 namespace ghn::publication {
 using json::Value;
 namespace fs = std::filesystem;
-
-void check_disclosure(const Value& value) {
-    // Do not export credentials embedded in provider metadata or locator URLs.
-    static const std::set<std::string> private_fields{
-        "authorization", "proxy-authorization", "password",      "cookie",
-        "set-cookie",    "access_token",        "refresh_token", "api_key",
-        "client_secret", "private_key",         "x-api-key"};
-    static const Regex sensitive_url(
-        R"((?i)(?:https?://[^\s/?#]+@|[?&](?:x-amz-signature|x-goog-signature|signature|sig|access_token|token|api_key|key)=[^&\s]+|file://))");
-    if (value.is_string()) {
-        require(!sensitive_url.search(value.as_string()), "private_locator");
-    } else if (value.is_array()) {
-        for (const auto& member : value.as_array())
-            check_disclosure(member);
-    } else if (value.is_object()) {
-        for (const auto& [name, member] : value.members()) {
-            require(!private_fields.contains(ascii_lower(name)), "private_field");
-            check_disclosure(member);
-        }
-    }
-}
 
 namespace {
 using Members = std::map<std::string, Member>;
@@ -62,6 +40,7 @@ struct Feed {
             return previous;
         }
         require(linked.size() < 16384, "too_many_members");
+        OriginalDisclosure disclosure;
         if (part.role == "raw") {
             if (declared) {
                 auto it = declared->find(part.name);
@@ -77,6 +56,7 @@ struct Feed {
             Sha256 sha;
             long long remaining = part.original_bytes;
             const auto transferred = read_gzip(locate(part), part.bytes, remaining, [&](auto chunk) {
+                disclosure.accept(chunk);
                 require(sha.update(chunk), "object_digest_failed");
                 remaining -= static_cast<long long>(chunk.size());
             });
@@ -86,8 +66,8 @@ struct Feed {
             ++counts.originals;
         } else {
             require(digest(part.sha256) && part.bytes >= 0 && part.bytes <= max_object, "invalid_member");
-            require(sha256_file(open_member(locate(part), part.bytes).get(), part.bytes) == part.sha256,
-                    "object_mismatch");
+            const auto hash = read_member(locate(part), part.bytes, [&](auto data) { disclosure.accept(data); });
+            require(hash == part.sha256, "object_mismatch");
             if (part.role == "media")
                 ++counts.media;
             else

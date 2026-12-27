@@ -170,6 +170,21 @@ TEST(publication_gzip_bounds_and_sensitive_fields_are_enforced) {
     CHECK_THROWS(check_disclosure(ai::fields({{"nested", ai::fields({{"Authorization", "private"}})}})));
     CHECK_THROWS(check_disclosure("https://example.test/asset?X-Amz-Signature=private"));
     CHECK_THROWS(check_disclosure("https://user:pass@example.test/"));
+    CHECK_THROWS(check_disclosure("https://example.test/asset?%2573ig=private"));
+    CHECK_THROWS(check_disclosure("https://example.test/asset?X-Goog-Credential=private"));
+    CHECK_THROWS(check_disclosure("file:/tmp/private"));
+    CHECK_THROWS(check_disclosure("/home/reader/private"));
+    CHECK_THROWS(check_disclosure(ai::fields({{"apiKey", "private"}})));
+    CHECK_THROWS(check_disclosure(json::parse(R"({"headers":[["Set-Cookie","private"]]})")));
+    CHECK_THROWS(check_disclosure(json::parse(R"({"headers":[{"name":"X-Api-Key","value":"private"}]})")));
+    check_disclosure("https://example.test/home/reader?issue=2%2B3");
+    check_disclosure("Sales rose by 12% in the first quarter.");
+    OriginalDisclosure scan;
+    scan.accept("link to https://example.test/asset?X-Amz-");
+    CHECK_THROWS(scan.accept("Signature=private"));
+    CHECK_THROWS(OriginalDisclosure{}.accept(R"({"accessToken":"private"})"));
+    CHECK_THROWS(OriginalDisclosure{}.accept("HTTP/1.1 200 OK\r\nSet-Cookie: private\r\n"));
+    OriginalDisclosure{}.accept(std::string(66666, '\x92'));
     std::filesystem::remove_all(dir);
 }
 

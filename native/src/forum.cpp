@@ -113,13 +113,8 @@ std::vector<std::string> post_links(xmlNode* content, const std::string& base, F
 
 bool contains_link_address(const std::string& url) {
     std::string decoded = url;
-    for (int depth = 0; depth < 2 && decoded.find('%') != std::string::npos; ++depth) {
-        int size = 0;
-        std::unique_ptr<char, decltype(&curl_free)> bytes(
-            curl_easy_unescape(nullptr, decoded.c_str(), static_cast<int>(decoded.size()), &size), curl_free);
-        if (!bytes) return true;
-        decoded.assign(bytes.get(), static_cast<size_t>(size));
-    }
+    for (int depth = 0; depth < 2 && decoded.find('%') != std::string::npos; ++depth)
+        decoded = percent_decoded(decoded);
     return !address_matches(url).empty() || !address_matches(decoded).empty();
 }
 

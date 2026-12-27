@@ -13,6 +13,8 @@ struct Url {
 };
 
 Url url_split(const std::string& url);
+// One decoding pass returning raw bytes. A plus remains a plus.
+std::string percent_decoded(const std::string& text);
 std::string url_unsplit(const Url& u);
 std::string url_join(const std::string& base, const std::string& ref);
 std::string url_defrag(const std::string& url);
