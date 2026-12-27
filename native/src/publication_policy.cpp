@@ -112,7 +112,10 @@ Manifest read_grant(const Policy& p, const Value& raw) {
     require(identifier(m.subject) || (m.subject.empty() && (m.mode == "mission" || m.mode == "research")),
             "missing_subject");
     if (m.mode == "request") require(m.subject.starts_with("req-") && m.subject.size() > 4, "missing_request");
-    if (m.mode == "research") require(!p.research.empty() && m.source == "research", "missing_research_store");
+    if (m.mode == "research") {
+        require(!p.research.empty() && m.source == "research", "missing_research_store");
+        require(m.approval.protected_data && m.approval.originals == "required", "research_disclosure_required");
+    }
     m.approval.sha256 =
         ai::content_digest_of(fields({{"producer", m.producer},
                                       {"grant", g.out()},
@@ -245,6 +248,13 @@ Value Policy::prepare() const {
         write_private_file_once(out / identity_file, read_private_file(pin, 1024));
     }
     identity(*this);
+    if (!research.empty()) {
+        private_root(research);
+        if (!fs::exists(research / identity_file))
+            write_private_file_once(research / identity_file, read_private_file(pin, 1024));
+        check_research();
+    }
+    if (!originals.empty()) private_root(originals);
     for (const auto& [_, d] : destinations)
         if (!d.directory.empty()) marker(d.directory, true);
     return review();
@@ -272,6 +282,14 @@ std::string Policy::installation() const {
 void Policy::check_storage() const {
     identity(*this);
     require(!::access(state.c_str(), W_OK) && !::access(out.c_str(), W_OK), "read_only_volume");
+}
+
+void Policy::check_research() const {
+    require(!research.empty(), "missing_research_store");
+    private_root(research);
+    require(read_private_file(research / identity_file, 1024) == read_private_file(state / identity_file, 1024) &&
+                !::access(research.c_str(), W_OK),
+            "research_volume_mismatch");
 }
 
 void Policy::check_active() const {
@@ -320,7 +338,8 @@ Locate Policy::local(const Manifest& m) const {
     }
     if (m.mode == "research") {
         require(!research.empty() && identifier(m.subject), "invalid_research");
-        directory = research / (m.subject + ".output");
+        check_research();
+        directory = research;
     }
     return [directory, store = originals](const Member& member) {
         require(relative_key(member.name), "invalid_member");

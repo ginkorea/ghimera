@@ -9,8 +9,9 @@ namespace ghn::publication {
 void inventory(Manifest&, const json::Value& key, const Locate&);
 
 struct Counts {
-    long long records = 0, originals = 0, media = 0, bindings = 0;
+    long long records = 0, originals = 0, media = 0, bindings = 0, citations = 0, relationships = 0;
 };
+Counts verify_research(const Manifest&, const Locate&);
 Counts verify(const Manifest&, const Locate&);
 void check_disclosure(const json::Value&);
 Locate published(const std::filesystem::path& stream);

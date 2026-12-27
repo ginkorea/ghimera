@@ -33,6 +33,7 @@ struct Policy {
     std::string installation() const;
     void check_storage() const;
     void check_active() const;
+    void check_research() const;
     std::optional<Manifest> select(const std::string& mode, const std::string& source, const std::string& subject,
                                    const std::string& revision) const;
     const Destination& authorize(const Manifest&) const;

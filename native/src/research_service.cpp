@@ -27,6 +27,7 @@
 #include "research_check.hpp"
 #include "research_records.hpp"
 #include "result_archive.hpp"
+#include "publication_research.hpp"
 #include "store_command.hpp"
 #include "util.hpp"
 #include "url.hpp"
@@ -159,7 +160,9 @@ Recipe RunService::read_base(const Value& command) {
     return Recipe::read(toml_to_json(bounded_file(command.str("config_path"), command.integer("max_input_bytes"))));
 }
 
-RunService::RunService(const Value& table, JobOptions options, Executor run, ServiceWire* services, std::shared_ptr<Resources> resources) : run_(std::move(run)), services_(services) {
+RunService::RunService(const Value& table, JobOptions options, Executor run, ServiceWire* services,
+                       std::shared_ptr<Resources> resources, std::shared_ptr<publication::Research> publication)
+    : publication_(std::move(publication)), run_(std::move(run)), services_(services) {
     resources_ = std::move(resources);
     source_ = options.source;
     decisions_ = options.decisions;
@@ -465,6 +468,9 @@ void RunService::hand_over_once(const std::string& run_id, Lock& lock) {
         // On the disk before the queue is asked: the same parcel has to come out again after a crash.
         change(run_id, "handoff_pending", {{"corpus", kept}});
     }
+    if (publication_) publication_->handoff(job, request_of(run_id), held.result);
+    else if (std::filesystem::exists(directory_ + "/" + run_id + ".publication"))
+        throw std::runtime_error("the original publication policy is required");
     std::vector<json::Member> last;
     if (outbox_) {
         const auto result = record::text(held.result);
@@ -675,6 +681,10 @@ Value RunService::enqueue(const Value& request, const Recipe& recipe, const std:
     if (!form.empty()) {
         job.set("request_sha256", ai::content_digest_of(request));
         if (given(*config_.find("recovery"), "boundary")) job.set("recovery_boundary", config_.find("recovery")->str("boundary"));
+    }
+    if (publication_) {
+        try { publication_->reserve(job, request, !key.empty()); }
+        catch (const publication::Refusal& e) { need(false, e.what()); }
     }
     // Publish the manifest last. An interrupted admission can reuse only byte-identical inputs.
     auto stage = [&](const std::string& path, const std::string& bytes) {
@@ -951,6 +961,8 @@ Value RunService::retire(const std::string& id, bool apply) {
     need(!at(id).active && job.str("phase") == "completed" && given(job, "archive") &&
          !given(job, "recovery_hold"), "only completed, settled research can be retired");
     lock.unlock();
+    if (publication_) need(publication_->settled(id), "publication not verified");
+    else need(!std::filesystem::exists(directory_ + "/" + id + ".publication"), "publication status unavailable");
     if (given(job, "delivery_id"))
         need(outbox_ && outbox_->state(job.str("delivery_id")).acknowledged.has_value(), "delivery not acknowledged");
     const auto held = read_archive(output(id), most_result_);

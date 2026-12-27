@@ -57,6 +57,7 @@
 //                          whose document_config_sha256 is this file's digest, and PDFs where no worker reads them)
 #include "publication_command.hpp"
 #include "publication_feed.hpp"
+#include "publication_research.hpp"
 #include "delegated_evidence.hpp"
 #include "artifact_policy.hpp"
 #include <functional>
@@ -1893,8 +1894,17 @@ int cmd_api(const Options& o) {
     auto settings = o.service.empty() ? ServiceSettings{} : read_service_settings(toml_to_json(read_file(o.service)));
     settings.options = options_in_force(o);
     settings.state_directory = o.state;
-    if (!settings.research.is_null())  // before any thread runs, since it binds the secrets its recipe names
-        settings.runs = std::make_shared<research::RunService>(settings.research, research::JobOptions{o.decisions, o.test_servers, settings.research_source, "", "", false, o.documents}, research::Executor{}, nullptr, settings.resources);
+    if (!settings.research.is_null()) {  // Bind the research credentials before starting a worker.
+        std::shared_ptr<publication::Research> publisher;
+        if (!o.publication_file.empty()) {
+            auto policy = publication::open(o.publication_file, o.state, o.out);
+            if (!policy.research.empty())
+                publisher = std::make_shared<publication::Research>(std::move(policy), settings.research.str("directory"));
+        }
+        settings.runs = std::make_shared<research::RunService>(settings.research,
+            research::JobOptions{o.decisions, o.test_servers, settings.research_source, "", "", false, o.documents},
+            research::Executor{}, nullptr, settings.resources, std::move(publisher));
+    }
     signal(SIGTERM, on_signal);
     signal(SIGINT, on_signal);
     Core core(o, true);

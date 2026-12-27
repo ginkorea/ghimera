@@ -207,6 +207,7 @@ void inventory(Manifest& m, const Value& key, const Locate& locate) {
 
 Counts verify(const Manifest& m, const Locate& locate) {
     m.id();
+    if (m.mode == "research") return verify_research(m, locate);
     Members expected;
     for (const auto& part : m.objects)
         if (part.role != "items" && part.role != "bindings") expected.emplace(part.name, part);
@@ -253,6 +254,8 @@ Value verify_stream(const fs::path& root, long long after, long long through) {
         total.originals += n.originals;
         total.media += n.media;
         total.bindings += n.bindings;
+        total.citations += n.citations;
+        total.relationships += n.relationships;
         last = sha256_hex(bytes);
     }
     return ai::fields({{"schema", "ghimera.publication-verification/1"},
@@ -265,6 +268,8 @@ Value verify_stream(const fs::path& root, long long after, long long through) {
                        {"originals", total.originals},
                        {"media", total.media},
                        {"bindings", total.bindings},
+                       {"citations", total.citations},
+                       {"relationships", total.relationships},
                        {"last_manifest_sha256", last}});
 }
 }  // namespace ghn::publication

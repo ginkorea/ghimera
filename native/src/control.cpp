@@ -1079,7 +1079,14 @@ std::pair<int, Value> Control::profile_request(const Request& req, const std::ve
     }
     if (p.size() < 4 || !catalog.plans.contains(p[3])) throw BadRequest(404, "unknown_profile");
     const auto& plan = catalog.plans.at(p[3]);
-    if (get && p.size() == 4) return {200, plan.summary()};
+    if (get && p.size() == 4) {
+        auto response = plan.summary();
+        if (plan.enabled && plan.mode == "research" && settings.runs) {
+            try { response.set("publication_revision", settings.runs->preview(plan)); }
+            catch (const std::exception&) { response.set("publication_refusal", "research_policy_unavailable"); }
+        }
+        return {200, response};
+    }
     if (get || p.size() != 5) throw BadRequest(404, "unknown_route");
     if (!plan.enabled) throw BadRequest(409, "profile_disabled");
     if (field(body, "revision") != plan.revision) throw BadRequest(409, "stale_profile");

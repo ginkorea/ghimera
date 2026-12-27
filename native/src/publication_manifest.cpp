@@ -73,7 +73,7 @@ Value content(const Manifest& m) {
                 (grant.originals == "required" || grant.originals == "available" || grant.originals == "digest"),
             "invalid_approval");
     const auto result = m.mode == "research";
-    require(result ? m.format == "chimera.research-result/2" || m.format == "chimera.research-result/3"
+    require(result ? m.format == "ghimera.research-evidence/1" && grant.protected_data && grant.originals == "required"
                    : item_format.search(m.format).has_value(),
             "unsupported_payload");
     require(m.records > 0 && m.records <= (result ? 1 : 100000) && !m.objects.empty() && m.objects.size() <= 16384,
@@ -99,7 +99,7 @@ Value content(const Manifest& m) {
                              {"key", object_key(part.sha256)},
                              {"sha256", part.sha256},
                              {"bytes", part.bytes}});
-        if (role == "raw") {
+        if (role == "raw" || role == "result") {
             require(digest(part.original_sha256) && part.original_bytes >= 0 && part.original_bytes <= max_expanded,
                     "invalid_original");
             entry.set("original_sha256", part.original_sha256);
