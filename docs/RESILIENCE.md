@@ -474,6 +474,38 @@ relative to the scheduled poll, `detection_ms` starts at the edit,
 and `settlement_ms` also includes completion and slot release.
 This exercise complements the full physical gate below.
 
+## Preserve research and watch progress at the admission limit
+
+An open research recipe counts against every host. With a per-host limit
+of one, two missions on different hosts can keep research waiting even
+when a research worker is reserved. While the other scheduler has a live
+waiter, the last scheduler to start work now leaves the final overlapping
+host, source or profile slots free as they drain. Unrelated work can still
+start while that waiter is blocked. A pending handoff reports
+`scheduler_turn`. The waiter expires after two seconds unless the
+scheduler renews it. No running transfer is preempted.
+
+Exercise this case on a disposable disk volume with a short `TMPDIR`
+path. Allow 128 KiB per offer, plus headroom for other workloads. On a
+filesystem with a fixed inode pool allow 16 entries per offer.
+
+```sh
+python scripts/benchmark_contention.py "$binary"
+python scripts/benchmark_contention.py "$binary" --extended
+```
+
+Both trials offer 120 bounded missions per second across three sites,
+with a standing watch sharing the first site and an independent research
+job for each edit. The short trial lasts three minutes and covers two
+edits. The extended trial runs 15 minutes with 14 edits. A study must
+complete and its retained slot must be released within 60 seconds.
+Each edit must settle during the offer window, within three polls.
+Every site must have at least one admitted and verified job from each
+minute. Inspect `period_counts`, the client misses and service refusals
+alongside throughput. They distinguish backpressure from lost work.
+The trial repeats every admitted key after restart, reads both originals
+per mission, then audits raw links and sealed research archives offline.
+
 ## Measure a single host under steady demand
 
 The service benchmark measures how quickly the engine drains a burst.

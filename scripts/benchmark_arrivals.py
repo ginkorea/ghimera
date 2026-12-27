@@ -81,10 +81,10 @@ def verify(binary, state, accepted):
     return dict(records=audit["checked_originals"], state_bytes=audit["bytes"])
 
 
-def replay(f, keys):
+def replay(f, keys, *service_options):
     before = requests(f)
     start = time.monotonic()
-    with f.running():
+    with f.running(*service_options):
         assert f.http("GET", "/health")["jobs"] == 0
         for config, number, expected in keys:
             assert admit(f.sock, config, number) == (expected, None)

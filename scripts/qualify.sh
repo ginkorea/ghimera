@@ -89,9 +89,11 @@ scripts/check-retention.sh "$work/one" --short | tee "$work/turnover.jsonl"
 "$python" scripts/benchmark_service.py "$baseline/ghimera-native" "$work/one/bin/ghimera-native" \
     --count 72 --pairs 7 --monitor --limits --idle 1 --min-relative 0.8 > "$work/throughput.jsonl"
 "$python" scripts/benchmark_arrivals.py "$baseline/ghimera-native" "$binary" > "$work/arrivals.jsonl"
+TMPDIR="$work" "$python" scripts/benchmark_contention.py "$binary" > "$work/contention.jsonl"
 "$python" scripts/sustained.py "$binary" --seconds 180 --restart 60 --with-faults \
     | tee "$work/mixed.jsonl"
-"$python" scripts/check_sustained_report.py "$work/mixed.jsonl" "$binary" | tee "$work/log-controls.log"
+"$python" scripts/check_sustained_report.py "$work/mixed.jsonl" "$binary" \
+    --contention "$work/contention.jsonl" | tee "$work/log-controls.log"
 scripts/stress-native.sh "$work/one" burst | tee "$work/burst.jsonl"
 scripts/stress-native.sh "$work/one" mixed | tee "$work/endurance.jsonl"
 cmake -S native -B "$work/san" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DGHN_SANITIZE=ON \

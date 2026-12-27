@@ -10,10 +10,47 @@ from pathlib import Path
 from sustained_report import report
 
 
+def check_contention(log, binary):
+    from qualification_report import contention
+
+    original = contention(log, binary)
+    cases = [
+        (("client_missed",), original["client_missed"] + 1),
+        (("replay", "new_requests"), 1),
+        (("replay", "keys"), original["verified"] - 1),
+        (("sampled_peak", "queued"), 13),
+        (("samples", 1, "admitted"), 0),
+        (("raw_links",), original["raw_links"] - 1),
+        (("pending_deliveries",), 1),
+        (("standing",), original["standing"] - 1),
+        (("studies",), original["studies"] - 1),
+        (("period_counts", 1, "one"), 0),
+        (("observations", 0, "polls"), 4),
+        (("observations", 1, "research_ms"), 60001),
+        (("observations", 1, "settled_ms"), 1000 * original["seconds"]),
+    ]
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "trial"
+        for keys, replacement in cases:
+            changed = deepcopy(original)
+            target = changed
+            for key in keys[:-1]:
+                target = target[key]
+            target[keys[-1]] = replacement
+            path.write_text(json.dumps(changed))
+            try:
+                contention(path, binary)
+            except ValueError:
+                continue
+            raise AssertionError(f"accepted a damaged pressure log at {keys}")
+    return len(cases)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
     parser.add_argument("binary", type=Path)
+    parser.add_argument("--contention", type=Path)
     args = parser.parse_args()
     if not __debug__:
         parser.error("qualification requires assertions")
@@ -69,7 +106,10 @@ def main():
             changed[i][key] = replacement
             publish(changed)
             refused()
-    print(json.dumps(dict(rejected=5 + len(mutations), partial_passed=False)))
+    controls = dict(rejected=5 + len(mutations), partial_passed=False)
+    if args.contention:
+        controls["pressure_rejected"] = check_contention(args.contention, args.binary)
+    print(json.dumps(controls))
 
 
 if __name__ == "__main__":

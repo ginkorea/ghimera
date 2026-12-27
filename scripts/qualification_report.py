@@ -340,13 +340,20 @@ def check_arrival_replay(plan, offer, row):
     if not (step := offer.get("sample_seconds")):
         return
     volume = plan["equal_volume"]
+    require(
+        row["offered"] == volume["offers"]
+        and all(0 < n <= volume["per_site"] for n in row["site_counts"].values()),
+        "incomplete steady demand",
+    )
+    check_progress(plan, step, row)
+
+
+def check_progress(plan, step, row):
     samples = row["samples"]
     require(
         row["peak_kib"] == max([row["kernel_peak_kib"], *(s["rss_kib"] for s in samples)])
-        and row["offered"] == volume["offers"]
-        and len(samples) * step == row["seconds"]
-        and all(0 < n <= volume["per_site"] for n in row["site_counts"].values()),
-        "incomplete steady demand",
+        and len(samples) * step == row["seconds"],
+        "incomplete sampling",
     )
     previous = (0, 0, 0)
     for i, sample in enumerate(samples):
@@ -363,6 +370,31 @@ def check_arrival_replay(plan, offer, row):
         previous = sent, accepted, settled
 
 
+def check_demand(plan, offer, row):
+    admitted = row["verified"]
+    sites = row["site_counts"]
+    refusals = row["refused"]
+    peak = row["sampled_peak"]
+    require(
+        row["seconds"] == offer["seconds"]
+        and row["offered"] == row["seconds"] * row["per_second"]
+        and admitted > 0
+        and admitted == sum(sites.values())
+        and sites.keys() <= set(plan["synthetic_sites"])
+        and row["records"] == admitted * len(plan["expected_per_admission"]["paths"])
+        and refusals.keys() <= set(plan["admission"]["refusals"])
+        and row["client_missed"] >= 0
+        and all(n > 0 for n in refusals.values())
+        and row["offered"] == admitted + row["client_missed"] + sum(refusals.values())
+        and row["full_rate"] == (admitted == row["offered"])
+        and 0 <= peak["retained"] <= plan["retained_jobs"]
+        and 0 <= peak["queued"] <= LIMITS["max_queued"]
+        and 0 <= peak["active"] <= LIMITS["max_active"]
+        and 0 < row["peak_kib"] <= LIMITS["max_rss_kib"],
+        "unaccounted demand or capacity overrun",
+    )
+
+
 def arrivals(path, previous, current, profile="short", pairs=1):
     plan = json.loads((FIXTURES / "resilience-arrivals.json").read_bytes())
     offer = plan["offers"][profile]
@@ -377,31 +409,65 @@ def arrivals(path, previous, current, profile="short", pairs=1):
         key = row["binary_sha256"], row["per_second"], row["pair"]
         require(key in expected and row["profile"] == profile, "unexpected offered load")
         expected.remove(key)
-        admitted = row["verified"]
-        sites = row["site_counts"]
-        refusals = row["refused"]
-        peak = row["sampled_peak"]
-        require(
-            row["seconds"] == offer["seconds"]
-            and row["offered"] == row["seconds"] * row["per_second"]
-            and admitted > 0
-            and admitted == sum(sites.values())
-            and sites.keys() <= set(plan["synthetic_sites"])
-            and row["records"] == admitted * len(plan["expected_per_admission"]["paths"])
-            and refusals.keys() <= set(plan["admission"]["refusals"])
-            and row["client_missed"] >= 0
-            and all(n > 0 for n in refusals.values())
-            and row["offered"] == admitted + row["client_missed"] + sum(refusals.values())
-            and row["full_rate"] == (admitted == row["offered"])
-            and peak["retained"] <= plan["retained_jobs"]
-            and peak["queued"] <= LIMITS["max_queued"]
-            and peak["active"] <= LIMITS["max_active"]
-            and row["peak_kib"] <= LIMITS["max_rss_kib"],
-            "unaccounted demand or capacity overrun",
-        )
+        check_demand(plan, offer, row)
         check_arrival_replay(plan, offer, row)
     require(not expected, "missing offered-load trial")
     return records
+
+
+def contention(path, binary, scenario="short"):
+    fixture = json.loads((FIXTURES / "resilience-contention.json").read_bytes())
+    plan = json.loads((FIXTURES / fixture["workload"]).read_bytes())
+    load = fixture[scenario]
+    watch = fixture["watch"]
+    period = fixture["period_seconds"]
+    row = single(path)
+    check_demand(plan, load, row)
+    check_arrival_replay(plan, {"replay": fixture["replay_every_admitted_key"]}, row)
+    check_progress(plan, period, row)
+    require(
+        row["binary_sha256"] == digest(binary)
+        and re.fullmatch("[0-9a-f]{64}", row["settings"])
+        and row["per_second"] == fixture["offered_per_second"]
+        and row["offered"] == load["offers"]
+        and row["standing"]
+        == watch["initial_items"] + watch["extra_items_per_edit"] * load["edits"]
+        and row["studies"] == load["research"]
+        and row["raw_links"]
+        == row["records"]
+        == row["verified"] * fixture["private_deliveries_per_admission"]
+        and row["pending_deliveries"] == fixture["max_pending_after_drain"]
+        and row["replay"]["new_requests"] == fixture["replayed_requests"],
+        "mixed pressure delivery or replay mismatch",
+    )
+    windows = row["period_counts"]
+    require(
+        len(windows) * period == load["seconds"]
+        and len(row["site_counts"]) == fixture["required_sites_progressing"]
+        and all(
+            counts.keys() == row["site_counts"].keys()
+            and all(0 < n <= period * row["per_second"] // len(counts) for n in counts.values())
+            for counts in windows
+        )
+        and {k: sum(w[k] for w in windows) for k in row["site_counts"]} == row["site_counts"],
+        "missing per-source deliveries during mixed pressure",
+    )
+    edits = row["observations"]
+    require(
+        len(edits) == load["edits"]
+        and [e["settled_ms"] for e in edits] == sorted({e["settled_ms"] for e in edits})
+        and all(
+            edit["edition"] == i
+            and 0 < edit["settled_ms"] < 1000 * load["seconds"]
+            and 1 <= edit["polls"] <= LIMITS["max_watch_polls"]
+            and 0 <= edit["due_lag_ms"] <= edit["delay_ms"]
+            and edit["delay_ms"] <= 1000 * period * watch["max_scheduled_periods"]
+            and 0 < edit["research_ms"] <= 1000 * watch["maximum_research_drain_seconds"]
+            for i, edit in enumerate(edits, 1)
+        ),
+        "scheduled edit or research outside pressure limits",
+    )
+    return row
 
 
 def scheduled(path, binary, scenario="short"):
@@ -904,6 +970,9 @@ def summarize(work, sustained, physical):
         evidence_checks["relocated_history"] = relocated_history(
             work / "history-exhaustive.log", bool(run["strace_sha256"])
         )
+    if "native/tests/fixtures/resilience-contention.json" in run["fixtures"]:
+        require(controls["pressure_rejected"] >= 13, "missing pressure log controls")
+        evidence_checks["mixed_pressure"] = contention(work / "contention.jsonl", binary)
     return dict(
         schema="ghimera.qualification/1",
         run=run,
