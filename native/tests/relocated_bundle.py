@@ -9,7 +9,7 @@ from pathlib import Path
 
 
 @contextmanager
-def isolated(binary, current, archive, *, alternate=None, tracer=None):
+def isolated(binary, current, archive, *, alternate=None, tracer=None, vault=None):
     """Expose only a fenced witness during restore, then remove it for replay."""
     if alternate:
         target, emulator, sysroot = (x.resolve(strict=True) for x in alternate)
@@ -62,7 +62,9 @@ def isolated(binary, current, archive, *, alternate=None, tracer=None):
 
         def execute(*args, witness=False, refuse=False):
             sources = []
-            if witness:
+            if witness and vault:
+                sources = ["--bind", vault, vault, "--ro-bind", archive, "/snapshot"]
+            elif witness:
                 lock = "state/native-writer.lock"
                 sources = [
                     "--ro-bind",
@@ -134,7 +136,7 @@ def checked_output(result, refuse):
     return result.stdout
 
 
-def restore_snapshot(execute, digest):
+def restore_snapshot(execute, digest, proof=None):
     restore = (
         "maintenance",
         "bundle",
@@ -142,8 +144,7 @@ def restore_snapshot(execute, digest):
         "/snapshot",
         "/vault/copy",
         digest,
-        "--current",
-        "/current",
+        *(("--witness", *proof) if proof else ("--current", "/current")),
     )
     preview = json.loads(execute(*restore, witness=True))
     assert preview["current_matches"] and not preview["applied"]
@@ -151,6 +152,8 @@ def restore_snapshot(execute, digest):
         execute(*restore, "--reconciled", preview["review_digest"], "--apply", witness=True)
     )
     assert applied["applied"] and applied["sha256"] == digest
+    if proof:
+        assert applied["witness"]["state"] == "consumed"
     return json.loads(execute("maintenance", "bundle", "audit", "/vault/copy"))
 
 

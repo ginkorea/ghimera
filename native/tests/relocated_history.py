@@ -5,6 +5,7 @@ import gzip
 import json
 import platform
 import shutil
+import tempfile
 from base64 import urlsafe_b64decode
 from pathlib import Path
 
@@ -120,9 +121,9 @@ def records_digest(rows):
     return sha("\n".join(record_bytes).encode())
 
 
-def verify_history(execute, root, digest, kind):
+def verify_history(execute, root, digest, kind, proof=None):
     spec = EXPECTED["sources"][kind]
-    audit = restore_snapshot(execute, digest)
+    audit = restore_snapshot(execute, digest, proof)
     assert audit["checked_research_archives"] == spec["archives"]
     assert audit["pending_deliveries"] == EXPECTED["pending_deliveries"]
     assert audit["checked_raw_links"] == spec["rows"] * len(EXPECTED["modes"])
@@ -210,17 +211,37 @@ if __name__ == "__main__":
     )
     parser.add_argument("binary", type=Path)
     parser.add_argument("directory", type=Path)
+    parser.add_argument(
+        "--cold-handover",
+        action="store_true",
+        help="issue a new one-use witness for each synthetic installation and hide the source",
+    )
+    parser.add_argument("--strace", type=Path)
     args = parser.parse_args()
     if not __debug__:
         parser.error("use assertions for offline verification")
 
     def check(source, kind, digest):
-        with isolated(args.binary.resolve(), source / "current", source / "snapshot") as (
-            execute,
-            scratch,
-            _,
-        ):
-            return verify_history(execute, scratch / "copy", digest, kind)
+        binary = args.binary.resolve()
+        with tempfile.TemporaryDirectory() as tmp:
+            current = source / "current"
+            vault = proof = None
+            if args.cold_handover:
+                current = Path(shutil.copytree(current, Path(tmp) / "producer"))
+                vault = Path(tmp) / "vault"
+                vault.mkdir(mode=0o700)
+                operation = ("bundle", "fence", current, vault)
+                review = maintenance(binary, *operation)
+                assert review["sha256"] == digest
+                result = maintenance(binary, *operation, review["review_digest"], "--apply")
+                proof = (vault, result["witness"]["witness_sha256"])
+                current.rename(Path(tmp) / "retired")
+            with isolated(
+                binary, current, source / "snapshot", tracer=args.strace, vault=vault
+            ) as (execute, scratch, _):
+                return verify_history(execute, scratch / "copy", digest, kind, proof)
 
     for result in check_transfer(args.directory.resolve(), check):
-        print(json.dumps(result), flush=True)
+        if args.strace:
+            result["restored"]["network_syscalls"] = 0
+        print(json.dumps(dict(result, cold_handover=args.cold_handover)), flush=True)
