@@ -1013,27 +1013,31 @@ struct Core {
         }
         std::string source = spec.record_source;
         std::optional<WatchFileRun> file_run;
+        // Each private mission owns its directory, outbox and daily counter.
+        // Only producers sharing a standing queue must serialize by source.
+        std::mutex private_delivery;
+        auto& delivery_gate = private_store ? private_delivery : delivery_mutex(source);
         if (sc.youtube_comment_daily_cap) {
             ro.youtube_comment_room = [&] {
-                std::lock_guard<std::mutex> lock(delivery_mutex(source));
+                std::lock_guard<std::mutex> lock(delivery_gate);
                 return sink.youtube_comment_room(now_seconds());
             };
         }
         if (source == "telegram") {
             ro.telegram_room = [&] {
-                std::lock_guard<std::mutex> lock(delivery_mutex(source));
+                std::lock_guard<std::mutex> lock(delivery_gate);
                 return sink.delivery_room(source, now_seconds());
             };
         }
         if ((spec.publisher_articles && spec.publisher_limits) || source == "naver" || alert) {
             ro.article_delivery_room = [&] {
-                std::lock_guard<std::mutex> lock(delivery_mutex(source));
+                std::lock_guard<std::mutex> lock(delivery_gate);
                 return sink.delivery_room(source, now_seconds());
             };
         }
         if (!private_store && !shard_sinks.empty()) {
             ro.jetstream_room = [&](const Site& site) {
-                std::lock_guard<std::mutex> lock(delivery_mutex(source));
+                std::lock_guard<std::mutex> lock(delivery_gate);
                 return shard_sinks.at(site.site_id)->delivery_room(source, now_seconds());
             };
         }
@@ -1084,7 +1088,7 @@ struct Core {
             }
         };
         auto drain = [&](bool all) {
-            std::lock_guard<std::mutex> lock(delivery_mutex(source));
+            std::lock_guard<std::mutex> lock(delivery_gate);
             if (shard_sinks.empty()) drain_writer(sink, "", all);
             else for (const auto& [site, writer] : shard_sinks) drain_writer(*writer, site, all);
         };

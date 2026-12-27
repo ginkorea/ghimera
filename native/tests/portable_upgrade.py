@@ -8,10 +8,13 @@ import shutil
 import signal
 import subprocess
 from pathlib import Path
+from unittest.mock import patch
 
 import test_watch_command as watches
+from control_fixtures import wait_until
 from control_resilience import fenced, maintenance, refused
 from portable_trial import SHARED, deliver, enable, objects, policy, watch_grant
+from test_service_command import fixture
 
 SOURCE = "outlet_fetch"
 CUTS = (
@@ -197,6 +200,31 @@ def migration(current, old, fault, point):
         )
 
 
+def private_stall(fault):
+    with fixture(fault) as f:
+        barrier = f.root / "holding-private-write"
+        f.settings("[jobs]\nmax_active_jobs=2\n")
+        for name in ("one", "two"):
+            f.free(name)
+        with (
+            patch.dict(os.environ, GHN_FAULT="stall-private", GHN_BARRIER=str(barrier)),
+            f.running(),
+        ):
+            first = f.mission("one")
+            wait_until(barrier.exists, bool)
+            try:
+                other = f.mission("two")
+                f.reach(other, "completed")
+                f.items(other)
+                assert f.http("GET", "/v1/collections/" + first["id"])["state"] == "running"
+            finally:
+                barrier.rmdir()
+            f.reach(first, "completed")
+            f.items(first)
+        audited = maintenance(fault, "audit", f.root / "state")
+        assert audited["checked_originals"] == 4 and audited["pending_deliveries"] == 0
+
+
 def queued(current, old):
     with watches.bench() as b:
         watches.BINARY = old
@@ -238,6 +266,7 @@ if __name__ == "__main__":
     parser.add_argument("previous")
     parser.add_argument("fault")
     args = parser.parse_args()
+    private_stall(args.fault)
     queued(args.current, args.previous)
     for event in CUTS:
         for side in ("before-", "after-"):

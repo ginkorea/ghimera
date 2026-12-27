@@ -5,6 +5,7 @@
 #include <sys/stat.h>
 #include <sys/vfs.h>
 #include <unistd.h>
+#include <atomic>
 #include <cerrno>
 #include <csignal>
 #include <cstdio>
@@ -128,6 +129,16 @@ int __wrap_unlinkat(int fd, const char* path, int flags) {
 
 int __real_fsync(int);
 int __wrap_fsync(int fd) {
+    if (selected == "stall-private" && descriptor_matches(fd, "/missions/") && descriptor_matches(fd, "/evidence/")) {
+        static std::atomic_flag first;
+        if (!first.test_and_set()) {
+            const auto* barrier = std::getenv("GHN_BARRIER");
+            if (!barrier || mkdir(barrier, 0700)) std::_Exit(74);
+            for (int i = 0; i < 2000 && !access(barrier, F_OK); ++i)
+                usleep(10000);
+            if (!access(barrier, F_OK)) std::_Exit(75);
+        }
+    }
     if (selected.ends_with("copy-sync") && descriptor_matches(fd, "/.ghimera-metadata")) {
         interrupt("before-", "copy-sync");
         auto result = __real_fsync(fd);
