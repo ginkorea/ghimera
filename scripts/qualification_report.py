@@ -581,6 +581,17 @@ def summarize(work, sustained, physical):
         and installed["upgrade"]["previous_build"],
         "installation rehearsal failed",
     )
+    pressure = (
+        "temporary preview short write recovered",
+        "temporary_storage_pressure recovered",
+        "storage_pressure recovered",
+        "temporary_inode_pressure recovered",
+        "inode_pressure recovered",
+        "full snapshot volume left no partial copy",
+    )
+    results = (work / "storage.log").read_text().splitlines()
+    require(all(results.count(case) == 1 for case in pressure), "incomplete storage controls")
+    installed["storage"]["controls"] = pressure
     scratch = work / "scratch.log"
     require(
         passed(scratch) == 1 and "Retained test scratch entries: 0" in scratch.read_text(),

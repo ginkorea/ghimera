@@ -37,6 +37,37 @@ def fill(path, size):
             (path / "load").unlink()
 
 
+def verify_exhausted_preview(binary, root, env):
+    # Leave room for a temporary directory but not the complete saved page.
+    scratch = Path(env["TMPDIR"])
+    url = "https://one.test/start"
+    config = root / "preview.json"
+    page = root / "preview.html"
+    settings = json.loads(
+        subprocess.check_output([binary, "profiles", "init", "one", url], env=env)
+    )
+    settings["sites"]["one"]["extraction"] = {"body": ["article"]}
+    config.write_text(json.dumps(settings))
+    page.write_text("<!--" + "x" * 131072 + "--><article>Temporary test</article>")
+    args = [binary, "try", config, "--profile", "monitor", "--json", "--page", f"{url}={page}"]
+    with fill(scratch, 4 << 20):
+        load = scratch / "load"
+        os.truncate(load, load.stat().st_size - (64 << 10))
+        info = os.statvfs(scratch)
+        assert 0 < info.f_bavail * info.f_frsize < page.stat().st_size
+        failed = subprocess.run(args, env=env, capture_output=True, timeout=20)
+        assert json.loads(failed.stdout) == dict(
+            detail="collector storage full", event="error", what="try"
+        )
+        assert failed.returncode > 0 and list(scratch.iterdir()) == [load]
+        assert os.statvfs(scratch).f_bavail == info.f_bavail
+    preview = json.loads(subprocess.check_output(args, env=env, timeout=20))
+    (item,) = preview["items"]
+    assert item["text"] == "Temporary test" and item["version"] == 1
+    assert not list(scratch.iterdir())
+    print("temporary preview short write recovered")
+
+
 def verify(stage, previous, pressure=False):
     binary = stage / "bin/ghimera-native"
     subprocess.run(["sha256sum", "--check", "SHA256SUMS"], check=True, cwd=stage)
@@ -62,6 +93,7 @@ def verify(stage, previous, pressure=False):
         if pressure:
             assert not previous
             clean["TMPDIR"] = "/scratch"
+            verify_exhausted_preview(binary, f.root, clean)
             local = f.root / "floors"
             local.write_text(
                 service[1]
