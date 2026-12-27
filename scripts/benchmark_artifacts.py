@@ -6,10 +6,10 @@ import os
 import sqlite3
 import time
 from contextlib import closing
+from dataclasses import dataclass
 from pathlib import Path
 
-from benchmark_delegation import distribution
-from benchmark_service import usage, write_calls
+from benchmark_service import distribution, usage, write_calls
 
 from artifact_samples import URL, packed, sha  # isort: skip
 from control_artifacts import configure, idle, launch, live_page, publish, site
@@ -82,6 +82,21 @@ def scheduled_watch(f, options, path, page, source, same_host):
         return f.root / "state/missions" / job["id"]
 
 
+@dataclass(frozen=True)
+class Restart:
+    after_rows: int
+    require_cursor: bool = True
+
+
+def stop_after_commit(proc, database, target):
+    deadline = time.monotonic() + 30
+    while database.execute("SELECT count(*) FROM items").fetchone()[0] < target:
+        if time.monotonic() > deadline or proc.poll() is not None:
+            raise RuntimeError("import stopped before the planned crash")
+        time.sleep(0.001)
+    proc.kill()
+
+
 def exercise(binary, rows, interrupt, workers, scheduled=None):
     if rows <= 5000:
         return window(binary, 0, rows, rows, interrupt, workers, scheduled)
@@ -143,27 +158,27 @@ def window(binary, start, rows, total, interrupt, workers, scheduled):
             with f.running(*options, kill=True) as proc:
                 job = launch(f, "collect", "backfill")
                 mission = f.root / "state/missions" / job["id"]
-                if interrupt == "cursor":
+                boundary = Restart(rows // 4) if interrupt == "cursor" else interrupt
+                if isinstance(boundary, Restart):
                     with closing(sqlite3.connect(f.root / "state/watch-state.sqlite3")) as database:
-                        wait_until(
-                            lambda: database.execute("SELECT count(*) FROM items").fetchone()[0],
-                            lambda n: n >= rows // 4,
-                            timeout=30,
-                        )
+                        stop_after_commit(proc, database, boundary.after_rows)
                 else:
                     wait_until(lambda: list(mission.rglob("*.items.jsonl.gz")), bool, timeout=30)
-                proc.kill()
+                    proc.kill()
                 proc.wait(timeout=10)
                 partial = len(read_items(mission))
-                if interrupt != "cursor":
+                if not isinstance(boundary, Restart):
                     assert 0 < partial < rows, partial
                 with closing(sqlite3.connect(f.root / "state/watch-state.sqlite3")) as db:
+                    committed = db.execute("SELECT count(*) FROM items").fetchone()[0]
                     held = db.execute(
                         "SELECT value FROM native_control WHERE kind LIKE 'artifact-import:%' "
                         "AND id='cursor'"
                     ).fetchone()
-                if interrupt == "cursor":
-                    assert held
+                if isinstance(boundary, Restart):
+                    assert boundary.after_rows <= committed < rows, committed
+                    if boundary.require_cursor:
+                        assert held and json.loads(held[0])["count"] == committed
                 if held:
                     saved = json.loads(held[0])
                     assert saved["source"] == sha(source) and partial <= saved["count"] <= rows
@@ -173,6 +188,7 @@ def window(binary, start, rows, total, interrupt, workers, scheduled):
             startup = time.perf_counter() - started
             if interrupt:
                 f.reach(job, "completed")
+                restart = time.perf_counter() - started
                 print("killed after", partial, "records", flush=True)
                 if held:
                     route = "collections/" + job["id"] + "/runs/"
@@ -180,9 +196,31 @@ def window(binary, start, rows, total, interrupt, workers, scheduled):
                     assert "artifact_resumed_rows" in str(receipt), str(receipt)[:800]
                     print(
                         "resumed in ms",
-                        round((time.perf_counter() - started) * 1000, 2),
+                        round(restart * 1000, 2),
                         flush=True,
                     )
+                cpu, peak, written = usage(proc.pid)
+                calls, chars = write_calls(proc.pid)
+                print(
+                    json.dumps(
+                        dict(
+                            binary=binary,
+                            first_line=start + 1,
+                            rows=rows,
+                            committed=committed,
+                            delivered_before=partial,
+                            skipped=json.loads(held[0])["count"] if held else 0,
+                            startup_seconds=startup,
+                            restart_seconds=restart,
+                            cpu=cpu,
+                            peak_kib=peak,
+                            write_bytes=written,
+                            write_chars=chars,
+                            write_syscalls=calls,
+                        )
+                    ),
+                    flush=True,
+                )
             else:
                 watch = launch(f, "monitor", "live", run_now=True)
                 idle(f, watch)
@@ -256,9 +294,21 @@ if __name__ == "__main__":
     args.add_argument("--workers", type=int, default=1)
     args.add_argument("--interrupt", action="store_true")
     args.add_argument("--cursor", action="store_true")
+    args.add_argument("--compare-recovery", type=Path, metavar="PREVIOUS")
+    args.add_argument("--pairs", type=int, default=5)
     options = args.parse_args()
+    if not __debug__:
+        args.error("qualification requires assertions")
+    if options.compare_recovery and (not 1024 <= options.rows <= 5000 or options.pairs < 1):
+        args.error("compare single-file imports of 1024 to 5000 rows with at least one pair")
     path = str(options.binary.resolve())
     expected = exercise(path, options.rows, False, options.workers)
+    if options.compare_recovery:
+        paths = [(str(options.compare_recovery.resolve()), False), (path, True)]
+        for i in range(options.pairs):
+            for app, required in paths[:: (-1 if i % 2 else 1)]:
+                boundary = Restart(options.rows * 3 // 4, required)
+                assert expected == exercise(app, options.rows, boundary, options.workers)
     if options.cursor:
         assert expected == exercise(path, options.rows, "cursor", options.workers)
     if options.interrupt:
