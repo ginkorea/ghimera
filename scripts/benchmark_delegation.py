@@ -48,6 +48,9 @@ def upgrade(baseline, current):
 def measure(binary, count, delegated, cycles=1):
     with research_fixture(binary, research_jobs=count) as (f, server, base):
         catalog, file, options = setup(f, server, base)
+        if cycles > 1:
+            with (f.root / "service.settings").open("a") as settings:
+                settings.write(f"\n[jobs]\nmax_jobs={count}\nmax_active_jobs=1\n")
         rule = catalog["delegations"]["notices"]
         rule.update(max_requests=2, max_units=2)
         _, site = alternate(f, rule)
@@ -101,7 +104,12 @@ def measure(binary, count, delegated, cycles=1):
                             previous["run_id"] == run
                             and f.http("GET", "/runs/" + run)["phase"] == "completed"
                         )
-                    assert request(f.sock, "operations")["research"]["available"] == count
+                        status = request(f.sock, "delegations/" + run)
+                        assert status["collection_retired"] and status["phase"] == "accepted"
+                        assert len(status["return"]["records"]) == 2
+                    current = request(f.sock, "operations")
+                    assert current["research"]["available"] == count
+                    assert current["missions"]["jobs"] == 0
                     with sqlite3.connect(f.root / "state/watch-state.sqlite3") as db:
                         assert sum(
                             int(r[0])
@@ -238,16 +246,26 @@ def burst(
             f.act(watch, "pause", key=f"pause-{cycle}")
             status = request(f.sock, "operations")["research"]
             assert status["available"] == 0 and status["states"]["completed"] == count, status
+            missions = request(f.sock, "operations")["missions"]
+            assert missions["jobs"] == missions["capacity"] == count
             for i, run in enumerate(studies):
                 route = "operations/research/retire"
                 assert not request(f.sock, route, dict(run_id=run))["applied"]
                 assert request(f.sock, route, dict(run_id=run, apply=True))["applied"]
                 assert not request(f.sock, route, dict(run_id=run, apply=True))["applied"]
+                route = "delegations/" + run
+                review = dict(request_sha256=request(f.sock, route)["request_sha256"])
+                assert not request(f.sock, route + "/retire", review)["applied"]
+                assert request(f.sock, route + "/retire", dict(review, apply=True))["applied"]
                 old[f"wave-{cycle}-{i}"] = run
             status = request(f.sock, "operations")["research"]
             assert status["available"] == count and status["retired"] == len(old)
+            assert request(f.sock, "operations")["missions"]["jobs"] == 0
         return {
             "cycle": cycle + 1,
+            "mission_slots_released": len(collections) if recycle else 0,
+            "research_slots_released": len(studies) if recycle else 0,
+            "private_records": len(collections) * 2,
             "research_bytes": sum(
                 p.stat().st_size for p in (f.root / "research").rglob("*") if p.is_file()
             ),
@@ -283,6 +301,8 @@ if __name__ == "__main__":
     )
     parser.add_argument("--cycles", type=int, default=1)
     args = parser.parse_args()
+    if not __debug__ or min(args.count, args.cycles) < 1:
+        parser.error("enable assertions and supply positive counts")
     if args.cycles > 1:
         for result in measure(str(args.current.resolve()), args.count, True, args.cycles):
             print(json.dumps(result), flush=True)

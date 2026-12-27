@@ -1,5 +1,6 @@
 #include "recovery_bundle.hpp"
 #include "credentials.hpp"
+#include "delegated_evidence.hpp"
 #include "private_store.hpp"
 #include "record_json.hpp"
 #include "record_shapes.hpp"
@@ -68,6 +69,11 @@ void Bundle::partial(const std::string& id, const json::Value& checkpoint) {
     }
 }
 
+void Bundle::expect_return(const std::string& run, const json::Value& receipt) {
+    if (!valid_run_id(run) || !returns_.emplace(run, ai::content_digest_of(receipt)).second)
+        throw std::runtime_error("invalid archived delegation");
+}
+
 // Use only the paths in this installation, never directories from an old recipe.
 bool Bundle::verify_research(const fs::path& path) const {
     const auto ext = path.extension();
@@ -89,6 +95,11 @@ bool Bundle::verify_research(const fs::path& path) const {
         ((ext == ".prepared" || ext == ".refused") && job.str("phase") != "queued"))
         throw std::runtime_error("inconsistent research manifest");
     const auto request = record::parse("ResearchRequest", read_private_file(folder / (id + ".request"), most));
+    if (const auto proof = returns_.find(id); proof != returns_.end()) {
+        const auto* evidence = request.find("delegation");
+        if (ext != ".retired" || !evidence || ai::content_digest_of(delegation::summary(*evidence)) != proof->second)
+            throw std::runtime_error("archived return mismatch");
+    }
     const auto question = ai::content_digest_of(request);
     if (record::given(job, "request_sha256") && job.str("request_sha256") != question)
         throw std::runtime_error("changed research request");
@@ -262,6 +273,10 @@ void Bundle::report(json::Value& report) const {
                                      ", check bindings, manifest, request, output and journal");
         }
     }
+    for (const auto& [run, _] : returns_)
+        if (!fs::is_regular_file(root_ / "research" / (run + ".retired")))
+            throw std::runtime_error("missing archived research return");
+    report.set("checked_archived_returns", returns_.size());
     report.set("checked_research_archives", archives);
 }
 }  // namespace ghn::ops

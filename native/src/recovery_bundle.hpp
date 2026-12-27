@@ -11,6 +11,7 @@ public:
     void validate_layout() const;
     static std::filesystem::path destination(const std::filesystem::path& store);
     void item(const json::Value&);
+    void expect_return(const std::string& run, const json::Value& receipt);
     void partial(const std::string&, const json::Value&);
     size_t active_transfers() const { return protected_.size(); }
     void file(const std::filesystem::path&, const std::string& digest, long long size, int fd);
@@ -24,6 +25,7 @@ private:
     std::filesystem::path root_, last_raw_;
     long long checked_raw_ = 0;
     std::map<std::string, long long> expected_, objects_, sizes_;
+    std::map<std::string, std::string> returns_;
     std::map<std::string, std::pair<std::string, long long>> transfers_;
     std::set<std::string> protected_;
     long long records_ = 0;

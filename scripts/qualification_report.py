@@ -45,7 +45,14 @@ FAULTS = {
     | {"size", "quota"},
     "transfers": around("append", "flush", "checkpoint", "original")
     | {"quota-original", "substitute", "expired", "ignored", "stale-final"},
-    "capacity": around("retire") | {"expired", "substituted", "pause", "cancel", "drain"},
+    "capacity": around("retire", "archive")
+    | {
+        "archive-" + key
+        for key in json.loads((FIXTURES / "resilience-delegation.json").read_bytes())[
+            "invalid_archives"
+        ]
+    }
+    | {"expired", "substituted", "pause", "cancel", "drain"},
     "versions": {
         "cdx",
         "cdxj",
@@ -242,13 +249,21 @@ def stress(path, seconds=300, mixed=False):
 
 def coverage(work):
     cycles = rows(work / "research-bursts.jsonl")
-    require([r["cycle"] for r in cycles] == [1, 2, 3], "missing capacity cycle")
+    limits = json.loads((FIXTURES / "resilience-delegation.json").read_bytes())
+    expected = limits["per_cycle"]
+    require(
+        [r["cycle"] for r in cycles] == list(range(1, limits["cycles"] + 1)),
+        "missing capacity cycle",
+    )
     for burst in cycles:
         burst.pop("binary")
         require(
-            burst["waves"] == 20
-            and burst["watch_versions"] == 21
-            and burst["provider_units"] == 80
+            burst["waves"] == expected["new_keys"] == 20
+            and burst["watch_versions"] == expected["watch_versions"] == 21
+            and burst["provider_units"] == expected["units"] == 80
+            and burst["private_records"] == expected["private_records"] == 40
+            and burst["mission_slots_released"] == expected["released_mission_slots"] == 20
+            and burst["research_slots_released"] == expected["released_research_slots"] == 20
             and burst["drain_seconds"] < 240,
             "incomplete capacity cycle",
         )

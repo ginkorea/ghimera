@@ -462,6 +462,10 @@ private:
     void put(const std::string& kind, const std::string& id, const Value& value) {
         state.control_set(kind, id, json::dump(value));
     }
+    Value read_collection(const std::string& id) {
+        if (const auto saved = state.control_get("collections", id)) return json::parse(*saved);
+        return fetch(delegation::archive, id);
+    }
     Value list(const std::string& kind, const std::string& after);
     Value configuration(const Value& body);
     Value register_plan(const std::string& id, const profiles::Plan& plan);
@@ -998,6 +1002,15 @@ std::pair<int, Value> Control::profile_request(const Request& req, const std::ve
         if (get && p.size() == 3) return {200, bindings()};
         if (p.size() < 4 || !state.control_get("delegation-requests", p[3])) throw BadRequest(404, "unknown_delegation");
         if (get && p.size() == 4) return {200, delegation::inspect(state, p[3], settings.runs.get())};
+        if (!get && p.size() == 5 && p[4] == "retire") {
+            fields(body, {"request_sha256", "apply"});
+            if (!settings.runs) throw BadRequest(409, "research_unavailable");
+            const auto digest = field(body, "request_sha256");
+            const auto apply = flag(body, "apply");
+            try { return {200, delegation::retire(state, p[3], digest, apply, *settings.runs)}; }
+            catch (const std::invalid_argument&) { throw BadRequest(409, "delegation_not_settled_or_changed"); }
+            catch (const std::exception&) { throw BadRequest(503, "delegation_archive_unavailable"); }
+        }
         if (!get && p.size() == 5 && p[4] == "retry") {
             fields(body, {"request_sha256"});
             const auto status = delegation::inspect(state, p[3], settings.runs.get());
@@ -1910,7 +1923,7 @@ Value Control::operations(const Request& req, const std::vector<std::string>& pa
         return report;
     }
     if (get && path.size() == 4) {
-        const auto collection = fetch("collections", path[3]);
+        const auto collection = read_collection(path[3]);
         auto result = ops::inspect(state, collection);
         if (result.str("phase") == "queued") {
             auto why = blocked(collection);
@@ -1980,7 +1993,7 @@ std::pair<int, Value> Control::dispatch(const Request& req) {
     }
     if (p[2] == "collections") {
         if (p.size() == 3) return get ? std::pair{200, list("collections", req.after)} : std::pair{202, start(req.body)};
-        auto collection = fetch("collections", p[3]);
+        auto collection = get ? read_collection(p[3]) : fetch("collections", p[3]);
         if (p.size() == 4 && get) return {200, collection};
         if (p.size() == 5 && p[4] == "runs" && get) return {200, list("runs:" + p[3], req.after)};
         if (p.size() == 6 && p[4] == "runs" && get) return {200, fetch("runs:" + p[3], p[5])};

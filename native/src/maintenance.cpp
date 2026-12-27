@@ -10,6 +10,7 @@
 #include <set>
 
 #include "collector_lease.hpp"
+#include "delegated_jobs.hpp"
 #include "operations.hpp"
 #include "private_store.hpp"
 #include "recovery_bundle.hpp"
@@ -82,6 +83,37 @@ void check_db(const fs::path& root, Value& report, Bundle* bundle = nullptr) {
           "AND json_extract(e.value,'$.state')='launched' AND j.value IS NOT e.id LIMIT 1", "missing trigger admission");
     empty("SELECT 1 FROM native_control c LEFT JOIN native_control s ON s.kind='catalog-snapshots' AND s.id=c.value "
           "WHERE c.kind='catalog' AND c.id='active' AND s.id IS NULL", "missing active catalog");
+    // A delegated collection has one scheduler entry or one archived entry.
+    empty(R"SQL(
+        SELECT 1 FROM native_control q
+        LEFT JOIN native_control a ON a.kind='delegation-archived' AND a.id=json_extract(q.value,'$.collection_id')
+        LEFT JOIN native_control c ON c.kind='collections' AND c.id=json_extract(q.value,'$.collection_id')
+        WHERE q.kind='delegation-requests' AND (a.id IS NULL) = (c.id IS NULL) LIMIT 1
+    )SQL", "missing or conflicting private mission");
+    long long retired = 0;
+    query(R"SQL(
+        SELECT json_object('id',a.id, 'mission',json(a.value), 'request',json(q.value),
+                           'status',json(s.value), 'first',json(r.value), 'pending',p.id, 'inflight',d.id)
+        FROM native_control a
+        LEFT JOIN native_control q ON q.kind='delegation-requests' AND q.id=json_extract(a.value,'$.delegation')
+        LEFT JOIN native_control s ON s.kind='delegation-status' AND s.id=q.id
+        LEFT JOIN native_control r ON r.kind='runs:'||a.id AND r.id='0000000000000001'
+        LEFT JOIN native_control p ON p.kind='delegation-pending' AND p.id=q.id
+        LEFT JOIN native_control d ON d.kind='provider-inflight' AND d.id='mission-'||a.id
+        WHERE a.kind='delegation-archived'
+    )SQL", [&](const std::string& row) {
+        const auto saved = json::parse(row);
+        require(saved.find("pending")->is_null() && saved.find("inflight")->is_null(),
+                "unsettled archived delegation");
+        const auto& mission = *saved.find("mission");
+        require(mission.str("id") == saved.str("id") && mission.has("retired") &&
+                mission.find("retired")->as_bool(), "invalid archived mission");
+        const auto& status = *saved.find("status");
+        delegation::verify_retirement(*saved.find("request"), mission, status, *saved.find("first"));
+        if (bundle && status.has("return")) bundle->expect_return(mission.str("delegation"), *status.find("return"));
+        ++retired;
+    });
+    report.set("archived_delegations", retired);
     empty("SELECT 1 FROM native_outbox WHERE item_offset < 0 OR item_offset > coalesce(item_total,json_array_length(items)) "
           "OR attempt_count<0 LIMIT 1", "invalid delivery cursor");
     if (bundle) {

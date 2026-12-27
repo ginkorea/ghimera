@@ -973,6 +973,18 @@ Value RunService::retire(const std::string& id, bool apply) {
     return report;
 }
 
+bool RunService::retired_return(const std::string& id, const Value& receipt) const {
+    Lock lock(mu_);
+    if (storage_hold_ || jobs_.contains(id)) return false;
+    const auto job = inspect(id);
+    if (!given(job, "archive") || !given(job, "request_sha256")) return false;
+    lock.unlock();
+    const auto request = request_of(id);
+    const auto* evidence = request.find("delegation");
+    return evidence && delegation::summary(*evidence) == receipt &&
+           read_archive(output(id), most_result_).receipt == *job.find("archive");
+}
+
 Value RunService::health() const {
     const Lock lock(mu_);
     std::map<std::string, long long> phases, holds;

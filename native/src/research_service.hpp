@@ -52,6 +52,7 @@ public:
     std::set<std::string> staged_returns() const;
     void resolve_return(const std::string& id, const Value& decision);
     Value retire(const std::string& id, bool apply);
+    bool retired_return(const std::string& id, const Value& receipt) const;
     Value health() const;
     Value manifest() const;
     void closing();  // takes no more work; what runs may finish

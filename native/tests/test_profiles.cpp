@@ -1,5 +1,6 @@
 #include "api.hpp"
 #include "delegated_evidence.hpp"
+#include "delegated_jobs.hpp"
 #include "runner.hpp"
 #include "delegation.hpp"
 #include "profiles.hpp"
@@ -385,6 +386,41 @@ TEST(delegation_requires_independent_review_and_only_narrows) {
     CHECK_THROWS(resolve());
     rule->set("template", "study");
     CHECK_THROWS(bind());
+}
+
+TEST(delegation_retirement_requires_a_terminal_decision_and_bound_run) {
+    auto request = fields({{"run_id", "question"}, {"collection_id", "private"}, {"approval", "review"}});
+    const auto digest = ai::content_digest_of(request);
+    auto mission = fields({{"id", "private"}, {"mode", "mission"}, {"delegation", "question"},
+                           {"authorization", "review"}, {"request_sha256", digest}, {"profile_revision", "v1"}});
+    auto run = fields({{"id", "0000000000000001"}, {"authorization", "review"}, {"profile_revision", "v1"}});
+    auto status = json::Value::object();
+    auto verify = [&] { delegation::verify_retirement(request, mission, status, run); };
+    for (auto phase : {"failed", "cancelled", "authorization_refused"}) {
+        status.set("phase", phase);
+        mission.set("state", status.str("phase") == "authorization_refused" ? "completed" : phase);
+        verify();
+        mission.set("active_run", "0000000000000002");
+        CHECK_THROWS(verify());
+        mission.erase("active_run");
+        mission.set("recovery_hold", "unresolved");
+        CHECK_THROWS(verify());
+        mission.erase("recovery_hold");
+    }
+    status.set("phase", "handoff_held");
+    CHECK_THROWS(verify());
+    status.set("phase", "accepted");
+    CHECK_THROWS(verify());
+    const auto id = "private-0000000000000001";
+    status.set("return", fields({{"request_sha256", digest}, {"collection_run", id}}));
+    CHECK_THROWS(verify());
+    run.set("receipt", fields({{"run_id", id}}));
+    verify();
+    run.set("profile_revision", "v2");
+    CHECK_THROWS(verify());
+    run.set("profile_revision", "v1");
+    request.set("approval", "later");
+    CHECK_THROWS(verify());
 }
 
 TEST(delegation_cost_and_evidence_remain_bound_after_rollback_and_substitution) {

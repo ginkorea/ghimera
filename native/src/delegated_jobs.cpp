@@ -56,7 +56,9 @@ Value inspect(State& state, const std::string& run, research::RunService* runs) 
     auto p = load(state, "delegation-requests", run);
     auto out = load(state, "delegation-status", run);
     const auto id = p.str("collection_id");
-    auto collection = load(state, "collections", id);
+    const auto saved = state.control_get("collections", id);
+    auto collection = saved ? json::parse(*saved) : load(state, archive, id);
+    if (!saved) out.set("collection_retired", true);
     out.set("request_sha256", ai::content_digest_of(p));
     out.set("request", p);
     out.set("usage", usage(state, p));
@@ -67,6 +69,69 @@ Value inspect(State& state, const std::string& run, research::RunService* runs) 
         out.set("unsettled_attempt", std::stoll(*mark));
     if (runs && out.str("phase") == "accepted") out.set("research_phase", runs->inspect(run).str("phase"));
     return out;
+}
+
+void verify_retirement(const Value& request, const Value& collection, const Value& status, const Value& first) {
+    const auto digest = ai::content_digest_of(request);
+    if (collection.str("id") != request.str("collection_id") || collection.str("mode") != "mission" ||
+        collection.str("delegation") != request.str("run_id") ||
+        collection.str("authorization") != request.str("approval") || collection.str("request_sha256") != digest)
+        throw std::invalid_argument("delegated mission mismatch");
+    if (first.str("id") != "0000000000000001" || first.str("authorization") != request.str("approval") ||
+        first.str("profile_revision") != collection.str("profile_revision"))
+        throw std::invalid_argument("missing original acquisition run");
+    const auto phase = status.str("phase"), terminal = collection.str("state");
+    const bool accepted = phase == "accepted" && terminal == "completed";
+    const bool refused = phase == "authorization_refused" && terminal == "completed";
+    const bool stopped = (phase == "failed" || phase == "cancelled") && terminal == phase;
+    const auto* proof = status.find("return");
+    if ((!accepted && !refused && !stopped) || !collection.str("active_run").empty() ||
+        collection.has("recovery_hold") || accepted != (proof != nullptr))
+        throw std::invalid_argument("delegated mission not settled");
+    if (proof) {
+        const auto* receipt = first.find("receipt");
+        const auto run = collection.str("id") + "-" + first.str("id");
+        if (!receipt || receipt->str("run_id") != run || proof->str("collection_run") != run ||
+            proof->str("request_sha256") != digest)
+            throw std::invalid_argument("inconsistent delegated receipt");
+    }
+}
+
+// Keep the private collection and run receipts addressable. Only the live
+// scheduler index changes, in the same transaction as the archive copy.
+Value retire(State& state, const std::string& run, const std::string& digest, bool apply, research::RunService& runs) {
+    const auto request = load(state, "delegation-requests", run);
+    const auto id = request.str("collection_id");
+    const auto status = load(state, "delegation-status", run);
+    const auto current = state.control_get("collections", id);
+    auto collection = current ? json::parse(*current) : load(state, archive, id);
+    verify_retirement(request, collection, status, load(state, "runs:" + id, "0000000000000001"));
+    if (request.str("run_id") != run || digest != collection.str("request_sha256") ||
+        runs.staged_returns().contains(run))
+        throw std::invalid_argument("pending or changed delegation");
+    auto result = fields({{"run_id", run},
+                          {"collection_id", id},
+                          {"request_sha256", digest},
+                          {"retired", !current},
+                          {"applied", false},
+                          {"action", "retain_receipts_release_mission_slot"}});
+    if (!current) return result;
+    if (const auto* receipt = status.find("return"); receipt && !runs.retired_return(run, *receipt))
+        throw std::invalid_argument("research retirement required");
+    state.transaction([&] {
+        if (state.control_get("collections", id) != current || state.control_get(archive, id) ||
+            state.control_get("delegation-pending", run) || state.control_get("provider-inflight", "mission-" + id) ||
+            state.has_pending_watch(collection.str("record_source"), "mission-" + id) ||
+            load(state, "delegation-status", run) != status || load(state, "delegation-requests", run) != request)
+            throw std::invalid_argument("pending or changed handoff");
+        if (!apply) return;
+        collection.set("retired", true);
+        put(state, archive, id, collection);
+        state.control_erase("collections", id);
+        result.set("retired", true);
+        result.set("applied", true);
+    });
+    return result;
 }
 
 Value reconcile(State& state, const std::string& run, const Value& decision) {
