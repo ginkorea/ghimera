@@ -247,6 +247,62 @@ def stress(path, seconds=300, mixed=False):
     return dict(intervals[-1], originals=audit["checked_originals"], state_bytes=audit["bytes"])
 
 
+def scheduled(path, binary, scenario="short"):
+    fixture = json.loads((FIXTURES / "resilience-scheduled.json").read_bytes())
+    plan = fixture[scenario]
+    *edits, audit = rows(path)
+    count = plan.get("changes", fixture["watch"]["changes"])
+    step = plan["restart_interval"]
+    require(
+        audit["binary_sha256"] == digest(binary)
+        and audit["scenario"] == scenario
+        and audit["live"] == count + fixture["watch"]["initial"]
+        and audit["events"] == 2 * count
+        and audit["studies"] == plan["studies"]
+        and audit["missions"] == plan["triggered_deliveries"]
+        and audit["jobs"] == audit["studies"] + audit["missions"]
+        and audit["history"] == plan["rows"]
+        and audit["raw_links"] == audit["live"] + audit["missions"] + audit["history"]
+        and audit["blocked"] == plan["windows"]
+        and len(edits) == count,
+        "incomplete scheduled or triggered delivery",
+    )
+    require(
+        [r["edition"] for r in edits if r["blocked"]] == list(range(1, count, step))
+        and all(
+            r["edition"] == i + 1
+            and r["epoch"] == i // step
+            and 1 <= r["polls"] <= fixture["watch"]["max_polls"]
+            and 0 <= r["queued"] <= fixture["queued"]
+            and 0 < r["peak_kib"] <= LIMITS["max_rss_kib"]
+            and r["settlement_ms"] >= r["events_ms"] >= 0
+            for i, r in enumerate(edits)
+        ),
+        "scheduled acquisition outside limits",
+    )
+    epochs = {r["epoch"]: r for r in edits}
+    stats = {
+        key: distribution([r[key] for r in edits])
+        for key in ("lag_ms", "polls", "detection_ms", "settlement_ms", "events_ms")
+    }
+    require(
+        audit.pop("lag")
+        == dict(median_ms=stats["lag_ms"]["median"], p95_ms=stats["lag_ms"]["p95"]),
+        "scheduled lag mismatch",
+    )
+    return dict(
+        audit,
+        **stats,
+        starts=len(epochs),
+        kills=len(epochs) // 2,
+        peak_kib=max(r["peak_kib"] for r in edits),
+        collector_cpu_seconds=round(sum(r["cpu"] for r in epochs.values()), 3),
+        write_bytes=sum(r["write_bytes"] for r in epochs.values()),
+        blocked_lag_ms=distribution([r["lag_ms"] for r in edits if r["blocked"]]),
+        queue_after_settlement=max(r["queued"] for r in edits),
+    )
+
+
 def coverage(work):
     cycles = rows(work / "research-bursts.jsonl")
     limits = json.loads((FIXTURES / "resilience-delegation.json").read_bytes())
@@ -562,6 +618,7 @@ def summarize(work, sustained, physical):
         tests=suites(work, run["clang_checks"]),
         installation=installed,
         coverage=coverage(work),
+        scheduled=scheduled(work / "scheduled.jsonl", binary),
         recovery=recovery_checks,
         performance=timings(work, binary),
         burst=stress(work / "burst.jsonl"),

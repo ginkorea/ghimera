@@ -255,7 +255,9 @@ It checks the inventory against passing tests, runs regressions, builds a
 standalone package twice, verifies the unit and rehearses install, upgrade,
 rollback and isolated restore. It exercises process termination, real
 storage pressure, returned evidence, paced research, fresh watches and
-historical acquisition. It compares performance, then runs address,
+historical acquisition. It checks one scheduled watch and both triggers
+during two blocked imports and reuses 20 private and 20 research slots
+across three independent bursts. It compares performance, then runs address,
 undefined behavior and leak sanitizers. Set `GHIMERA_CLANG_CHECKS=1` for
 the focused Clang analyzer and ThreadSanitizer checks, or run
 `scripts/check-native-analysis.sh` separately.

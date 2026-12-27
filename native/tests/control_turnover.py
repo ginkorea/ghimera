@@ -9,11 +9,10 @@ import tomllib
 from pathlib import Path
 
 from control_artifacts import idle, launch
-from control_delegation import read_items, research_fixture, response, setup
+from control_delegation import HERE, read_items, research_fixture, response, setup
 from control_fixtures import request, wait_until
 from control_resilience import fenced, maintenance
 
-HERE = Path(__file__).parent
 SPEC = json.loads((HERE / "fixtures/resilience-triggers.json").read_bytes())
 
 
@@ -106,6 +105,55 @@ def outage(binary):
         )
 
 
+def verify_change(f, catalog, rows, version, marker, jobs, refusal=""):
+    """Check one observation against the receipts for both independent grants."""
+    assert len(rows) == len(SPEC["triggers"])
+    assert {row["target"] for row in rows} == set(SPEC["triggers"])
+    assert len({row["observation"] for row in rows}) == 1
+    study = None
+    for row in rows:
+        target = row["target"]
+        assert row["version"] == version
+        assert row["authorization"] == catalog["triggers"][target]["approval"]
+        if refusal:
+            assert row["state"] == "refused" and row["refusal"] == refusal
+            assert "job_id" not in row
+            continue
+        assert row["state"] == "launched", (target, version, row["refusal"])
+        job = row["job_id"]
+        assert job not in jobs and request(f.sock, "profile-runs/" + job)["id"] == row["id"]
+        jobs.add(job)
+        if target == "collect":
+            f.reach({"id": job}, "completed")
+            (item,) = read_items(f.root / "state/missions" / job)
+            assert marker in item["text"]
+            retired = f.act({"id": job}, "forget", key=f"release-{version}")
+            assert retired["state"] == "forgotten"
+        else:
+            wait_until(
+                lambda job=job: f.http("GET", "/runs/" + job),
+                lambda r: r["phase"] == "completed",
+                timeout=40,
+            )
+            result = json.loads((f.root / "research" / (job + ".output/result.json")).read_bytes())
+            (doc,) = result["harvest"]["documents"]
+            assert marker in json.dumps(doc)
+            study = job
+    assert bool(study) == (not refusal)
+    return study
+
+
+def release(f, study):
+    if study:
+        assert request(f.sock, "operations/research/retire", dict(run_id=study, apply=True))[
+            "applied"
+        ]
+    status = request(f.sock, "operations")
+    assert status["research"]["available"] == SPEC["retained_research_slots"]
+    assert not status["metrics"]["outbox"]["items"]
+    return status
+
+
 def turnover(binary, previous):
     with research_fixture(previous or binary, research_jobs=SPEC["retained_research_slots"]) as (
         f,
@@ -135,58 +183,15 @@ def turnover(binary, previous):
                     ),
                 )
                 new = [row for row in issued if row["id"] not in events]
-                assert {row["target"] for row in new} == set(SPEC["triggers"])
-                assert len({row["observation"] for row in new}) == 1
                 assert all(events[row["id"]] == row for row in issued if row["id"] in events)
-                for event in new:
-                    target = event["target"]
-                    assert event["version"] == change["version"]
-                    assert event["authorization"] == catalog["triggers"][target]["approval"]
-                    assert event["state"] == change["decision"], (
-                        target,
-                        n,
-                        event["state"],
-                        event["refusal"],
-                    )
-                    events[event["id"]] = event
-                    if event["state"] == "refused":
-                        assert "job_id" not in event and event["refusal"] == change["reason"]
-                        continue
-                    job = event["job_id"]
-                    assert (
-                        job not in jobs
-                        and request(f.sock, "profile-runs/" + job)["id"] == event["id"]
-                    )
-                    jobs.add(job)
-                    if target == "collect":
-                        f.reach({"id": job}, "completed")
-                        (row,) = read_items(f.root / "state/missions" / job)
-                        assert marker in row["text"]
-                        assert (
-                            f.act({"id": job}, "forget", key=f"release-{n}")["state"] == "forgotten"
-                        )
-                    else:
-                        wait_until(
-                            lambda job=job: f.http("GET", "/runs/" + job),
-                            lambda j: j["phase"] == "completed",
-                            timeout=40,
-                        )
-                        result = json.loads(
-                            (f.root / "research" / (job + ".output/result.json")).read_bytes()
-                        )
-                        (doc,) = result["harvest"]["documents"]
-                        assert marker in json.dumps(doc)
-                        study = job
+                assert all(row["state"] == change["decision"] for row in new)
+                study = verify_change(
+                    f, catalog, new, change["version"], marker, jobs, change.get("reason", "")
+                )
+                events.update((row["id"], row) for row in new)
             f.binary = binary
             with f.running(*options):
-                if change["decision"] == "launched":
-                    assert request(
-                        f.sock, "operations/research/retire", dict(run_id=study, apply=True)
-                    )["applied"]
-                assert (
-                    request(f.sock, "operations")["research"]["available"]
-                    == SPEC["retained_research_slots"]
-                )
+                release(f, study)
         assert len(events) == SPEC["trigger_events"]
         assert len({row["observation"] for row in events.values()}) == SPEC["observations"]
         assert len(jobs) == len(SPEC["triggers"]) * SPEC["launches_per_approval"]
