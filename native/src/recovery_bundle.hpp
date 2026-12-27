@@ -12,6 +12,7 @@ public:
     static std::filesystem::path destination(const std::filesystem::path& store);
     void item(const json::Value&);
     void partial(const std::string&, const json::Value&);
+    size_t active_transfers() const { return protected_.size(); }
     void file(const std::filesystem::path&, const std::string& digest, long long size, int fd);
     void verify_required(const Bundle&) const;
     void report(json::Value&) const;
@@ -22,6 +23,6 @@ private:
     std::map<std::string, long long> expected_, objects_, sizes_;
     std::map<std::string, std::pair<std::string, long long>> transfers_;
     std::set<std::string> protected_;
-    long long records_ = 0, partials_ = 0;
+    long long records_ = 0;
 };
 }  // namespace ghn::ops

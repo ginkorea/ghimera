@@ -34,6 +34,7 @@ std::string_view boundary(sqlite3_stmt* stmt) {
     if (!expanded) return {};
     std::string_view query(expanded);
     std::string_view kind;
+    if (query.find("'artifact-download'") != query.npos) kind = "checkpoint";
     if (query.find("'api_quota_units'") != query.npos) kind = "debit";
     if (query.find("'idempotency:") != query.npos && query.find("'fault-key'") != query.npos) kind = "admit";
     if (query.find("'delegation-status'") != query.npos && query.find(R"("accepted")") != query.npos) kind = "return";
@@ -56,8 +57,27 @@ ssize_t __wrap_write(int fd, const void* data, size_t size) {
     return result;
 }
 
+size_t __real_fwrite(const void*, size_t, size_t, std::FILE*);
+size_t __wrap_fwrite(const void* data, size_t size, size_t count, std::FILE* file) {
+    if (!descriptor_matches(fileno(file), "/originals/.partial-")) return __real_fwrite(data, size, count, file);
+    if (selected == "quota-original") {
+        errno = EDQUOT;
+        return 0;
+    }
+    interrupt("before-", "append");
+    auto n = __real_fwrite(data, size, count, file);
+    if (n == count) interrupt("after-", "append");
+    return n;
+}
+
 int __real_fsync(int);
 int __wrap_fsync(int fd) {
+    if (descriptor_matches(fd, "/originals/.partial-")) {
+        interrupt("before-", "flush");
+        auto result = __real_fsync(fd);
+        if (!result) interrupt("after-", "flush");
+        return result;
+    }
     const bool reclaim = selected.ends_with("reclaim") && descriptor_matches(fd, "/originals");
     if (!reclaim && !descriptor_matches(fd, "/.ghimera-snapshot-")) return __real_fsync(fd);
     const auto event = reclaim ? "reclaim" : "sync";
@@ -74,6 +94,15 @@ int __wrap_renameat2(int from, const char* old, int to, const char* path, unsign
     interrupt("before-", event);
     int result = __real_renameat2(from, old, to, path, flags);
     if (!result) interrupt("after-", event);
+    return result;
+}
+
+int __real_linkat(int, const char*, int, const char*, int);
+int __wrap_linkat(int from, const char* old, int to, const char* path, int flags) {
+    bool publish = std::string_view(old).starts_with(".partial-");
+    if (publish) interrupt("before-", "original");
+    int result = __real_linkat(from, old, to, path, flags);
+    if (!result && publish) interrupt("after-", "original");
     return result;
 }
 

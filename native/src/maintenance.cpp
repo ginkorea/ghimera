@@ -133,6 +133,7 @@ void check_db(const fs::path& root, Value& report, Bundle* bundle = nullptr) {
             const auto pair = json::parse(row);
             bundle->partial(pair.as_array()[0].as_string(), pair.as_array()[1]);
         });
+        report.set("partial_transfers", bundle->active_transfers());
         query("SELECT json_extract(value,'$.item') FROM native_control WHERE kind GLOB 'delegation-items:*'", [&](const auto& row) {
             bundle->item(json::parse(row));
         });

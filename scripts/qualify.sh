@@ -32,6 +32,8 @@ scripts/check-recovery.sh "$work/one" | tee "$work/recovery.log"
 cmake --build "$build" --target ghn_fault_cli --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
 "$python" native/tests/control_resilience.py "$work/one/bin/ghimera-native" "$build/ghn_fault_cli" \
     | tee "$work/boundaries.log"
+"$python" native/tests/control_transfers.py "$work/one/bin/ghimera-native" "$build/ghn_fault_cli" \
+    | tee "$work/transfers.log"
 "$python" native/tests/control_receivers.py "$work/one/bin/ghimera-native" | tee "$work/receiver.log"
 "$python" native/tests/control_disclosure.py "$work/one/bin/ghimera-native" "$baseline/ghimera-native" \
     | tee "$work/disclosure.log"

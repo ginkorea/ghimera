@@ -61,7 +61,6 @@ void Bundle::partial(const std::string& id, const json::Value& checkpoint) {
                                                  checkpoint.integer("chunk")) != checkpoint.str("prefix"))
             throw std::runtime_error("damaged partial transfer");
     }
-    ++partials_;
 }
 
 void Bundle::file(const fs::path& path, const std::string& digest, long long size, int fd) {
@@ -146,6 +145,6 @@ void Bundle::report(json::Value& report) const {
     report.set("store_bytes", sizes);
     report.set("private_objects", objects_.size());
     report.set("original_references", records_);
-    report.set("partial_transfers", partials_);
+    report.set("partial_files", transfers_.size());
 }
 }  // namespace ghn::ops
