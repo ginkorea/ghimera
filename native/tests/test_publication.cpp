@@ -1,4 +1,5 @@
 #include "publication_manifest.hpp"
+#include "publication_policy.hpp"
 #include "item.hpp"
 #include "media.hpp"
 #include "publication_evidence.hpp"
@@ -154,4 +155,108 @@ TEST(publication_gzip_bounds_and_sensitive_fields_are_enforced) {
     CHECK_THROWS(check_disclosure("https://example.test/asset?X-Amz-Signature=private"));
     CHECK_THROWS(check_disclosure("https://user:pass@example.test/"));
     std::filesystem::remove_all(dir);
+}
+
+namespace {
+namespace fs = std::filesystem;
+using namespace publication;
+
+struct Installation {
+    fs::path root = temp_dir(), config = root / "service.json", state = root / "db", out = root / "out",
+             remote = root / "receiver";
+    Installation() {
+        for (const auto& path : {state, out, remote}) {
+            fs::create_directory(path);
+            fs::permissions(path, fs::perms::owner_all);
+        }
+        write();
+    }
+    ~Installation() { fs::remove_all(root); }
+    void write(std::string prefix = "active/", std::string subject = "harbour") const {
+        using ai::fields;
+        auto targets = json::Value::array(), grants = json::Value::array();
+        targets.push(fields({{"id", "station"}, {"directory", remote.string()}, {"prefix", prefix}}));
+        grants.push(fields({{"mode", "standing"},
+                            {"id", "release"},
+                            {"subject", subject},
+                            {"source", "web_news"},
+                            {"revision", sha256_hex("site")},
+                            {"destination", "station"},
+                            {"expires_at", "2034-04-01T00:00:00Z"},
+                            {"originals", "required"}}));
+        write_file_atomic(config, json::dump(fields({{"schema", "ghimera.publication-config/1"},
+                                                     {"producer", "alpha"},
+                                                     {"state", state.string()},
+                                                     {"out", out.string()},
+                                                     {"max_pending", 2},
+                                                     {"destinations", targets},
+                                                     {"grants", grants}})));
+    }
+    Policy provision() const {
+        auto p = Policy::load(config);
+        auto review = p.prepare();
+        p.approve(review.str("review_sha256"));
+        p.check_active();
+        return p;
+    }
+};
+}  // namespace
+
+TEST(publication_approvals_bind_the_revision_recipient_and_storage) {
+    Installation files;
+    auto p = Policy::load(files.config);
+    CHECK_THROWS(p.check_storage());
+    const auto review = p.prepare();
+    CHECK_THROWS(p.check_active());
+    CHECK_THROWS(p.approve(sha256_hex("blind")));
+    p.approve(review.str("review_sha256"));
+    p.check_active();
+    const auto revision = sha256_hex("site");
+    CHECK_THROWS(p.select("standing", "web_news", "harbour", sha256_hex("other")));
+    CHECK(!p.select("request", "web_news", "req-1", revision));
+    CHECK(!p.select("mission", "web_news", "harbour", revision));
+    const auto m = p.select("standing", "web_news", "harbour", revision).value();
+    CHECK_EQ(p.authorize(m).stream(p.producer), "active/portable/v1/alpha/station/");
+    auto widened = m;
+    widened.approval.media = true;
+    CHECK_THROWS(p.authorize(widened));
+    files.write("replacement/");
+    CHECK_THROWS(p.authorize(m));
+    auto changed = Policy::load(files.config);
+    CHECK_THROWS(changed.approve(review.str("review_sha256")));
+    CHECK_THROWS(changed.authorize(*changed.select("standing", "web_news", "harbour", revision)));
+    files.write();
+    fs::rename(files.remote, files.root / "detached");
+    CHECK_THROWS(p.authorize(m));
+    CHECK(!fs::exists(files.remote));
+    fs::create_directory(files.remote, files.out);
+    CHECK_THROWS(p.authorize(m));
+    CHECK_THROWS(p.approve(review.str("review_sha256")));
+    fs::rename(files.out, files.root / "old");
+    CHECK_THROWS(p.check_storage());
+    CHECK(!fs::exists(files.out));
+    fs::create_directory(files.out, files.state);
+    CHECK_THROWS(p.prepare());
+    CHECK_THROWS(p.check_active());
+}
+
+TEST(publication_policy_refuses_ambiguous_and_unsafe_configurations) {
+    Installation files;
+    files.write("../secret/");
+    CHECK_THROWS(Policy::load(files.config));
+    files.write("new/", "");
+    CHECK_THROWS(Policy::load(files.config));
+    files.write();
+    std::string original = read_file(files.config);
+    write_file_atomic(files.config, replace_all(original, files.remote.string(), files.state.string() + "/delivery"));
+    CHECK_THROWS(Policy::load(files.config));
+    write_file_atomic(files.config, replace_all(original, "\"standing\"", "\"request\""));
+    CHECK_THROWS(Policy::load(files.config));
+    write_file_atomic(files.config, replace_all(original, "2034-", "2001-"));
+    auto p = Policy::load(files.config);
+    auto review = p.prepare();
+    CHECK_THROWS(p.approve(review.str("review_sha256")));
+    CHECK_THROWS(p.select("standing", "web_news", "harbour", sha256_hex("site")));
+    write_file_atomic(files.config, replace_all(original, "\"producer\":", R"("password":"unexpected","producer":)"));
+    CHECK_THROWS(Policy::load(files.config));
 }

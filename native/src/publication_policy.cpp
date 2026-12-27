@@ -1,0 +1,330 @@
+#include "publication_policy.hpp"
+
+#include <openssl/rand.h>
+#include <unistd.h>
+
+#include "private_store.hpp"
+#include "record_json.hpp"
+#include "rx.hpp"
+#include "strict.hpp"
+#include "url.hpp"
+
+namespace ghn::publication {
+namespace fs = std::filesystem;
+using ai::fields;
+using json::Value;
+
+namespace {
+constexpr auto identity_file = ".ghimera-producer";
+constexpr auto approval_file = ".ghimera-grants";
+constexpr auto volume_file = ".ghimera-recipient";
+
+fs::path root(const std::string& text) {
+    fs::path path(text);
+    require(text.find('\0') == std::string::npos && path.is_absolute() && path.lexically_normal() == path &&
+                !path.filename().empty() && path != path.root_path(),
+            "invalid_storage_root");
+    return path;
+}
+
+bool inside(const fs::path& child, const fs::path& base) {
+    if (base.empty()) return false;
+    auto path = child.lexically_relative(base);
+    return !path.empty() && *path.begin() != "..";
+}
+
+std::string nonce() {
+    std::string random(32, '\0');
+    require(RAND_bytes(reinterpret_cast<unsigned char*>(random.data()), random.size()) == 1, "identity_unavailable");
+    return sha256_hex(random);
+}
+
+void private_root(const fs::path& directory) {
+    refuse_symlinks(directory);
+    check_private_directory(directory);
+}
+
+std::string marker(const fs::path& directory, bool provision = false) {
+    private_root(directory);
+    auto file = directory / volume_file;
+    if (provision && !fs::exists(file)) create_exclusive(file, nonce());
+    auto id = read_private_file(file, 64);
+    require(digest(id), "recipient_volume_mismatch");
+    return id;
+}
+
+Value destination_record(const Destination& d) {
+    // Local names stay private. Moving a recipient or a bucket needs explicit review.
+    return fields({{"id", d.id},
+                   {"prefix", d.prefix},
+                   {"directory", d.directory},
+                   {"bucket", d.bucket},
+                   {"region", d.region},
+                   {"endpoint", d.endpoint}});
+}
+
+Destination read_target(const Value& row) {
+    strict::Model t(row, "destination");
+    Destination d{t.str("id", "", true), t.str("prefix", ""), t.str("directory", ""),
+                  t.str("bucket", ""),   t.str("region", ""), t.str("endpoint", "")};
+    t.finish();
+    require(identifier(d.id) && (d.prefix.empty() || (d.prefix.ends_with('/') && relative_key(d.prefix + "object") &&
+                                                      d.prefix.size() <= 500)),
+            "invalid_destination");
+    if (!d.directory.empty()) {
+        root(d.directory);
+        require(d.bucket.empty() && d.endpoint.empty() && d.region.empty(), "ambiguous_destination");
+    } else {
+        static const Regex bucket(R"(\A[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]\z)");
+        static const Regex region(R"(\A[a-z0-9-]{1,64}\z)");
+        require(bucket.search(d.bucket) && d.bucket.find("..") == std::string::npos && region.search(d.region),
+                "invalid_bucket");
+        if (!d.endpoint.empty()) {
+            const auto u = url_split(d.endpoint);
+            static const Regex host(R"(\A[A-Za-z0-9.-]+(?::[0-9]{1,5})?\z)");
+            require(host.search(u.netloc) && d.endpoint == u.scheme + "://" + u.netloc &&
+                        (u.scheme == "https" || (u.scheme == "http" && u.hostname() == "127.0.0.1")),
+                    "unsafe_endpoint");
+        }
+    }
+    return d;
+}
+
+Manifest read_grant(const Policy& p, const Value& raw) {
+    strict::Model g(raw, "grant");
+    Manifest m;
+    m.producer = p.producer;
+    m.mode = g.literal("mode", "", {"standing", "request", "mission", "research"}, true);
+    m.destination = g.str("destination", "", true);
+    m.source = g.str("source", "", true);
+    m.subject = g.str("subject", "");
+    m.revision = g.str("revision", "", true);
+    m.approval.id = g.str("id", "", true);
+    m.approval.expires_at = g.str("expires_at", "", true);
+    m.approval.originals = g.literal("originals", "", {"required", "available", "digest"}, true);
+    m.approval.media = g.boolean("media", false);
+    m.approval.protected_data = g.boolean("protected_data", false);
+    g.finish();
+    static const Regex source(R"(\A[a-z][a-z0-9_]{0,40}\z)");
+    require(p.destinations.contains(m.destination) && source.search(m.source) && identifier(m.approval.id) &&
+                digest(m.revision) && parse_instant(m.approval.expires_at),
+            "invalid_grant");
+    require(identifier(m.subject) || (m.subject.empty() && (m.mode == "mission" || m.mode == "research")),
+            "missing_subject");
+    if (m.mode == "request") require(m.subject.starts_with("req-") && m.subject.size() > 4, "missing_request");
+    if (m.mode == "research") require(!p.research.empty() && m.source == "research", "missing_research_store");
+    m.approval.sha256 =
+        ai::content_digest_of(fields({{"producer", m.producer},
+                                      {"grant", g.out()},
+                                      {"target", destination_record(p.destinations.at(m.destination))}}));
+    return m;
+}
+
+std::string identity(const Policy& p) {
+    private_root(p.state);
+    private_root(p.out);
+    const auto data = read_private_file(p.state / identity_file, 1024);
+    const auto id = json::parse(data);
+    require(id.str("producer") == p.producer && digest(id.str("installation")) &&
+                read_private_file(p.out / identity_file, 1024) == data,
+            "producer_volume_mismatch");
+    return id.str("installation");
+}
+
+Value decisions(const Policy& p, bool inspect_targets) {
+    auto entries = Value::object();
+    for (const auto& m : p.grants)
+        entries.set(m.approval.id, m.approval.sha256);
+    auto review = fields({{"schema", "ghimera.publication-review/1"},
+                          {"producer", p.producer},
+                          {"installation", identity(p)},
+                          {"grants", entries}});
+    if (inspect_targets) {
+        auto recipients = Value::object();
+        for (const auto& [id, d] : p.destinations) {
+            if (!d.directory.empty()) recipients.set(id, marker(d.directory));
+        }
+        review.set("volumes", recipients);
+    }
+    return review;
+}
+
+Value active(const Policy& policy, const Manifest* grant = nullptr) {
+    const auto expected = decisions(policy, false);
+    const auto proof = json::parse(read_private_file(policy.state / approval_file, 1 << 20));
+    unique_fields(proof);
+    auto scope = proof;
+    require(scope.erase("volumes") && proof.find("volumes")->is_object(), "invalid_review");
+    if (!grant) {
+        require(scope == expected, "approval_changed");
+    } else {
+        // Independent routes remain deliverable while a changed grant is awaiting approval.
+        require(scope.str("schema") == expected.str("schema") && scope.str("producer") == policy.producer &&
+                    scope.str("installation") == expected.str("installation") && scope.find("grants") &&
+                    scope.find("grants")->str(grant->approval.id) == grant->approval.sha256,
+                "approval_changed");
+    }
+    return proof;
+}
+
+void check_actor(const Policy& p, const Manifest& m) {
+    const auto* target = p.destinations.contains(m.destination) ? &p.destinations.at(m.destination) : nullptr;
+    require(target && p.producer == m.producer, "recipient_mismatch");
+    const auto selected = p.select(m.mode, m.source, m.subject, m.revision);
+    require(selected && selected->destination == m.destination && selected->approval.sha256 == m.approval.sha256 &&
+                selected->approval.id == m.approval.id && selected->approval.media == m.approval.media &&
+                selected->approval.protected_data == m.approval.protected_data &&
+                selected->approval.originals == m.approval.originals &&
+                selected->approval.expires_at == m.approval.expires_at,
+            "approval_changed");
+}
+}  // namespace
+
+std::string Destination::fingerprint() const {
+    return ai::content_digest_of(destination_record(*this));
+}
+
+std::string Destination::stream(const std::string& producer) const {
+    return prefix + "portable/v1/" + producer + "/" + id + "/";
+}
+
+Policy Policy::load(const fs::path& path) {
+    Policy p;
+    p.path = fs::absolute(path);
+    refuse_symlinks(p.path);
+    const auto raw = json::parse(read_private_file(p.path, 1 << 20));
+    unique_fields(raw);
+    strict::Model config(raw, "publication");
+    config.literal("schema", "", {"ghimera.publication-config/1"}, true);
+    p.producer = config.str("producer", "", true);
+    p.state = root(config.str("state", "", true));
+    p.out = root(config.str("out", "", true));
+    if (auto s = config.str("originals", ""); !s.empty()) p.originals = root(s);
+    if (auto s = config.str("research", ""); !s.empty()) p.research = root(s);
+    require(identifier(p.producer) && !inside(p.state, p.out), "invalid_installation");
+    p.limits = {config.integer("max_pending", 256, 1, 100000), config.integer("max_bytes", 1LL << 30, 1, 1LL << 44),
+                config.integer("retry_seconds", 30, 1, 86400), config.integer("poll_seconds", 5, 1, 3600)};
+    const auto* targets = config.get("destinations");
+    const auto* grants = config.get("grants");
+    config.finish();
+    require(targets && targets->is_array() && targets->size() && targets->size() <= 128 && grants &&
+                grants->is_array() && grants->size() <= 1024,
+            "invalid_routes");
+    for (const auto& row : targets->as_array()) {
+        const auto d = read_target(row);
+        if (!d.directory.empty()) {
+            for (const auto& dir : {p.state, p.out, p.originals, p.research})
+                if (!dir.empty())
+                    require(!inside(d.directory, dir) && !inside(dir, d.directory), "recipient_overlaps_producer");
+        }
+        require(p.destinations.emplace(d.id, d).second, "duplicate_destination");
+    }
+    std::set<std::string> ids;
+    for (const auto& raw_grant : grants->as_array()) {
+        auto grant = read_grant(p, raw_grant);
+        require(ids.insert(grant.approval.id).second, "duplicate_approval");
+        for (const auto& earlier : p.grants)
+            if (earlier.mode == grant.mode && earlier.source == grant.source && earlier.revision == grant.revision)
+                require(!grant.subject.empty() && !earlier.subject.empty() && grant.subject != earlier.subject,
+                        "ambiguous_grant");
+        p.grants.push_back(std::move(grant));
+    }
+    return p;
+}
+
+Value Policy::prepare() const {
+    private_root(state);
+    private_root(out);
+    const auto pin = state / identity_file;
+    if (!fs::exists(pin)) {
+        require(!fs::exists(state / approval_file) && !fs::exists(out / identity_file), "producer_volume_mismatch");
+        write_private_file_once(pin, ai::sorted_json(fields({{"producer", producer}, {"installation", nonce()}})));
+    }
+    if (!fs::exists(out / identity_file)) {
+        require(!fs::exists(state / approval_file), "producer_volume_mismatch");
+        write_private_file_once(out / identity_file, read_private_file(pin, 1024));
+    }
+    identity(*this);
+    for (const auto& [_, d] : destinations)
+        if (!d.directory.empty()) marker(d.directory, true);
+    return review();
+}
+
+Value Policy::review() const {
+    auto report = decisions(*this, true);
+    report.set("review_sha256", ai::content_digest_of(report));
+    return report;
+}
+
+void Policy::approve(const std::string& review_sha256) const {
+    const auto proof = decisions(*this, true);
+    require(ai::content_digest_of(proof) == review_sha256, "stale_review");
+    for (const auto& m : grants)
+        require(*parse_instant(m.approval.expires_at) > now_seconds(), "grant_expired");
+    write_file_atomic(state / approval_file, json::dump(proof));
+    sync_directory(state);
+}
+
+void Policy::check_storage() const {
+    identity(*this);
+    require(!::access(state.c_str(), W_OK) && !::access(out.c_str(), W_OK), "read_only_volume");
+}
+
+void Policy::check_active() const {
+    check_storage();
+    active(*this);
+}
+
+std::optional<Manifest> Policy::select(const std::string& mode, const std::string& source, const std::string& subject,
+                                       const std::string& revision) const {
+    bool wrong_revision = false;
+    for (auto grant : grants) {
+        if (grant.mode != mode || grant.source != source || (!grant.subject.empty() && grant.subject != subject))
+            continue;
+        if (grant.revision != revision) {
+            wrong_revision = true;
+            continue;
+        }
+        require(*parse_instant(grant.approval.expires_at) > now_seconds(), "grant_expired");
+        grant.subject = subject;
+        return grant;
+    }
+    require(!wrong_revision, "unapproved_revision");
+    return std::nullopt;
+}
+
+const Destination& Policy::authorize(const Manifest& m) const {
+    check_actor(*this, m);
+    const auto current = load(path);
+    check_actor(current, m);
+    const auto proof = active(current, &m);
+    require(current.state == state && current.out == out && current.research == research &&
+                current.originals == originals,
+            "producer_volume_mismatch");
+    const auto& destination = destinations.at(m.destination);
+    if (!destination.directory.empty())
+        require(proof.find("volumes")->str(m.destination) == marker(destination.directory),
+                "recipient_volume_mismatch");
+    return destination;
+}
+
+Locate Policy::local(const Manifest& m) const {
+    fs::path directory = out;
+    if (m.mode == "mission") {
+        require(m.subject.starts_with("mission-") && identifier(m.subject.substr(8)), "invalid_mission");
+        directory = state / "missions" / m.subject.substr(8);
+    }
+    if (m.mode == "research") {
+        require(!research.empty() && identifier(m.subject), "invalid_research");
+        directory = research / (m.subject + ".output");
+    }
+    return [directory, store = originals](const Member& member) {
+        require(relative_key(member.name), "invalid_member");
+        if (member.role == "original") {
+            require(!store.empty() && digest(member.sha256), "missing_original_store");
+            return store / member.sha256;
+        }
+        return directory / member.name;
+    };
+}
+}  // namespace ghn::publication

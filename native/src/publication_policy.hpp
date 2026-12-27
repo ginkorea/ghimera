@@ -1,0 +1,40 @@
+#pragma once
+
+#include <map>
+#include <optional>
+
+#include "publication_evidence.hpp"
+
+namespace ghn::publication {
+
+struct Destination {
+    std::string id, prefix;
+    std::string directory, bucket, region, endpoint;
+    std::string fingerprint() const;
+    std::string stream(const std::string& producer) const;
+};
+
+struct Limits {
+    long long deliveries, bytes, retry_seconds, poll_seconds;
+};
+
+struct Policy {
+    std::filesystem::path path, state, out, originals, research;
+    std::string producer;
+    Limits limits{};
+    std::map<std::string, Destination> destinations;
+    std::vector<Manifest> grants;
+
+    static Policy load(const std::filesystem::path& file);
+    // All roots are operator-provisioned. A missing mount must never cause a new store.
+    json::Value prepare() const;
+    json::Value review() const;
+    void approve(const std::string& review_sha256) const;
+    void check_storage() const;
+    void check_active() const;
+    std::optional<Manifest> select(const std::string& mode, const std::string& source, const std::string& subject,
+                                   const std::string& revision) const;
+    const Destination& authorize(const Manifest&) const;
+    Locate local(const Manifest&) const;
+};
+}  // namespace ghn::publication

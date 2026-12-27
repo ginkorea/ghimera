@@ -3,7 +3,7 @@
 #include <charconv>
 #include <ostream>
 
-#include "publication_evidence.hpp"
+#include "publication_policy.hpp"
 #include "record_json.hpp"
 
 namespace ghn::publication {
@@ -40,7 +40,21 @@ int command(const std::vector<std::string>& args, const std::atomic<bool>& stop,
             out << json::dump(check_stream(args)) << '\n';
             return 0;
         }
-        throw Refusal("usage");
+        require(args.size() == 2 || (args.size() == 3 && args[0] == "approve"), "usage");
+        const auto p = Policy::load(args[1]);
+        auto response = ai::fields({{"ok", true}, {"producer", p.producer}});
+        if (args[0] == "prepare")
+            response = p.prepare();
+        else if (args[0] == "review")
+            response = p.review();
+        else if (args[0] == "approve" && args.size() == 3)
+            p.approve(args[2]);
+        else if (args[0] == "check")
+            p.check_active();
+        else
+            throw Refusal("usage");
+        out << json::dump(response) << '\n';
+        return 0;
     } catch (const Refusal& e) {
         code = e.what();
     } catch (const std::exception&) {
@@ -48,7 +62,10 @@ int command(const std::vector<std::string>& args, const std::atomic<bool>& stop,
         code = "invalid_publication";
     }
     auto error = ai::fields({{"ok", false}, {"reason", code}});
-    if (code == "usage") error.set("usage", "publish verify STREAM [--after N] [--through N]");
+    if (code == "usage")
+        error.set(
+            "usage",
+            "publish verify STREAM [--after N] [--through N] | prepare|review|check CONFIG | approve CONFIG SHA256");
     out << json::dump(error) << '\n';
     return 1;
 }
