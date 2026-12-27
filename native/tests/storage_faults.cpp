@@ -51,6 +51,13 @@ std::string_view boundary(sqlite3_stmt* stmt) {
     std::string_view sql(sqlite3_sql(stmt));
     if (sql.starts_with("INSERT INTO native_outbox(")) return "enqueue";
     if (sql.starts_with("DELETE FROM native_outbox WHERE")) return "ack";
+    if (sql.starts_with("UPDATE publication_copy SET status=")) {
+        auto* statement = sqlite3_expanded_sql(stmt);
+        const bool finishing =
+            statement && std::string_view(statement).find("status='removed'") != std::string_view::npos;
+        sqlite3_free(statement);
+        return finishing ? "copy-settle" : "copy-intent";
+    }
     if (sql.starts_with("INSERT INTO publication_queue(")) return "publication-queue";
     if (sql.starts_with("UPDATE publication_queue SET status='sending'")) return "publication-intent";
     if (sql.starts_with("UPDATE publication_queue SET status='published'")) return "publication-exposed";
@@ -108,8 +115,24 @@ size_t __wrap_fwrite(const void* data, size_t size, size_t count, std::FILE* fil
     return n;
 }
 
+int __real_unlinkat(int, const char*, int);
+int __wrap_unlinkat(int fd, const char* path, int flags) {
+    bool projection =
+        descriptor_matches(fd, "/.ghimera-metadata") || std::string_view(path).ends_with(".evidence.json.gz");
+    if (projection) interrupt("before-", "copy-unlink");
+    auto result = __real_unlinkat(fd, path, flags);
+    if (projection && !result) interrupt("after-", "copy-unlink");
+    return result;
+}
+
 int __real_fsync(int);
 int __wrap_fsync(int fd) {
+    if (selected.ends_with("copy-sync") && descriptor_matches(fd, "/.ghimera-metadata")) {
+        interrupt("before-", "copy-sync");
+        auto result = __real_fsync(fd);
+        if (!result) interrupt("after-", "copy-sync");
+        return result;
+    }
     if (descriptor_matches(fd, "/.ghimera-repack-") && descriptor_matches(fd, "/member")) {
         interrupt("before-", "repack-sync");
         auto result = __real_fsync(fd);

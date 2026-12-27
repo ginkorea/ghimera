@@ -28,6 +28,11 @@ CREATE TABLE IF NOT EXISTS publication_queue (
     status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','sending','published','verified','uncertain','held')),
     attempts INTEGER NOT NULL DEFAULT 0, retry_at REAL NOT NULL DEFAULT 0, reason TEXT NOT NULL DEFAULT '',
     published_at REAL NOT NULL DEFAULT 0, verified_at REAL NOT NULL DEFAULT 0, UNIQUE(destination,sequence));
+CREATE TABLE IF NOT EXISTS publication_copy (
+    delivery TEXT PRIMARY KEY, sha256 TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'resident' CHECK(status IN ('resident','removing','removed')),
+    changed REAL NOT NULL DEFAULT 0) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS publication_shared ON publication_copy(sha256);
 CREATE INDEX IF NOT EXISTS publication_open ON publication_queue(retry_at,created) WHERE status <> 'verified';
 CREATE INDEX IF NOT EXISTS publication_latest ON publication_queue(verified_at);
 )SQL";
@@ -49,6 +54,7 @@ void Ledger::install(const Policy& p) {
             state_.exec(schema);
             Sql(state_.db_, "INSERT INTO publication_identity VALUES(1,?)").text(p.installation()).run();
         }
+        if (!state_.has_column("publication_copy", "delivery")) state_.exec(schema);
         check(p);
     });
 }
@@ -121,6 +127,9 @@ std::string Ledger::enqueue(Manifest m, const Policy& p) {
             .integer(bytes)
             .real(now_seconds())
             .run();
+        const auto& body = m.objects.front();
+        if (body.role == "result" || body.role == "metadata")
+            Sql(db, "INSERT INTO publication_copy(delivery,sha256) VALUES(?,?)").text(id).text(body.sha256).run();
     });
     return id;
 }
@@ -279,6 +288,32 @@ void Ledger::each(const std::function<void(const Ticket&)>& visit, const std::st
         for (const auto& id : ids)
             visit(ticket(id));
     }
+}
+
+std::vector<Copy> Ledger::copies(const std::string& destination, long long after, long long count) const {
+    std::lock_guard lock(state_.mu_);
+    std::vector<Copy> result;
+    Sql rows(state_.db_, R"SQL(SELECT q.delivery, q.sequence, coalesce(c.status, 'original'),coalesce(c.sha256,''),
+             EXISTS(SELECT 1 FROM publication_copy x WHERE x.sha256=c.sha256 AND x.delivery!=c.delivery)
+             FROM publication_queue q LEFT JOIN publication_copy c ON c.delivery=q.delivery
+             WHERE q.destination=? AND q.sequence>? ORDER BY q.sequence LIMIT ?)SQL");
+    rows.text(destination).integer(after).integer(count);
+    while (rows.step())
+        result.push_back({rows.bytes(0), rows.bytes(2), rows.bytes(3), rows.number(1), rows.number(4) != 0});
+    return result;
+}
+
+void Ledger::mark_copy(const std::string& id, bool complete) {
+    std::lock_guard lock(state_.mu_);
+    Sql(state_.db_, "UPDATE publication_copy SET status=?,changed=? WHERE delivery=? AND status=? "
+                    "AND EXISTS(SELECT 1 FROM publication_queue q WHERE q.delivery=publication_copy.delivery "
+                    "AND q.status='verified' AND q.verified_at>0)")
+        .text(complete ? "removed" : "removing")
+        .real(now_seconds())
+        .text(id)
+        .text(complete ? "removing" : "resident")
+        .run();
+    changed(state_.db_);
 }
 
 void Ledger::begin(const Ticket& t) {

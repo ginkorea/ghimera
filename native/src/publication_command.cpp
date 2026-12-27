@@ -6,6 +6,8 @@
 #include "publication_worker.hpp"
 #include "publication_migration.hpp"
 #include "collector_lease.hpp"
+#include "credentials.hpp"
+#include "result_archive.hpp"
 #include "record_json.hpp"
 #include "spec.hpp"
 #include "research_recipe.hpp"
@@ -47,6 +49,22 @@ int command(const std::vector<std::string>& args, const std::atomic<bool>& stop,
     try {
         if (!args.empty() && args.front() == "verify") {
             out << json::dump(check_stream(args)) << '\n';
+            return 0;
+        }
+        if (!args.empty() && args[0] == "reclaim") {
+            require(args.size() >= 4, "usage");
+            std::size_t next = 4;
+            CredentialBindings bindings;
+            if (args.size() >= 6 && args[4] == "--bindings") {
+                bindings = read_credentials(json::parse(research::bounded_file(args[5], 1 << 20)));
+                next += 2;
+            }
+            require(args.size() == next ||
+                        (args.size() == next + 2 && args[next] == "--apply" && digest(args[next + 1])),
+                    "usage");
+            const OfflineBindings scope(std::move(bindings));
+            const auto token = args.size() == next ? "" : args[next + 1];
+            out << json::dump(reclaim(Policy::load(args[1]), args[2], decimal(args[3]), token)) << '\n';
             return 0;
         }
         if (!args.empty() && args[0] == "transfer") {
@@ -121,7 +139,7 @@ int command(const std::vector<std::string>& args, const std::atomic<bool>& stop,
                   "publish watch|recipe|request FILE | verify STREAM [--after N [--anchor SHA256]] [--through N] | "
                   "prepare|review|check|status CONFIG | "
                   "approve CONFIG SHA256 | transfer CONFIG SOURCE [--apply SHA256] | run|serve CONFIG | "
-                  "reconcile CONFIG DELIVERY_ID");
+                  "reconcile CONFIG DELIVERY_ID | reclaim CONFIG DESTINATION AFTER [--bindings FILE] [--apply SHA256]");
     out << json::dump(error) << '\n';
     return 1;
 }

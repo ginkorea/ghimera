@@ -18,10 +18,16 @@ struct Limits {
     long long deliveries, bytes, retry_seconds, poll_seconds;
 };
 
+struct Retention {
+    long long min_age_seconds = 604800, max_entries = 64, max_bytes = 64LL << 20;
+    bool operator==(const Retention&) const = default;
+};
+
 struct Policy {
     std::filesystem::path path, state, out, originals, research;
     std::string producer;
     Limits limits{};
+    std::optional<Retention> retention;
     std::map<std::string, Destination> destinations;
     std::vector<Manifest> grants;
 

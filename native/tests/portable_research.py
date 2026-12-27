@@ -117,6 +117,7 @@ def research(binary, root):
             [dict(id="results", directory=str(root))],
             [route],
             research=str(f.root / "research"),
+            retention=dict(min_age_seconds=0),
         )
         write_policy(config, data)
         review = publish(binary, "prepare", config)
@@ -144,6 +145,29 @@ def research(binary, root):
             assert request(f.sock, start, submission, 202)["run_id"] == run
             assert not publish(binary, "run", config)["verified"]
             seal = digest((f.root / "research" / (run + ".output") / "result.json").read_bytes())
+        args = ("reclaim", config, "results", "0")
+        blocked = publish(binary, *args)
+        assert (
+            not blocked["eligible"]
+            and blocked["entries"][0]["reason"] == "check_bindings_and_journal"
+        )
+        args += ("--bindings", f.root / "names.json")
+        with patch.dict(os.environ, {}, clear=True):
+            plan = publish(binary, *args)
+        assert plan["eligible"] == 1, plan
+        result = f.root / "research" / (run + ".output") / "result.json"
+        saved = result.read_bytes()
+        result.write_bytes(b"x" * len(saved))
+        publish(binary, *args, "--apply", plan["review_sha256"], code=1)
+        projection = f.root / "research" / (run + ".evidence.json.gz")
+        assert projection.exists()
+        result.write_bytes(saved)
+        assert publish(binary, *args, "--apply", plan["review_sha256"])["applied"]
+        assert not projection.exists() and result.read_bytes() == saved
+        with native_service(f, (*options, "--publication", config)):
+            assert request(f.sock, start, submission, 202)["run_id"] == run
+            assert not publish(binary, "run", config)["verified"]
+            assert not projection.exists()
         private = str(f.root).encode()
 
     stream = root / "portable/v1/research1/results"

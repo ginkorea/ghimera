@@ -254,17 +254,13 @@ void Bundle::report(json::Value& report) const {
     // archive reader through a link or block it on a special file.
     long long archives = 0;
     const auto names = root_ / "authority/bindings.json";
-    // The command uses names, never credentials. Scope the offline bindings to this audit.
-    struct Bindings {
-        CredentialBindings prior = bound_credentials();
-        ~Bindings() { bind_credentials(std::move(prior)); }
-    } restore;
+    CredentialBindings bindings;
     try {
-        bind_credentials(fs::exists(names) ? read_credentials(json::parse(research::bounded_file(names, 1048576)))
-                                           : CredentialBindings{});
+        if (fs::exists(names)) bindings = read_credentials(json::parse(research::bounded_file(names, 1048576)));
     } catch (const std::exception&) {
         throw std::runtime_error("invalid names in authority/bindings.json");
     }
+    const OfflineBindings scope(std::move(bindings));
     for (const auto& entry : fs::directory_iterator(root_ / "research")) {
         try {
             archives += verify_research(entry.path());

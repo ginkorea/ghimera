@@ -40,7 +40,7 @@ add_library(ghn_core STATIC
   src/retrieval.cpp src/rerank.cpp src/local_rerank.cpp src/corpus_records.cpp src/corpus.cpp src/rerank_run.cpp src/recall.cpp src/store_command.cpp
   src/private_store.cpp src/record_shapes.cpp src/run_journal.cpp src/model_log.cpp src/search_history.cpp src/source_work.cpp src/source_versions.cpp src/run_log.cpp src/records_command.cpp
   src/deployment.cpp
-  src/publication_manifest.cpp src/publication_metadata.cpp src/publication_migration.cpp src/publication_research.cpp src/publication_feed.cpp src/publication_worker.cpp src/publication_queue.cpp src/publication_policy.cpp src/publication_command.cpp src/publication_io.cpp src/publication_evidence.cpp
+  src/publication_manifest.cpp src/publication_retention.cpp src/publication_metadata.cpp src/publication_migration.cpp src/publication_research.cpp src/publication_feed.cpp src/publication_worker.cpp src/publication_queue.cpp src/publication_policy.cpp src/publication_command.cpp src/publication_io.cpp src/publication_evidence.cpp
   src/delivery.cpp src/delivery_sinks.cpp src/delivery_worker.cpp src/delivery_command.cpp src/private_api.cpp src/credentials.cpp src/refusals.cpp src/service_settings.cpp src/resources.cpp
   src/graph_records.cpp src/graph.cpp src/graph_jobs.cpp src/graph_semantics.cpp src/graph_identity.cpp src/graph_planning.cpp src/graph_command.cpp
   src/record_json.cpp src/reply_shape.cpp src/reply_rules.cpp src/ai_texts.cpp src/ai_prompt.cpp src/model_config.cpp src/ai_client.cpp src/evidence.cpp src/ai_role.cpp
@@ -120,7 +120,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_executable(ghn_fault_cli EXCLUDE_FROM_ALL src/main.cpp tests/storage_faults.cpp)
   target_link_libraries(ghn_fault_cli PRIVATE ghn_core)
   target_link_options(ghn_fault_cli PRIVATE
-    "LINKER:--wrap=write,--wrap=fwrite,--wrap=fsync,--wrap=renameat2,--wrap=link,--wrap=linkat,--wrap=sqlite3_exec,--wrap=sqlite3_step")
+    "LINKER:--wrap=write,--wrap=fwrite,--wrap=fsync,--wrap=renameat2,--wrap=link,--wrap=linkat,--wrap=unlinkat,--wrap=sqlite3_exec,--wrap=sqlite3_step")
 endif()
 add_executable(ghn_tests tests/test_main.cpp tests/test_core.cpp tests/test_profiles.cpp tests/test_artifacts.cpp tests/test_names.cpp tests/test_runner.cpp tests/test_forum.cpp
   tests/test_sink.cpp tests/test_media.cpp tests/test_stream.cpp tests/test_reach.cpp tests/test_search.cpp tests/test_watch.cpp tests/test_golive.cpp tests/test_language.cpp tests/test_pages.cpp tests/test_fetching.cpp tests/test_read.cpp tests/test_store.cpp tests/test_records.cpp
@@ -164,6 +164,8 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME ghn_control COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_control.py
     $<TARGET_FILE:ghimera-native>)
   add_test(NAME ghn_service_command COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_service_command.py
+    $<TARGET_FILE:ghimera-native>)
+  add_test(NAME ghn_portable_retention COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/portable_retention.py
     $<TARGET_FILE:ghimera-native>)
   add_test(NAME ghn_portable_research COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/portable_research.py
     $<TARGET_FILE:ghimera-native>)

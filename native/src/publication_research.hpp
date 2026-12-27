@@ -5,6 +5,9 @@
 
 namespace ghn::publication {
 
+// Check that the export is reproducible from the independently sealed result.
+void verify_retired(const Policy&, const Manifest&);
+
 // A private admission pin never travels with the evidence. Jobs admitted
 // before export was enabled remain local, including on recovery.
 class Research {

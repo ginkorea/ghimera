@@ -144,6 +144,10 @@ Value decisions(const Policy& p, bool inspect_targets) {
                           {"producer", p.producer},
                           {"installation", identity(p)},
                           {"grants", entries}});
+    if (const auto& r = p.retention)
+        review.set("retention", fields({{"min_age_seconds", r->min_age_seconds},
+                                        {"max_entries", r->max_entries},
+                                        {"max_bytes", r->max_bytes}}));
     if (inspect_targets) {
         auto recipients = Value::object();
         for (const auto& [id, d] : p.destinations) {
@@ -211,6 +215,14 @@ Policy Policy::load(const fs::path& path) {
     require(identifier(p.producer) && !inside(p.state, p.out), "invalid_installation");
     p.limits = {config.integer("max_pending", 256, 1, 100000), config.integer("max_bytes", 1LL << 30, 1, 1LL << 44),
                 config.integer("retry_seconds", 30, 1, 86400), config.integer("poll_seconds", 5, 1, 3600)};
+    if (const auto* raw_policy = config.get("retention")) {
+        strict::Model policy(*raw_policy, "retention");
+        auto& retention = p.retention.emplace();
+        retention.min_age_seconds = policy.integer("min_age_seconds", retention.min_age_seconds, 0, 315576000);
+        retention.max_entries = policy.integer("max_entries", retention.max_entries, 1, 512);
+        retention.max_bytes = policy.integer("max_bytes", retention.max_bytes, 1, 1LL << 40);
+        policy.finish();
+    }
     const auto* targets = config.get("destinations");
     const auto* grants = config.get("grants");
     config.finish();

@@ -9,6 +9,7 @@
 #include "record_shapes.hpp"
 #include "research_check.hpp"
 #include "research_records.hpp"
+#include "result_archive.hpp"
 #include "state.hpp"
 
 namespace ghn::publication {
@@ -185,6 +186,34 @@ Counts verify_research(const Manifest& m, const Locate& locate) {
                 sha256_hex(text) == body.original_sha256,
             "research_mismatch");
     return inspect(m, json::parse(text), locate);
+}
+
+void verify_retired(const Policy& policy, const Manifest& m) {
+    policy.check_research();
+    const auto& id = m.subject;
+    const auto& member = m.objects.front();
+    const auto root = policy.research;
+    require(identifier(id) && member.name == id + ".evidence.json.gz", "invalid_research");
+    const auto job = record::parse("CollectionJob", read_private_file(root / (id + ".retired"), max_line));
+    const auto request = record::parse("ResearchRequest", read_private_file(root / (id + ".request"), max_line));
+    require(job.str("run_id") == id && job.str("phase") == "completed" &&
+                read_private_file(root / (id + ".publication"), 64) == admission(job, request, m),
+            "research_admission_conflict");
+    const auto sealed = research::read_archive(root / (id + ".output"), max_line);
+    require(sealed.receipt == part(job, "archive"), "research_mismatch");
+    const auto& config = part(part(part(sealed.result, "harvest"), "receipt"), "effective_config");
+    require(record::digest(config) == job.str("recipe_sha256"), "research_revision_mismatch");
+    const bool profile = fs::is_regular_file(fs::symlink_status(root / (id + ".profile")));
+    require(revision(job, request, profile) == m.revision, "research_revision_mismatch");
+    try {
+        research::check_retained(id, request, sealed.result, part(config, "journal").str("directory"),
+                                 policy.originals);
+    } catch (const std::exception&) {
+        throw Refusal("check_bindings_and_journal");
+    }
+    const auto raw = record::text(project(job, request, sealed.result, profile));
+    require(sha256_hex(raw) == member.original_sha256 && sha256_hex(gzip_deterministic(raw)) == member.sha256,
+            "research_mismatch");
 }
 
 Research::Research(Policy p, const std::string& directory) : policy_(std::move(p)) {

@@ -28,4 +28,19 @@ CredentialBindings load_credentials(const std::string& path);
 void bind_credentials(CredentialBindings bindings);
 const CredentialBindings& bound_credentials();
 
+// Offline commands reconstruct policy records from variable names alone.
+// Use before starting threads, never to swap credentials in a running service.
+class OfflineBindings {
+public:
+    explicit OfflineBindings(CredentialBindings names) : prior_(bound_credentials()) {
+        bind_credentials(std::move(names));
+    }
+    ~OfflineBindings() { bind_credentials(std::move(prior_)); }
+    OfflineBindings(const OfflineBindings&) = delete;
+    OfflineBindings& operator=(const OfflineBindings&) = delete;
+
+private:
+    CredentialBindings prior_;
+};
+
 }  // namespace ghn

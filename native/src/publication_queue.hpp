@@ -15,6 +15,12 @@ struct Ticket {
     double verified_at = 0, published_at = 0;
 };
 
+struct Copy {
+    std::string delivery, status, sha256;
+    long long sequence = 0;
+    bool shared = false;
+};
+
 struct Backlog {
     long long deliveries = 0, bytes = 0;
     bool full(const Limits& limits, long long extra_bytes = 0) const;
@@ -38,6 +44,8 @@ public:
     void each(const std::function<void(const Ticket&)>& visit, const std::string& source = {}) const;
     std::map<std::string, long long> local_queues() const;
     bool open_feed(const std::string& source) const;
+    std::vector<Copy> copies(const std::string& destination, long long after, long long count) const;
+    void mark_copy(const std::string& id, bool complete);
     void begin(const Ticket&);
     void published(const Ticket&);
     void verified(const Ticket&);

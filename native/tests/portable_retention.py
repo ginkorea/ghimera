@@ -1,0 +1,102 @@
+"""Require fresh independent readback and prove that repeated cleanup cannot redeliver."""
+
+import argparse
+import json
+import os
+
+import test_watch_command as watches
+from portable_trial import deliver, enable, policy, watch_grant, write_policy
+from portable_upgrade import cut
+
+CUTS = ("copy-intent", "copy-unlink", "copy-sync", "copy-settle")
+
+
+def setup(b):
+    root = b.root / "receiver"
+    root.mkdir(mode=0o700)
+    recipe = b.watch("harbour")
+    data = policy(
+        b.root,
+        "primary",
+        [dict(id="news", directory=str(root))],
+        [dict(watch_grant(b, recipe), originals="metadata")],
+        retention=dict(min_age_seconds=0, max_entries=1, max_bytes=65536),
+    )
+    config = enable(b, data)
+    key = deliver(b, config, recipe, "start", "X")
+    args = ("publish", "reclaim", config, "news", "0")
+    (inflight,) = b.call(*args)
+    assert not inflight["eligible"] and inflight["entries"][0]["reason"] == "unconfirmed_delivery"
+    b.call("publish", "run", config)
+    stream = root / "portable/v1/primary/news"
+    manifest = json.loads(next((stream / "complete").iterdir()).read_bytes())
+    assert manifest["delivery_id"] == key
+    obj = manifest["objects"][0]
+    export = b.root / "out/.ghimera-metadata" / (obj["sha256"] + ".jsonl.gz")
+    return data, args, stream, export, b.root / "out" / obj["name"], stream / obj["key"]
+
+
+def trial(binary, injected=None, point=None):
+    watches.BINARY = binary
+    with watches.bench() as b:
+        data, args, stream, export, original, remote = setup(b)
+        source = original.read_bytes()
+        copy = remote.read_bytes()
+        assert export.read_bytes() == copy
+        (plan,) = b.call(*args)
+        assert plan["eligible"] == 1 and plan["bytes"] == len(copy) and not plan["applied"], plan
+        apply = (*args, "--apply", plan["review_sha256"])
+        if point:
+            cut(injected, point, *apply)
+        else:
+            for file in (remote, original, export):
+                saved = file.read_bytes()
+                file.write_bytes(b"x" * len(saved))
+                (bad,) = b.call(*args)
+                assert not bad["eligible"]
+                b.call(*apply, code=1)
+                assert export.exists()
+                file.write_bytes(saved)
+            alias = export.with_name("another-copy")
+            os.link(export, alias)
+            (held,) = b.call(*args)
+            assert held["entries"][0]["reason"] == "shared_copy"
+            alias.unlink()
+            changed = dict(data)
+            del changed["retention"]
+            write_policy(args[2], changed)
+            (no,) = b.call(*apply, code=1)
+            assert no["reason"] == "retention_disabled" and export.exists()
+            write_policy(args[2], data)
+        (review,) = b.call(*args)
+        if review["eligible"]:
+            (applied,) = b.call(*args, "--apply", review["review_sha256"])
+            assert applied["applied"] and applied["eligible"] == 1
+        (again,) = b.call(*args)
+        assert again["entries"][0]["reason"] == "already_removed" and not again["eligible"]
+        assert (
+            not export.exists() and original.read_bytes() == source and remote.read_bytes() == copy
+        )
+        (drain,) = b.call("publish", "run", args[2])
+        assert not drain["verified"] and not drain["unresolved"]
+        b.call("publish", "reconcile", args[2], plan["entries"][0]["delivery_id"])
+        (proof,) = b.call("publish", "verify", stream)
+        assert proof["deliveries"] == proof["records"] == 1
+        print(
+            json.dumps(dict(reclaimed=point, bytes=len(copy), blocks=plan["allocated_bytes"])),
+            flush=True,
+        )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary")
+    parser.add_argument("injected", nargs="?")
+    args = parser.parse_args()
+    if not __debug__:
+        parser.error("enable assertions")
+    trial(args.binary)
+    if args.injected:
+        for cutpoint in CUTS:
+            for side in ("before-", "after-"):
+                trial(args.binary, args.injected, side + cutpoint)
