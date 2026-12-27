@@ -13,7 +13,12 @@
     "filesystem": "ext4", "hard_limit_kib": 8192,
     "minimum_free_bytes": 67108864, "before": 1, "after": 2,
     "published_failed_backups": 0, "changed_previous_backups": 0,
-    "expected_error": "EDQUOT", "items_per_job": 2
+    "expected_error": "EDQUOT", "items_per_job": 2,
+    "wal": {
+      "while_full": 503, "reason": "storage_unavailable",
+      "after_release": 201, "admissions_while_full": 0,
+      "original_admission_changed": false, "original_receipt_changed": false
+    }
   },
   "power": {
     "cut": "kill the virtual machine after the first receipt and while the second worker is blocked",
