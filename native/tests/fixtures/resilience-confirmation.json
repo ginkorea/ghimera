@@ -1,0 +1,22 @@
+{
+  "schema": "ghimera.range-confirmation/1",
+  "source": "resilience.json",
+  "approved_window": "film",
+  "fresh_approvals": ["monitor", "collect", "study"],
+  "expected": {
+    "published_objects": 1,
+    "versions_per_mode": [1],
+    "observations": 3,
+    "ranges_per_mode": [0, 8388608, 16777216],
+    "research_debits": 3,
+    "permitted_retry_offsets": [8388608],
+    "additional_staged_data_bytes": 0,
+    "peak_staged_data_bytes_previous": 8388608,
+    "stored_object_unchanged": true
+  },
+  "interrupt": "Pause at second request, confirm the first committed prefix and kill the collector process",
+  "holds": ["different_last_byte", "replaced_validator", "missing_publication", "wrong_same_size_publication"],
+  "rejected_versions_written": 0,
+  "recovery": {"duplicate_deliveries": 0, "pending_deliveries": 0, "unsettled_transfers": 0},
+  "quota_control": "resilience-guest-quota.json"
+}
