@@ -1,5 +1,6 @@
 """Verify interruption, ranged retrieval and offline access against a loopback publisher."""
 
+import fcntl
 import json
 import os
 import resource
@@ -109,24 +110,39 @@ def run(binary):
                 store.chmod(0o700)
                 limit = resource.RLIMIT_FSIZE
                 before = resource.prlimit(service.pid, limit)
+                route = "collections/" + watch["id"] + "/runs"
+
+                def last_run():
+                    return request(f.sock, route + "/" + request(f.sock, route)["items"][-1]["id"])
+
                 try:
                     resource.prlimit(service.pid, limit, (chunk // 2, before[1]))
-                    f.act(watch, "run_now", key="storage-limit")
+                    f.act(watch, "run_now", key="confirm-under-limit")
                     idle(f, watch)
+                    confirmed = last_run()["receipt"]
+                    assert confirmed["items_unchanged"] == 1 and not confirmed["refusals"]
+                    assert server.calls[attempts:] == expected
+                    assert list(store.iterdir()) == [original]
+                    attempts = len(server.calls)
+                    # A concurrent reader forces a separate staged write, which must hit EFBIG.
+                    with original.open("rb") as reader:
+                        fcntl.flock(reader, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                        f.act(watch, "run_now", key="storage-limit")
+                        idle(f, watch)
                 finally:
                     resource.prlimit(service.pid, limit, before)
-                route = "collections/" + watch["id"] + "/runs"
-                failed = request(f.sock, route + "/" + request(f.sock, route)["items"][-1]["id"])
+                failed = last_run()
                 assert "artifact_storage_unavailable" in str(failed), failed
+                assert server.calls[attempts:] == [0]
+                (partial,) = store.glob(".partial-*")
+                assert partial.read_bytes() == data[: chunk // 2]
                 assert len(read_items(f.root / "out")) == 1 and original.read_bytes() == data
                 server.change = True
                 f.act(watch, "run_now", key="change")
                 idle(f, watch)
-                runs = request(f.sock, "collections/" + watch["id"] + "/runs")
-                runs = request(
-                    f.sock, "collections/" + watch["id"] + "/runs/" + runs["items"][-1]["id"]
-                )
+                runs = last_run()
                 assert "artifact_version_changed" in str(runs), runs
+                assert not partial.exists() and original.read_bytes() == data
                 server.change = False
                 job = launch(f, "collect", "bounded")
                 f.reach(job, "completed")

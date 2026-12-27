@@ -388,6 +388,14 @@ compare the watch, private deliveries and pending counts.
 
 ## Confirming an existing original
 
+Run `python native/tests/control_ranges.py STAGE/bin/ghimera-native` on
+Linux to check both file-size limit paths. With a 4 MiB limit, confirming
+an existing original still reads all three ranges. Holding a shared lock
+on the published file forces independent staging. The first 8 MiB range
+must then stop at 4 MiB with a storage refusal. The original and its
+receipt must survive. This exercises `EFBIG` separately from a full
+filesystem or a user quota.
+
 The interrupted confirmation trial covers both a local restart and a
 verified move. The latter also admits a separate bounded mission in a
 second installation while the first holds the original. All three ranges
