@@ -1,0 +1,26 @@
+{
+  "schema": "ghimera.guest-quota-evidence/1",
+  "target": "resilience-guest.json",
+  "filesystem": "ext4",
+  "uid": 741,
+  "minimum_free_bytes": 67108864,
+  "expected_error": "EDQUOT",
+  "hard_limit_kib": 24576,
+  "delivery": "resilience-inodes.json",
+  "acquisition": {
+    "inventory": "resilience.json",
+    "film": "film.mp4",
+    "available_after_reservation": 10485760,
+    "refusal": "artifact_storage_quota",
+    "offset_after_failure": 8388608,
+    "versions": [1],
+    "standing_ranges": [0, 8388608, 8388608, 16777216],
+    "research_ranges": [0, 8388608, 16777216],
+    "research_units": 3,
+    "expired_prefixes_after_recovery": 0,
+    "files": 1,
+    "checked_references": 2,
+    "sealed_studies": 1,
+    "pending_deliveries": 0
+  }
+}
