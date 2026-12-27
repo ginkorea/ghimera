@@ -14,6 +14,14 @@ from portable_trial import INVENTORY, digest, objects  # noqa: E402
 PLAN = json.loads(
     (Path(__file__).resolve().parents[1] / "native/tests/fixtures/portable-load.json").read_text()
 )
+HOUR = json.loads(
+    (Path(__file__).resolve().parents[1] / "native/tests/fixtures/portable-hour.json").read_text()
+)
+CONCURRENT = json.loads(
+    (
+        Path(__file__).resolve().parents[1] / "native/tests/fixtures/portable-concurrent.json"
+    ).read_text()
+)
 LOAD = INVENTORY["overload"]
 RULES = PLAN["authorizations"]
 LIMITS = PLAN["boundary"]
@@ -30,11 +38,11 @@ def decoded(batch):
     return [json.loads(line) for line in gzip.decompress(batch).splitlines()]
 
 
-def checked(row, payload):
+def checked(row, payload, watches=RULES["standing"]):
     binding = row["provider_record"]["raw"]
     watch = row["watch"]
     site = watch["site_id"]
-    assert site in RULES["standing"] + RULES["mission"]
+    assert site in watches or site in RULES["mission"]
     assert row["url"] == watch["final_url"] and row["url"].startswith("https://" + site + ".test/")
     assert payload == PLAN["body"].format(title=row["title"]).encode()
     assert row["text"] == row["title"] + "\nEvidence."
@@ -45,7 +53,7 @@ def checked(row, payload):
     return (site, row["url"], row["title"], binding["sha256"], row["version"])
 
 
-def read_batch(stream, path, portable):
+def read_batch(stream, path, portable, watches):
     if portable:
         manifest = json.loads(path.read_bytes())
         assert manifest["format"] == "ghimera.external-item/2"
@@ -63,7 +71,9 @@ def read_batch(stream, path, portable):
                 watch["watch_id"] == manifest["subject"]
                 and watch["spec_sha256"] == manifest["revision"]
             )
-            assert watch["site_id"] in RULES[manifest["mode"]]
+            assert watch["site_id"] in (
+                watches if manifest["mode"] == "standing" else RULES["mission"]
+            )
         assert members.keys() == {r["provider_record"]["raw"]["key"] for r in rows}
 
         def body(r):
@@ -76,20 +86,32 @@ def read_batch(stream, path, portable):
 
     run = rows[0]["watch"]["run_id"]
     assert all(row["watch"]["run_id"] == run for row in rows)
-    return dict(run=run, records=[checked(r, body(r["provider_record"]["raw"])) for r in rows])
+    return dict(
+        run=run, records=[checked(r, body(r["provider_record"]["raw"]), watches) for r in rows]
+    )
 
 
-def receive(root, portable):
+def receive(root, profile):
+    portable = profile != "legacy"
+    hourly = profile == "hour"
+    watches = [w["name"] for w in HOUR["watches"]] if hourly else RULES["standing"]
     stream = root / (STREAM if portable else RULES["prefix"])
     complete = stream / ("complete" if portable else "batches")
     seen = set()
     with (root / "receipts").open("xb", buffering=0) as output:
         while running:
-            paths = sorted(set(complete.glob("*.json" if portable else "*.items.jsonl.gz")) - seen)
+            if hourly:
+                # Follow a per-producer high-water mark through the long run.
+                path = complete / f"{len(seen) + 1:020d}.json"
+                paths = [path] if path.is_file() else []
+            else:
+                paths = sorted(
+                    set(complete.glob("*.json" if portable else "*.items.jsonl.gz")) - seen
+                )
             if not paths:
                 time.sleep(0.05)
             for path in paths:
-                arrived = read_batch(stream, path, portable)
+                arrived = read_batch(stream, path, portable, watches)
                 time.sleep(LOAD["slow_receiver_ms"] / 1000)
                 line = json.dumps(arrived).encode() + b"\n"
                 assert output.write(line) == len(line)
@@ -176,4 +198,5 @@ if __name__ == "__main__":
         legacy(Path(sys.argv[2]), Path(sys.argv[3]))
     else:
         assert sys.argv[1] == "receiver"
-        receive(Path(sys.argv[2]), sys.argv[3] == "portable")
+        assert sys.argv[3] in ("portable", "legacy", "hour")
+        receive(Path(sys.argv[2]), sys.argv[3])

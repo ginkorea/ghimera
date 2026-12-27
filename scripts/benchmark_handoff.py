@@ -10,13 +10,16 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from benchmark_arrivals import PLAN as ARRIVALS
 from benchmark_arrivals import admit, drive, requests
 from benchmark_service import usage
 from benchmark_writes import final_io
-from handoff_receiver import LIMITS, LOAD, PLAN, RULES, STREAM, checked
+from handoff_receiver import CONCURRENT, HOUR, LIMITS, LOAD, PLAN, RULES, STREAM, checked
+from handoff_watch import anchor, edition_page, offset, scheduled, until, update
 from sustained import install
 from sustained_report import digest, distribution
 
@@ -59,17 +62,7 @@ def pages(number):
         yield f"{name}-{path}", page(name, path, title)
 
 
-def live(edition):
-    return page(WATCH["name"], WATCH["path"], WATCH["title"].format(number=edition))
-
-
-def update(path, body):
-    stage = path.with_suffix(".new")
-    stage.write_bytes(body)
-    stage.replace(path)
-
-
-def configure(f, target, portable, workers):
+def configure(f, target, portable, workers, watches, hourly, *, limits=LIMITS):
     install(f)
     if portable:
         settings = f.root / "service.settings"
@@ -86,7 +79,8 @@ def configure(f, target, portable, workers):
         "--raw-store",
     ]
     with (f.root / "decisions.toml").open("a") as out:
-        for name, source in [("live", "outlet_fetch"), ("history", "web_news")]:
+        for name in ("history", *watches):
+            source = "web_news" if name == "history" else "outlet_fetch"
             out.write(
                 f'\n[[decision]]\nid="{name}"\nsources=["{source}"]\nhosts=["{name}.test"]\ndecision="collect"\nrobots="api_terms"\n'
             )
@@ -94,7 +88,7 @@ def configure(f, target, portable, workers):
         path = f.root / f"{name}.toml"
         spec = path.read_text().replace("render_html = true", "render_html = false")
         path.write_text(spec.replace("* * * * *", "0 0 29 2 *"))
-    for name in ("history", "live"):
+    for name in ("history", *watches):
         config = recipe(name)
         if name == "history":
             count = HISTORY["records"]
@@ -110,13 +104,15 @@ def configure(f, target, portable, workers):
             config = config.replace("outlet_fetch", "web_news")
             publish(f, "ports.jsonl.gz", data, origin="https://history.test/")
         else:
-            url, body = live(0)
+            url, body = edition_page(0, watches[name])
+            if hourly:
+                config = config.replace("0 0 29 2 *", HOUR["schedule"])
             item = dict(
-                hosts=["live.test"],
+                hosts=[name + ".test"],
                 seeds=[dict(kind="item", url=url)],
                 extraction=dict(language="en"),
             )
-            publish(f, WATCH["path"], body, "text/html", origin="https://live.test/")
+            publish(f, watches[name]["path"], body, "text/html", origin=f"https://{name}.test/")
         path = f.root / f"{name}.toml"
         path.write_text(
             config.split("[[sites]]")[0]
@@ -128,7 +124,7 @@ def configure(f, target, portable, workers):
     grants = []
     approved = {}
     for mode in ("mission", "standing"):
-        for name in RULES[mode]:
+        for name in watches if mode == "standing" else RULES[mode]:
             (row,) = app.call("check", f.root / (name + ".toml"))
             approved[name] = row["sha256"]
             scope = dict(mode=mode, source=row["record_source"], revision=row["sha256"])
@@ -144,8 +140,8 @@ def configure(f, target, portable, workers):
                 RULES["producer"],
                 [dest],
                 grants,
-                max_pending=LIMITS["max_pending"],
-                max_bytes=LIMITS["max_pending_bytes"],
+                max_pending=limits["max_pending"],
+                max_bytes=limits["max_pending_bytes"],
                 poll_seconds=LIMITS["poll_seconds"],
                 retry_seconds=LIMITS["retry_seconds"],
                 directory_workers=workers,
@@ -157,11 +153,6 @@ def configure(f, target, portable, workers):
         (f.root / "approved.json").write_text(json.dumps(approved))
         shipper = [sys.executable, RECEIVER, "legacy", f.root, target]
     return options, shipper
-
-
-def until(stamp):
-    if (delay := stamp - time.monotonic()) > 0:
-        time.sleep(delay)
 
 
 def changes(f, start, rate, offered):
@@ -192,7 +183,7 @@ def monitor(f, start, editions, period):
     for n in range(editions):
         due = start + n * period
         until(due)
-        update(f.root / "bodies" / WATCH["path"], live(n)[1])
+        update(f.root / "bodies" / WATCH["path"], edition_page(n)[1])
         if n == 0:
             job = request(
                 f.sock,
@@ -284,17 +275,27 @@ def settle_remote(f, shipper, receiver, expected, target, portable):
     )
 
 
-def records(path):
+def records(path, watches=RULES["standing"]):
     from gzip import decompress
 
     for row in read_items(path):
         yield (
             row["watch"]["run_id"],
-            checked(row, decompress((path / row["provider_record"]["raw"]["key"]).read_bytes())),
+            checked(
+                row, decompress((path / row["provider_record"]["raw"]["key"]).read_bytes()), watches
+            ),
         )
 
 
-def verify(f, target, clock, metrics, admitted, history, editions, period):
+def verify_history(folder):
+    data = [json.loads(row["text"]) for row in read_items(folder)]
+    assert len(data) == HISTORY["records"] and sorted(data, key=lambda row: int(row["id"])) == [
+        dict(id=str(i), value=f"Port {i}") for i in range(len(data))
+    ]
+    return len(data)
+
+
+def verify(f, target, clock, metrics, admitted, history, editions, period, watches, hourly):
     local = collections.Counter()
     jobs = f.root / "state/missions"
     assert {p.name for p in jobs.iterdir()} == set(admitted) | {history["id"]}
@@ -305,12 +306,9 @@ def verify(f, target, clock, metrics, admitted, history, editions, period):
             f"https://{name}.test/{p.format(site=name)}" for p in PLAN["paths"]
         }
         local.update(rows)
-    local.update(records(f.root / "out"))
+    local.update(records(f.root / "out", watches))
     assert sum(local.values()) == len(local) == len(admitted) * 2 + editions
-    data = [json.loads(row["text"]) for row in read_items(jobs / history["id"])]
-    assert len(data) == HISTORY["records"] and sorted(data, key=lambda row: int(row["id"])) == [
-        dict(id=str(i), value=f"Port {i}") for i in range(len(data))
-    ]
+    historical = verify_history(jobs / history["id"])
     arrivals = [float(row) - clock for row in (target / "clock").read_text().splitlines()]
     receipts = [json.loads(line) for line in (target / "receipts").read_bytes().splitlines()]
     assert len(arrivals) == len(receipts) == len(admitted) + editions
@@ -327,18 +325,18 @@ def verify(f, target, clock, metrics, admitted, history, editions, period):
     timely = collections.Counter()
     collected = collections.Counter()
     delays = collections.defaultdict(list)
-    watch = [None] * editions
+    watch = {name: [None] * (editions // len(watches)) for name in watches}
     backlog = []
     for t, entry in zip(arrivals, receipts, strict=True):
         assert t >= LOAD["outage_seconds"]
         for name, url, _title, sha, version in entry["records"]:
-            if name == WATCH["name"]:
+            if name in watches:
                 number = version - 1
-                assert 0 <= number < editions and watch[number] is None
-                expected, body = live(number)
+                assert 0 <= number < len(watch[name]) and watch[name][number] is None
+                expected, body = edition_page(number, watches[name])
                 assert expected == url and sha == digest_bytes(body)
-                watch[number] = t
-                due = number * period
+                watch[name][number] = t
+                due = offset(number, period, hourly)
             else:
                 assert version == 1 and (url, sha) in eligible
                 due = eligible[url, sha]
@@ -352,10 +350,9 @@ def verify(f, target, clock, metrics, admitted, history, editions, period):
             collected[name] += 1
             if t <= metrics["seconds"]:
                 timely[name] += 1
-    assert None not in watch and all(
-        timely[p] >= LOAD["min_progress_each"] for p in [*PLAN["publishers"], WATCH["name"]]
-    )
-    watch_ontime = timely[WATCH["name"]]
+    assert all(None not in times for times in watch.values())
+    assert all(timely[p] >= LOAD["min_progress_each"] for p in [*PLAN["publishers"], *watches])
+    watch_ontime = sum(timely[name] for name in watches)
     return dict(
         versions_by_cutoff=timely.total() - watch_ontime,
         watch_by_cutoff=watch_ontime,
@@ -365,7 +362,7 @@ def verify(f, target, clock, metrics, admitted, history, editions, period):
         repeated_observations=2 * len(admitted) - len(seen),
         timely_by_source=timely,
         recovered_by_source=collected,
-        history_local=len(data),
+        history_local=historical,
         lag_ms={k: distribution(v) for k, v in delays.items()},
         publication_lag_ms=distribution(list(itertools.chain.from_iterable(delays.values()))),
         oldest_cohort_drain_seconds=round(max(backlog) - LOAD["outage_seconds"], 3),
@@ -395,16 +392,26 @@ def replay(f, opts, keys, target, portable):
     )
 
 
-def measure(binary, portable, seconds, rate, workers):
-    period = WATCH["interval_seconds"]
-    editions = (seconds + period - 1) // period
+def configure_research(f, policy):
+    recipe_path = f.root / "research.recipe"
+    recipe = tomllib.loads(recipe_path.read_text())
+    recipe["research"].update(policy)
+    recipe_path.write_text("".join(f"{k} = {toml(v)}\n" for k, v in recipe.items()))
+
+
+def measure(binary, portable, seconds, rate, workers, hourly=False, scoped=False):
+    watches = {w["name"]: w for w in (HOUR["watches"] if hourly else [WATCH])}
+    period = HOUR["period_seconds"] if hourly else WATCH["interval_seconds"]
+    editions = ((seconds + period - 1) // period + int(hourly)) * len(watches)
     role = "portable" if portable else "legacy"
     with research_fixture(str(binary)) as (f, server, base), tempfile.TemporaryDirectory() as dest:
         target = Path(dest)
         assert list(f.names) == PLAN["publishers"]
-        opts, cmd = configure(f, target, portable, workers)
+        if scoped:
+            configure_research(f, CONCURRENT["hour"]["research"])
+        opts, cmd = configure(f, target, portable, workers, watches, hourly)
         (target / RULES["prefix"]).mkdir(mode=0o500)
-        inbox = [sys.executable, RECEIVER, "receiver", target, role]
+        inbox = [sys.executable, RECEIVER, "receiver", target, "hour" if hourly else role]
         for i in range(len(f.names)):
             for key, (_, body) in pages(i):
                 update(f.root / "bodies" / key, body)
@@ -416,11 +423,19 @@ def measure(binary, portable, seconds, rate, workers):
             ThreadPoolExecutor(5) as tasks,
             ThreadPoolExecutor(1) as pool,
         ):
-            start = time.monotonic() + 0.35
+            start = anchor() if hourly else time.monotonic() + 0.35
             source = tasks.submit(changes, f, start, rate, seconds * rate)
             outage = tasks.submit(resume_target, target, start)
-            live_task = tasks.submit(monitor, f, start, editions, period)
+            if hourly:
+                monitors = {
+                    name: tasks.submit(scheduled, f, start, editions // len(watches), watch)
+                    for name, watch in watches.items()
+                }
+            else:
+                live_task = tasks.submit(monitor, f, start, editions, period)
             research = tasks.submit(study, f, start)
+            if hourly:
+                until(start - 0.15)
             history = f.mission("history")
             admitted, metrics = drive(
                 f,
@@ -433,7 +448,9 @@ def measure(binary, portable, seconds, rate, workers):
                 clock=start,
                 retained_elsewhere=1,
             )
-            watch_ms = live_task.result()
+            watch_ms = (
+                {k: v.result() for k, v in monitors.items()} if hourly else live_task.result()
+            )
             history_status = f.reach(history, "completed")
             archive = request(f.sock, "collections/" + history["id"] + "/runs/0000000000000001")
             assert archive["state"] == history_status["state"]
@@ -456,7 +473,9 @@ def measure(binary, portable, seconds, rate, workers):
         if portable:
             (final,) = Commands(f).call("publish", "verify", target / STREAM)
             assert final["deliveries"] == report["verified"], final
-        evidence = verify(f, target, start, metrics, admitted, history, editions, period)
+        evidence = verify(
+            f, target, start, metrics, admitted, history, editions, period, watches, hourly
+        )
         repeated = replay(f, opts, keys, target, portable)
         with fenced(f) as bundle:
             audit = maintenance(f.binary, "bundle", "audit", bundle)
@@ -501,7 +520,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("prior", type=Path)
     parser.add_argument("candidate", type=Path)
-    parser.add_argument("--quick", action="store_true")
+    profiles = parser.add_mutually_exclusive_group()
+    profiles.add_argument("--quick", action="store_true")
+    profiles.add_argument("--hour", choices=("pilot", "full"))
+    parser.add_argument(
+        "--scoped",
+        action="store_true",
+        help="restrict the hourly research recipe to an independent publisher",
+    )
     parser.add_argument("--workers", type=int, choices=range(1, 5), default=3)
     parser.add_argument("--pairs", type=int, default=LOAD["repeats"])
     parser.add_argument("--only", choices=["portable", "legacy"])
@@ -511,6 +537,37 @@ def main():
     cpus = sorted(os.sched_getaffinity(0))[: LOAD["cpus"]]
     assert len(cpus) == LOAD["cpus"]
     os.sched_setaffinity(0, cpus)
+    if args.scoped and not args.hour:
+        parser.error("--scoped requires --hour")
+    if args.hour:
+        assert args.workers == HOUR["directory_workers"] and args.only != "legacy"
+        assert all(HOUR[k] == LOAD[k] for k in ("outage_seconds", "slow_receiver_ms"))
+        plan = ARRIVALS["offers"]["disk_hour"]
+        duration = HOUR["pilot_seconds"] if args.hour == "pilot" else plan["seconds"]
+        (rate,) = plan["per_second"]
+        result = measure(
+            args.candidate.resolve(), True, duration, rate, args.workers, True, args.scoped
+        )
+        print(json.dumps(dict(cpus=cpus, hour=args.hour, scoped=args.scoped, **result)), flush=True)
+        m = result["metrics"]
+        e = result["evidence"]
+        assert m["full_rate"] and m["verified"] == duration * rate
+        assert not m["client_missed"] and not m["refused"]
+        if args.scoped:
+            assert (
+                e["short_lived_missed"]
+                == e["repeated_observations"]
+                == CONCURRENT["hour"]["repeated_observations"]
+            )
+            assert e["all_verified_versions"] == e["eligible_versions"]
+        if args.hour == "full":
+            if args.scoped:
+                assert e["all_verified_versions"] == CONCURRENT["hour"]["verified_distinct"]
+            expected = HOUR["expected"]
+            assert m["verified"] == expected["admissions"] == result["offline_replay"]["keys"]
+            assert e["verified_batches"] == expected["admissions"] + expected["watch_versions"]
+            assert e["eligible_versions"] == expected["bounded_records"]
+        return
     arms = [(args.prior, False), (args.candidate, True)]
     seconds, rate = (9, 8) if args.quick else (LOAD["seconds"], LOAD["offers_per_second"])
     for pair in range(args.pairs):
