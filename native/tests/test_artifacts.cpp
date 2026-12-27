@@ -156,6 +156,24 @@ TEST(artifact_incomplete_or_encrypted_media_never_claim_recovery) {
         if (!out.items.empty()) CHECK_EQ(out.items[0].find("provider_record")->find("artifact")->str("tracks"), status);
     }
 }
+TEST(artifact_reused_remote_ranges_need_one_strong_version) {
+    Files f;
+    const auto config = "format='hls'\nmembers=['parts.mp4']";
+    const auto playlist = "#EXTM3U\n#EXTINF:1,\n#EXT-X-BYTERANGE:3@0\nparts.mp4\n"
+                          "#EXTINF:1,\n#EXT-X-BYTERANGE:3@0\nparts.mp4\n#EXT-X-ENDLIST\n";
+    const auto member = "https://files.example.test/parts.mp4";
+    f.net.page(member, "abc", "video/mp4");
+    auto& response = f.net.pages[member];
+    response.status = 206;
+    response.headers["content-range"] = "bytes 0-2/3";
+    for (auto tag : {"", "W/\"previous\""}) {
+        response.headers["etag"] = tag;
+        CHECK(refused(f.read(config, playlist), "media_range_validator_required"));
+    }
+    response.headers["etag"] = "\"trusted\"";
+    CHECK_EQ(f.read(config, playlist).items.size(), 3U);
+}
+
 TEST(artifact_policy_rejects_unapproved_transfers_before_reading) {
     Files f;
     CHECK_THROWS(f.read("format='media'\nmembers=['../bad']", ""));

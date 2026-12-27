@@ -3,6 +3,7 @@
 #include "util.hpp"
 #include <charconv>
 #include <cmath>
+#include <map>
 #include <sstream>
 
 namespace ghn::artifacts {
@@ -177,9 +178,22 @@ std::vector<Segment> playlist(const File& file, long long max) {
 void hls(Session& s, const File& file, const std::string& id, Value parent) {
     auto segments = playlist(file, s.settings.integer("max_segments"));
     auto references = Value::array();
+    std::map<std::string, size_t> ranges;
+    std::map<std::string, std::pair<std::string, std::string>> versions;
+    for (const auto& seg : segments)
+        if (seg.range) ++ranges[seg.path];
     for (const auto& seg : segments) {
         auto piece = s.fetch(seg.path, seg.range);
         ensure(!piece.raw.body.empty(), "media_segment_missing");
+        if (seg.range && ranges.at(seg.path) > 1 && !s.settings.has("local_sha256")) {
+            const auto& response = piece.got.response;
+            const auto tag = response.header("etag"), bounds = response.header("content-range");
+            ensure(tag.size() >= 2 && tag.size() <= 1024 && tag.front() == '"' && tag.back() == '"',
+                   "media_range_validator_required");
+            const auto version = std::pair{tag, bounds.substr(bounds.rfind('/') + 1)};
+            auto [prior, first] = versions.emplace(seg.path, version);
+            ensure(first || prior->second == version, "artifact_version_changed");
+        }
         auto loc = id + "/part-" + std::to_string(references.size());
         auto info =
             fields({{"playlist_sha256", file.raw.sha256}, {"initialization", seg.initialization}, {"path", seg.path}});

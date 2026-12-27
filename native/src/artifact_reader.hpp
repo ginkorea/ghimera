@@ -42,6 +42,8 @@ public:
     void progress();
 
 private:
+    void local_read(File&, const Value& pins, std::optional<Range>, long long cap);
+    std::string pinned_name, pinned_bytes;
     bool dedicated, batching = false;
     int emitted = 0, requests = 0;
     long long left;
@@ -53,7 +55,6 @@ void structured(Session&);
 void media(Session&);
 void download(Session&);
 json::Value parse_json(std::string_view text);
-void local_read(File&, const json::Value& pins, std::optional<Range>, long long cap);
 
 std::string inflate_member(std::string_view input, long long& left, size_t& used);
 }  // namespace ghn::artifacts

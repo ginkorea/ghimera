@@ -27,32 +27,42 @@ struct Handle {
     }
 };
 }  // namespace
-void local_read(File& f, const Value& pins, std::optional<Range> range, long long cap) {
+void Session::local_read(File& f, const Value& pins, std::optional<Range> range, long long cap) {
     auto path = url_split(f.url).path;
     auto name = path.substr(path.rfind('/') + 1);
     auto root = std::getenv("GHIMERA_ARTIFACT_ROOT");
     ensure(root && *root == '/' && safe_name(name) && pins.has(name), "artifact_local_refused");
-    Handle dir(open(root, O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_RDONLY));
-    if (dir.fd < 0) throw Failure{"artifact_local_refused"};
-    Handle fd(openat(dir.fd, name.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
-    struct stat st{};
-    ensure(fd.fd >= 0 && fstat(fd.fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size <= cap, "artifact_local_refused");
-    auto source = fd.stream("rb");
-    auto bytes = read_file_at(source.get(), 0, st.st_size);
-    ensure(sha256_hex(bytes) == pins.str(name), "artifact_local_digest");
     auto& r = f.got.response;
+    if (range && pinned_name == name) {
+        visit.count("artifact_local_range_reuse");
+    } else {
+        Handle dir(open(root, O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_RDONLY));
+        if (dir.fd < 0) throw Failure{"artifact_local_refused"};
+        Handle fd(openat(dir.fd, name.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+        struct stat st{};
+        ensure(fd.fd >= 0 && fstat(fd.fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size <= cap,
+               "artifact_local_refused");
+        auto source = fd.stream("rb");
+        auto bytes = read_file_at(source.get(), 0, st.st_size);
+        ensure(sha256_hex(bytes) == pins.str(name), "artifact_local_digest");
+        if (range) {
+            pinned_name = name;
+            pinned_bytes = std::move(bytes);
+        } else
+            r.body = std::move(bytes);
+    }
     if (range) {
-        ensure(range->start + range->size <= st.st_size, "artifact_range_mismatch");
+        ensure(range->start + range->size <= static_cast<long long>(pinned_bytes.size()), "artifact_range_mismatch");
         r.headers["content-range"] = "bytes " + std::to_string(range->start) + "-" +
-                                     std::to_string(range->start + range->size - 1) + "/" + std::to_string(st.st_size);
-        bytes = bytes.substr(range->start, range->size);
+                                     std::to_string(range->start + range->size - 1) + "/" +
+                                     std::to_string(pinned_bytes.size());
+        r.body = pinned_bytes.substr(range->start, range->size);
     }
     f.got.ok = true;
     r.status = range ? 206 : 200;
     r.url = r.final_url = f.url;
-    r.bytes = bytes.size();
+    r.bytes = r.body.size();
     r.headers["content-type"] = "application/octet-stream";
-    r.body = std::move(bytes);
 }
 
 namespace {
