@@ -148,12 +148,12 @@ std::string iso_with_offset(int y, int mo, int d, int h, int mi, int s, long off
     char buf[64];
     std::snprintf(buf, sizeof buf, "%04d-%02d-%02dT%02d:%02d:%02d", y, mo, d, h, mi, s);
     std::string out = buf;
-    long a = offset < 0 ? -offset : offset;
-    char z[16];
+    const auto a = offset < 0 ? 0UL - static_cast<unsigned long>(offset) : static_cast<unsigned long>(offset);
+    char z[32];
     if (a % 60)
-        std::snprintf(z, sizeof z, "%c%02ld:%02ld:%02ld", offset < 0 ? '-' : '+', a / 3600, (a % 3600) / 60, a % 60);
+        std::snprintf(z, sizeof z, "%c%02lu:%02lu:%02lu", offset < 0 ? '-' : '+', a / 3600, (a % 3600) / 60, a % 60);
     else
-        std::snprintf(z, sizeof z, "%c%02ld:%02ld", offset < 0 ? '-' : '+', a / 3600, (a % 3600) / 60);
+        std::snprintf(z, sizeof z, "%c%02lu:%02lu", offset < 0 ? '-' : '+', a / 3600, (a % 3600) / 60);
     return out + z;
 }
 

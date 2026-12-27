@@ -1,6 +1,7 @@
 #include "publication_research.hpp"
 
 #include <algorithm>
+#include <string_view>
 
 #include "corpus.hpp"
 #include "delegated_evidence.hpp"
@@ -18,7 +19,7 @@ using ai::fields;
 using json::Value;
 
 namespace {
-const Value& part(const Value& object, const std::string& field) {
+const Value& part(const Value& object, std::string_view field) {
     auto* result = object.find(field);
     require(result, "incomplete_research");
     return *result;

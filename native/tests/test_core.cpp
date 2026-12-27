@@ -1072,6 +1072,19 @@ capture = true
     CHECK(!reader_for("unknown"));
 }
 
+TEST(json_reads_use_exact_non_owning_key_slices) {
+    auto row = json::Value::object();
+    row.set("edition", 3);
+    row.set("edition-extra", "later");
+    const std::string_view fields = "xxedition-extra";
+    const auto key = fields.substr(2, 7);
+    CHECK_EQ(row.integer(key), 3);
+    CHECK_EQ(std::as_const(row).find(key)->as_int(), 3);
+    CHECK_EQ(row.str(fields.substr(2)), std::string("later"));
+    CHECK(row.erase(key));
+    CHECK(!row.has(key) && row.has("edition-extra"));
+}
+
 TEST(snapshot_member_hashes_the_exact_stream_and_refuses_overwrite_or_length_drift) {
     const auto dir = temp_dir(), path = dir + "/member";
     const std::string bytes(140000, '\0');

@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cmath>
 #include <map>
+#include <string_view>
 
 #include "rx.hpp"
 #include "util.hpp"
@@ -90,8 +91,8 @@ const std::map<std::string, std::vector<std::string>>& blocks() {
     throw ItemRefused(code, field, detail);
 }
 
-const std::string& text(const json::Value& v, const std::string& field) {
-    if (!v.is_string()) refuse(field, "must be a string");
+const std::string& text(const json::Value& v, std::string_view field) {
+    if (!v.is_string()) refuse(std::string(field), "must be a string");
     return v.as_string();
 }
 

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <future>
+#include <string_view>
 
 #include "rx.hpp"
 #include "util.hpp"
@@ -94,7 +95,8 @@ DeliveryTarget read_target(const json::Value& raw, const std::string& where) {
     return target;
 }
 
-const json::Value& required(Model& m, const std::string& key) {
+const json::Value& required(Model& m, std::string_view field) {
+    const std::string key(field);
     const auto* value = m.get(key);
     if (!value) refuse(m.where() + "." + key, "is required");
     return *value;

@@ -344,7 +344,7 @@ std::string utc_iso(double t) {
 
 std::string utc_stamp(double t) {
     struct tm tm = utc_tm(t, nullptr);
-    char buf[32];
+    char buf[80];
     std::snprintf(buf, sizeof buf, "%04d%02d%02dT%02d%02d%02dZ", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
                   tm.tm_hour, tm.tm_min, tm.tm_sec);
     return buf;
@@ -352,7 +352,7 @@ std::string utc_stamp(double t) {
 
 std::string utc_day(double t) {
     struct tm tm = utc_tm(t, nullptr);
-    char buf[16];
+    char buf[40];
     std::snprintf(buf, sizeof buf, "%04d-%02d-%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
     return buf;
 }

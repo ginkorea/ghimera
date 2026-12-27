@@ -79,7 +79,7 @@ Database open_database(const std::string& path, int mode) {
 }
 
 std::string file_digest(const std::string& path) {
-    std::unique_ptr<std::FILE, decltype(&std::fclose)> file(std::fopen(path.c_str(), "rb"), std::fclose);
+    File file(std::fopen(path.c_str(), "rb"), std::fclose);
     need(file != nullptr, "Naver snapshot file cannot be opened");
     return sha256_file(file.get(), std::filesystem::file_size(path));
 }

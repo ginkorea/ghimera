@@ -18,21 +18,21 @@ Value& Value::set(const std::string& key, Value v) {
     return o.back().second;
 }
 
-const Value* Value::find(const std::string& key) const {
+const Value* Value::find(std::string_view key) const {
     if (!is_object()) return nullptr;
     for (const auto& m : members())
         if (m.first == key) return &m.second;
     return nullptr;
 }
 
-Value* Value::find(const std::string& key) {
+Value* Value::find(std::string_view key) {
     if (!is_object()) return nullptr;
     for (auto& m : members())
         if (m.first == key) return &m.second;
     return nullptr;
 }
 
-bool Value::erase(const std::string& key) {
+bool Value::erase(std::string_view key) {
     if (!is_object()) return false;
     auto& o = members();
     for (auto it = o.begin(); it != o.end(); ++it)
@@ -40,12 +40,12 @@ bool Value::erase(const std::string& key) {
     return false;
 }
 
-std::string Value::str(const std::string& key, const std::string& fallback) const {
+std::string Value::str(std::string_view key, const std::string& fallback) const {
     const Value* v = find(key);
     return v && v->is_string() ? v->as_string() : fallback;
 }
 
-int64_t Value::integer(const std::string& key, int64_t fallback) const {
+int64_t Value::integer(std::string_view key, int64_t fallback) const {
     const Value* v = find(key);
     return v && v->is_int() ? v->as_int() : fallback;
 }

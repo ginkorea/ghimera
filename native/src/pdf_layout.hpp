@@ -18,7 +18,7 @@ struct Piece {  // words that stand together on one line
     bool bold = false, vertical = false, hyphen = false;  // hyphen: the last word goes on in the next line
     bool ocr = false;
     double confidence = 1;
-    std::vector<Words> words;  // the text in parts, when some of it is a link
+    std::vector<Words> words{};  // the text in parts, when some of it is a link
 
     void add(const std::string& more, const std::string& link);
 };

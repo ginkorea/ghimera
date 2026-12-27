@@ -81,7 +81,7 @@ void write_file_atomic(const std::string& path, const std::string& data, unsigne
 // Create exclusively; false when the path exists.
 bool create_exclusive(const std::string& path, const std::string& data, unsigned mode = 0600);
 bool create_exclusive(const std::string& path, std::FILE* data, uint64_t bytes, unsigned mode = 0600);
-using File = std::unique_ptr<std::FILE, decltype(&std::fclose)>;
+using File = std::unique_ptr<std::FILE, int (*)(std::FILE*)>;
 File anonymous_file(const std::string& directory);
 void reset_file(std::FILE* file);
 void seek_file(std::FILE* file, uint64_t offset = 0);

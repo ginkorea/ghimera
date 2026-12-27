@@ -93,7 +93,7 @@ const std::string kList = "seeds = [{ url = \"https://site.test/\", kind = \"lis
 TEST(a_locked_down_reader_answers_as_this_process_does) {
     const auto pages = std::make_shared<PageReader>(rules("no_bubblewrap.sh"));
     CHECK(pages->sealed());
-    for (const std::string site : {
+    for (const std::string& site : {
              kList + "cookies = { sid = \"secret\" }\ncookie_reason = \"r\"\n[sites.extraction]\nauthor = [\".by\"]\nbody = [\".gone\", \"article\"]\nrelocate_min_percent = 60\nlink_words = true\nrecord_reading = true\n"
                      "[sites.media]\ncapture = true\nkinds = [\"image\"]\nhosts = [\"site.test\"]\n",
              std::string("seeds = [{ url = \"https://site.test/feed\", kind = \"feed\", keep_document = true }]\nfollow = ['/news/']\n"),

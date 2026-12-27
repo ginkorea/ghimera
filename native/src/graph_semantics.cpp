@@ -18,11 +18,6 @@ namespace {
 [[noreturn]] void refuse(const std::string& why) { throw Refused("semantic_extraction_failed", why); }
 void need(bool holds, const char* why) { if (!holds) refuse(why); }
 
-Value without(Value v, const std::string& key) {
-    v.erase(key);
-    return v;
-}
-
 // Where `words` stand in `text`, in characters, none overlapping the one before.
 std::vector<size_t> occurrences(const std::string& text, const std::string& words) {
     std::vector<size_t> out;

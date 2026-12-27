@@ -21,7 +21,7 @@ struct ModelCall {
     json::Value model;    // model_identity(...)
     std::string request;  // the exact input
     bool wire = false;    // `request` is what goes over the network, not the arguments of the call
-    std::string url;      // the page it is about, if any
+    std::string url{};    // the page it is about, if any
     json::Value reranking = {};  // a rerank_reservation, which stands in the call's own row
 };
 

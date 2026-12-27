@@ -19,7 +19,7 @@ json::Value document_settings(const json::Value& machine, const json::Value& rec
 struct RunTools {
     struct Given {
         std::string documents;                     // --documents FILE, or none
-        json::Value assistance, local_documents;   // [human_assistance], and the run's own files, or null
+        json::Value assistance{}, local_documents{};   // [human_assistance], and the run's own files, or null
         std::function<double()> now;
         AttendedBrowser::Connect connect;          // what tests put in place of the person's browser
     };

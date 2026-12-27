@@ -5,6 +5,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "json.hpp"
@@ -79,7 +80,7 @@ public:
                               bool retain_origin = false, const MediaRecipe* media = nullptr) const = 0;
 };
 
-const ForumAdapter& forum_adapter(const std::string& dialect);
+const ForumAdapter& forum_adapter(std::string_view dialect);
 // The reader for a site whose forum is described by [sites.thread]. `site` must outlive it.
 std::unique_ptr<ForumAdapter> recipe_forum(const Site& site);
 // Parse >>N, >>N-M, >>N,M references (bounded, only earlier posts).

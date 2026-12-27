@@ -48,7 +48,7 @@ inline Value* at(Value& root, const std::string& path) {
 struct WebPage {
     std::string body, type = "text/html";
     int status = 200;
-    std::string location, disposition;
+    std::string location{}, disposition{};
 };
 
 // What Chromium does in one tab, as far as this collector asks for it.

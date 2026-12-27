@@ -6,6 +6,7 @@
 #include <initializer_list>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -61,16 +62,16 @@ public:
 
     // Object access. set() replaces an existing key in place (keeps its position).
     Value& set(const std::string& key, Value v);
-    const Value* find(const std::string& key) const;
-    Value* find(const std::string& key);
-    bool has(const std::string& key) const { return find(key) != nullptr; }
-    bool erase(const std::string& key);
+    const Value* find(std::string_view key) const;
+    Value* find(std::string_view key);
+    bool has(std::string_view key) const { return find(key) != nullptr; }
+    bool erase(std::string_view key);
     void push(Value v) { as_array().push_back(std::move(v)); }
     size_t size() const { return is_array() ? as_array().size() : is_object() ? members().size() : 0; }
 
     // Convenience readers with defaults (for objects).
-    std::string str(const std::string& key, const std::string& fallback = "") const;
-    int64_t integer(const std::string& key, int64_t fallback = 0) const;
+    std::string str(std::string_view key, const std::string& fallback = "") const;
+    int64_t integer(std::string_view key, int64_t fallback = 0) const;
 
     bool operator==(const Value& other) const;
 

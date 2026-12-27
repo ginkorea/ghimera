@@ -59,10 +59,10 @@ struct SearchProvider {
 };
 
 struct SearchAnswer {
-    std::string body;         // as received, for an engine with several exchanges the last one
+    std::string body{};       // as received, for an engine with several exchanges the last one
     long long bytes = 0;      // over all of them
     double seconds = 0;
-    std::vector<SearchHit> hits;
+    std::vector<SearchHit> hits{};
     std::string refused;      // why there are none, when the engine did not search
     bool cancelled = false, sent = true;
 };

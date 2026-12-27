@@ -825,12 +825,12 @@ void mark_anonymous(std::vector<ForumPost>& posts) {
     }
 }
 
-const ForumAdapter& forum_adapter(const std::string& dialect) {
+const ForumAdapter& forum_adapter(std::string_view dialect) {
     static const FivechAdapter fivech;
     static const PttAdapter ptt;
     if (dialect == "5ch") return fivech;
     if (dialect == "ptt") return ptt;
-    throw ForumError("unknown conversation dialect " + dialect);
+    throw ForumError("unknown conversation dialect " + std::string(dialect));
 }
 
 std::string transcript(const Conversation& c) {

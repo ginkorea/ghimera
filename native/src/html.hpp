@@ -100,11 +100,11 @@ struct Extracted {
     std::vector<std::string> links;
     std::vector<MediaPosition> media;
     std::string method;  // selectors | generic | pdf | link_only
-    std::vector<std::string> missed;  // the recipe's own selectors that found nothing: title, published, author, body
-    std::string page_language;        // what the page itself says
-    std::string page_address;         // the address its rel=canonical link names
-    json::Value language_check;       // how sure the language is, when it was told from the text
-    json::Value reading;  // how the page was read, when the recipe asks for it
+    std::vector<std::string> missed{};  // the recipe's own selectors that found nothing: title, published, author, body
+    std::string page_language{};      // what the page itself says
+    std::string page_address{};       // the address its rel=canonical link names
+    json::Value language_check{};     // how sure the language is, when it was told from the text
+    json::Value reading{};  // how the page was read, when the recipe asks for it
 };
 
 Extracted extract_item(const std::string& body, const std::string& content_type_header, const std::string& url,
