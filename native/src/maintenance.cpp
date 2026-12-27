@@ -226,7 +226,7 @@ struct Inventory {
     Repack* repack = nullptr;
     bool originals = false;
     long long checked = 0;
-    long long bytes = 0, files = 0;
+    long long bytes = 0, files = 0, allocated = 0;
     Sha256 hash;
     void visit(const fs::path& dir, const fs::path& dest = {}) {
         std::set<fs::path> entries;
@@ -259,7 +259,8 @@ struct Inventory {
                 ++checked;
             }
             const auto digest = sha256_file(file.get(), st.st_size);
-            if (bundle) bundle->file(path, digest, st.st_size, fd);
+            allocated += st.st_blocks * 512;
+            if (bundle) bundle->file(path, digest, st.st_size, st.st_blocks, fd);
             require(hash.update("F" + digest), "snapshot digest failure");
             if (repack && dest.empty()) repack->measure(path, st.st_size);
             else if (repack) repack->copy(path, dest / name, digest, fd, st.st_size);
@@ -383,6 +384,7 @@ Value maintenance(const std::vector<std::string>& command) {
     report.set("sha256", digest);
     report.set("files", inventory.files);
     report.set("bytes", inventory.bytes);
+    report.set("allocated_bytes", inventory.allocated);
     if (action == "audit" || backup) {
         const auto now = now_seconds();
         const auto free = static_cast<long long>(fs::space(root).available);
@@ -399,7 +401,8 @@ Value maintenance(const std::vector<std::string>& command) {
             const double rate = (inventory.bytes - old.integer("bytes")) / interval;
             report.set("bytes_per_second", rate);
             report.set("estimated_seconds_to_full", rate > 0 ? Value(free / rate) : Value());
-        }
+            if (bundled) bundle.capacity(report, old, interval);
+        } else if (bundled) bundle.capacity(report);
     }
     if (repack) {
         repack->review(target, digest, report);

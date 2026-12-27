@@ -10,10 +10,13 @@
 #include "state.hpp"
 #include "transfer_prefix.hpp"
 #include <sys/file.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
 #include "util.hpp"
 #include <zlib.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <algorithm>
 #include <array>
 #include <set>
 
@@ -157,10 +160,13 @@ void Bundle::raw_link(const fs::path& directory, const json::Value& row) {
     ++checked_raw_;
 }
 
-void Bundle::file(const fs::path& path, const std::string& digest, long long size, int fd) {
+void Bundle::file(const fs::path& path, const std::string& digest, long long size, long long blocks, int fd) {
     const auto rel = path.lexically_relative(root_);
     const auto name = path.filename().string();
-    sizes_[rel.begin()->string()] += size;
+    auto& store = stores_[rel.begin()->string()];
+    store.logical += size;
+    store.allocated += blocks * 512;
+    ++store.files;
     if (*rel.begin() == "originals") {
         if (path.parent_path() != root_ / "originals") throw std::runtime_error("unexpected original store directory");
         if (name.starts_with(".partial-")) {
@@ -240,11 +246,69 @@ void Bundle::reclaim(json::Value& report, bool apply) const {
     report.set("applied", apply);
 }
 
+// Account regular file extents separately from logical lengths. Shared
+// extents remain attributed to each file, never counted as free space.
+void Bundle::capacity(json::Value& report, const json::Value& earlier, double interval) const {
+    using json::Value;
+    auto stores = Value::object();
+    auto volumes = Value::object();
+    for (const auto& entry : fs::directory_iterator(root_)) {
+        struct stat info{};
+        struct statvfs stats{};
+        if (::lstat(entry.path().c_str(), &info) || !S_ISDIR(info.st_mode) || ::statvfs(entry.path().c_str(), &stats))
+            throw std::runtime_error("capacity measurement failed");
+        const auto volume = sha256_hex(std::to_string(info.st_dev) + ":" + std::to_string(stats.f_fsid));
+        const auto name = entry.path().filename().string();
+        const Store s = stores_.contains(name) ? stores_.at(name) : Store{};
+        auto value = ai::fields(
+            {{"volume", volume}, {"logical_bytes", s.logical}, {"allocated_bytes", s.allocated}, {"files", s.files}});
+        if (const auto* past = earlier.find("store_usage"); past && past->is_object() && interval > 0) {
+            const auto* prior = past->find(name);
+            if (prior && prior->str("volume") == volume && prior->integer("logical_bytes", -1) >= 0 &&
+                prior->integer("allocated_bytes", -1) >= 0) {
+                value.set("logical_bytes_per_second", (s.logical - prior->integer("logical_bytes")) / interval);
+                value.set("allocated_bytes_per_second", (s.allocated - prior->integer("allocated_bytes")) / interval);
+            }
+        }
+        stores.set(name, value);
+        if (!volumes.has(volume))
+            volumes.set(volume, ai::fields({{"available_bytes", stats.f_bavail * stats.f_frsize},
+                                            {"available_inodes", stats.f_files == 0 ? Value() : Value(stats.f_favail)},
+                                            {"stores", Value::array()},
+                                            {"estimated_seconds_to_full", Value()}}));
+        volumes.find(volume)->find("stores")->push(name);
+    }
+    // Aggregate growth of colocated stores once. Never give each store the
+    // entire volume's capacity independently, or extrapolate after a move.
+    for (auto& [volume, sample] : volumes.members()) {
+        const auto* prior = earlier.find("volumes");
+        if (!prior || !prior->is_object() || !prior->has(volume) || interval <= 0) continue;
+        const auto* members = prior->find(volume)->find("stores");
+        if (!members || !members->is_array() || members->size() != sample.find("stores")->size()) continue;
+        double growth = 0;
+        bool measured = true;
+        for (const auto& store : sample.find("stores")->as_array()) {
+            const auto* rate = stores.find(store.as_string())->find("allocated_bytes_per_second");
+            if (!rate ||
+                std::find(members->as_array().begin(), members->as_array().end(), store) == members->as_array().end()) {
+                measured = false;
+                break;
+            }
+            growth += rate->as_number();
+        }
+        if (!measured) continue;
+        sample.set("allocated_bytes_per_second", growth);
+        if (growth > 0) sample.set("estimated_seconds_to_full", sample.integer("available_bytes") / growth);
+    }
+    report.set("store_usage", std::move(stores));
+    report.set("volumes", std::move(volumes));
+}
+
 void Bundle::report(json::Value& report) const {
     verify_required(*this);
     auto sizes = json::Value::object();
-    for (const auto& [name, bytes] : sizes_)
-        sizes.set(name, bytes);
+    for (const auto& [name, store] : stores_)
+        sizes.set(name, store.logical);
     report.set("store_bytes", sizes);
     report.set("private_objects", objects_.size());
     report.set("original_references", records_);

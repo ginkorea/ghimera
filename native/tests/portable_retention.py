@@ -48,7 +48,26 @@ def check_archive(binary, b, removed):
             assert checked["removed"] == int(removed) and checked["projections"] == 1
             return proof
 
-        audited()
+        before = audited()
+        earlier = b.root / "prior-report"
+        earlier.write_text(json.dumps(before))
+        added = root / "authority/record"
+        added.write_bytes(os.urandom(16517))
+        after = maintenance(binary, "bundle", "audit", root, earlier)
+        stores = after["store_usage"]
+        assert sum(store["logical_bytes"] for store in stores.values()) == after["bytes"]
+        assert (
+            sum(store["allocated_bytes"] for store in stores.values()) == after["allocated_bytes"]
+        )
+        assert sum(store["files"] for store in stores.values()) == after["files"]
+        change = stores["authority"]
+        medium = after["volumes"][change["volume"]]
+        assert "authority" in medium["stores"]
+        assert change["logical_bytes_per_second"] > 0
+        if added.stat().st_blocks:
+            assert medium["estimated_seconds_to_full"] > 0
+            assert medium["allocated_bytes_per_second"] == change["allocated_bytes_per_second"]
+        added.unlink()
         database = root / "state/watch-state.sqlite3"
         with sqlite3.connect(database) as db:
             saved = db.execute("SELECT digest FROM publication_manifest").fetchone()[0]
