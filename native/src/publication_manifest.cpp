@@ -74,6 +74,8 @@ Value content(const Manifest& m) {
                  grant.originals == "metadata"),
             "invalid_approval");
     const auto result = m.mode == "research";
+    require(!result || m.source == "research", "invalid_scope");
+    require(m.mode != "request" || (m.subject.starts_with("req-") && m.subject.size() > 4), "invalid_scope");
     const auto metadata = grant.originals == "metadata";
     if (metadata) {
         require(!result && !grant.media && !grant.protected_data && m.format == "ghimera.publication-metadata/1" &&

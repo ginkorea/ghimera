@@ -1,6 +1,7 @@
 #include "publication_research.hpp"
 
 #include <algorithm>
+#include <set>
 #include <string_view>
 
 #include "corpus.hpp"
@@ -27,7 +28,8 @@ const Value& part(const Value& object, std::string_view field) {
 
 void check_material(const Value& doc, const Manifest& m) {
     require(!record::given(doc, "local_input") && !record::given(doc, "human_browser") &&
-                !record::given(doc, "source_session"),
+                !record::given(doc, "source_session") && !record::given(doc, "source_refresh") &&
+                !record::given(doc, "challenge_use") && !record::given(part(doc, "verdict"), "model_call"),
             "private_source_context");
     if (const auto* images = doc.find("images"))
         require(!images->size() || m.approval.media, "media_disclosure_denied");
@@ -38,10 +40,25 @@ void check_material(const Value& doc, const Manifest& m) {
             check_material(copy, m);
 }
 
-// Never export the configuration tree, prompts, provider log, machine
-// bindings or private journal. Keep source records byte-for-byte citable.
+// The research receipt covers the complete private result. Only origin
+// commitments and citable material belong in its public projection.
+Value source_page(const Value& document) {
+    auto page = document;
+    auto clear_model = [](Value& item) {
+        if (auto* reading = item.find("verdict")) reading->set("model_call", nullptr);
+    };
+    clear_model(page);
+    if (auto* copies = page.find("occurrences"))
+        for (auto& copy : copies->as_array())
+            clear_model(copy);
+    return page;
+}
+
 Value project(const Value& job, const Value& request, const Value& result, bool profile) {
     const auto& harvest = part(result, "harvest");
+    auto documents = Value::array();
+    for (const auto& doc : part(harvest, "documents").as_array())
+        documents.push(source_page(doc));
     auto claims = Value::array();
     if (record::given(result, "answer")) claims = part(part(result, "answer"), "claims");
     auto coverage = Value::array();
@@ -57,14 +74,19 @@ Value project(const Value& job, const Value& request, const Value& result, bool 
                        {"request_sha256", ai::content_digest_of(request)},
                        {"seal", part(job, "archive")},
                        {"goal", part(harvest, "goal")},
-                       {"documents", part(harvest, "documents")},
+                       {"documents", std::move(documents)},
                        {"questions", part(result, "questions")},
                        {"assessments", std::move(coverage)},
                        {"claims", std::move(claims)},
                        {"status", result.str("status")},
                        {"stop_reason", result.str("stop_reason")}});
-    for (auto name : {"retained_sources", "delegation"})
-        if (record::given(harvest, name)) out.set(name, part(harvest, name));
+    if (const auto* held = harvest.find("retained_sources")) {
+        auto saved = Value::array();
+        for (const auto& record : held->as_array())
+            saved.push(fields({{"document", part(record, "document")}, {"origin", part(record, "origin")}}));
+        out.set("retained_sources", std::move(saved));
+    }
+    if (record::given(harvest, "delegation")) out.set("delegation", part(harvest, "delegation"));
     out.set("sha256", ai::content_digest_of(out));
     return out;
 }
@@ -83,12 +105,61 @@ std::optional<Member> referenced_original(const Value& parcel, const Manifest& m
     return Member{"original", "originals/" + sha, sha, artifact->integer("size", -1), {}, 0};
 }
 
+void check_assessments(const Value& parcel, const research::Pages& pages, Counts& counts) {
+    std::set<std::string> questions;
+    for (const auto& raw : part(parcel, "questions").as_array()) {
+        const auto question = record::read("Question", raw);
+        require(questions.insert(question.str("id")).second, "duplicate_question");
+    }
+    auto check = [&](const Value& statement) {
+        for (const auto& citation : part(statement, "citations").as_array()) {
+            require(std::any_of(pages.begin(), pages.end(),
+                                [&](const auto& page) {
+                                    return page->sha256 == citation.str("document_sha256") &&
+                                           ai::citation_matches(citation, *page);
+                                }),
+                    "unverified_citation");
+            ++counts.citations;
+        }
+    };
+    long long previous = 0;
+    for (const auto& round : part(parcel, "assessments").as_array()) {
+        const auto& number = part(round, "round");
+        require(round.size() == 2 && number.is_int() && number.as_int() > previous, "assessment_order");
+        previous = number.as_int();
+        std::set<std::string> covered;
+        for (const auto& raw : part(round, "coverage").as_array()) {
+            const auto statement = record::read("Coverage", raw);
+            require(covered.insert(statement.str("question_id")).second, "coverage_mismatch");
+            check(statement);
+        }
+        require(covered == questions, "coverage_mismatch");
+    }
+    const auto& claims = part(parcel, "claims").as_array();
+    const bool answered = parcel.str("status") == "answered";
+    const auto reason = parcel.str("stop_reason");
+    require(answered == !claims.empty() && answered == (reason == "answered") &&
+                (answered || reason == "rounds_exhausted" || reason == "failed" || reason == "saturated"),
+            "answer_mismatch");
+    std::set<std::string> about;
+    for (const auto& raw : claims) {
+        require(part(raw, "citations").size() > 0, "missing_citation");
+        const auto claim = record::read("Claim", raw);
+        for (const auto& id : part(claim, "question_ids").as_array())
+            about.insert(id.as_string());
+        check(claim);
+    }
+    require(!answered || about == questions, "answer_mismatch");
+}
+
 Counts inspect(const Manifest& m, Value parcel, const Locate& locate) {
     unique_fields(parcel);
     check_disclosure(parcel);
     auto proof = parcel.str("sha256");
     require(parcel.erase("sha256") && proof == ai::content_digest_of(parcel), "research_mismatch");
-    const auto& seal = part(parcel, "seal");
+    const auto entries = 14u + parcel.has("retained_sources") + parcel.has("delegation");
+    require(parcel.size() == entries && part(parcel, "profile").is_bool(), "research_fields");
+    const auto seal = record::read("ArchiveReceipt", part(parcel, "seal"));
     require(parcel.str("schema") == m.format && parcel.str("run_id") == m.subject &&
                 digest(parcel.str("recipe_sha256")) && digest(parcel.str("policy_sha256")) &&
                 digest(parcel.str("request_sha256")) && seal.str("run_id") == m.subject &&
@@ -103,20 +174,26 @@ Counts inspect(const Manifest& m, Value parcel, const Locate& locate) {
     Counts counts;
     counts.records = 1;
     research::Pages direct;
-    auto add = [&](const Value& raw) {
+    auto add = [&](const Value& raw, const Value* origin = nullptr) {
         auto doc = record::read("Document", raw);
         check_material(doc, m);
+        if (origin) {
+            const auto provenance = record::read("GraphRetainedOrigin", *origin);
+            require(ai::record_digest(doc) == provenance.str("document_sha256"), "retained_source_mismatch");
+        }
         corpus::read_original(doc);
         direct.push_back(std::make_shared<const ai::KeptPage>(ai::page_of(doc)));
     };
     for (const auto& doc : part(parcel, "documents").as_array())
         add(doc);
     if (const auto* saved = parcel.find("retained_sources"))
-        for (const auto& member : saved->as_array())
-            add(part(member, "document"));
+        for (const auto& member : saved->as_array()) {
+            require(member.size() == 2, "research_fields");
+            add(part(member, "document"), &part(member, "origin"));
+        }
     auto pages = research::evidence_of(direct);
     counts.originals = pages.size();
-    const auto& goal = part(parcel, "goal");
+    const auto goal = record::read("Goal", part(parcel, "goal"));
     const auto member = referenced_original(parcel, m);
     require(m.objects.size() == (member ? 2 : 1), "object_inventory_mismatch");
     require(parcel.has("delegation") == goal.has("delegation_sha256"), "delegation_mismatch");
@@ -140,24 +217,7 @@ Counts inspect(const Manifest& m, Value parcel, const Locate& locate) {
         counts.relationships += part(*evidence, "relationships").size();
         pages.insert(pages.end(), extra.begin(), extra.end());
     }
-    auto check = [&](const Value& statement) {
-        for (const auto& citation : part(statement, "citations").as_array()) {
-            require(std::any_of(pages.begin(), pages.end(),
-                                [&](const auto& page) {
-                                    return page->sha256 == citation.str("document_sha256") &&
-                                           ai::citation_matches(citation, *page);
-                                }),
-                    "unverified_citation");
-            ++counts.citations;
-        }
-    };
-    for (const auto& round : part(parcel, "assessments").as_array())
-        for (const auto& statement : part(round, "coverage").as_array())
-            check(statement);
-    for (const auto& claim : part(parcel, "claims").as_array()) {
-        require(part(claim, "citations").size() > 0, "missing_citation");
-        check(claim);
-    }
+    check_assessments(parcel, pages, counts);
     return counts;
 }
 
