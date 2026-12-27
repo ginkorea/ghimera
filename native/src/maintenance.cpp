@@ -84,6 +84,21 @@ void check_db(const fs::path& root, Value& report, Bundle* bundle = nullptr) {
           "WHERE c.kind='catalog' AND c.id='active' AND s.id IS NULL", "missing active catalog");
     empty("SELECT 1 FROM native_outbox WHERE item_offset < 0 OR item_offset > coalesce(item_total,json_array_length(items)) "
           "OR attempt_count<0 LIMIT 1", "invalid delivery cursor");
+    if (bundle) {
+        empty("SELECT 1 FROM native_outbox WHERE item_offset+attempt_count > json_array_length(items) "
+              "OR item_total <> json_array_length(items) LIMIT 1", "invalid delivery reservation");
+        // Read shared originals once, with the same fallback to inline bodies used by delivery.
+        Sql bodies(ptr, "SELECT sha,body FROM native_outbox_raw WHERE length(body)>0 "
+                        "UNION ALL SELECT o.raw_sha,o.raw_body FROM native_outbox o "
+                        "LEFT JOIN native_outbox_raw r ON r.sha=o.raw_sha "
+                        "WHERE o.raw_sha<>'' AND coalesce(length(r.body),0)=0");
+        long long checked = 0;
+        while (bodies.step()) {
+            require(sha256_hex(bodies.bytes(1)) == bodies.bytes(0), "pending original digest mismatch");
+            ++checked;
+        }
+        report.set("checked_pending_originals", checked);
+    }
     long long packed = 0, verified = 0, external = 0;
     const auto check_batch = [&](const Value& batch) {
         const auto store = batch.str("store");

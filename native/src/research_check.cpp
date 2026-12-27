@@ -48,8 +48,10 @@ const Array& items(const Value& from, const char* key) {  // a list that is empt
 
 class Check {
 public:
-    Check(const Recipe& recipe, const Value& result)
-        : recipe_(recipe), config_(recipe.record), result_(result), harvest_(*result.find("harvest")), question_(harvest_.find("goal")->str("text")), rows_(items(harvest_, "ledger")) {
+    Check(const Recipe& recipe, const Value& result, const char* originals = nullptr)
+        : originals_(originals), recipe_(recipe), config_(recipe.record), result_(result),
+          harvest_(*result.find("harvest")), question_(harvest_.find("goal")->str("text")),
+          rows_(items(harvest_, "ledger")) {
         for (const auto& row : rows_) log_.push_back(&row);
     }
 
@@ -148,7 +150,7 @@ private:
             const auto* p = evidence->find("request");
             holds(p && p->has("languages") && evidence->str("sha256") == goal.str("delegation_sha256"), "delegation commitment");
             auto question = fields({{"intent", goal.str("text")}, {"seeds", *goal.find("seeds")}, {"languages", *p->find("languages")}});
-            try { delegated_ = delegation::verify(*evidence, p->str("run_id"), question); }
+            try { delegated_ = delegation::verify(*evidence, p->str("run_id"), question, originals_); }
             catch (const std::exception&) { holds(false, "delegated source, scope or receipt"); }
         }
         if (const auto* kept = harvest_.find("retained_sources"))
@@ -660,6 +662,7 @@ private:
         holds(about == ids, "a question that the answer leaves out");
     }
 
+    const char* originals_;
     const Recipe& recipe_;
     const Value &config_, &result_, &harvest_;
     const std::string question_;
@@ -679,14 +682,13 @@ void check_result(const Value& raw) {
     Check(recipe, result).run();
 }
 
-void check_against_records(const Recipe& recipe, const std::string& run_id, const Value& request, const Value& result) {
-    check_result(result);
+static void check_seal(const Recipe& recipe, const std::string& run_id, const Value& request, const Value& result) {
     const auto& harvest = *result.find("harvest");
     const auto& goal = *harvest.find("goal");
     holds(*harvest.find("receipt")->find("effective_config") == recipe.record, "another recipe");
     holds(goal.str("text") == request.str("intent") && *goal.find("seeds") == *request.find("seeds"), "another question");
     if (auto evidence = harvest.find("delegation"))
-        holds(evidence->find("request")->str("run_id") == run_id && (!request.has("delegation") || *request.find("delegation") == *evidence), "another bounded return");
+        holds(evidence->find("request") && evidence->find("request")->str("run_id") == run_id && (!request.has("delegation") || *request.find("delegation") == *evidence), "another bounded return");
     else holds(!request.has("delegation"), "bounded return missing");
     if (!recipe.journal) throw JournalError("the recipe keeps no log of the run");
     const auto report = read_journal(*recipe.journal, run_id);
@@ -712,6 +714,24 @@ void check_against_records(const Recipe& recipe, const std::string& run_id, cons
     const auto* kept = summary.find("retained_documents");
     holds(*summary.find("receipt") == *harvest.find("receipt"), "another receipt");
     holds(*summary.find("documents") == Value(documents) && (kept ? *kept == Value(retained) : retained.empty()), "other pages");
+}
+
+void check_retained(const std::string& run_id, const Value& request, const Value& result,
+                    const std::string& journals, const std::string& originals) {
+    const auto& harvest = *result.find("harvest");
+    auto recipe = Recipe::of_record(*harvest.find("receipt")->find("effective_config"));
+    holds(recipe.journal.has_value() && result.str("schema") != "chimera.research-result/1", "missing verifiable journal");
+    recipe.journal->directory = journals;
+    Check(recipe, result, originals.c_str()).run();
+    check_seal(recipe, run_id, request, result);
+}
+
+void check_against_records(const Recipe& recipe, const std::string& run_id, const Value& request, const Value& result) {
+    check_result(result);
+    check_seal(recipe, run_id, request, result);
+    const auto& harvest = *result.find("harvest");
+    const auto& goal = *harvest.find("goal");
+    const auto& ledger = harvest.find("ledger")->as_array();
     if (recipe.section("source_work")) holds(SourceWork::open(*recipe.journal, run_id)->report().unresolved.empty(), "a page's work was not finished");
     if (const auto* graph = recipe.section("graph"); graph && graph->find("enabled")->as_bool()) {
         const auto* held = harvest.find("graph");

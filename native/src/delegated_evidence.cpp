@@ -259,7 +259,7 @@ Value assemble(State& state, const Value& request, const Value& receipt) {
     return evidence;
 }
 
-Pages verify(const Value& evidence, const std::string& run, const Value& question) {
+Pages verify(const Value& evidence, const std::string& run, const Value& question, const char* directory) {
     const auto& p = part(evidence, "request");
     auto copy = evidence;
     copy.erase("sha256");
@@ -314,7 +314,7 @@ Pages verify(const Value& evidence, const std::string& run, const Value& questio
         bytes += raw.size();
     }
     if (auto a = p.find("artifact"); a && a->has("sha256") && !rows.empty()) {
-        require(rows.size() == 1 && originals.size() == 1 && artifacts::verify_reference(*a));
+        require(rows.size() == 1 && originals.size() == 1 && artifacts::verify_reference(*a, directory));
         bytes += a->integer("size");
     }
     require(bytes == counters.integer("bytes"));

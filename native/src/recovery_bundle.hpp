@@ -19,7 +19,10 @@ public:
     void reclaim(json::Value&, bool apply) const;
 
 private:
-    std::filesystem::path root_;
+    bool verify_research(const std::filesystem::path& path) const;
+    void raw_link(const std::filesystem::path& directory, const json::Value& row);
+    std::filesystem::path root_, last_raw_;
+    long long checked_raw_ = 0;
     std::map<std::string, long long> expected_, objects_, sizes_;
     std::map<std::string, std::pair<std::string, long long>> transfers_;
     std::set<std::string> protected_;

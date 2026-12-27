@@ -20,7 +20,7 @@ from test_service_command import fixture
 
 def maintenance(binary, *args):
     result = subprocess.run([binary, "maintenance", *args], capture_output=True)
-    assert result.returncode == 0, (args, result.stderr)
+    assert result.returncode == 0, (args, result.returncode, result.stdout, result.stderr)
     return json.loads(result.stdout)
 
 
@@ -66,6 +66,8 @@ def fenced(f):
     authority = root / "authority"
     authority.mkdir(mode=0o700, exist_ok=True)
     shutil.copyfile(f.root / "decisions.toml", authority / "decisions.toml")
+    if (f.root / "names.json").exists():
+        shutil.copyfile(f.root / "names.json", authority / "bindings.json")
     names = ("state", "out", "research", "runs", "originals")
     for name in names:
         folder = f.root / name
@@ -263,7 +265,7 @@ def main():
     if not __debug__:
         parser.error("qualification requires enabled assertions")
     cli, injected = str(args.packaged.resolve()), str(args.instrumented.resolve())
-    for case in args.cases or (
+    cases = (
         "backup",
         "reclaim",
         "admit",
@@ -273,7 +275,12 @@ def main():
         "debit",
         "return",
         "release",
-    ):
+    )
+    if set(args.cases).difference(cases):
+        parser.error(
+            "select a boundary without a before- or after- prefix from " + ", ".join(cases)
+        )
+    for case in args.cases or cases:
         if case == "backup":
             verified_backup(cli, injected)
             continue

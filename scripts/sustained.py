@@ -17,6 +17,7 @@ from pathlib import Path
 from benchmark_delegation import distribution
 from benchmark_service import usage, write_calls
 from control_delegation import read_items
+from control_resilience import fenced, maintenance
 from endurance import check_research
 from test_service_command import research_fixture, wait_until
 
@@ -97,7 +98,10 @@ def faults(binary):
         ],
         check=True,
     )
-    subprocess.run([ROOT / "scripts/check-recovery.sh", Path(binary).parents[1]], check=True)
+    stage = Path(binary).parents[1]
+    for script in ("check-recovery.sh", "check-evidence-pressure.sh"):
+        subprocess.run([ROOT / "scripts" / script, stage], check=True)
+    subprocess.run([sys.executable, ROOT / "native/tests/control_receivers.py", binary], check=True)
 
 
 def fault_cycle(binary):
@@ -170,6 +174,9 @@ def wave(f, number):
     check_research(f, research)
     retired = f.http("POST", "/v1/operations/research/retire", dict(run_id=research, apply=True))
     assert retired["applied"]
+    capacity = f.http("GET", "/v1/operations")["research"]
+    assert capacity["occupied"] == 0 and capacity["pending_returns"] == 0
+    assert capacity["retired"] == number + 1
     return bounded, time.monotonic() - now, queued
 
 
@@ -187,7 +194,28 @@ def run(binary, seconds, restart, with_faults):
         settings = install(f)
         emit(
             "start",
-            hardware=platform.uname()._asdict(),
+            hardware={
+                "system": platform.system(),
+                "machine": platform.machine(),
+                "release": platform.release(),
+            },
+            with_faults=with_faults,
+            load={"watch_seconds": 60, "missions": 6, "research": 1, "pause_seconds": 12},
+            fault_interval_seconds=7200,
+            inputs={
+                name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
+                for name in (
+                    "scripts/benchmark_artifacts.py",
+                    "scripts/check-evidence-pressure.sh",
+                    "scripts/check-recovery.sh",
+                    "scripts/evidence_pressure.py",
+                    "scripts/recovery_trial.py",
+                    "native/tests/control_receivers.py",
+                    "native/tests/control_resilience.py",
+                    "native/tests/test_service_command.py",
+                    "native/tests/fixtures/research_golden.json",
+                )
+            },
             revision=subprocess.check_output(
                 ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
             ).strip(),
@@ -329,9 +357,25 @@ def run(binary, seconds, restart, with_faults):
             + size(f.root / "research")
             + size(f.root / "runs")
         )
+        verification = time.monotonic()
+        completed = 0
+        for folder in (state_dir / "missions").iterdir():
+            rows = read_items(folder)
+            assert len(rows) == 2 and {row["version"] for row in rows} == {1}
+            assert len({row["url"] for row in rows}) == 2
+            completed += 1
+        assert completed == len(waves) * 6
+        with fenced(f) as installation:
+            summary = maintenance(binary, "bundle", "audit", installation)
+            assert summary["checked_research_archives"] == len(waves)
+            assert summary["checked_raw_links"] == 2 * completed
+            assert summary["pending_deliveries"] == 0
         emit(
             "passed",
             seconds=now - start,
+            verified_archives=summary["checked_research_archives"],
+            verified_mission_records=summary["checked_raw_links"],
+            verification_seconds=time.monotonic() - verification,
             edits=len(changes),
             watch=distribution(changes),
             missions=len(waves) * 6,

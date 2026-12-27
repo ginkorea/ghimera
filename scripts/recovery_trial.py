@@ -60,6 +60,7 @@ def verify_restore(f, study, evidence):
     authority = root / "authority"
     authority.mkdir(mode=0o700)
     shutil.copy(f.root / "decisions.toml", authority)
+    shutil.copyfile(f.root / "names.json", authority / "bindings.json")
     snapshot = f.root / "archive"
     destination = f.root / "restored"
 

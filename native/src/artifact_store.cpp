@@ -66,8 +66,8 @@ void Session::local_read(File& f, const Value& pins, std::optional<Range> range,
 }
 
 namespace {
-int store() {
-    auto path = std::getenv("GHIMERA_ARTIFACT_STORE");
+int store(const char* path = nullptr) {
+    if (!path) path = std::getenv("GHIMERA_ARTIFACT_STORE");
     if (!path || *path != '/') return -1;
     Handle dir(open(path, O_RDONLY | O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC));
     struct stat st{};
@@ -82,10 +82,10 @@ bool regular(int fd, long long size) {
            st.st_size == size;
 }
 }  // namespace
-bool verify_reference(const Value& a) {
+bool verify_reference(const Value& a, const char* directory) {
     const auto key = a.str("sha256");
     if (key.size() != 64 || !safe_name(key) || a.integer("size") <= 0) return false;
-    Handle dir(store());
+    Handle dir(store(directory));
     if (dir.fd < 0) return false;
     Handle input(openat(dir.fd, key.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
     if (!regular(input.fd, a.integer("size"))) return false;
