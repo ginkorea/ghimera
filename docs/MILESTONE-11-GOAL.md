@@ -121,6 +121,12 @@ approvals, resource budgets, delivery and recovery state independent.
   replay must issue zero network requests. Preserve authentication,
   subscription, encryption and access restrictions. Do not expose credentials,
   signed URLs or protected content through operational diagnostics.
+- Preview which stores and recipients would receive a full response, file
+  or selected excerpt. Test a permitted cell in a workbook containing an
+  unrelated restricted sheet. Permission to cite the cell must never grant
+  permission to transfer the whole workbook. Require independent approval
+  for full originals at each destination. Refuse the route if its required
+  storage or disclosure exceeds the grant.
 - Bound requests, retries, provider units, elapsed time, transfer and
   expanded bytes, object counts, nesting, memory, temporary storage and
   concurrency. Stream large objects. Reject unsafe paths, external entity
@@ -162,6 +168,11 @@ and failures only. Test doubles alone cannot qualify the acquisition path.
    missions. Prove the frozen freshness targets, fair progress, independent
    cursors and bounded resource use. Test unavailable storage, temporary
    space exhaustion and malformed containers without losing prior evidence.
+   Repeat the Milestone 10 burst of 20 studies with one research worker,
+   then exceed the configured queue capacity. Measure queue depth, oldest
+   wait and drain time through research completion. Verify backpressure
+   and recovery without repeated acquisition or extra provider charges.
+   Document capacity settings justified by those measurements.
 6. Verify upgrades and rollback against existing configurations, saved
    state and evidence. Keep the Milestone 7–10 regression fixtures passing.
 
@@ -208,3 +219,5 @@ citation integrity, authorization, recovery, freshness, resource use,
 before-and-after performance, test results, architectural improvements,
 limitations and recommended Milestone 12 priorities. Do not push, tag,
 publish a release or deploy without explicit authorization.
+Record each recommendation in the relevant roadmap stage or next goal
+with a concrete verification criterion.

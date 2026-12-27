@@ -7,6 +7,9 @@ The [Milestone 7 results and reader matrix](MILESTONE-7.md) and
 [Milestone 9 application and API assessment](MILESTONE-9.md) and
 [Milestone 10 dedicated acquisition results](MILESTONE-10.md) supplement the
 [profile guide](PROFILES.md). The sequence below records the original scope.
+The [Milestone 11 implementation goal](MILESTONE-11-GOAL.md) carries forward
+the archive, document and media priorities and the research capacity and
+disclosure checks from Milestone 10.
 
 ## Goal
 
@@ -219,6 +222,8 @@ or set a maximum file size. Lint findings are review leads, not a defect count.
 Within each milestone, prioritize work by the additional usable evidence it
 recovers on held-out fixtures. Record proposed changes of scope separately
 for review. Keep later milestones out of the current implementation.
+When closing a milestone, record each recommended follow-up in the relevant
+roadmap stage or implementation goal, with a way to verify completion.
 
 | Stage | Work | Proof of improvement |
 | --- | --- | --- |
