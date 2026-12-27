@@ -156,7 +156,10 @@ int __wrap_sqlite3_exec(sqlite3* db, const char* sql, sqlite3_callback callback,
         return __real_sqlite3_exec(db, ddl.c_str(), callback, arg, error);
     }
     if (command.starts_with("PRAGMA page_size=")) {
-        const auto* size = std::getenv("GHN_PROFILE_PAGE");
+        const auto* name = sqlite3_db_filename(db, "main");
+        const auto* size =
+            std::getenv(name && std::string_view(name).ends_with("/operations.sqlite") ? "GHN_PROFILE_WORK_PAGE"
+                                                                                       : "GHN_PROFILE_PAGE");
         if (size) {
             const std::string_view given(size);
             if (given != "512" && given != "1024" && given != "2048" && given != "4096") return SQLITE_MISUSE;

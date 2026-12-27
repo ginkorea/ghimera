@@ -130,6 +130,7 @@ SourceWork::SourceWork(const JournalPolicy& journal, std::string run_id, const V
                                                   policy_.find("database_timeout_seconds")->as_number(), create);
     if (create) {
         must(database_->take_writer(), "the new store is already taken");
+        database_->script("PRAGMA page_size=512");
         database_->transaction([&] {
             database_->script("CREATE TABLE binding(id INTEGER PRIMARY KEY CHECK(id=1), schema TEXT NOT NULL, header TEXT NOT NULL, operation_count INTEGER NOT NULL);"
                               "CREATE TABLE operations(id TEXT PRIMARY KEY, sequence INTEGER UNIQUE NOT NULL, payload BLOB NOT NULL, sha256 TEXT NOT NULL);");
