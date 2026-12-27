@@ -327,6 +327,11 @@ TEST(publication_atomic_queue_admission_pressure_and_reconciliation) {
         CHECK_THROWS(queue.enqueue(third, p));
         CHECK_EQ(queue.enqueue(m, p), id);
         CHECK_THROWS(queue.verified(first));
+        queue.defer(first, "recipient_unavailable", now_seconds() + 60);
+        CHECK(queue.due(2).empty());
+        queue.defer(first, "recipient_unavailable", now_seconds() - 0.01);
+        CHECK_EQ(queue.due(1).at(0), id);
+        first = queue.ticket(id);
         queue.begin(first);
         CHECK_THROWS(queue.begin(first));
         queue.published(first);

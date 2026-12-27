@@ -505,7 +505,9 @@ private:
         return {};
     }
     Demand demand(const Value& collection);
-    std::string blocked(const Value& collection, bool waiting = false);
+    bool publishes(const Value& collection);
+    bool publication_full();
+    std::string blocked(const Value& collection, std::optional<bool> waiting_pressure = {});
     Value operations(const Request& req, const std::vector<std::string>& path);
     void require_recipe_admission(const Spec& spec, bool mission) const;
     Value resolve_mission_site(const Value& config, const Value& body);
@@ -1871,26 +1873,46 @@ Demand Control::demand(const Value& collection) {
     return result;
 }
 
-std::string Control::blocked(const Value& collection, bool waiting) {
-    if (state.journal().held) return "checkpoint_pressure";
-    if (settings.publication && publication::Ledger(state).pending().full(settings.publication->limits)) {
-        const bool request = collection.integer("max_items") > 0;
-        const bool watch = collection.str("mode") == "standing";
-        const auto config = request ? fetch("watch_request_specs", collection.str("id")) :
-            fetch("revision:" + collection.str("configuration_id"), collection.str("revision"));
-        const auto& spec = request ? config : *config.find("spec");
-        const auto subject = watch || request ? spec.str("watch_id") : "mission-" + collection.str("id");
-        for (const auto& m : settings.publication->grants)
-            if (m.mode == (request ? "request" : watch ? "standing" : "mission") &&
-                m.source == spec.str("record_source") && (m.subject.empty() || m.subject == subject))
-                return "publication_backpressure";
+bool Control::publishes(const Value& collection) {
+    const bool request = collection.integer("max_items") > 0;
+    const bool watch = collection.str("mode") == "standing";
+    const auto config = request ? fetch("watch_request_specs", collection.str("id")) :
+        fetch("revision:" + collection.str("configuration_id"), collection.str("revision"));
+    const auto& spec = request ? config : *config.find("spec");
+    const auto subject = watch || request ? spec.str("watch_id") : "mission-" + collection.str("id");
+    const auto source = spec.str("record_source");
+    for (const auto& m : settings.publication->grants)
+        if (m.mode == (request ? "request" : watch ? "standing" : "mission") &&
+            m.source == source && (m.subject.empty() || m.subject == subject)) return true;
+    return false;
+}
+
+bool Control::publication_full() {
+    if (!settings.publication) return false;
+    const auto& limits = settings.publication->limits;
+    auto backlog = publication::Ledger(state).pending();
+    if (backlog.full(limits)) return true;
+    // Keep room for the first batch from each running producer. The transactional
+    // outbox check remains authoritative for actual bytes and multi-batch runs.
+    auto running = slots();
+    if (limits.deliveries - backlog.deliveries > static_cast<long long>(running.size())) return false;
+    for (auto* slot : running) {
+        if (*slot && publishes(fetch("collections", (*slot)->collection)) && ++backlog.deliveries >= limits.deliveries)
+            return true;
     }
+    return false;
+}
+
+std::string Control::blocked(const Value& collection, std::optional<bool> waiting_pressure) {
+    if (state.journal().held) return "checkpoint_pressure";
+    if ((waiting_pressure ? *waiting_pressure : publication_full()) && publishes(collection))
+        return "publication_backpressure";
     if (settings.delivery_status && collection.str("mode") == "standing") {
         const auto reason = settings.delivery_status().str("reason");
         if (!reason.empty()) return reason;
     }
     if (settings.resources) {
-        const auto reason = settings.resources->check(demand(collection), waiting);
+        const auto reason = settings.resources->check(demand(collection), waiting_pressure.has_value());
         if (!reason.empty()) return reason;
     }
     if (!settings.max_active_collections && !settings.max_active_per_source && !settings.max_active_per_profile) return {};
@@ -2281,6 +2303,18 @@ void Control::finish(std::optional<Work>& slot) {
     }
     auto collection = fetch("collections", id);
     auto record = fetch("runs:" + id, run_id);
+    // A concurrent producer may have filled the spool after dispatch. This
+    // refusal precedes acquisition, so keep the original run, clocks and pins.
+    if (receipt.str("event") == "error" && receipt.str("what") == "publication_backpressure" &&
+        (collection.str("state") == "active" || collection.str("state") == "running") && !put_off) {
+        record.set("state", "queued");
+        if (!standing) collection.set("state", "queued");
+        state.transaction([&] {
+            put("runs:" + id, run_id, record);
+            put("collections", id, collection);
+        });
+        return;
+    }
     constexpr auto mission_checkpoint = "mission-acquisition-checkpoint";
     if (const auto earlier = standing ? std::nullopt : state.control_get(mission_checkpoint, id)) {
         const auto checkpoint = json::parse(*earlier);
@@ -2403,6 +2437,7 @@ void Control::tick(bool stopping) {
     std::vector<Value> side_by_side;
     std::optional<Value> first, private_first;
     bool move_primary = false;
+    std::optional<bool> waiting_pressure;
     std::string after;
     for (;;) {
         auto ids = state.control_due(now, after, private_available || more_missions ? PendingCollections::all : pending);
@@ -2465,7 +2500,10 @@ void Control::tick(bool stopping) {
                 collection.set("completion_reason", "deadline");
                 put("collections", id, collection);
             }
-            if (record.is_null() || !blocked(collection, true).empty()) continue;
+            if (record.is_null()) continue;
+            // Use one snapshot for ranking. run() samples again immediately before dispatch.
+            if (!waiting_pressure) waiting_pressure = publication_full();
+            if (!blocked(collection, waiting_pressure).empty()) continue;
             const auto deadline = time_field(collection, "deadline");
             // Only settle work that never started. An interrupted running capture may have saved a receipt.
             if (const auto* capture = record.find("capture"); capture && record.str("state") == "queued" &&

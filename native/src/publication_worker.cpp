@@ -7,6 +7,7 @@
 
 #include <chrono>
 #include <ostream>
+#include <set>
 #include <thread>
 
 #include "private_store.hpp"
@@ -211,13 +212,15 @@ void transfer(const Policy& p, Ledger& queue, const Ticket& t, const std::atomic
     recipient.check();
 }
 
-bool attempt(const Policy& p, Ledger& queue, const std::string& id, const std::atomic<bool>& stop) {
+bool attempt(const Policy& p, Ledger& queue, const std::string& id, const std::atomic<bool>& stop,
+             std::set<std::string>& offline) {
     Ticket ticket;
     ticket.id = id;
     std::string reason;
     bool retry = false;
     try {
         ticket = queue.ticket(id);
+        if (offline.contains(ticket.manifest.destination)) return false;
         transfer(p, queue, ticket, stop);
         queue.verified(ticket);
         return true;
@@ -236,6 +239,7 @@ bool attempt(const Policy& p, Ledger& queue, const std::string& id, const std::a
         reason = "publication_failed";
         retry = true;
     }
+    if (reason == "recipient_unavailable") offline.insert(ticket.manifest.destination);
     if (!identifier(reason)) reason = "publication_failed";
     queue.defer(ticket, reason, retry && !ticket.verified_at ? now_seconds() + p.limits.retry_seconds : 0);
     return false;
@@ -267,14 +271,15 @@ int work(const Policy& p, const std::string& action, const std::string& id, cons
         p.check_storage();
         require(fs::equivalent(pinned(lease.get()), p.state), "producer_volume_mismatch");
         auto due = reconcile ? std::vector<std::string>{id} : queue.due(64);
+        std::set<std::string> offline;
         for (const auto& key : due) {
             if (stop) break;
-            if (attempt(p, queue, key, stop))
+            if (attempt(p, queue, key, stop, offline))
                 ++success;
             else
                 ++unresolved;
         }
-        if (continuous && due.size() < 64)
+        if (continuous && due.empty())
             for (long long i = 0; i < p.limits.poll_seconds * 5 && !stop; ++i)
                 std::this_thread::sleep_for(std::chrono::milliseconds(200));
     } while (continuous && !stop);

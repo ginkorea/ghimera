@@ -182,7 +182,10 @@ std::vector<std::string> Ledger::due(int limit) const {
     std::lock_guard lock(state_.mu_);
     require(limit >= 1 && limit <= 1024, "invalid_limit");
     Sql rows(state_.db_, "SELECT delivery FROM publication_queue WHERE status <> 'verified'"
-                         " AND status <> 'held' AND retry_at<=? ORDER BY retry_at,created LIMIT ?");
+                         " AND status <> 'held' AND retry_at<=?1"
+                         " AND destination NOT IN (SELECT destination FROM publication_queue"
+                         " WHERE status <> 'verified' AND retry_at>?1 AND reason='recipient_unavailable')"
+                         " ORDER BY created,sequence LIMIT ?2");
     rows.real(now_seconds()).integer(limit);
     std::vector<std::string> ids;
     while (rows.step())

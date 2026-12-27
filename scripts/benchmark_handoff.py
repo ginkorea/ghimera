@@ -71,6 +71,11 @@ def update(path, body):
 
 def configure(f, target, portable):
     install(f)
+    if portable:
+        settings = f.root / "service.settings"
+        settings.write_text(
+            settings.read_text().replace("[jobs]", "[jobs]\nreserved_watch_queue=1")
+        )
     app = Commands(f)
     options = [
         "--specs",
@@ -468,6 +473,7 @@ def measure(binary, portable, seconds, rate):
         return dict(
             binary_sha256=digest(binary),
             role=role,
+            reserved_watch_queue=int(portable),
             metrics=metrics,
             **peers,
             evidence=evidence,
