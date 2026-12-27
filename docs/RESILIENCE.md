@@ -47,6 +47,22 @@ return matches. Inspect HTTP 409 for pending or unsettled jobs, HTTP 503 for
 archive or storage trouble. Recheck capacity and the original run ID after
 an interrupted operation.
 
+## Release bounded mission capacity
+
+Use `forget` only after a mission is terminal and its evidence and receipts
+have been checked. The action removes run history but keeps the evidence
+files and original admission and action keys. Pending private evidence
+returns HTTP 409 with `delivery_pending`. Restore the delivery destination,
+submit `retry_delivery` and verify the receipt before trying `forget` again.
+
+An automatically launched mission can release its concurrency slot even
+when the operator forgot it before the next watch observation. The trigger
+checks the saved `forget` receipt against the original launch and approval.
+This includes older installations. A missing job without matching proof
+still occupies the slot. Inspect the trigger event, its original job ID
+and the action history before reconciling such a gap. Retirement or
+forgetting does not replenish a launch allowance or reset the cooldown.
+
 ## Uncertain outcomes
 
 1. Stop further sends if the receiver outcome is unknown. Preserve the

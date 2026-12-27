@@ -56,6 +56,7 @@ run_qualification_trial() {
 run_qualification_trial boundaries resilience "$build/ghn_fault_cli"
 run_qualification_trial transfers transfers "$build/ghn_fault_cli"
 run_qualification_trial capacity capacity "$build/ghn_fault_cli"
+run_qualification_trial triggers turnover "$baseline/ghimera-native"
 run_qualification_trial compaction compaction "$build/ghn_fault_cli" "$baseline/ghimera-native"
 run_qualification_trial versions versions "$build/ghn_fault_cli"
 run_qualification_trial integrity storage "$build/ghn_fault_cli"

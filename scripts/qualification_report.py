@@ -329,6 +329,16 @@ def recovery(work):
         "bytes",
         "files",
     )
+    turnover = rows(work / "triggers.log")
+    require(
+        turnover
+        == [
+            dict(pending_protected=True, delivered=1, retry_requests=0),
+            dict(upgraded=False, trigger_events=6, jobs=4, archives=2),
+            dict(upgraded=True, trigger_events=6, jobs=4, archives=2),
+        ],
+        "trigger turnover or delivery protection failed",
+    )
     compaction = rows(work / "compaction.log")
     require(
         [(case["point"], case["committed_at_crash"]) for case in compaction]
@@ -370,6 +380,7 @@ def recovery(work):
     )
     return dict(
         points=cases,
+        trigger_turnover=turnover,
         compaction=compaction,
         pressure=pressure,
         backups=[{k: r[k] for k in keys} for r in trials],
