@@ -368,6 +368,7 @@ Locate Policy::local(const Manifest& m) const {
             require(!store.empty() && digest(member.sha256), "missing_original_store");
             return store / member.sha256;
         }
+        if (member.role == "items") return directory / stored_batch(directory, member.name);
         return directory / member.name;
     };
 }

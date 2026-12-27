@@ -45,6 +45,19 @@ std::string consume(std::FILE* file, long long count, const Block& visit) {
 }
 }  // namespace
 
+fs::path stored_batch(const fs::path& store, const fs::path& key) {
+    require(!key.empty() && key.is_relative() && key.lexically_normal() == key && *key.begin() != "..",
+            "invalid_batch");
+    if (*key.begin() == ".shipped" || !key.string().ends_with(".items.jsonl.gz") ||
+        !fs::exists(fs::symlink_status(store / ".shipped")))
+        return key;
+    const auto archived = fs::path(".shipped") / key;
+    refuse_symlinks(store / archived);
+    if (!fs::exists(fs::symlink_status(store / archived))) return key;
+    require(!fs::exists(fs::symlink_status(store / key)), "ambiguous_batch");
+    return archived;
+}
+
 File open_member(const fs::path& path, long long expected) {
     long long size;
     auto file = open_bounded(path, expected, size);

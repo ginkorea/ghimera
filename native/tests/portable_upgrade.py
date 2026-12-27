@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 
 import test_watch_command as watches
+from control_resilience import fenced, maintenance, refused
 from portable_trial import SHARED, deliver, enable, objects, policy, watch_grant
 
 SOURCE = "outlet_fetch"
@@ -144,6 +145,19 @@ def migration(current, old, fault, point):
             {r["item_id"] for r in items}
         ) == 1
         assert len(list((spool / ".shipped").rglob("*.items.jsonl.gz"))) == 3
+        with fenced(b) as root:
+            proof = maintenance(current, "bundle", "audit", root)
+            assert proof["publication"]["verified"] == proof["publication"]["checked_local"] == 2
+            assert proof["checked_raw_links"] == 3
+            archived = root / "out/.shipped" / deliveries[-1]["objects"][0]["name"]
+            data = archived.read_bytes()
+            conflict = root / "out" / deliveries[-1]["objects"][0]["name"]
+            conflict.write_bytes(data)
+            refused(current, "audit", root)
+            conflict.unlink()
+            archived.write_bytes(b"x" * len(data))
+            refused(current, "audit", root)
+            archived.write_bytes(data)
         watches.BINARY = old
         (unchanged,) = b.call("run", *b.options(), "--raw-store", recipe)
         assert unchanged["feed"]["written"] == 0

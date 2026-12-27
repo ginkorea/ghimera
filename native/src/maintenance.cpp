@@ -15,6 +15,7 @@
 #include "operations.hpp"
 #include "private_store.hpp"
 #include "publication_queue.hpp"
+#include "publication_io.hpp"
 #include "recovery_bundle.hpp"
 #include "record_json.hpp"
 #include "repack.hpp"
@@ -35,7 +36,7 @@ void require(bool ok, const char* why) {
 void verify_batch(const fs::path& root, const fs::path& folder, const Value& item) {
     const fs::path key(item.str("key"));
     require(!key.empty() && key.is_relative() && key.string().find('\0') == std::string::npos, "invalid evidence key");
-    const auto path = folder / key;
+    const auto path = folder / (folder.filename() == "out" ? publication::stored_batch(root / folder, key) : key);
     for (const auto& part : path)
         require(part != ".." && !part.empty(), "invalid evidence key");
     int fd = ::open(root.c_str(), O_CLOEXEC | O_NOFOLLOW | O_DIRECTORY);
