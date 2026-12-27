@@ -4,14 +4,10 @@
 #include "deployment.hpp"
 
 #include <fcntl.h>
-#include <poll.h>
-#include <signal.h>
 #include <sys/file.h>
-#include <sys/prctl.h>
 #include <sys/random.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -99,62 +95,6 @@ ApiReply trouble(int status, const char* code, const std::string& detail = "") {
 }
 
 }  // namespace
-
-// ── one job as a process ──
-
-Executor own_process(const std::string& program, const std::string& directory, JobOptions options) {
-    return [=](const Value& job, const std::string& run_id, const std::function<bool()>& stopped) -> Value {
-        const auto file = directory + "/" + run_id + ".job";
-        const auto text = record::text(record::read("CommandOptions", job));
-        write_file_atomic(file, text, 0600);
-        std::vector<std::string> arguments{program, "research", "--job", file, "--max-job-bytes", std::to_string(text.size()), "--source", options.source, "--state", directory + "/work"};
-        for (const auto& one : options.decisions) arguments.insert(arguments.end(), {"--decisions", one});
-        for (const auto& one : options.test_servers) arguments.insert(arguments.end(), {"--test-server", one});
-        if (!options.store.empty()) arguments.insert(arguments.end(), {"--store", options.store});
-        if (options.native_only) arguments.push_back("--native-only");
-        if (!options.documents.empty()) arguments.insert(arguments.end(), {"--documents", options.documents});
-        std::vector<char*> given_out;
-        for (auto& one : arguments) given_out.push_back(one.data());
-        given_out.push_back(nullptr);
-        int ends[2];
-        if (::pipe2(ends, O_CLOEXEC)) throw std::runtime_error("cannot make a pipe for a research job");
-        Descriptor from(ends[0]), to(ends[1]);
-        const Descriptor log(::open((directory + "/" + run_id + ".log").c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0600));
-        if (!log) throw DatabaseError("cannot write the log of a research job");
-        const auto parent = ::getpid();
-        const auto child = ::fork();
-        if (child < 0) throw std::runtime_error("cannot start a process for a research job");
-        if (!child) {  // only calls that are safe between fork and exec
-            ::prctl(PR_SET_PDEATHSIG, SIGTERM);  // it does not outlive the service
-            if (::getppid() != parent || ::dup2(to.get(), STDOUT_FILENO) < 0 || ::dup2(log.get(), STDERR_FILENO) < 0) ::_exit(127);
-            ::execv(given_out[0], given_out.data());
-            ::_exit(127);
-        }
-        to.reset();
-        std::string said;
-        std::optional<double> told;
-        for (bool open = true; open;) {
-            pollfd wait{from.get(), POLLIN, 0};
-            if (::poll(&wait, 1, 100) > 0) {
-                char part[4096];
-                const auto got = ::read(from.get(), part, sizeof part);
-                open = got > 0;
-                if (open && said.size() < 1000000) said.append(part, static_cast<size_t>(got));
-            }
-            if (stopped() && !told) told = now_seconds(), ::kill(child, SIGTERM);
-            // It is on the disk up to its last step, so being cut off here is a stop like any other.
-            else if (told && now_seconds() > *told + 5) ::kill(child, SIGKILL);
-        }
-        int status = 0;
-        while (::waitpid(child, &status, 0) < 0 && errno == EINTR) {}
-        const int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-        if (code == 130 || (told && code != 0 && code != 1 && code != 3)) throw Interrupted("the research job was stopped");
-        if (code != 0 && code != 1 && code != 3) throw std::runtime_error("the research job ended with code " + std::to_string(code) + "; its reason is in " + run_id + ".log");
-        return json::parse(said);
-    };
-}
-
-// ── the service ──
 
 Recipe RunService::read_base(const Value& command) {
     check_job(command);
@@ -437,10 +377,8 @@ void RunService::rounds(const std::string& run_id, Lock& lock) {
             return cut_off_ || jobs_.at(run_id).cancelled;
         });
         lock.lock();
-        if (receipt.str("schema") != "ghimera.checkpoint-receipt/1") {
-            change(run_id, "handoff_pending", {{"archive", receipt}});
-            return hand_over(run_id, lock);
-        }
+        if (receipt.str("schema") != "ghimera.checkpoint-receipt/1")
+            return hand_over(run_id, lock, receipt);
         if (at(run_id).cancelled) return;
         const bool rest = at(run_id).record.str("phase") == "pausing";
         // Stopped here, nothing is in doubt, so the next start takes it up. The Python service leaves it paused.
@@ -449,12 +387,21 @@ void RunService::rounds(const std::string& run_id, Lock& lock) {
     }
 }
 
-void RunService::hand_over(const std::string& run_id, Lock& lock) {
+void RunService::hand_over(const std::string& run_id, Lock& lock, const Value& archive) {
     const auto most = config_.integer("max_handoff_attempts");
-    while (!closing_ && !at(run_id).cancelled) {
-        const auto tried = at(run_id).record.integer("handoff_attempts");
-        if (tried >= most) return;
-        change(run_id, "handoff_pending", {{"handoff_attempts", tried + 1}});
+    std::vector<json::Member> updates;
+    if (!archive.is_null()) updates.emplace_back("archive", archive);
+    for (;;) {
+        const auto& job = at(run_id);
+        const auto tried = job.record.integer("handoff_attempts");
+        if (closing_ || job.cancelled || tried >= most) {
+            if (!updates.empty()) change(run_id, job.cancelled ? "cancelled" : "handoff_pending", updates);
+            return;
+        }
+        // No external action separates sealing and reserving the first attempt.
+        updates.emplace_back("handoff_attempts", tried + 1);
+        change(run_id, "handoff_pending", updates);
+        updates.clear();
         try {
             return hand_over_once(run_id, lock);
         } catch (const ManifestFailure&) {

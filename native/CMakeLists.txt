@@ -46,7 +46,7 @@ add_library(ghn_core STATIC
   src/record_json.cpp src/reply_shape.cpp src/reply_rules.cpp src/ai_texts.cpp src/ai_prompt.cpp src/model_config.cpp src/ai_client.cpp src/evidence.cpp src/ai_role.cpp
   src/devtools.cpp src/browser_records.cpp src/browser_log.cpp src/source_feeds.cpp src/sealed_browser.cpp src/dynamic.cpp src/attended.cpp src/assistance.cpp
   src/run_steps.cpp src/run_vectors.cpp src/scoring.cpp src/judgment.cpp src/collect.cpp src/collect_scope.cpp src/references.cpp src/page_record.cpp
-  src/research_records.cpp src/research_recipe.cpp src/research.cpp src/research_check.cpp src/research_command.cpp src/research_service.cpp src/result_archive.cpp src/source_rules.cpp src/profile_reader.cpp src/runner_pages.cpp src/question.cpp
+  src/research_records.cpp src/research_recipe.cpp src/research.cpp src/research_check.cpp src/research_command.cpp src/research_executor.cpp src/research_service.cpp src/result_archive.cpp src/source_rules.cpp src/profile_reader.cpp src/runner_pages.cpp src/question.cpp
   src/doc_tree.cpp src/docx.cpp src/pdf_layout.cpp src/page_models.cpp src/page_inference.cpp src/raster.cpp src/pdfium.cpp src/ocr.cpp src/document_helper.cpp src/documents.cpp src/document_command.cpp src/local_inputs.cpp src/vision.cpp src/page_transcriber.cpp src/picture_words.cpp src/picture_stage.cpp src/question_documents.cpp src/run_tools.cpp src/source_check.cpp)
 target_include_directories(ghn_core PUBLIC src)
 target_link_libraries(ghn_core PUBLIC PkgConfig::LIBXML2 PkgConfig::SQLITE3 PkgConfig::PCRE2 PkgConfig::ZLIB

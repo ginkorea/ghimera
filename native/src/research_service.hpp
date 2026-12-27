@@ -76,7 +76,7 @@ private:
     void run(const std::string& run_id, std::unique_lock<std::recursive_mutex>& lock);
     void rounds(const std::string& run_id, std::unique_lock<std::recursive_mutex>& lock);
     Value next_job(const Value& record) const;
-    void hand_over(const std::string& run_id, std::unique_lock<std::recursive_mutex>& lock);
+    void hand_over(const std::string& run_id, std::unique_lock<std::recursive_mutex>& lock, const Value& archive = {});
     void hand_over_once(const std::string& run_id, std::unique_lock<std::recursive_mutex>& lock);
     bool has_ended(const std::string& run_id);
     bool unchanged(const Value& record) const;

@@ -1135,9 +1135,11 @@ def test_research_questions_run_as_processes_of_their_own(binary):
             server.hold = threading.Event()
             second = f.http("POST", "/runs", {"intent": "And then?"}, status=202)["run_id"]
             assert server.waiting.wait(10)
+            child = subprocess.check_output(["pgrep", "-P", str(proc.pid), "-f", second], text=True).strip()
+            assert child.isdecimal()
             proc.kill()  # the run's own process goes with it, in the middle of a call
             proc.wait(timeout=5)
-        wait_until(lambda: subprocess.run(["pgrep", "-f", f"{second}.job"], capture_output=True).returncode, lambda code: code == 1)
+        wait_until(lambda: subprocess.run(["pgrep", "-f", second], capture_output=True).returncode, lambda code: code == 1)
         server.hold.set()
         server.hold = None
         with f.running():
@@ -1145,6 +1147,41 @@ def test_research_questions_run_as_processes_of_their_own(binary):
             assert held["recovery_hold"] == "not_admissible", held  # nobody knows what became of that call
             assert f.http("POST", f"/runs/{second}/cancel")["phase"] == "cancelled"
         profile_demo(f, server, base)
+
+
+def test_research_worker_commands_are_bounded_and_bound_to_the_run(binary):
+    # Refuse a mismatched or oversized input before looking up a recipe.
+    cmd = [binary, "research", "--job-stdin", "selected", "--max-job-bytes"]
+    for text, limit, reason in (
+        (b'{"run_id":"other"}', 50, b"different run ID"),
+        (b'{"run_id":"selected"}', 20, b"byte limit"),
+        (b"x" * 4097, 4097, b"byte limit"),
+    ):
+        got = subprocess.run([*cmd, str(limit)], input=text, capture_output=True, timeout=10)
+        assert got.returncode == 2 and reason in got.stderr, got
+    for long_paths in (False, True):
+        with research_fixture(binary) as (f, _, _):
+            if long_paths:
+                # Both paths individually fit Linux limits. Together they exceed PIPE_BUF.
+                nested = f.root.joinpath(*["dir" + "a" * 127] * 16)
+                nested.mkdir(parents=True)
+                settings = f.root / "service.settings"
+                text = settings.read_text()
+                for name in ("research.recipe", "names.json"):
+                    (f.root / name).rename(nested / name)
+                    text = text.replace(str(f.root / name), str(nested / name))
+                settings.write_text(text)
+            with f.running():
+                run = f.http("POST", "/runs", {"intent": "What happened?"}, status=202)["run_id"]
+                done = wait_until(lambda: f.http("GET", "/runs/" + run),
+                                  lambda one: one["phase"] == "completed", timeout=45)
+                assert done["handoff_attempts"] == 1 and done["archive"]["run_id"] == run
+                command = f.root / "research" / (run + ".job")
+                assert command.exists() == long_paths
+                if long_paths:
+                    assert command.stat().st_size > 4096 and json.loads(command.read_bytes())["run_id"] == run
+            with f.running():
+                assert f.http("GET", "/runs/" + run) == done
 
 
 def test_pinned_reader_defers_new_work_and_allows_replay(binary):

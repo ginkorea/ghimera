@@ -95,6 +95,7 @@ TEST(a_question_sent_to_the_service_is_run_round_by_round_and_its_result_sealed)
     CHECK_EQ(job.find("archive")->str("status"), "answered");
     CHECK_EQ(job.find("checkpoint")->integer("completed_rounds"), 2);
     CHECK_EQ(p.legs.load(), 3);  // two rounds, and the answer
+    CHECK_EQ(job.integer("handoff_attempts"), 1);
     CHECK_EQ(read_archive(p.dir + "/service/" + id + ".output", 50000000).receipt.str("run_id"), id);
     p.ask("POST", "/runs/" + id + "/cancel");
     CHECK_EQ(p.status, 409);

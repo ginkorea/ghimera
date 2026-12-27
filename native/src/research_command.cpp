@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <climits>
+#include <iostream>
 #include <filesystem>
 #include <map>
 #include <ostream>
@@ -39,7 +41,8 @@ const char* kUsage =
     "  a question is broken into searches, sites are found and read, and rounds go on until every part is\n"
     "  answered with quotes and a second AI has checked it, or nothing new turns up.\n\n"
     "  --job FILE         a job (chimera.collector-command/1, ghimera.collector-command/2 to /9), TOML or JSON\n"
-    "  --max-job-bytes N  the most the job file may hold\n"
+    "  --job-stdin ID     read a command for this run ID from stdin (up to PIPE_BUF bytes) instead of a file\n"
+    "  --max-job-bytes N  the most the job may hold\n"
     "  --decisions FILE   which sites may be read (repeatable)\n"
     "  --source NAME      the record source the decisions name (web_news)\n"
     "  --go-on            take up the job's own run where it was last saved, after a pause, a stop or a crash\n"
@@ -58,6 +61,17 @@ const char* kUsage =
 Value table_of(const std::string& text) {
     const auto start = text.find_first_not_of(" \t\r\n");
     return start != std::string::npos && text[start] == '{' ? json::parse(text) : toml_to_json(text);
+}
+
+Value pipe_job(const std::string& run, long long most) {
+    char bytes[PIPE_BUF + 1];
+    std::cin.read(bytes, std::min<long long>(most, PIPE_BUF) + 1);
+    const auto count = std::cin.gcount();
+    if (std::cin.bad()) throw DatabaseError("cannot read the worker command");
+    if (count <= 0 || count > most || count > PIPE_BUF) throw std::invalid_argument("job outside its byte limit");
+    auto job = table_of(std::string(bytes, static_cast<size_t>(count)));
+    if (job.str("run_id") != run) throw std::invalid_argument("job has a different run ID");
+    return job;
 }
 
 // Which execution form goes with which command form, and which boundary each one means.
@@ -374,7 +388,7 @@ int check_output(const std::string& path, bool with_records, const std::string& 
 }  // namespace
 
 int research_command(const std::vector<std::string>& arguments, std::ostream& out, std::ostream& err, const std::function<bool()>& cancelled, const CommandWorld& world) {
-    std::string file, output, bindings, journal;
+    std::string file, output, bindings, journal, stream_run;
     long long most = 0;
     bool with_records = false;
     JobOptions options;
@@ -391,6 +405,10 @@ int research_command(const std::vector<std::string>& arguments, std::ostream& ou
             else if (a == "--journal-directory") journal = next();
             else if (a == "--with-records") with_records = true;
             else if (a == "--job") file = next();
+            else if (a == "--job-stdin") {
+                stream_run = next();
+                if (!valid_run_id(stream_run)) throw std::invalid_argument("--job-stdin needs a valid run ID");
+            }
             else if (a == "--max-job-bytes") {
                 const auto& value = next();
                 if (value.empty() || value.size() > 12 || value.find_first_not_of("0123456789") != std::string::npos) throw std::invalid_argument("--max-job-bytes is a whole number above 0");
@@ -406,6 +424,8 @@ int research_command(const std::vector<std::string>& arguments, std::ostream& ou
             else if (a == "--test-server") options.test_servers.push_back(next());
             else throw std::invalid_argument("unknown option " + a);
         }
+        if (!stream_run.empty() && (!file.empty() || !output.empty()))
+            throw std::invalid_argument("--job-stdin cannot be combined with --job or --check");
         if (!journal.empty() && (!with_records || output.empty() || !file.empty() || journal.front() != '/'))
             throw std::invalid_argument("--journal-directory requires --check --with-records and an absolute directory");
         if (!output.empty() && file.empty()) {
@@ -413,7 +433,7 @@ int research_command(const std::vector<std::string>& arguments, std::ostream& ou
             return check_output(output, with_records, journal, out, err);
         }
         if (!bindings.empty()) throw std::invalid_argument("--bindings requires --check");
-        if (file.empty() || !most || !output.empty() || with_records) throw std::invalid_argument("--job and --max-job-bytes are needed");
+        if ((file.empty() && stream_run.empty()) || !most || !output.empty() || with_records) throw std::invalid_argument("--job and --max-job-bytes are needed");
     } catch (const std::invalid_argument& e) {
         err << "command_arguments_invalid\n" << e.what() << "\n" << kUsage;
         return 2;
@@ -421,7 +441,7 @@ int research_command(const std::vector<std::string>& arguments, std::ostream& ou
     // The first line is the Python version's word for it, the second says what to change.
     const auto refused = [&](const std::string& word, const std::exception& e) { err << word << "\n" << e.what() << "\n"; return 2; };
     try {
-        const auto job = table_of(bounded_file(file, most));
+        const auto job = stream_run.empty() ? table_of(bounded_file(file, most)) : pipe_job(stream_run, most);
         Value receipt;
         if (job.str("schema") == "ghimera.collector-command/7") {
             const auto [whole, problem] = run_store_job(job, options, cancelled, world);
