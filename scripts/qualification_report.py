@@ -8,6 +8,7 @@ import re
 import statistics
 import subprocess
 from collections import Counter, defaultdict
+from itertools import pairwise
 from pathlib import Path
 
 from benchmark import CASES
@@ -418,6 +419,36 @@ def arrivals(path, previous, current, profile="short", pairs=1, *, readback=True
         check_arrival_replay(plan, offer, row)
     require(not expected, "missing offered-load trial")
     return records
+
+
+def retained_usage(path, binary):
+    plan = json.loads((FIXTURES / "resilience-health.json").read_bytes())
+    row = single(path)
+    samples = row["samples"]
+    restart = row["restart"]
+    final = row["updated"]
+    require(
+        row["binary_sha256"] == digest(binary)
+        and [s["admissions"] for s in samples] == plan["sizes"]
+        and samples[0]["bytes"] == 0
+        and all(a["bytes"] < b["bytes"] for a, b in pairwise(samples))
+        and restart["admissions"] == samples[-1]["admissions"]
+        and restart["bytes"] == samples[-1]["bytes"] < final["bytes"]
+        and final["admissions"] == row["replay"]["keys"] == plan["final_admissions"]
+        and row["replay"]["new_requests"] == plan["repeated_requests"]
+        and row["replay"]["retained"] == 0
+        and row["records"] == row["byte_matches"] == plan["final_originals"],
+        "retained usage disagrees after restart, release or replay",
+    )
+    for sample in [*samples, restart, final]:
+        timings = sample["repeated_ms"]
+        require(
+            sample["first_ms"] > 0
+            and sample["cpu_seconds"] >= 0
+            and 0 < timings["median"] <= timings["p95"] <= timings["max"],
+            "invalid health measurement",
+        )
+    return row
 
 
 def contention(path, binary, scenario="short"):
@@ -988,6 +1019,8 @@ def summarize(work, sustained, physical):
     if "native/tests/fixtures/resilience-contention.json" in run["fixtures"]:
         require(controls["pressure_rejected"] >= 15, "missing pressure log controls")
         evidence_checks["mixed_pressure"] = contention(work / "contention.jsonl", binary)
+    if "native/tests/fixtures/resilience-health.json" in run["fixtures"]:
+        evidence_checks["retained_usage"] = retained_usage(work / "health.jsonl", binary)
     return dict(
         schema="ghimera.qualification/1",
         run=run,

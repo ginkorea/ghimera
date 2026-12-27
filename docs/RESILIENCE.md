@@ -281,6 +281,24 @@ for a production restore.
 
 ## Capacity and reclamation
 
+In the collection HTTP `GET /health` response, `retained_archive_bytes`
+counts logical bytes in regular files under `state/missions`. Releasing
+a retained slot leaves these bytes intact. The first check after startup
+scans the existing private archive. Later checks reuse the settled total
+and measure the active directories. A retry removes its old contribution
+before writing and adds the final size on exit, including after failure.
+An unavailable measurement returns `-1`. During acquisition the reading
+can include an incomplete file.
+
+The count assumes that the service is the only writer. Stop it before
+external maintenance. A restart also rebuilds the total after relocation
+or restoration. Use a stopped bundle audit for verification and check
+the filesystem for actual free space. Run
+`python scripts/benchmark_health.py STAGE/bin/ghimera-native` to compare
+the reported size against the files at 0, 256 and 2,048 missions, after
+restart and after one more admission. It checks every archived original
+and repeats all 2,049 admission keys.
+
 Check free bytes and inodes on each volume. Reserve space separately for
 the WAL, worker temporaries, partial downloads, feed output and the complete
 staged backup. The scheduler floor on the state volume cannot reserve space

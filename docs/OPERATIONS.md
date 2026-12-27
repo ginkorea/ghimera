@@ -528,6 +528,12 @@ Open discovery counts against every host. Continue to enforce individual
 request pacing, delegated service limits, destination quotas and cgroup limits.
 Standalone delivery processes and other service instances have separate budgets.
 
+When the other scheduler needs several of the same slots, `scheduler_turn`
+can reserve the last free slot on each shared host, source or profile while
+current transfers finish. See [the mixed pressure test](RESILIENCE.md#preserve-research-and-watch-progress-at-the-admission-limit).
+The [retained byte count](RESILIENCE.md#capacity-and-reclamation) in the
+collection HTTP health response includes evidence from forgotten missions.
+
 The optional floors apply to the state volume and service temporary directory
 separately. `available_inodes` and `temp_available_inodes` are null on filesystems
 with no fixed inode count, such as Btrfs. A failed check returns -1 and defers
@@ -619,8 +625,7 @@ sustained saturation before increasing any limit. Research retains separate
 `max_jobs`, `max_active_jobs`, host concurrency and per-stage budgets. Size
 the sum of both pools for the machine, including helper processes. For
 delegated work [retire each slot separately](RESILIENCE.md#release-a-delegated-mission-slot).
-Changing
-service pool sizes still requires a restart.
+Changing service pool sizes still requires a restart.
 
 ```sh
 ghimera-native profiles api "$socket" /v1/operations/drain '{}'
