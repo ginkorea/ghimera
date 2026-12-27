@@ -43,6 +43,7 @@ private:
 void archive(Session&);
 void bulk(Session&);
 void structured(Session&);
+void media(Session&);
 json::Value parse_json(std::string_view text);
 void local_read(File&, const json::Value& pins, std::optional<Range>, long long cap);
 

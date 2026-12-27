@@ -81,12 +81,14 @@ void Session::emit(const File& file, std::string locator, std::string text, Valu
     event.provider = Value::object();
     event.revision = sha256_hex(canonical_bytes(info));
     event.provider.set("artifact", std::move(info));
+    if (auto meta = event.provider.find("artifact")) event.language = meta->str("language");
     event.defer_validators = true;
     Extracted content;
     content.title = event.title;
     content.body = event.body;
     content.method = "artifact";
     content.language = visit.site.extraction.language.empty() ? "und" : visit.site.extraction.language;
+    if (!event.language.empty()) content.language = event.language;
     content.language_source = content.language == "und" ? "undetermined" : "declared";
     visit.candidate();
     if (visit.keep(event.key, visit.state.item(visit.spec.watch_id, event.key), file.url, file.got, std::move(content),
@@ -110,6 +112,8 @@ void Reader::read(Visit& visit, const Seed& seed) {
             archive(session);
         else if (session.settings.has("key"))
             bulk(session);
+        else if (session.settings.has("max_segments"))
+            media(session);
         else
             structured(session);
         visit.count("artifact_complete");

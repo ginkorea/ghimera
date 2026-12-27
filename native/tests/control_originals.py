@@ -54,6 +54,39 @@ def table(f, files):
     return site("table.html", "html_table")
 
 
+def playlist(f, files):
+    for name in ["movie.m3u8", *EXPECTED["segments"]]:
+        publish(f, name, files[name])
+    return site("movie.m3u8", "hls", members=EXPECTED["segments"])
+
+
+def media(f, files):
+    names = ["audio.wav", "video.mp4", "ko.vtt", "en.srt", "transcript.txt"]
+    for name in names:
+        publish(f, name, files[name])
+    descriptor = dict(
+        id="station",
+        title="Port",
+        renditions=[
+            dict(id="broadcast", format="video", path="video.mp4"),
+            dict(id="radio", format="audio", path="audio.wav"),
+        ],
+        tracks=[
+            dict(id="ko", path="ko.vtt", format="vtt", language="ko", role="caption"),
+            dict(id="en", path="en.srt", format="srt", language="en", role="caption"),
+            dict(
+                id="text",
+                path="transcript.txt",
+                format="transcript",
+                language="en",
+                role="transcript",
+            ),
+        ],
+    )
+    publish(f, "media.json", json.dumps(descriptor).encode(), "application/json")
+    return site("media.json", "media", members=names)
+
+
 def check(case, rows):
     by_id = {(r["item_id"], r["version"]) for r in rows}
     assert len(rows) == len(by_id)
@@ -85,6 +118,24 @@ def check(case, rows):
         else:
             assert values == EXPECTED["table"], values
             assert any(a["header"] and a["rowspan"] == 2 for a in info)
+    if case is playlist:
+        assert len(rows) == 4
+        (manifest,) = [a for a in info if a.get("complete")]
+        assert manifest["source_sha256"] == EXPECTED["sha256"]["movie.m3u8"]
+        assert manifest["parts"] == [EXPECTED["sha256"][name] for name in EXPECTED["segments"]]
+        assert sorted(a["sequence"] for a in info if "sequence" in a) == [0, 1]
+    if case is media:
+        assert len(rows) == 6, info
+        for name in ("audio.wav", "video.mp4", "ko.vtt", "en.srt", "transcript.txt"):
+            (index,) = [
+                i for i, a in enumerate(info) if a["source_sha256"] == EXPECTED["sha256"][name]
+            ]
+            if name in EXPECTED["tracks"]:
+                a = info[index]
+                assert [a.get("start_ms"), a.get("end_ms"), rows[index]["text"]] == EXPECTED[
+                    "tracks"
+                ][name]
+                assert a["language"] == ("ko" if name == "ko.vtt" else "en")
     if case is export:
         assert len(info) == 4
         assert sorted(a["key"] for a in info if "key" in a) == EXPECTED["bulk"]["rows"]
@@ -126,6 +177,19 @@ def exercise(binary, case):
             assert evidence["status"] == "exhausted", evidence["omissions"]
             assert expected == check(case, [r["item"] for r in evidence["records"]])
             assert len(evidence["originals"]) == len({r[-1] for r in expected})
+            if case in (presentation, media):
+                original, new = (
+                    ("talk.pptx", "updated.pptx")
+                    if case is presentation
+                    else ("en.srt", "corrected.srt")
+                )
+                (f.root / "bodies" / original).write_bytes(samples()[new])
+                f.act(watch, "run_now", key="edited")
+                idle(f, watch)
+                updates = read_items(f.root / "out")
+                assert len(updates) == len(rows) + 1
+                (edit,) = [r for r in updates if r["version"] == 2]
+                assert edit["watch"]["body_sha256"] == EXPECTED["sha256"][new]
             print(
                 case.__name__,
                 len(rows),
@@ -137,6 +201,6 @@ def exercise(binary, case):
 
 
 if __name__ == "__main__":
-    for test in (indexed, sequential, export, spreadsheet, presentation, table):
+    for test in (indexed, sequential, export, spreadsheet, presentation, table, playlist, media):
         if len(sys.argv) == 2 or test.__name__ in sys.argv[2:]:
             exercise(sys.argv[1], test)

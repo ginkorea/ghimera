@@ -20,8 +20,9 @@ json::Value validate(const json::Value& raw, const std::string& url, const std::
     const auto u = url_split(url);
     if (!is_authored_http_url(url) || u.has_query || u.has_fragment || !safe_name(u.path.substr(u.path.rfind('/') + 1)))
         refuse(where, "use a fixed public file URL without query, fragment or credentials");
-    const auto kind =
-        m.literal("format", "", {"warc", "cdx", "cdxj", "csv", "jsonl", "export", "xlsx", "pptx", "html_table"});
+    const auto kind = m.literal("format", "",
+                                {"warc", "cdx", "cdxj", "csv", "jsonl", "export", "xlsx", "pptx", "html_table", "audio",
+                                 "video", "hls", "media", "vtt", "srt", "transcript"});
     if (!m.boolean("retain_original", false))
         refuse(where, "approve full original storage and collection delivery with retain_original");
     m.boolean("research_original", false);
@@ -41,6 +42,14 @@ json::Value validate(const json::Value& raw, const std::string& url, const std::
     if (kind == "csv" || kind == "jsonl" || kind == "export") {
         if (m.str("key", "id").empty()) refuse(where, "name a stable row key");
         if (kind == "export" && names.empty()) refuse(where, "approve manifest parts in members");
+    }
+    if (kind == "media" || kind == "hls" || kind == "audio" || kind == "video" || kind == "vtt" || kind == "srt" ||
+        kind == "transcript") {
+        if ((kind == "media" || kind == "hls") && names.empty())
+            refuse(where, "list approved media, segment and track names in members");
+        m.integer("max_segments", 1024, 1, 10000);
+        if (kind == "media") m.integer("max_renditions", 8, 1, 256);
+        if (kind == "srt" || kind == "vtt" || kind == "transcript") m.str("language", "und");
     }
     if (kind == "xlsx") {
         m.strs("sheets");
