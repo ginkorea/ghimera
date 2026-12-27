@@ -279,6 +279,100 @@ text for each mode with the producer's reviewed inventory. Use only
 synthetic test data. This exercise cannot establish current authority
 for a production restore.
 
+## Cold handover with a one-use witness
+
+Use this procedure to move an **already stopped** collector if the source
+will be unavailable during restore. Make and verify the backup above while
+all writers are stopped. Keep the reviewed producer ID. A second collector
+running alongside the first must have its own identity.
+
+Provide one independent, private directory on durable storage. Its owner
+must preserve exclusive access, its absolute mount path, its inode and the
+current contents across the handover. Use a filesystem with working locks,
+atomic rename and file and directory sync. Keep the directory outside all
+installation trees and backups. Never copy it, roll it back, substitute an
+empty mount or use separate replicas as independent witnesses. Keep the
+expected digest and the issued witness ID with a trusted operator.
+
+The tool binds the entire stopped installation, including local approvals,
+admissions, provider debits, uncertain requests, delivery outcomes and
+journals. It cannot see a later decision made elsewhere. Independently
+check the current authority and destination receipts, stop supervisors and
+legacy writers, and physically isolate the old writer. Keep those controls
+in effect through activation. Store markers give additional protection
+against reopening with a compatible build.
+
+```sh
+umask 077
+vault=/handover/point-001
+mkdir -m 700 "$vault"
+"$bin" maintenance bundle fence "$root" "$vault" > "$report.fence"
+test "$(jq -er '.sha256' "$report.fence")" = "$digest" || exit 1
+jq .review "$report.fence"
+```
+
+After reviewing the checks, seal the point. On success all covered stores
+are held and a second full inventory has matched the first.
+
+```sh
+review=$(jq -er '.review_digest' "$report.fence")
+"$bin" maintenance bundle fence "$root" "$vault" "$review" --apply > "$report.sealed"
+witness=$(jq -er '.witness | select(.state=="sealed") | .witness_sha256' "$report.sealed")
+"$bin" maintenance bundle witness-status "$vault"
+```
+
+At the new host mount the same independent directory and the verified
+snapshot. Retrieve the two trusted digests independently. Select an absent
+destination. Stop if any approval, revocation, charge or receipt differs.
+A stale point cannot authorize a partial rollback.
+
+```sh
+"$bin" maintenance bundle restore "$snap" "$dest" "$digest" \
+  --witness "$vault" "$witness" > "$report.review"
+jq .review "$report.review"
+```
+
+After reconciling every item in the preview, publish the verified copy.
+
+```sh
+review=$(jq -er '.review_digest' "$report.review")
+"$bin" maintenance bundle restore "$snap" "$dest" "$digest" \
+  --witness "$vault" "$witness" --reconciled "$review" --apply
+"$bin" maintenance bundle witness-status "$vault"
+"$bin" maintenance bundle audit "$dest"
+```
+
+Require `consumed`, the reviewed destination and an audit matching the
+trusted snapshot. Repeat the original and citation checks above. Recheck
+recipient access and producer identity before starting any service. Retain
+the closed witness with its decision. Never start the original installation
+after a transfer.
+
+| Observed state | Safe next step |
+| --- | --- |
+| `empty` or `preparing` | Keep all writers stopped. Retry the original reviewed fence with the same stores. No restoration is authorized. |
+| `sealed` | Transfer once after reconciliation, or revoke. Staged directories from failures before claim are unpublished. |
+| `revoking` or `revoked` | Finish revocation. If returning to the original writer, use the release operation below. |
+| `claimed` | Repeat the exact reviewed restore with unchanged paths and media. Only the same staged or renamed directory can finish. An absent, replaced or damaged copy requires investigation. |
+| `consumed` | Audit the published destination, including after a lost acknowledgment. All further activations and releases are refused. |
+
+If authority changes, a later external effect is discovered, or handover
+is abandoned **before claim**, invalidate the witness immediately. The
+first operation only revokes. The second also releases the old stores
+after the revocation is durable. Omit `--apply` for a preview.
+
+```sh
+"$bin" maintenance bundle revoke "$vault" "$witness" --apply
+"$bin" maintenance bundle release "$root" "$vault" "$witness" --apply
+```
+
+If the source is lost without a current sealed witness, or the independent
+record is missing or disputed, keep the collector offline. Investigate
+against independent records. A backup by itself cannot establish whether
+new work was accepted after it. The handover protocol assumes trusted
+storage and physical exclusion of other writers. It cannot recover a
+deliberately reverted witness or grant simultaneous active replicas.
+
 ## Capacity and reclamation
 
 In the collection HTTP `GET /health` response, `retained_archive_bytes`

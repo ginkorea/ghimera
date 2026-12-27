@@ -81,6 +81,20 @@ def main():
     assert Path(tempfile.gettempdir()) == root and root.is_mount() and PROOF.is_mount()
     assert root.stat().st_dev != PROOF.stat().st_dev and not list(PROOF.iterdir())
     assert info.f_blocks * info.f_frsize == SPEC["volume_bytes"]
+    if sys.argv[1:] == ["--recovery"]:
+        import portable_recovery
+
+        portable_recovery.watches.BINARY = CLI
+        expected = set()
+        for edge, point in portable_recovery.interruptions():
+            portable_recovery.transfer(FAULT, point, edge)
+            key = portable_recovery.cut_point(edge, point)
+            assert (PROOF / key).is_dir() and key not in expected
+            expected.add(key)
+            print(json.dumps(dict(exhausted_and_recovered=key)), flush=True)
+        assert {p.name for p in PROOF.iterdir()} == expected
+        assert not list(root.iterdir()), "unexpected retained test files"
+        return
     if sys.argv[1:] == ["--publication"]:
         publication()
         assert not list(root.iterdir()), "unexpected retained test files"

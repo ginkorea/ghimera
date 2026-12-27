@@ -36,7 +36,7 @@ add_library(ghn_core STATIC
   src/sink.cpp src/media.cpp src/movement.cpp src/pageviews.cpp src/ranking.cpp src/sse.cpp src/runner.cpp src/runner_discovery.cpp src/reader.cpp src/picture_ability.cpp src/page_revisits.cpp
   src/reader_policy.cpp src/forum_reader.cpp src/item_evidence.cpp
   src/alerts_reader.cpp src/naver_reader.cpp src/messages_reader.cpp src/ranking_reader.cpp src/channel_reader.cpp src/stream_reader.cpp src/video_reader.cpp
-  src/comments.cpp src/article_comments.cpp src/thread_comments.cpp src/video_comments.cpp src/artifact_reader.cpp src/artifact_cache.cpp src/artifact_policy.cpp src/warc.cpp src/bulk.cpp src/artifact_store.cpp src/structured.cpp src/published_media.cpp src/rows_reader.cpp src/try.cpp src/extraction_review.cpp src/site_discovery.cpp src/discovery_links.cpp src/discovery_frontier.cpp src/coverage.cpp src/run_reports.cpp src/golive.cpp src/running_api.cpp src/profiles.cpp src/delegation.cpp src/delegated_jobs.cpp src/delegated_evidence.cpp src/triggers.cpp src/maintenance.cpp src/compaction.cpp src/recovery_bundle.cpp src/operations.cpp src/control.cpp src/worker.cpp src/gateway.cpp src/service.cpp src/search.cpp src/standing.cpp src/decision_book.cpp src/watch_files.cpp src/listing.cpp src/tor.cpp src/nfkc.cpp src/reading.cpp src/sealed.cpp src/pages.cpp src/page_collector.cpp src/language.cpp src/copies.cpp src/pictures.cpp
+  src/comments.cpp src/article_comments.cpp src/thread_comments.cpp src/video_comments.cpp src/artifact_reader.cpp src/artifact_cache.cpp src/artifact_policy.cpp src/warc.cpp src/bulk.cpp src/artifact_store.cpp src/structured.cpp src/published_media.cpp src/rows_reader.cpp src/try.cpp src/extraction_review.cpp src/site_discovery.cpp src/discovery_links.cpp src/discovery_frontier.cpp src/coverage.cpp src/run_reports.cpp src/golive.cpp src/running_api.cpp src/profiles.cpp src/delegation.cpp src/delegated_jobs.cpp src/delegated_evidence.cpp src/triggers.cpp src/maintenance.cpp src/compaction.cpp src/recovery_bundle.cpp src/recovery_witness.cpp src/operations.cpp src/control.cpp src/worker.cpp src/gateway.cpp src/service.cpp src/search.cpp src/standing.cpp src/decision_book.cpp src/watch_files.cpp src/listing.cpp src/tor.cpp src/nfkc.cpp src/reading.cpp src/sealed.cpp src/pages.cpp src/page_collector.cpp src/language.cpp src/copies.cpp src/pictures.cpp
   src/retrieval.cpp src/rerank.cpp src/local_rerank.cpp src/corpus_records.cpp src/corpus.cpp src/rerank_run.cpp src/recall.cpp src/store_command.cpp
   src/private_store.cpp src/record_shapes.cpp src/run_journal.cpp src/model_log.cpp src/search_history.cpp src/source_work.cpp src/source_versions.cpp src/run_log.cpp src/records_command.cpp
   src/deployment.cpp
@@ -120,7 +120,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_executable(ghn_fault_cli EXCLUDE_FROM_ALL src/main.cpp tests/storage_faults.cpp)
   target_link_libraries(ghn_fault_cli PRIVATE ghn_core)
   target_link_options(ghn_fault_cli PRIVATE
-    "LINKER:--wrap=write,--wrap=fwrite,--wrap=fsync,--wrap=renameat2,--wrap=link,--wrap=linkat,--wrap=unlinkat,--wrap=sqlite3_exec,--wrap=sqlite3_step")
+    "LINKER:--wrap=write,--wrap=fwrite,--wrap=fsync,--wrap=rename,--wrap=renameat2,--wrap=link,--wrap=linkat,--wrap=unlinkat,--wrap=sqlite3_exec,--wrap=sqlite3_step")
 endif()
 add_executable(ghn_tests tests/test_main.cpp tests/test_core.cpp tests/test_profiles.cpp tests/test_artifacts.cpp tests/test_names.cpp tests/test_runner.cpp tests/test_forum.cpp
   tests/test_sink.cpp tests/test_media.cpp tests/test_stream.cpp tests/test_reach.cpp tests/test_search.cpp tests/test_watch.cpp tests/test_golive.cpp tests/test_language.cpp tests/test_pages.cpp tests/test_fetching.cpp tests/test_read.cpp tests/test_store.cpp tests/test_records.cpp
@@ -164,6 +164,8 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME ghn_control COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_control.py
     $<TARGET_FILE:ghimera-native>)
   add_test(NAME ghn_service_command COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_service_command.py
+    $<TARGET_FILE:ghimera-native>)
+  add_test(NAME ghn_portable_recovery COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/portable_recovery.py
     $<TARGET_FILE:ghimera-native>)
   add_test(NAME ghn_portable_compaction COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/portable_compaction.py
     $<TARGET_FILE:ghimera-native>)

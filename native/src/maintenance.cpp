@@ -18,6 +18,7 @@
 #include "publication_queue.hpp"
 #include "publication_io.hpp"
 #include "recovery_bundle.hpp"
+#include "recovery_witness.hpp"
 #include "record_json.hpp"
 #include "repack.hpp"
 #include "util.hpp"
@@ -230,6 +231,7 @@ void verify_original(int fd, const std::string& digest) {
 struct Inventory {
     Bundle* bundle = nullptr;
     Repack* repack = nullptr;
+    const RecoveryWitness* fence = nullptr;
     bool originals = false;
     long long checked = 0;
     long long bytes = 0, files = 0, allocated = 0;
@@ -239,6 +241,7 @@ struct Inventory {
         for (const auto& entry : fs::directory_iterator(dir)) entries.insert(entry.path().filename());
         for (const auto& name : entries) {
             const auto path = dir / name;
+            if (fence && fence->marker(path)) continue;
             const auto type = fs::symlink_status(path);
             const auto key = name.string();
             require(hash.update(std::to_string(key.size()) + ":" + key), "snapshot digest failure");
@@ -294,6 +297,16 @@ Value maintenance(const std::vector<std::string>& command) {
     const bool bundled = !command.empty() && command.front() == "bundle";
     const std::vector<std::string> args(command.begin() + bundled, command.end());
     const auto action = args.empty() ? "" : args[0];
+    if (bundled && action == "witness-status") {
+        require(args.size() == 2, "use maintenance bundle witness-status VAULT");
+        return RecoveryWitness(args[1]).status();
+    }
+    if (bundled && action == "revoke") {
+        require((args.size() == 3 || (args.size() == 4 && args.back() == "--apply")) && !args[2].empty(),
+                "use maintenance bundle revoke VAULT WITNESS_SHA256 [--apply]");
+        return RecoveryWitness(args[1], args[2]).revoke(args.size() == 4);
+    }
+    const bool fencing = bundled && action == "fence", releasing = bundled && action == "release";
     const bool backup = action == "backup", restoring = action == "restore", verify = action == "verify";
     const bool reclaim = bundled && action == "reclaim";
     const bool compact = action == "compact";
@@ -301,15 +314,29 @@ Value maintenance(const std::vector<std::string>& command) {
     const bool repacking = bundled && action == "repack";
     const bool transfer = backup || restoring || repacking;
     const bool compare = action == "audit" && args.size() == 3;
-    const size_t count = compact ? 5 : 2 + compare + transfer + (verify || restoring || repacking);
+    size_t count = 2;
+    if (compare || backup || verify || fencing) count = 3;
+    if (restoring || repacking || releasing) count = 4;
+    if (compact) count = 5;
     const bool current = restoring && args.size() >= count + 2 && args[count] == "--current";
-    const size_t options = count + (current ? 2 : 0);
-    const bool apply = (compact && args.size() == 7 && args.back() == "--apply") ||
-        (repacking && args.size() == 6 && args.back() == "--apply") ||
-        ((reclaim || unpack) && args.size()==4 && args.back()=="--apply") || (backup && args.size() == count + 1 && args.back() == "--apply") ||
-        (restoring && args.size() == options + 3 && args[options] == "--reconciled" && args.back() == "--apply");
-    require((action == "audit" || transfer || verify || reclaim || compact || unpack) && (apply || args.size() == options),
-            "use maintenance audit STATE [PREVIOUS_REPORT] | unpack-outbox STATE [REVIEW --apply] | compact STATE reuse|incremental|full MIN_BYTES WRITE_ESTIMATE_LIMIT [REVIEW --apply] | backup STATE DEST [--apply] | verify SNAPSHOT DIGEST | restore SNAPSHOT DEST DIGEST [--current STATE] [--reconciled REVIEW --apply]");
+    const bool detached = bundled && restoring && args.size() >= count + 3 && args[count] == "--witness";
+    const size_t options = count + (current ? 2 : detached ? 3 : 0);
+    bool apply = false;
+    if (args.size() > options && args.back() == "--apply") {
+        if (restoring)
+            apply = args.size() == options + 3 && args[options] == "--reconciled";
+        else if (backup || releasing)
+            apply = args.size() == options + 1;
+        else if (fencing || compact || repacking || reclaim || unpack)
+            apply = args.size() == options + 2 && !args[options].empty();
+    }
+    const bool supported = fencing || releasing || action == "audit" || transfer || verify || reclaim || compact || unpack;
+    require(supported && (apply || args.size() == options),
+            "use maintenance audit STATE [PREVIOUS_REPORT] | unpack-outbox STATE [REVIEW --apply] | "
+            "compact STATE reuse|incremental|full MIN_BYTES WRITE_ESTIMATE_LIMIT [REVIEW --apply] | "
+            "backup STATE DEST [--apply] | verify SNAPSHOT DIGEST | restore SNAPSHOT DEST DIGEST "
+            "[--current STATE | --witness VAULT WITNESS_SHA256] [--reconciled REVIEW --apply] | "
+            "bundle fence ROOT VAULT [REVIEW --apply] | bundle release ROOT VAULT WITNESS_SHA256 [--apply]");
     State::prepare_directory(args[1], false);
     const auto root = fs::canonical(args[1]);
     CollectorLease lease;
@@ -317,7 +344,7 @@ Value maintenance(const std::vector<std::string>& command) {
     Descriptor research, publisher;
     auto acquire = [&](const fs::path& dir) {
         const auto state = bundled ? dir / "state" : dir;
-        lease.acquire(state.string(), false);
+        lease.acquire(state.string(), false, fencing || releasing);
         publisher.reset(::open(state.c_str(), O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW | O_RDONLY));
         require(publisher && !flock(publisher.get(), LOCK_EX | LOCK_NB), "state unavailable or publisher active");
         if (bundled) {
@@ -327,14 +354,27 @@ Value maintenance(const std::vector<std::string>& command) {
     };
     if (bundled) {
         bundle.validate_layout();
-        require(!restoring || current, "bundle restore requires --current and a fenced current installation");
+        require(!restoring || current || detached, "bundle restore requires --current or --witness and a fenced installation");
     }
     auto report = fields({{"schema", "ghimera.maintenance/1"}, {"operation", action}, {"applied", false}});
+    std::optional<RecoveryWitness> witness;
+    if (detached) {
+        require(!args[count + 2].empty(), "supply the trusted witness digest");
+        witness.emplace(args[count + 1], args[count + 2]);
+        witness->separate(root);
+        require(witness->matches(args[count - 1]), "current state differs, obtain a current snapshot");
+    }
     if (!verify && !restoring) {
         acquire(root);
+        if (fencing || releasing) {
+            require(!releasing || !args[3].empty(), "supply the trusted witness digest");
+            witness.emplace(args[2], releasing ? args[3] : "");
+            witness->source(root);
+            if (releasing) return witness->revoke(apply);
+        }
         check_db(bundled ? root / "state" : root, report, bundled ? &bundle : nullptr);
     }
-    fs::path target, latest;
+    fs::path target, latest, resume;
     if (current) {
         State::prepare_directory(args[count + 1], false);
         latest = fs::canonical(args[count + 1]);
@@ -347,7 +387,7 @@ Value maintenance(const std::vector<std::string>& command) {
         const auto path = fs::absolute(args[2]);
         require(!path.filename().empty() && path.filename() != "." && path.filename() != "..", "name a new target directory");
         target = fs::canonical(path.parent_path()) / path.filename();
-        require(((repacking && apply) || !fs::exists(fs::symlink_status(target))) && target != root && !target.string().starts_with(root.string() + "/"),
+        require(((repacking && apply) || (detached && witness->claimed()) || !fs::exists(fs::symlink_status(target))) && target != root && !target.string().starts_with(root.string() + "/"),
                 "target must be new and outside the source");
         if (restoring) {
             require(!current || !target.string().starts_with(latest.string() + "/"), "restore outside the current state");
@@ -356,12 +396,23 @@ Value maintenance(const std::vector<std::string>& command) {
             auto review = fields({{"schema", "ghimera.restore-review/1"}, {"snapshot", args[count - 1]},
                 {"destination", sha256_hex(target.string())}, {"current", current ? sha256_hex(latest.string()) : ""},
                 {"checks", json::Array{"authority_and_revocations", "later_admissions", "deliveries_and_unknown_outcomes", "old_writer_fenced"}}});
+            if (detached) {
+                witness->separate(target);
+                review.set("schema", "ghimera.restore-review/2");
+                review.set("witness", args[count + 2]);
+                report.set("witness", witness->status());
+                report.set("current_matches", true);
+            }
             const auto token = ai::content_digest_of(review);
+            if (detached && witness->claimed()) {
+                resume = witness->resume(target, token);
+                acquire(resume);
+            }
             report.set("review", review);
             report.set("review_digest", token);
             if (apply) require(args[options + 1] == token, "restore review changed, preview and reconcile again");
         }
-        if (apply && !repacking) {
+        if (apply && !repacking && resume.empty()) {
             auto name = (target.parent_path() / ".ghimera-snapshot-XXXXXX").string();
             require(::mkdtemp(name.data()) != nullptr, "cannot create private staging directory");
             stage.dir = name;
@@ -370,6 +421,7 @@ Value maintenance(const std::vector<std::string>& command) {
     std::optional<Repack> repack;
     Inventory inventory;
     if (repacking) inventory.repack = &repack.emplace(root, args[3]);
+    if (fencing) inventory.fence = &*witness;
     inventory.originals = bundled || !verify;
     inventory.bundle = bundled ? &bundle : nullptr;
     inventory.visit(root, stage.dir);
@@ -394,6 +446,15 @@ Value maintenance(const std::vector<std::string>& command) {
     report.set("files", inventory.files);
     report.set("bytes", inventory.bytes);
     report.set("allocated_bytes", inventory.allocated);
+    if (fencing) {
+        witness->issue(report, apply ? args[3] : "", [&] {
+            Inventory after;
+            after.fence = &*witness;
+            after.visit(root);
+            return after.hash.finish();
+        });
+        return report;
+    }
     if (action == "audit" || backup) {
         const auto now = now_seconds();
         const auto free = static_cast<long long>(fs::space(root).available);
@@ -469,13 +530,14 @@ Value maintenance(const std::vector<std::string>& command) {
         return report;
     }
     if (apply) {
+        const auto copy_root = resume.empty() ? stage.dir : resume;
         Inventory copy;
-        copy.visit(stage.dir);
+        copy.visit(copy_root);
         require(copy.hash.finish() == digest, "snapshot copy mismatch");
         if (restoring) {
             if (bundled) {
-                Bundle restored(stage.dir);
-                check_db(stage.dir / "state", report, &restored);
+                Bundle restored(copy_root);
+                check_db(copy_root / "state", report, &restored);
                 restored.verify_required(bundle);
             } else check_db(stage.dir, report);
         }
@@ -484,9 +546,16 @@ Value maintenance(const std::vector<std::string>& command) {
             after.visit(root);
             require(after.hash.finish() == digest, "source changed during snapshot");
         }
-        require(!::renameat2(AT_FDCWD, stage.dir.c_str(), AT_FDCWD, target.c_str(), RENAME_NOREPLACE), "cannot publish snapshot");
-        stage.dir.clear();
-        sync_dir(target.parent_path());
+        if (detached) {
+            // Keep a claimed staging directory across uncertain publication.
+            stage.dir.clear();
+            witness->publish(copy_root, target, report.str("review_digest"));
+            report.set("witness", witness->status());
+        } else {
+            require(!::renameat2(AT_FDCWD, stage.dir.c_str(), AT_FDCWD, target.c_str(), RENAME_NOREPLACE), "cannot publish snapshot");
+            stage.dir.clear();
+            sync_dir(target.parent_path());
+        }
         report.set("applied", true);
     }
     return report;

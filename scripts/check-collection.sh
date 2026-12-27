@@ -31,6 +31,6 @@ sh -n native/tests/guest/init
     native/src/{discovery_links,discovery_frontier,extraction_review,api_page,dynamic}.{cpp,hpp} native/src/runner_discovery.cpp \
     native/src/gzip_stream.hpp native/src/{compaction,retained,repack,outbox_codec}.{cpp,hpp} native/src/commit_group.cpp native/src/deployment.{cpp,hpp} native/src/publication_*.{cpp,hpp} native/tests/test_publication.cpp \
     native/src/{delegation,delegated_evidence,delegated_jobs}.{cpp,hpp} \
-    native/src/{artifact_reader,artifact_policy,artifact_cache,recovery_bundle}.{cpp,hpp} native/src/transfer_prefix.hpp native/src/csv_rows.hpp \
+    native/src/{artifact_reader,artifact_policy,artifact_cache,recovery_bundle,recovery_witness}.{cpp,hpp} native/src/transfer_prefix.hpp native/src/csv_rows.hpp \
     native/src/{artifact_store,bulk,published_media,structured,warc}.cpp native/tests/{storage_faults.cpp,write_profile.cpp,commit_trial.cpp,encoding_trial.cpp,runner_fixture.hpp,test_artifacts.cpp}
 "$python" scripts/capabilities.py >/dev/null

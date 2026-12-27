@@ -166,6 +166,37 @@ int __wrap_fsync(int fd) {
     return result;
 }
 
+int __real_rename(const char*, const char*);
+int __wrap_rename(const char* from, const char* to) {
+    const std::string_view path(to);
+    const char* event = "";
+    if (selected.starts_with("after-witness-") || selected.starts_with("before-witness-")) {
+        if (path.ends_with("/state/.ghimera-fenced")) event = "witness-writer";
+        if (path.ends_with("/current.json")) {
+            char wire[8192];
+            int fd = ::open(from, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+            const auto n = ::read(fd, wire, sizeof wire);
+            if (fd < 0 || n <= 0) std::_Exit(76);
+            ::close(fd);
+            const std::string_view text(wire, n);
+            if (text.find(R"("confirmed":true)") != text.npos)
+                event = "witness-confirmation";
+            else if (text.find(R"("action":"revoke")") != text.npos)
+                event = "witness-release";
+            else if (text.find(R"("action":"restore")") != text.npos)
+                event = "witness-claim";
+            else if (text.find(R"("sealed":true)") != text.npos)
+                event = "witness-seal";
+            else
+                event = "witness-intent";
+        }
+    }
+    interrupt("before-", event);
+    auto result = __real_rename(from, to);
+    if (!result) interrupt("after-", event);
+    return result;
+}
+
 int __real_renameat2(int, const char*, int, const char*, unsigned);
 int __wrap_renameat2(int from, const char* old, int to, const char* path, unsigned flags) {
     auto event = std::string_view(old).find("/.ghimera-snapshot-") != std::string_view::npos ? "publish" : "";
@@ -174,6 +205,7 @@ int __wrap_renameat2(int from, const char* old, int to, const char* path, unsign
                 : std::string_view(path).ends_with("/seal") ? "repack-seal"
                                                             : "repack-member";
     }
+    if (std::string_view(path).ends_with("/decision.sha256")) event = "witness-vote";
     if (std::string_view(path).find("/.shipped/") != std::string_view::npos) event = "archive-batch";
     if (std::string_view(old).ends_with(".prepared") && std::string_view(path).ends_with(".json")) event = "release";
     if (std::string_view(old).ends_with(".json") && std::string_view(path).ends_with(".retired")) event = "retire";
