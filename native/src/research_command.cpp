@@ -1,4 +1,5 @@
 #include "research_command.hpp"
+#include "deployment.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -67,18 +68,20 @@ const std::map<std::string, std::string> kBoundaries{{"3", "source_completion"},
 
 std::string form_of(const Value* execution) { return execution ? execution->str("schema").substr(execution->str("schema").rfind('/') + 1) : ""; }
 
+}  // namespace
+
 // The whole-run services a recipe names, each with its secret at hand before anything is sent.
 void check_credentials(const Recipe& recipe, const std::vector<const ServicePolicy*>& others) {
     std::vector<const ServicePolicy*> used{&recipe.scoring.encoder.http, &recipe.scoring.intent_encoder().http};
     for (const auto* model : {&recipe.models.planner, &recipe.models.analyst, &recipe.models.reviewer, &recipe.models.judge}) used.push_back(&model->http);
     used.insert(used.end(), others.begin(), others.end());
     for (const auto* service : used)
-        if (service->credential_missing()) throw std::invalid_argument("the credential for " + service->endpoint + " is not set: name its variable in the job's bindings_path file");
+        if (service->credential_missing()) throw std::invalid_argument("a research service credential is missing from the configured bindings");
     std::set<std::string> known;
     for (const auto* model : {&recipe.models.planner, &recipe.models.analyst, &recipe.models.reviewer, &recipe.models.judge}) known.insert(model->http.endpoint);
     for (const auto* service : others) known.insert(service->endpoint);
     for (const auto& [endpoint, _] : bound_credentials().completions)
-        if (!known.count(endpoint)) throw std::invalid_argument("the credentials file names " + endpoint + ", which the recipe does not use");
+        if (!known.count(endpoint)) throw std::invalid_argument("the credentials file names a service which the recipe does not use");
     const auto& sessions = recipe.record.find("source_sessions");
     ai::check_sessions_bound(sessions && sessions->is_array() ? ai::read_sessions(*sessions) : std::vector<Value>{});
 }
@@ -88,6 +91,7 @@ bool uses_store(const Recipe& recipe) {
     return recipe.reuse || (search && search->str("schema") == "ghimera.corpus-search/1") || (recipe.section("discovery") && json::dump(*recipe.section("discovery")).find("\"ghimera.corpus-search/1\"") != std::string::npos);
 }
 
+namespace {
 struct Desk {  // the files of a job, read and checked
     Recipe recipe;
     Value request;
@@ -194,18 +198,25 @@ Value run_job(const Value& raw, const JobOptions& options, const std::function<b
     if (options.decisions.empty() && !settles) throw std::invalid_argument("--decisions FILE says which sites may be read");
     std::unique_ptr<ai::RunTools> tools;
     if (!settles) {
-        ai::RunTools::Given with{.documents = options.documents, .now = world.clock, .connect = world.browser};
+        ai::RunTools::Given with{.documents = options.documents, .assistance = {}, .local_documents = {},
+                                 .now = world.clock, .connect = world.browser};
         if (given(job, "human_assistance")) with.assistance = *job.find("human_assistance");
         if (desk.request.has("local_documents")) with.local_documents = *desk.request.find("local_documents");
         for (const char* reads : {"document_extraction", "visuals"})
             if (options.documents.empty() && recipe.section(reads)) throw std::invalid_argument(std::string("--documents FILE names the libraries that [") + reads + "] reads with on this machine");
         tools = std::make_unique<ai::RunTools>(recipe.raw, with, services, cancelled);
         tools->files->check(recipe.collect, recipe.scoring);
+        if (options.native_only) {
+            if (tools->documents) deployment::isolator(tools->documents->settings().bubblewrap);
+            if (tools->browser) deployment::browser(tools->browser->policy());
+        }
     }
     check_credentials(recipe, tools ? tools->files->services() : std::vector<const ServicePolicy*>{});
     if (!store && uses_store(recipe) && !settles) {
         if (options.store.empty()) throw std::invalid_argument("--store FILE names the store of kept pages that the recipe uses");
-        store = std::make_shared<corpus::Library>(corpus::load_corpus_config(options.store), encoders(world));
+        auto config = corpus::load_corpus_config(options.store);
+        if (options.native_only) deployment::store(config);
+        store = std::make_shared<corpus::Library>(config, encoders(world));
     }
 
     const auto reservation = reservation_of(run_id, recipe, desk.request);
@@ -289,6 +300,7 @@ StoreJob run_store_job(const Value& raw, const JobOptions& options, const std::f
     need(!create || !uses, "corpus.mode", "a new store holds nothing for the recipe to search or begin from");
     const auto make = encoders(world);
     const auto config = corpus::read_corpus_config(table_of(text));
+    if (options.native_only) deployment::store(config);
     if (create) corpus::Corpus(config, true);
     const auto store = std::make_shared<corpus::Library>(config, make);
     store->corpus.check_ready();
@@ -389,6 +401,7 @@ int research_command(const std::vector<std::string>& arguments, std::ostream& ou
             else if (a == "--store") options.store = next();
             else if (a == "--state") options.state = next();
             else if (a == "--documents") options.documents = next();
+            else if (a == "--native-only") options.native_only = true;
             else if (a == "--go-on") options.go_on = true;
             else if (a == "--test-server") options.test_servers.push_back(next());
             else throw std::invalid_argument("unknown option " + a);

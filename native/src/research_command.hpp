@@ -23,6 +23,7 @@ struct JobOptions {
     std::string source = "web_news", store, state;  // files or folders, or none
     bool go_on = false;  // take the job's own run up again where it was last saved
     std::string documents = {};  // the machine's libraries for PDF, Word and picture files
+    bool native_only = false;
 };
 
 // What tests put in place of the network and the clock.
@@ -36,6 +37,8 @@ struct CommandWorld {
 
 // Checks what the fields of a CommandOptions record say together; throws SpecError.
 void check_job(const Value& job);
+void check_credentials(const Recipe& recipe, const std::vector<const ServicePolicy*>& others);
+bool uses_store(const Recipe& recipe);
 // All that is known of the one model call whose outcome nobody knows (ghimera.model-unknown-observation/1), or with a
 // person's decision about exactly that the one new attempt it allows. `snapshot` is the run's last saved place.
 Value settle_unknown_call(const Recipe& recipe, const std::string& run_id, const std::string& snapshot, const Value* decision = nullptr);

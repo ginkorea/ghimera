@@ -1,6 +1,7 @@
 """Push actual watch and bounded runs through the Unix control API."""
 
 import json
+import subprocess
 import sys
 
 import test_watch_command as watches
@@ -8,7 +9,41 @@ from control_fixtures import request, service, wait_until
 from portable_trial import enable, objects, policy, watch_grant
 
 
+def requires_native_helper(binary):
+    watches.BINARY = binary
+    with watches.bench() as b:
+        release = b.watch("operator")
+        helper = b.root / "bwrap"
+        helper.write_text("#!/usr/bin/python3\nraise AssertionError('unexpected launch')\n")
+        helper.chmod(0o700)
+        pages = b.root / "pages.toml"
+        pages.write_text(f'schema = "ghimera.sealed-pages/1"\nbubblewrap = "{helper}"\n')
+        command = [
+            binary,
+            "preflight",
+            "--native-only",
+            "--allow-sources",
+            "outlet_fetch",
+            "--decisions",
+            b.root / "decisions.toml",
+            release,
+        ]
+        for flags in (["--sealed-pages", pages], ["--worker", helper], ["--worker-pool", pages]):
+            done = subprocess.run([*command, *flags], capture_output=True, timeout=10)
+            assert done.returncode and b"--native-only" in done.stdout + done.stderr, done
+        assert not (b.root / "state").exists()
+        row = json.loads(subprocess.check_output([*command, "--detect-languages"], timeout=10))
+        runtime = row["runtime"]
+        assert runtime["native_only"] and runtime["operations"]["detect_language"] == "native"
+        assert (
+            runtime["operations"]["maintenance"]
+            == runtime["operations"]["verification"]
+            == "native"
+        )
+
+
 def watch_and_mission(binary):
+    requires_native_helper(binary)
     watches.BINARY = binary
     with watches.bench() as b:
         recipe = b.watch("harbour")
@@ -39,6 +74,10 @@ def watch_and_mission(binary):
         ]
         ids = {}
         with service(command, sock):
+            assert (
+                request(sock, "capabilities")["runtime"]["operations"]["publication"]
+                == "native_publisher"
+            )
             for mode in ("standing", "mission"):
                 limits = {"max_requests": 20, "max_seconds": 90} if mode == "mission" else {}
                 recipe = request(

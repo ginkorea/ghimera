@@ -1,6 +1,7 @@
 #include "delegated_evidence.hpp"
 #include "coverage.hpp"
 #include "research_service.hpp"
+#include "deployment.hpp"
 
 #include <fcntl.h>
 #include <poll.h>
@@ -102,6 +103,7 @@ Executor own_process(const std::string& program, const std::string& directory, J
         for (const auto& one : options.decisions) arguments.insert(arguments.end(), {"--decisions", one});
         for (const auto& one : options.test_servers) arguments.insert(arguments.end(), {"--test-server", one});
         if (!options.store.empty()) arguments.insert(arguments.end(), {"--store", options.store});
+        if (options.native_only) arguments.push_back("--native-only");
         if (!options.documents.empty()) arguments.insert(arguments.end(), {"--documents", options.documents});
         std::vector<char*> given_out;
         for (auto& one : arguments) given_out.push_back(one.data());
@@ -182,6 +184,7 @@ RunService::RunService(const Value& table, JobOptions options, Executor run, Ser
     most_input_ = command.integer("max_input_bytes"), most_result_ = command.integer("max_result_bytes");
 
     recipe_ = read_base(command);
+    if (options.native_only) deployment::research_tools(*recipe_, options.documents);
     recipe_sha256_ = record::digest(recipe_->record);
     base_digest_ = ai::content_digest_of(recipe_->raw);
     must(recipe_->journal && recipe_->section("continuation"), "command.config_path", "the recipe needs [journal] and [continuation]");
@@ -195,13 +198,18 @@ RunService::RunService(const Value& table, JobOptions options, Executor run, Ser
         for (const auto& kind : kinds) must(recipe_->recovery(kind == "query_return" ? "query_control" : kind.c_str()), "recovery", "the recipe's [research_recovery] has no " + kind);
     }
 
+    if (given(config_, "corpus")) {
+        store_ = corpus::read_corpus_config(*config_.find("corpus"));
+        if (options.native_only) deployment::store(*store_);
+    } else if (options.native_only && uses_store(*recipe_)) {
+        refuse("research.corpus", "the selected research recipe needs a configured store");
+    }
     refuse_symlinks(directory_);
     if (::mkdir(directory_.c_str(), 0700) && errno != EEXIST) throw DatabaseError("cannot make " + directory_ + ": " + std::strerror(errno));
     check_private_directory(directory_);
     lock_.reset(::open(directory_.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
     if (!lock_ || ::flock(lock_.get(), LOCK_EX | LOCK_NB)) throw DatabaseError("another service is using " + directory_);
-    if (given(config_, "corpus")) {
-        store_ = corpus::read_corpus_config(*config_.find("corpus"));
+    if (store_) {
         library_ = std::make_unique<corpus::Library>(*store_, [this](const corpus::EmbeddingService& service) { return corpus::connect_encoder(service, services_); });
         library_->corpus.check_ready();
         options.store = directory_ + "/store.settings/corpus.json";

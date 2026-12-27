@@ -45,7 +45,7 @@
 //          --credentials FILE (chimera.command-credentials/1: which environment variable holds each service's secret)
 //          --detect-languages (tell the language of a text here where no recipe names it; the worker is asked only about the rest)
 //          --gateway-status FILE (loopback provider diagnostics only, preserves the block)
-//          --native-only (refuse an external --worker or --worker-pool)
+//          --native-only (verify local helpers and reject external worker plugins)
 //          --worker-pool FILE (ghimera.worker-pool/1: several locked-down helper processes instead of one)
 //          --source-versions FILE ([source_refresh]: keep every version of the addresses it names; source-versions lists them)
 //          --sealed-pages FILE (ghimera.sealed-pages/1: parse pages in a locked-down child with no network)
@@ -56,6 +56,8 @@
 //          --documents FILE (ghimera.native-documents/1: read PDF, Word and picture files without Python, for sites
 //                          whose document_config_sha256 is this file's digest, and PDFs where no worker reads them)
 #include "publication_command.hpp"
+#include "deployment.hpp"
+#include "record_shapes.hpp"
 #include "publication_feed.hpp"
 #include "publication_migration.hpp"
 #include "publication_research.hpp"
@@ -706,8 +708,13 @@ struct Core {
             search = std::make_unique<Searcher>(load_search_file(opt.search, opt.tor_proxy, kept_pages(opt)), services);
         if (!opt.records.empty()) records = load_records_file(opt.records);
         if (!opt.source_versions.empty()) versions = std::make_unique<SourceVersions>(opt.source_versions);
-        if (!opt.sealed_pages.empty()) pages = std::make_shared<PageReader>(read_sealed_pages(toml_to_json(read_file(opt.sealed_pages))));
+        if (!opt.sealed_pages.empty()) {
+            auto settings = read_sealed_pages(toml_to_json(read_file(opt.sealed_pages)));
+            if (opt.native_only) deployment::isolator(settings.bubblewrap);
+            pages = std::make_shared<PageReader>(settings);
+        }
         if (!opt.browser.empty()) browser = open_sealed_browser(opt.browser);
+        if (opt.native_only && browser) deployment::browser(browser->policy());
         if (!opt.attended_browser.empty() && opt.replay.empty()) attended = open_attended_browser(opt.attended_browser);
         if (records && browser) records->tables.set("browser", browser->policy());  // a log is checked against them later
         if (records && attended) {
@@ -718,6 +725,7 @@ struct Core {
         if (!opt.gateway.empty() && opt.replay.empty())
             gateway = std::make_unique<GatewayStatus>(gateway_settings(opt.gateway),services);
         if (!opt.documents.empty()) documents = docs::load_documents(opt.documents);
+        if (opt.native_only && documents) deployment::isolator(documents->settings().bubblewrap);
         if (!opt.worker.empty()) start_worker(py_split(opt.worker), recover_worker);
     }
 
@@ -1701,7 +1709,13 @@ int cmd_preflight(const Options& o) {
     json::Value search_status = "unconfigured";
     bool search_ready = true;
     if (!o.records.empty()) load_records_file(o.records);
-    if (!o.browser.empty()) open_sealed_browser(o.browser);
+    if (!o.browser.empty()) {
+        auto browser = open_sealed_browser(o.browser);
+        if (o.native_only) deployment::browser(browser->policy());
+    }
+    if (o.native_only && documents) deployment::isolator(documents->settings().bubblewrap);
+    if (o.native_only && !o.sealed_pages.empty())
+        deployment::isolator(read_sealed_pages(toml_to_json(read_file(o.sealed_pages))).bubblewrap);
     if (!o.attended_browser.empty()) open_attended_browser(o.attended_browser);
     if (!o.search.empty()) {
         CurlServiceWire services;
@@ -1768,9 +1782,18 @@ int cmd_preflight(const Options& o) {
         CurlServiceWire wire;
         result.set("gateway",GatewayStatus(gateway_settings(o.gateway),wire).describe());
     }
+    std::optional<research::Recipe> base;
+    if (o.native_only && !service.research.is_null()) {
+        auto config = record::read("CollectionServiceConfig", service.research);
+        base = research::RunService::read_base(*config.find("command"));
+        deployment::research_tools(*base, o.documents);
+        if (record::given(config, "corpus"))
+            deployment::store(corpus::read_corpus_config(*config.find("corpus")));
+        else if (research::uses_store(*base))
+            throw std::invalid_argument("research.corpus is required for the selected research recipe");
+    }
     if (!catalog.plans.empty()) {
         auto preview = catalog.preview();
-        std::optional<research::Recipe> base;
         for (const auto& [id, plan] : catalog.plans) {
             auto& row = *preview.find("profiles")->find(id);
             const auto* reason = preflight_refusal(o, plan.spec, capabilities, plan.mode != "standing");
@@ -1823,6 +1846,9 @@ int cmd_preflight(const Options& o) {
     result.set("ok", ready);
     result.set("worker", worker_status);
     result.set("native_operations", *capabilities.find("native_operations"));
+    result.set("runtime", deployment::operations(*capabilities.find("native_operations"), o.native_only,
+               !o.worker.empty(), !o.sealed_pages.empty(), publishing.has_value(), !o.delivery_queue.empty(),
+               !o.s3_bucket.empty(), service.research));
     result.set("search", std::move(search_status));
     result.set("recipes", std::move(checks));
     if (publishing) {
@@ -1922,7 +1948,7 @@ int cmd_api(const Options& o) {
                 publisher = std::make_shared<publication::Research>(std::move(policy), settings.research.str("directory"));
         }
         settings.runs = std::make_shared<research::RunService>(settings.research,
-            research::JobOptions{o.decisions, o.test_servers, settings.research_source, "", "", false, o.documents},
+            research::JobOptions{o.decisions, o.test_servers, settings.research_source, "", "", false, o.documents, o.native_only},
             research::Executor{}, nullptr, settings.resources, std::move(publisher));
     }
     signal(SIGTERM, on_signal);
@@ -1938,6 +1964,9 @@ int cmd_api(const Options& o) {
     auto announced = core.worker.load();
     const bool text_streams = core.transport->text_streams();
     auto capabilities = collection_capabilities(o, text_streams, announced.get(), core.documents.get());
+    capabilities.set("runtime", deployment::operations(*capabilities.find("native_operations"), o.native_only,
+                     !o.worker.empty(), !o.sealed_pages.empty(), core.publishing.has_value(), !o.delivery_queue.empty(),
+                     !o.s3_bucket.empty(), settings.research));
     serve_control(*core.state, o.socket, o.specs_dir, capabilities,
                   [&](const Spec& s) { return core.allows(s); },
                   [&](const Spec& s) {

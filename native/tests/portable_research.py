@@ -80,6 +80,30 @@ def research(binary, root):
         server.assess = assess
         file.write_text(json.dumps(catalog))
         api_pages(f)
+        check = [
+            binary,
+            "preflight",
+            "--native-only",
+            "--service",
+            f.root / "service.settings",
+            "--decisions",
+            f.root / "decisions.toml",
+            "--replay",
+            f.root,
+            *options,
+        ]
+        environment = dict(os.environ, GHN_FIXTURE_TOKEN=TOKEN)
+        result = subprocess.run(check, env=environment, capture_output=True, timeout=20)
+        assert result.returncode == 0, (result.stdout, result.stderr)
+        operations = json.loads(result.stdout)["runtime"]["operations"]
+        assert (
+            operations["research"] == "same_executable"
+            and operations["models"] == "native_service_client"
+        )
+        del environment["GHN_FIXTURE_MODEL"]
+        bad = subprocess.run(check, env=environment, capture_output=True, timeout=20)
+        assert bad.returncode and b"fixture-model-key" not in bad.stdout + bad.stderr
+        assert not (f.root / "research").exists()
         with native_service(f, options):
             profile = request(f.sock, "profiles/study")
             study = profile["publication_revision"]
