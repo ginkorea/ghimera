@@ -17,6 +17,7 @@ modules=(
 )
 bash -n native/tools/build-test-guest.sh
 bash -n scripts/check-pressure-cuts.sh
+bash -n scripts/check-memory-arrivals.sh
 sh -n native/tests/guest/init
 "$python" native/tests/artifact_samples.py
 "$python" -m ruff check "${modules[@]}"

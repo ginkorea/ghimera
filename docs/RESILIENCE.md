@@ -384,7 +384,32 @@ python scripts/benchmark_arrivals.py "$previous" "$binary" --profile disk --pair
 python scripts/benchmark_arrivals.py "$previous" "$binary" --profile verification_disk
 ```
 
-For tmpfs change `TMPDIR` and substitute `memory` and `verification_memory`.
+For a longer comparison run the `disk_hour` profile on durable storage
+and `memory_equal` on a sufficiently large tmpfs. Use one pair. Each
+binary receives 21,600 offers over an hour at six per second on disk or
+six minutes at 60 per second in memory. Both runs sample resident memory,
+descriptors and cumulative progress 60 times, then restart the service
+and replay every accepted key. Require the original IDs, no new request
+and no occupied slot. Verify each delivery after replay. The short
+profile also checks replay. Timed throughput excludes restart, replay
+and the final audit. Compare the two binaries within each profile.
+The two volumes receive different rates.
+
+Use a private filesystem for each large trial. A replay mission can
+consume around 14 directory and file entries for just two tiny originals.
+The driver checks for 16 available inodes per possible admission on
+filesystems with a reported limit. Concurrent runs need separate budgets.
+
+```sh
+scripts/check-memory-arrivals.sh STAGE "$previous" memory 2
+scripts/check-memory-arrivals.sh STAGE "$previous" verification_memory 1
+scripts/check-memory-arrivals.sh STAGE "$previous" memory_equal 1
+```
+
+These commands use an isolated loopback network and a private 4 GiB tmpfs.
+The optional fifth argument is a block device name for host counters.
+Budget RAM and swap for temporary data and the filesystem metadata.
+
 The [workloads](../native/tests/fixtures/resilience-arrivals.json) use
 60-second steps and 180-second confirmation runs. Run each step on
 fresh state. The script alternates execution order across pairs. A client
@@ -463,6 +488,12 @@ package and isolate the test volume from live data. Use a short absolute
 scratch path with enough free space and inodes. Run a complete trial on each
 physical target with a stable executable and fixture checkout. Keep the raw
 log, package, trusted digests and a hardware record together.
+Check both `df -h` and `df -i`. Allow at least one million free inodes
+per simultaneous day-long mixed trial on a volume with a file-count
+limit. Each study and its six missions used about 100 entries on the
+ARM64 test host. At five studies per minute that is roughly 720,000
+entries per day before transient work, logs and overhead. A shared
+tmpfs can run out of inodes while many GiB remain available.
 
 ```sh
 export TMPDIR=/mnt/test/gh

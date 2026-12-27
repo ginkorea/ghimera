@@ -247,6 +247,44 @@ def stress(path, seconds=300, mixed=False):
     return dict(intervals[-1], originals=audit["checked_originals"], state_bytes=audit["bytes"])
 
 
+def check_arrival_replay(plan, offer, row):
+    if not offer.get("replay"):
+        return
+    proof = plan["replay_after_restart"]
+    check = row["replay"]
+    require(
+        check["keys"] == row["verified"]
+        and check["new_requests"] == proof["new_requests"]
+        and check["retained"] == proof["retained_slots"]
+        and check["seconds"] > 0,
+        "mission replay changed the installation",
+    )
+    if not (step := offer.get("sample_seconds")):
+        return
+    volume = plan["equal_volume"]
+    samples = row["samples"]
+    require(
+        row["peak_kib"] == max([row["kernel_peak_kib"], *(s["rss_kib"] for s in samples)])
+        and row["offered"] == volume["offers"]
+        and len(samples) * step == row["seconds"]
+        and all(0 < n <= volume["per_site"] for n in row["site_counts"].values()),
+        "incomplete steady demand",
+    )
+    previous = (0, 0, 0)
+    for i, sample in enumerate(samples):
+        sent, accepted, settled = sample["submitted"], sample["admitted"], sample["settled"]
+        require(
+            i * step <= sample["elapsed"] < (i + 1) * step
+            and previous[0] < sent <= row["offered"] - row["client_missed"]
+            and previous[1] <= accepted <= min(row["verified"], sent)
+            and previous[2] <= settled <= accepted <= settled + plan["retained_jobs"] + 1
+            and 0 < sample["rss_kib"] <= row["peak_kib"]
+            and 0 < sample["fds"] <= LIMITS["max_fds"],
+            "inconsistent resource or progress sample",
+        )
+        previous = sent, accepted, settled
+
+
 def arrivals(path, previous, current, profile="short", pairs=1):
     plan = json.loads((FIXTURES / "resilience-arrivals.json").read_bytes())
     offer = plan["offers"][profile]
@@ -283,6 +321,7 @@ def arrivals(path, previous, current, profile="short", pairs=1):
             and row["peak_kib"] <= LIMITS["max_rss_kib"],
             "unaccounted demand or capacity overrun",
         )
+        check_arrival_replay(plan, offer, row)
     require(not expected, "missing offered-load trial")
     return records
 

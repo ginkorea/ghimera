@@ -2,7 +2,9 @@
 
 import argparse
 import json
+import os
 import subprocess
+import tempfile
 import time
 from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
@@ -12,6 +14,7 @@ from pathlib import Path
 from benchmark_service import usage, write_calls
 from control_delegation import read_items
 from control_fixtures import UnixConnection, request
+from control_turnover import requests
 from profile_target import block_counters, block_device
 from sustained_report import LIMITS, ROOT, digest, distribution
 from test_service_command import fixture
@@ -78,7 +81,41 @@ def verify(binary, state, accepted):
     return dict(records=audit["checked_originals"], state_bytes=audit["bytes"])
 
 
-def drive(f, proc, pool, seconds, rate, device=None):
+def replay(f, keys):
+    before = requests(f)
+    start = time.monotonic()
+    with f.running():
+        assert f.http("GET", "/health")["jobs"] == 0
+        for config, number, expected in keys:
+            assert admit(f.sock, config, number) == (expected, None)
+        retained = f.http("GET", "/health")["jobs"]
+    added = requests(f) - before
+    proof = PLAN["replay_after_restart"]
+    assert added == proof["new_requests"] and retained == proof["retained_slots"]
+    return dict(
+        keys=len(keys),
+        new_requests=added,
+        retained=retained,
+        seconds=round(time.monotonic() - start, 3),
+    )
+
+
+def sample(pid, elapsed, sent, accepted, settled):
+    proc = Path("/proc") / str(pid)
+    rss = int((proc / "status").read_text().split("VmRSS:")[1].split()[0])
+    descriptors = len(list((proc / "fd").iterdir()))
+    assert descriptors <= LIMITS["max_fds"] and rss <= LIMITS["max_rss_kib"]
+    return dict(
+        elapsed=round(elapsed, 3),
+        submitted=sent,
+        admitted=accepted,
+        settled=settled,
+        rss_kib=rss,
+        fds=descriptors,
+    )
+
+
+def drive(f, proc, pool, seconds, rate, device=None, *, keys=None, sample_seconds=0):
     configs = [
         request(
             f.sock,
@@ -90,7 +127,7 @@ def drive(f, proc, pool, seconds, rate, device=None):
     ]
     committed, refusals = {}, Counter()
     pending = deque()
-    finished, drift = [], []
+    finished, drift, samples = [], [], []
     cpu0, _, written = usage(proc.pid)
     calls, chars = write_calls(proc.pid)
     missed = queued = retained = active = 0
@@ -113,6 +150,8 @@ def drive(f, proc, pool, seconds, rate, device=None):
         else:
             assert job not in committed
             committed[job] = config["id"]
+            if keys is not None:
+                keys.append((config, number, job))
             pending.append(pool.submit(settle, f.sock, job, due))
         while pending and pending[0].done():
             finished.append(pending.popleft().result())
@@ -123,6 +162,12 @@ def drive(f, proc, pool, seconds, rate, device=None):
             queued = max(queued, health["states"].get("queued", 0))
             retained = max(retained, health["jobs"])
             active = max(active, health["active"])
+            if sample_seconds and now - start >= len(samples) * sample_seconds:
+                samples.append(
+                    sample(
+                        proc.pid, now - start, number + 1 - missed, len(committed), len(finished)
+                    )
+                )
     finished.extend(future.result() for future in pending)
     end = time.monotonic()
     io = {}
@@ -134,12 +179,14 @@ def drive(f, proc, pool, seconds, rate, device=None):
         io["host_io"] = dict(device=device, seconds=round(end - start, 3), **delta)
     assert f.http("GET", "/health")["jobs"] == 0
     cpu, peak, writes = usage(proc.pid)
+    # Retain both the final kernel reading and the largest live observation.
+    observed_peak = max([peak, *(s["rss_kib"] for s in samples)])
     after, logical = write_calls(proc.pid)
     assert (
         len(finished) == len(committed) and total == len(finished) + sum(refusals.values()) + missed
     )
     assert active <= LIMITS["max_active"] and queued <= LIMITS["max_queued"]
-    assert retained <= PLAN["retained_jobs"] and peak <= LIMITS["max_rss_kib"]
+    assert retained <= PLAN["retained_jobs"] and observed_peak <= LIMITS["max_rss_kib"]
     queue, completion, release = (
         distribution([v * 1000 for v in values]) for values in zip(*finished, strict=True)
     )
@@ -158,17 +205,19 @@ def drive(f, proc, pool, seconds, rate, device=None):
         queue_ms=queue,
         completion_ms=completion,
         offer_to_release_ms=release,
-        peak_kib=peak,
+        peak_kib=observed_peak,
+        kernel_peak_kib=peak,
         cpu_seconds=round(cpu - cpu0, 3),
         write_bytes=writes - written,
         write_chars=logical - chars,
         write_syscalls=after - calls,
         sampled_peak=dict(retained=retained, queued=queued, active=active),
+        samples=samples,
         **io,
     )
 
 
-def measure(binary, seconds, rate, device=None):
+def measure(binary, seconds, rate, device=None, *, replay_keys=False, sample_seconds=0):
     with fixture(binary) as f:
         assert list(f.names) == PLAN["synthetic_sites"]
         f.settings(f"""[jobs]
@@ -183,8 +232,16 @@ max_per_host={PLAN["active_per_host"]}
             with (f.root / f"{name}.toml").open("a") as recipe:
                 recipe.write(f"\n[pace]\nhourly_cap={PLAN['hourly_cap_per_site']}\n")
             f.free(name)
+        keys = [] if replay_keys else None
         with f.running() as proc, ThreadPoolExecutor(max_workers=1) as pool:
-            committed, metrics = drive(f, proc, pool, seconds, rate, device)
+            committed, metrics = drive(
+                f, proc, pool, seconds, rate, device, keys=keys, sample_seconds=sample_seconds
+            )
+        if sample_seconds:
+            assert len(metrics["samples"]) * sample_seconds == seconds
+        if keys is not None:
+            assert len(keys) == len(committed)
+            metrics["replay"] = replay(f, keys)
         return dict(metrics, **verify(binary, f.root / "state", committed))
 
 
@@ -202,10 +259,24 @@ if __name__ == "__main__":
     if not __debug__ or args.pairs < 1:
         parser.error("enable assertions and use at least one repetition")
     plan = PLAN["offers"][args.profile]
+    # Account for the mission directory hierarchy as well as the small files.
+    space = os.statvfs(tempfile.gettempdir())
+    offers = max(plan["per_second"]) * plan["seconds"]
+    if space.f_files and space.f_favail < 16 * offers:
+        parser.error(
+            "insufficient scratch inodes, choose a private TMPDIR or check-memory-arrivals.sh"
+        )
     for rate in plan["per_second"]:
         for pair in range(args.pairs):
             for binary in args.binaries[:: (-1 if pair % 2 else 1)]:
-                result = measure(binary.resolve(), plan["seconds"], rate, args.block_device)
+                result = measure(
+                    binary.resolve(),
+                    plan["seconds"],
+                    rate,
+                    args.block_device,
+                    replay_keys=plan.get("replay", False),
+                    sample_seconds=plan.get("sample_seconds", 0),
+                )
                 print(
                     json.dumps(
                         dict(
