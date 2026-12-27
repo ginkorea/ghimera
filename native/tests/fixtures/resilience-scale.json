@@ -1,0 +1,50 @@
+{
+  "schema": "ghimera.resilience-scale/1",
+  "scope": "Synthetic local originals with separate approval and state per profile",
+  "history": {
+    "records": 144,
+    "first": "2020-01-02T03:04:05Z",
+    "interval_seconds": 1,
+    "first_id": 1,
+    "revisit_every": 6,
+    "revisit_of": "immediately preceding record",
+    "repeated_index_lines": 12,
+    "unique_payloads": 120,
+    "relationships": 24,
+    "target": "https://example.org/port",
+    "formats": ["warc", "cdx", "cdxj"],
+    "duplicate_deliveries": 0,
+    "expected_index_reads": 145,
+    "forward_order": "revisits first in a separate file then full responses"
+  },
+  "releases": {
+    "partitions": 16,
+    "per_partition": 128,
+    "releases": ["winter", "spring"],
+    "rows_each": 2048,
+    "row_key": "zero-based decimal partition * 128 + row",
+    "source_locations": "manifest digest, part name, physical one-based row",
+    "relationships_each": 2048,
+    "same_release_different_manifest": "export_release_changed",
+    "omitted_parts": 0
+  },
+  "playlist": {
+    "cycles": 72,
+    "initialization": 1,
+    "parts": 144,
+    "complete": 1,
+    "sequence_start": 0,
+    "relationships": 145,
+    "unique_parts": 3,
+    "padding_bytes": 1048576,
+    "expected_cache_hits": 144
+  },
+  "captions": {
+    "editions": 12,
+    "cue": 1,
+    "start_ms": 1000,
+    "end_ms": 2500,
+    "language": "en",
+    "duplicate_scan_versions": 0
+  }
+}
