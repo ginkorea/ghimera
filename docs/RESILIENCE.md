@@ -9,7 +9,7 @@ namespaces. Preserve admission keys through retries, upgrades and restores.
 
 ```sh
 bin=/opt/ghimera/current/bin/ghimera-native
-socket=/run/ghimera/collector.sock
+socket=/run/ghimera/api.sock
 "$bin" profiles api "$socket" /v1/operations | jq '{scheduler, research}'
 ```
 
@@ -371,6 +371,60 @@ four times a second. Actual write traffic and CPU are controller counters.
 The test includes admission and receipt handling costs on a local socket.
 Report its operating range separately from a burst, a 24-hour run or a
 remote provider workload.
+
+For Linux storage measurements, add `--block-device nvme0n1` to either
+`benchmark_arrivals.py` or `profile_target.py`. Substitute the actual
+device name, for example `mmcblk0`. The tools read Linux block statistics
+from sysfs. The arrivals test records the change from first offer through
+drain, while the host sampler returns cumulative readings. The device totals
+include unrelated writers, filesystem metadata and writeback from earlier
+work. Keep a control window and report them separately from per-process
+logical writes and kernel write accounting. They cannot measure physical
+flash wear.
+
+## Offline x86-64 compatibility and interruption
+
+On an ARM64 Fedora 45 test host, use a regular account. Supply the
+[lightweight cross-build](../native/tools/build-x86_64.sh), a staged ARM64
+candidate and the archived Milestone 11 ARM64 executable. The preparation
+step uses the upgraded collector and loopback publishers to create
+two synthetic snapshots and the current stopped installation. Keep
+the checkout and cross-build fixed throughout the test.
+
+```sh
+# Supply absolute paths. Each new work directory must be absent.
+native/tools/build-x86_64.sh "$cross"
+native/tools/build-test-guest.sh "$machine" "$cross" "$binary" "$previous"
+python scripts/qualify_guest.py "$machine" --scheduled
+python scripts/qualify_guest.py "$machine" --scheduled --readback
+```
+
+The image builder uses DNF downloads, RPM signature verification, cpio,
+GNU tar, user namespaces and `mkfs.ext4`. The host needs the shared
+libraries for Fedora's QEMU system emulator. The script unpacks packages
+locally. It creates a 768 MiB ordinary disk image, never mounts it on the
+host and never installs system services there. Keep the work directory
+private. To use an existing verified set, pass `"$first_machine/rpms"` as
+the fifth argument to the builder. Review and retain its `SHA256SUMS`
+independently. The cross-build has its own package cache.
+
+The isolated x86-64 guest runs with three emulated CPUs, 2,304 MiB RAM
+and only loopback networking. Each case starts with its own copy of the
+disk except the interrupted service. The host kills that VM after the
+first receipt and while a second job is blocked. It boots the same disk
+again and compares both admissions, the original receipt and every stored
+record. Other cases exercise the unmodified service unit with systemd
+as PID 1, a real ext4 user quota, full temporary and output filesystems,
+sealed offline replay after transfer, and the historical inventory
+in all three modes. The test boot uses a minimal target with SELinux
+disabled in the guest. It supplies its own synthetic users and no approved
+hosts to the systemd unit.
+
+`--scheduled` adds roughly three hours for 181 scheduled changes, both
+triggers and 12 blocked imports. Use the same option for readback.
+Inspect `trials/summary.json` and the individual serial logs. A clean
+emulator exit alone does not establish guest success. Keep these results
+separate from physical runtime, power-interruption and hardware tests.
 
 ## Continuous qualification
 

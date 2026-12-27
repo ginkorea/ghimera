@@ -1,0 +1,70 @@
+#!/bin/sh
+# This program is only an init for the disposable VM.
+test "$$" -eq 1 && test -b /dev/vda && test -f /stage/deploy/ghimera.service || exit 125
+set -eu
+export PATH=/usr/bin NO_COLOR=1 PYTHONUNBUFFERED=1
+/bin/busybox --install -s /usr/bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs tmpfs /run
+mode=$(sed -n 's/.* testmode=\([^ ]*\).*/\1/p' /proc/cmdline)
+test -n "$mode" && test "$(ls /sys/class/net)" = lo || exit 126
+echo GHIMERA_GUEST_START "$mode"
+uname -a
+ip link set lo up
+ln -s /dev/vda /dev/root
+binary=/opt/ghimera/current/bin/ghimera-native
+sha256sum "$binary"
+if [ "$mode" = systemd ]; then
+    exec /usr/lib/systemd/systemd
+fi
+finish() {
+    echo GHIMERA_GUEST_EXIT "$?"
+    sync
+    /bin/busybox poweroff -f
+}
+trap finish EXIT
+python3 --version
+case "$mode" in
+  probe)
+    python3 -IB /native/tests/artifact_samples.py
+    python3 -IB /scripts/verify_install.py /stage
+    mount -t tmpfs -o size=32M tmpfs /tmp
+    mkdir -p /scratch /snapshots
+    mount -t tmpfs -o size=4M tmpfs /scratch
+    mount -t tmpfs -o size=1M tmpfs /snapshots
+    python3 -IB /scripts/verify_install.py /stage --pressure ;;
+  recovery)
+    mount -t tmpfs -o size=256M tmpfs /tmp
+    python3 -IB /scripts/recovery_trial.py "$binary" ;;
+  evidence)
+    for edge in raw batch wal; do
+        mount -t tmpfs -o size=32M tmpfs /tmp
+        mkdir -p /tmp/site/out /tmp/site/state
+        mount -t tmpfs -o size=1M tmpfs /tmp/site/out
+        mount -t tmpfs -o size=16M tmpfs /tmp/site/state
+        python3 -IB /scripts/evidence_pressure.py "$binary" "$edge"
+        umount /tmp/site/out /tmp/site/state /tmp
+    done ;;
+  scheduled)
+    mount -t tmpfs -o size=1050M tmpfs /tmp
+    python3 -uB /scripts/benchmark_scheduled.py "$binary" ;;
+  history)
+    mount -t tmpfs -o size=512M tmpfs /tmp
+    python3 -uB /scripts/benchmark_history.py "$binary" --forward --research ;;
+  relocation)
+    python3 -uB /native/tests/guest_trial.py relocation ;;
+  quota)
+    mkdir -m 700 /quota
+    chown ghimera:ghimera /quota
+    setquota -u ghimera 0 8192 0 0 /
+    export TMPDIR=/quota
+    setuidgid ghimera /usr/bin/python3 -uB /native/tests/guest_trial.py quota ;;
+  cut|resume)
+    mount -t tmpfs -o size=32M tmpfs /tmp
+    mkdir -p /tmp/fixture/state
+    mkdir -pm 700 /durable
+    mount -o bind /durable /tmp/fixture/state
+    python3 -uB /native/tests/guest_trial.py "$mode" ;;
+  *) exit 2;;
+esac

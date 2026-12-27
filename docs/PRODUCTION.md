@@ -48,6 +48,9 @@ python native/tests/control_upgrade.py STAGE/bin/ghimera-native PREVIOUS/ghimera
   "$cross/tools/usr/bin/qemu-x86_64-static" "$cross/sysroot"
 ```
 
+Use the [offline x86-64 guest](RESILIENCE.md#offline-x86-64-compatibility-and-interruption)
+to test the shipped systemd unit, native research child processes, real
+filesystem quotas and reboot recovery with a separate Linux kernel.
 Measure throughput and endurance on physical hardware.
 
 ## Install on a dedicated host
