@@ -1,0 +1,25 @@
+{
+  "schema": "ghimera.scheduled-turnover/1",
+  "inventory": "resilience.json",
+  "mode": "standing",
+  "watch": {"period_seconds": 60, "max_polls": 3, "initial": 1, "changes": 181},
+  "trigger": {"max_active": 1, "successes_each": 180, "last_refusal": "launch_limit"},
+  "retention": {"missions": 2, "research": 1, "forget_after_delivery": true},
+  "active": 3,
+  "queued": 12,
+  "expected": {
+    "triggered_deliveries": 180, "studies": 180, "manual_backfills": 12,
+    "windows": 12, "rows": 12000, "first_line": 1, "rows_per_window": 1000,
+    "restart_interval": 15, "blocked_before_release": 12, "duplicate_jobs": 0
+  },
+  "extended": {
+    "changes": 1081, "triggered_deliveries": 1080, "studies": 1080, "manual_backfills": 12,
+    "windows": 12, "rows": 12000, "first_line": 1, "rows_per_window": 1000,
+    "restart_interval": 90, "blocked_before_release": 12, "duplicate_jobs": 0
+  },
+  "short": {
+    "changes": 3, "triggered_deliveries": 2, "studies": 2, "manual_backfills": 2,
+    "windows": 2, "rows": 4000, "first_line": 1, "rows_per_window": 2000,
+    "restart_interval": 1, "blocked_before_release": 2, "duplicate_jobs": 0
+  }
+}
