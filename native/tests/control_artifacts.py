@@ -14,14 +14,14 @@ EXPECTED = json.loads((ROOT / "inventory.json").read_text())
 ORIGIN = "https://example.org/"
 
 
-def publish(f, name, body, kind="application/octet-stream", status=200, **headers):
+def publish(f, name, body, kind="application/octet-stream", status=200, origin=ORIGIN, **headers):
     path = f.root / "bodies" / name
     path.write_bytes(body)
     with (f.root / "index.jsonl").open("a") as stream:
         print(
             json.dumps(
                 dict(
-                    url=ORIGIN + name,
+                    url=origin + name,
                     status=status,
                     body=name,
                     headers={"content-type": kind, **headers},

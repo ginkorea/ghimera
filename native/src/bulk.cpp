@@ -4,6 +4,7 @@
 #include "util.hpp"
 #include "state.hpp"
 #include <map>
+#include <utility>
 
 namespace ghn::artifacts {
 namespace {
@@ -26,6 +27,12 @@ struct Release {
             input = expanded;
         }
         if (input.starts_with("\xef\xbb\xbf")) input.remove_prefix(3);
+        std::vector<Row> rows;
+        size_t buffered = 0;
+        auto flush = [&] {
+            s.emit_rows(file, std::exchange(rows, {}));
+            buffered = 0;
+        };
         long long line = 0;
         auto read = [&](Value row) {
             s.progress();
@@ -46,30 +53,38 @@ struct Release {
             auto info =
                 fields({{"row", line}, {"key", key}, {"release", version}, {"part", name}, {"encoding", format}});
             if (!manifest.empty()) info.set("manifest_sha256", manifest);
-            s.emit(file, name + "#" + std::to_string(line), std::move(text), std::move(info),
-                   json::dump(json::Array{version, key}));
+            buffered += text.size();
+            rows.push_back({name + "#" + std::to_string(line), std::move(text), json::dump(json::Array{version, key}),
+                            std::move(info)});
+            if (rows.size() == 64 || buffered >= 524288) flush();
         };
-        if (format == "csv") {
-            each_csv_row(
-                input,
-                [&](Value row) {
+        try {
+            if (format == "csv") {
+                each_csv_row(
+                    input,
+                    [&](Value row) {
+                        ++line;
+                        read(std::move(row));
+                    },
+                    true);
+            } else {
+                while (!input.empty()) {
+                    auto n = input.find('\n');
+                    auto record = input.substr(0, n);
+                    input.remove_prefix(n == input.npos ? input.size() : n + 1);
                     ++line;
+                    ensure(record.size() <= 262144, "export_row_limit");
+                    if (record.find_first_not_of("\r \t") == record.npos) continue;
+                    auto row = parse_json(record);
+                    ensure(row.is_object(), "export_row_invalid");
                     read(std::move(row));
-                },
-                true);
-        } else {
-            while (!input.empty()) {
-                auto n = input.find('\n');
-                auto record = input.substr(0, n);
-                input.remove_prefix(n == input.npos ? input.size() : n + 1);
-                ++line;
-                ensure(record.size() <= 262144, "export_row_limit");
-                if (record.find_first_not_of("\r \t") == record.npos) continue;
-                auto row = parse_json(record);
-                ensure(row.is_object(), "export_row_invalid");
-                read(std::move(row));
+                }
             }
+        } catch (const Failure&) {
+            flush();
+            throw;
         }
+        flush();
     }
 };
 }  // namespace

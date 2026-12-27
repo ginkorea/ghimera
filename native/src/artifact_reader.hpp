@@ -24,6 +24,10 @@ struct File {
 struct Range {
     long long start, size;
 };
+struct Row {
+    std::string locator, text, identity;
+    Value info;
+};
 class Session {
 public:
     Session(Visit&, const Seed&);
@@ -33,10 +37,11 @@ public:
     long long expanded;
     File fetch(const std::string& name = {}, std::optional<Range> range = {});
     void emit(const File& file, std::string locator, std::string text, Value info, std::string stable = {});
+    void emit_rows(const File& file, std::vector<Row> rows);
     void progress();
 
 private:
-    bool dedicated;
+    bool dedicated, batching = false;
     int emitted = 0, requests = 0;
     long long left;
     std::set<std::string> saved;

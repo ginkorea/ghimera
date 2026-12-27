@@ -407,8 +407,9 @@ void FeedSink::stage(const std::string& source, const json::Value& first, const 
                 keep_original = true;
             }
         }
+        static const std::string empty;
         if (!rows.empty()) state_.stage_delivery(destination(comment_queue), source, json::dump(rows), static_cast<long long>(rows.size()),
-            keep_original ? raw.sha256 : "", keep_original ? raw.content_type : "", keep_original ? raw.body : "",
+            keep_original ? raw.sha256 : "", keep_original ? raw.content_type : "", keep_original ? raw.body : empty,
             config_.mission_evidence);
     };
     stage(items, false);

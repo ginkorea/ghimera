@@ -108,10 +108,34 @@ void Session::emit(const File& file, std::string locator, std::string text, Valu
     visit.candidate();
     if (visit.keep(event.key, visit.state.item(visit.spec.watch_id, event.key), file.url, file.got, std::move(content),
                    file.raw, event)) {
-        visit.flush_after(++emitted);
+        ++emitted;
+        if (!batching) visit.flush_after(emitted);
         if (saved.insert(file.raw.sha256).second) visit.keep_raw(file.raw);
         visit.count("artifact_records");
     }
+}
+void Session::emit_rows(const File& file, std::vector<Row> rows) {
+    if (rows.empty()) return;
+    auto write = [&] {
+        for (auto& row : rows)
+            emit(file, std::move(row.locator), std::move(row.text), std::move(row.info), std::move(row.identity));
+    };
+    // Batch only isolated files, without concurrent site locks or a research handoff.
+    if (rows.size() == 1 || dedicated || visit.spec.sites.size() != 1 || visit.spec.duplicates) return write();
+    const auto before = emitted;
+    std::optional<Failure> stopped;
+    batching = true;
+    visit.state.transaction([&] {
+        try {
+            write();
+        } catch (const Failure& e) {
+            stopped = e;
+        }
+    });
+    batching = false;
+    // A delivery may only drain committed outbox entries.
+    if (emitted / 2000 != before / 2000) visit.flush_after(2000);
+    if (stopped) throw *stopped;
 }
 Value parse_json(std::string_view text) {
     try {

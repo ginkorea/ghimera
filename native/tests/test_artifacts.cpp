@@ -135,3 +135,49 @@ TEST(artifact_policy_rejects_unapproved_transfers_before_reading) {
     CHECK(refused(f.read("format='xlsx'", "PK"), "document_unsafe_container"));
     CHECK(refused(f.read("format='jsonl'\nmax_bytes=1024", std::string(2000, 'x')), "artifact_byte_limit"));
 }
+
+TEST(artifact_batch_rollback_includes_item_and_staged_output) {
+    Files f;
+    auto& state = f.state;
+    auto write = [&] {
+        state.control_set("batch", "row", "kept");
+        state.stage_delivery("test", "web_news", "[]", 1, "", "", "", false);
+    };
+    state.transaction(
+        [&] {
+            state.transaction(write, false);
+            CHECK(!state.control_get("batch", "row"));
+            CHECK(!state.has_pending_delivery("test", "web_news"));
+            state.transaction(write);
+            CHECK(state.has_pending_delivery("test", "web_news"));
+        },
+        false);
+    CHECK(!state.control_get("batch", "row"));
+    CHECK(!state.has_pending_delivery("test", "web_news"));
+    state.transaction([&] {
+        CHECK_THROWS(state.transaction([&] {
+            write();
+            throw std::runtime_error("fixture interruption");
+        }));
+        CHECK(!state.control_get("batch", "row"));
+        CHECK(!state.has_pending_delivery("test", "web_news"));
+        state.transaction(write);
+    });
+    CHECK(state.has_pending_delivery("test", "web_news"));
+    CHECK(state.control_get("batch", "row").has_value());
+}
+
+TEST(artifact_bulk_commits_verified_prefix_and_resumes_without_duplicates) {
+    Files f;
+    const std::string cfg = "format='jsonl'";
+    std::string input;
+    for (int i = 0; i < 70; ++i)
+        input += "{\"id\":" + std::to_string(i) + "}\n";
+    auto malformed = f.read(cfg, input + "{");
+    CHECK_EQ(malformed.items.size(), 60U);
+    CHECK(refused(malformed, "artifact_item_limit"));
+    auto rest = f.read(cfg, input + "{");
+    CHECK_EQ(rest.items.size(), 10U);
+    CHECK(refused(rest, "artifact_invalid_json"));
+    CHECK_EQ(f.read(cfg, input + "{\"id\":71}\n").items.size(), 1U);
+}

@@ -1345,6 +1345,20 @@ void State::finish_youtube_video(const std::string& scope, const std::string& vi
 
 void State::transaction(const std::function<void()>& operation, bool commit) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
+    // A grouped import retains the usual per-item rollback boundary.
+    if (!sqlite3_get_autocommit(db_)) {
+        exec("SAVEPOINT ghn_nested");
+        try {
+            operation();
+            if (!commit) exec("ROLLBACK TO ghn_nested");
+            exec("RELEASE ghn_nested");
+        } catch (...) {
+            if (!sqlite3_get_autocommit(db_))
+                sqlite3_exec(db_, "ROLLBACK TO ghn_nested; RELEASE ghn_nested", nullptr, nullptr, nullptr);
+            throw;
+        }
+        return;
+    }
     exec("BEGIN IMMEDIATE");
     try {
         operation();

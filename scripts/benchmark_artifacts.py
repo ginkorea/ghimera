@@ -2,7 +2,10 @@
 
 import argparse
 import json
+import os
+import sqlite3
 import time
+from contextlib import closing
 from pathlib import Path
 
 from benchmark_delegation import distribution
@@ -18,14 +21,88 @@ def storage(folder):
     return sum(p.stat().st_size for p in folder.rglob("*") if p.is_file())
 
 
-def exercise(binary, rows, interrupt):
+def scheduled_watch(f, options, path, page, source, same_host):
+    """Deliver while the independent host is blocked and after a shared host frees up."""
+    with f.running(*options):
+        watch = launch(f, "monitor", "live", run_now=True)
+        idle(f, watch)
+    page.write_bytes(live_page("Scheduled edition"))
+    path.unlink()
+    os.mkfifo(path, 0o600)
+    # Set a deterministic due time while the synthetic service is stopped.
+    due = round(time.time() + 1.5, 3)
+    with closing(sqlite3.connect(f.root / "state/watch-state.sqlite3")) as db, db:
+        db.execute(
+            "UPDATE native_control SET value=json_set(value,'$.next_run_at',?) "
+            "WHERE kind='collections' AND id=?",
+            (due, watch["id"]),
+        )
+
+    def connected():
+        try:
+            return os.open(path, os.O_WRONLY | os.O_NONBLOCK)
+        except OSError:
+            return None
+
+    with f.running(*options, "--parallel-standing"):
+        job = launch(f, "collect", "backfill")
+        fd = wait_until(connected, lambda n: n is not None)
+        os.set_blocking(fd, True)
+
+        def scheduled(state):
+            return wait_until(
+                lambda: request(f.sock, "collections/" + watch["id"] + "/runs")["items"],
+                lambda items: any(
+                    r.get("scheduled_at") == due and r["state"] == state for r in items
+                ),
+            )
+
+        with os.fdopen(fd, "wb") as pipe:
+            if same_host:
+                scheduled("running")
+                assert len(read_items(f.root / "out")) == 1
+            else:
+                scheduled("completed")
+                assert len(read_items(f.root / "out")) == 2
+            pipe.write(source)
+        runs = scheduled("completed")
+        assert sorted(r["title"] for r in read_items(f.root / "out")) == [
+            "Initial",
+            "Scheduled edition",
+        ]
+        lag = next(r["finished_at"] - due for r in runs if r.get("scheduled_at") == due)
+        print(
+            "Scheduled watch",
+            "same host" if same_host else "independent host",
+            "lag ms",
+            round(lag * 1000, 3),
+            flush=True,
+        )
+        f.reach(job, "completed")
+        return f.root / "state/missions" / job["id"]
+
+
+def exercise(binary, rows, interrupt, workers, scheduled=None):
     data = b"".join(
         json.dumps({"id": str(i), "value": f"Port {i}"}).encode() + b"\n" for i in range(rows)
     )
     source = packed(data)
     with research_fixture(binary) as (f, server, base):
+        if workers > 1:
+            settings = f.root / "service.settings"
+            with settings.open("a") as out:
+                print("[jobs]", f"max_active_jobs = {workers}", sep="\n", file=out)
         history = site("ports.jsonl.gz", "jsonl", max_objects=rows)
-        history.update(max_items_per_run=rows)
+        host = "example.org" if scheduled == "shared" else "archive.example.test"
+        origin = "https://" + host + "/"
+        history.update(max_items_per_run=rows, hosts=[host])
+        history["seeds"][0]["url"] = origin + "ports.jsonl.gz"
+        if host == "archive.example.test":
+            with (f.root / "decisions.toml").open("a") as out:
+                out.write(
+                    '\n[[decision]]\nid="archives"\nsources=["web_news"]\n'
+                    'hosts=["archive.example.test"]\ndecision="collect"\nrobots="api_terms"\n'
+                )
         catalog, file, options = configure(f, server, base, history)
         del catalog["delegations"]
         catalog["sites"]["live"] = dict(
@@ -36,8 +113,11 @@ def exercise(binary, rows, interrupt):
         catalog["profiles"]["monitor"]["sites"] = ["live"]
         catalog["profiles"]["independent"] = dict(catalog["profiles"]["collect"], sites=["live"])
         file.write_text(json.dumps(catalog))
-        publish(f, "ports.jsonl.gz", source)
+        archive = publish(f, "ports.jsonl.gz", source, origin=origin)
         page = publish(f, "port", live_page("Initial"), "text/html")
+        if scheduled:
+            mission = scheduled_watch(f, options, archive, page, source, scheduled == "shared")
+            return sorted((r["title"], r["text"], r["version"]) for r in read_items(mission))
         if interrupt:
             with f.running(*options, kill=True) as proc:
                 job = launch(f, "collect", "backfill")
@@ -87,6 +167,7 @@ def exercise(binary, rows, interrupt):
                         dict(
                             startup_ms=1000 * startup,
                             rows=rows,
+                            workers=workers,
                             wire=len(source),
                             expanded=len(data),
                             seconds=elapsed,
@@ -115,10 +196,13 @@ if __name__ == "__main__":
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("binary", type=Path)
     args.add_argument("--rows", type=int, default=4000)
+    args.add_argument("--workers", type=int, default=1)
     args.add_argument("--interrupt", action="store_true")
     options = args.parse_args()
     path = str(options.binary.resolve())
-    expected = exercise(path, options.rows, False)
+    expected = exercise(path, options.rows, False, options.workers)
     if options.interrupt:
-        assert expected == exercise(path, options.rows, True)
+        assert expected == exercise(path, options.rows, True, options.workers)
+        for mode in ("independent", "shared"):
+            assert expected == exercise(path, options.rows, False, options.workers, scheduled=mode)
         print("matched uninterrupted delivery")
