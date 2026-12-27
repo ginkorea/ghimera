@@ -219,16 +219,35 @@ approval history. Budget long-term storage for retained evidence.
 
 Run `python scripts/benchmark_audit.py STAGE/bin/ghimera-native` for a
 20-study offline audit comparison. Its loopback search returns no hits.
-Add `--seeded --studies 7200 --restart-every 120 --pairs 2` to collect one
-distinct approved edition per study. Provide a separate synthetic scratch
-volume with several GiB free. The longer test checks the source digest,
-retirement and availability of the same slot after each study. At each
-restart it looks up the first archived result. It verifies every sealed
-archive with the provider stopped. The synthetic model leaves the question
-unresolved, so the research status is `partial` even after a successful
-one-document acquisition. The reported study latency includes deliberate
-pacing. This trial measures retention and audit cost separately from
-scheduled freshness.
+Use `--seeded` for a short one-publisher check. A seeded study makes two
+requests to that publisher, including its robots policy. The default
+240-request rolling hour allows 120 such studies. A saturated ledger can
+appear in research coverage as a deferred `robots_wait`. Inspect the local
+request count and the publisher's own ledger before diagnosing a policy
+or network failure. Never clear pacing state to retry.
+
+For the retention trial run
+
+```sh
+scripts/check-retention.sh STAGE --short
+scripts/check-retention.sh STAGE > "$TMPDIR/turnover.jsonl"
+```
+
+Both commands isolate networking, host names and a 6 GiB temporary filesystem
+with bubblewrap. Budget RAM and swap accordingly. A disposable control
+fills the synthetic pacing ledger and requires deferral without a request.
+The measured trial starts from an empty installation with eight independent
+publishers, each with its own loopback server and approval. It checks one
+edition per publisher in the short run and 900 each in the full run.
+It verifies each original's digest, checks the same slot becomes available
+after every retirement and looks up the first result across restarts.
+With all providers stopped it verifies every sealed archive twice. Keep
+the individual 120-study interval samples and final summary.
+
+The synthetic model leaves the question unresolved, so the research
+status is `partial` even after a successful one-document acquisition.
+Study latency includes deliberate pacing. This trial measures retention
+and audit cost separately from scheduled freshness.
 
 ## Continuous qualification
 

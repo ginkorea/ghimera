@@ -1,0 +1,10 @@
+127.0.0.1 localhost localhost.localdomain
+::1 localhost localhost.localdomain
+127.0.0.1 publisher0.test
+127.0.0.1 publisher1.test
+127.0.0.1 publisher2.test
+127.0.0.1 publisher3.test
+127.0.0.1 publisher4.test
+127.0.0.1 publisher5.test
+127.0.0.1 publisher6.test
+127.0.0.1 publisher7.test

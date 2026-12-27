@@ -30,7 +30,7 @@ def retire(f, number, source):
     if source:
         server, base = source
         server.page = f"<article><h1>Port {number}</h1><p>The harbour reopened today.</p></article>"
-        query["seeds"] = [base.replace("127.0.0.1", "localhost.localdomain") + "/start"]
+        query["seeds"] = [base + "/start"]
     run = f.http(
         "POST",
         "/runs",
@@ -53,21 +53,25 @@ def retire(f, number, source):
     return run, done["archive"]
 
 
-def populate(f, studies, interval, source):
-    options = []
-    if source:
-        with (f.root / "decisions.toml").open("a") as decisions:
-            decisions.write(
-                '[[decision]]\nid="direct"\nsources=["web_news"]\n'
-                'hosts=["localhost.localdomain"]\ndecision="collect"\nrobots="obey"\n'
-            )
-        server, base = source
-        options = [
-            "--test-server",
-            base.split("//")[1],
-            "--test-server",
-            f"[::1]:{server.server_port}",
-        ]
+def single_source(f, source):
+    if not source:
+        return [], []
+    server, base = source
+    with (f.root / "decisions.toml").open("a") as decisions:
+        decisions.write(
+            '[[decision]]\nid="direct"\nsources=["web_news"]\n'
+            'hosts=["localhost.localdomain"]\ndecision="collect"\nrobots="obey"\n'
+        )
+    options = [
+        "--test-server",
+        base.split("//")[1],
+        "--test-server",
+        f"[::1]:{server.server_port}",
+    ]
+    return options, [(server, base.replace("127.0.0.1", "localhost.localdomain"))]
+
+
+def populate(f, studies, interval, options, sources):
     first = None
     for start in range(0, studies, interval):
         if shutil.disk_usage(f.root).free < (16 + min(interval, studies - start)) * 1024**2:
@@ -88,7 +92,7 @@ def populate(f, studies, interval, source):
             limit = min(start + interval, studies)
             for n in range(start, limit):
                 begin = time.monotonic()
-                study = retire(f, n, source)
+                study = retire(f, n, sources[n % len(sources)] if sources else None)
                 if first is None:
                     first = study
                 delays.append(1000 * (time.monotonic() - begin))
@@ -119,48 +123,65 @@ def compare(current, previous, studies, pairs, interval, seeded):
     started = time.monotonic()
     with research_fixture(current, research_jobs=1) as (f, server, base):
         f.free("one")
-        populate(f, studies, interval, (server, base) if seeded else None)
+        options, sources = single_source(f, (server, base) if seeded else None)
+        populate(f, studies, interval, options, sources)
         populate_seconds = time.monotonic() - started
         server.shutdown()
-        runs = {"current": current}
-        if previous:
-            runs["previous"] = previous
-        elapsed = {k: [] for k in runs}
-        cpu = {k: [] for k in runs}
-        with fenced(f) as root:
-            digest = None
-            for iteration in range(pairs):
-                order = list(runs)
-                if iteration % 2:
-                    order.reverse()
-                for label in order:
-                    result, wall, used = audit(runs[label], root)
-                    if digest is None:
-                        digest = result["sha256"]
-                    assert result["sha256"] == digest and result["pending_deliveries"] == 0
-                    assert result["checked_originals"] == 2 and result["checked_batches"] > 0
-                    if label == "current":
-                        assert result["checked_research_archives"] == studies
-                        assert result["checked_raw_links"] == 2
-                    elapsed[label].append(wall)
-                    cpu[label].append(used)
-        print(
-            json.dumps(
-                dict(
-                    studies=studies,
-                    documents=int(seeded) * studies,
-                    restarts=(studies - 1) // interval,
-                    populate_seconds=round(populate_seconds, 3),
-                    bytes=result["bytes"],
-                    files=result["files"],
-                    pairs=pairs,
-                    samples={
-                        k: dict(elapsed_ms=distribution(elapsed[k]), cpu_ms=distribution(cpu[k]))
-                        for k in runs
-                    },
-                )
+        verify(
+            f,
+            current,
+            studies=studies,
+            pairs=pairs,
+            interval=interval,
+            seeded=seeded,
+            populate_seconds=populate_seconds,
+            previous=previous,
+        )
+
+
+def verify(
+    f, current, *, studies, pairs, interval, seeded, populate_seconds, previous=None, **metrics
+):
+    runs = {"current": current}
+    if previous:
+        runs["previous"] = previous
+    elapsed = {k: [] for k in runs}
+    cpu = {k: [] for k in runs}
+    with fenced(f) as root:
+        digest = None
+        for iteration in range(pairs):
+            order = list(runs)
+            if iteration % 2:
+                order.reverse()
+            for label in order:
+                result, wall, used = audit(runs[label], root)
+                if digest is None:
+                    digest = result["sha256"]
+                assert result["sha256"] == digest and result["pending_deliveries"] == 0
+                assert result["checked_originals"] == 2 and result["checked_batches"] > 0
+                if label == "current":
+                    assert result["checked_research_archives"] == studies
+                    assert result["checked_raw_links"] == 2
+                elapsed[label].append(wall)
+                cpu[label].append(used)
+    print(
+        json.dumps(
+            dict(
+                **metrics,
+                studies=studies,
+                documents=int(seeded) * studies,
+                restarts=(studies - 1) // interval,
+                populate_seconds=round(populate_seconds, 3),
+                bytes=result["bytes"],
+                files=result["files"],
+                pairs=pairs,
+                samples={
+                    k: dict(elapsed_ms=distribution(elapsed[k]), cpu_ms=distribution(cpu[k]))
+                    for k in runs
+                },
             )
         )
+    )
 
 
 if __name__ == "__main__":

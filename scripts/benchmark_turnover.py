@@ -1,0 +1,158 @@
+"""Exercise a shared one-slot research queue with independent loopback publishers."""
+
+import argparse
+import contextlib
+import http.server
+import json
+import sqlite3
+import threading
+import time
+import tomllib
+from collections import deque
+from pathlib import Path
+
+from benchmark_audit import populate, verify
+
+from control_fixtures import request, wait_until  # isort: skip
+from test_service_command import Models, research_fixture, toml  # isort: skip
+
+SPEC = json.loads(
+    (
+        Path(__file__).resolve().parents[1] / "native/tests/fixtures/resilience-retention.json"
+    ).read_bytes()
+)
+
+
+class Publisher(Models):
+    def do_GET(self):
+        now = time.monotonic()
+        instance = self.server
+        instance.calls.append((self.headers.get("Host"), self.path))
+        if self.path == "/start":
+            instance.editions.append(instance.page)
+        while instance.recent and instance.recent[0] <= now - 3600:
+            instance.recent.popleft()
+        instance.recent.append(now)
+        instance.peak = max(instance.peak, len(instance.recent))
+        super().do_GET()
+
+
+@contextlib.contextmanager
+def publish(f, count):
+    options, sources = [], []
+    recipe = f.root / "research.recipe"
+    settings = tomllib.loads(recipe.read_text())
+    with contextlib.ExitStack() as stack:
+        with (f.root / "decisions.toml").open("a") as decisions:
+            for i in range(count):
+                host = f"publisher{i}.test"
+                server = stack.enter_context(http.server.HTTPServer(("127.0.0.1", 0), Publisher))
+                server.calls = []
+                server.editions = []
+                server.recent = deque()
+                server.peak = 0
+                port = server.server_port
+                listener = threading.Thread(target=server.serve_forever, args=(0.05,))
+                listener.start()
+                stack.callback(listener.join)
+                stack.callback(server.shutdown)
+                sources.append((server, f"http://{host}:{port}"))
+                options.extend(("--test-server", f"127.0.0.1:{port}"))
+                settings["research"]["allowed_ports"].append(port)
+                decisions.write(
+                    f'[[decision]]\nid="port{i}"\nsources=["web_news"]\nhosts=["{host}"]\n'
+                    'decision="collect"\nrobots="obey"\n'
+                )
+        recipe.write_text("".join(f"{key} = {toml(value)}\n" for key, value in settings.items()))
+        yield options, sources
+
+
+def saturated(binary):
+    # The only modified ledger belongs to this throwaway control. The long
+    # measurement uses a fresh database and only real loopback requests.
+    with (
+        research_fixture(binary, research_jobs=1) as (f, _, _),
+        publish(f, 1) as (options, sources),
+    ):
+        f.free("one")
+        populate(f, 1, 1, options, sources)
+        publisher, base = sources[0]
+        before = len(publisher.calls)
+        assert before == 2
+        work = f.root / "research/work/watch-state.sqlite3"
+        with contextlib.closing(sqlite3.connect(work)) as db, db:
+            host = "publisher0.test"
+            assert (
+                db.execute("SELECT count(*) FROM requests WHERE host=?", (host,)).fetchone()[0]
+                == before
+            )
+            additional = SPEC["source_hourly_limit"] - before
+            db.executemany(
+                "INSERT INTO requests(host,at) VALUES (?,?)",
+                [(host, time.time() - 120)] * additional,
+            )
+        with f.running("--raw-store", *options):
+            query = dict(
+                intent="What happened at port one?", languages=["en"], seeds=[base + "/start"]
+            )
+            key = f.http("POST", "/runs", query, status=202)["run_id"]
+            job = wait_until(
+                lambda: f.http("GET", "/runs/" + key),
+                lambda r: r["phase"] == "completed",
+                timeout=30,
+            )
+            target = SPEC["saturated_publisher"]
+            assert job["archive"]["documents"] == target["documents"]
+            assert len(publisher.calls) - before == target["requests"]
+            coverage = f.http("GET", "/runs/" + key + "/coverage")
+            assert coverage["outcomes"][target["disposition"]] == 1
+            assert request(f.sock, "operations/research/retire", dict(run_id=key, apply=True))[
+                "applied"
+            ]
+
+
+def turnover(binary, short):
+    count = SPEC["publishers"]
+    studies = count if short else SPEC["studies"]
+    interval = count // 2 if short else SPEC["restart_every"]
+    per_host = 1 if short else SPEC["per_publisher"]
+    assert studies == per_host * count
+    with research_fixture(binary, research_jobs=SPEC["retained_slots"]) as (f, models, _):
+        f.free("one")
+        with publish(f, count) as (options, sources):
+            start = time.monotonic()
+            populate(f, studies, interval, options, sources)
+            elapsed = time.monotonic() - start
+        models.shutdown()
+        for index, (server, base) in enumerate(sources):
+            expected = [(base.split("//")[1], path) for path in SPEC["per_study"]["paths"]]
+            assert server.calls == expected * per_host
+            assert server.editions == [
+                SPEC["per_study"]["original"].format(number=n) for n in range(index, studies, count)
+            ]
+            assert server.peak <= SPEC["source_hourly_limit"]
+        verify(
+            f,
+            binary,
+            studies=studies,
+            pairs=SPEC["offline_passes"],
+            interval=interval,
+            seeded=True,
+            populate_seconds=elapsed,
+            publishers=count,
+            requests_per_publisher=len(sources[0][0].calls),
+            hourly_peak=max(s.peak for s, _ in sources),
+            saturated_control="deferred",
+        )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("--short", action="store_true")
+    args = parser.parse_args()
+    if not __debug__:
+        parser.error("enable assertions")
+    binary = str(args.binary.resolve())
+    saturated(binary)
+    turnover(binary, args.short)
