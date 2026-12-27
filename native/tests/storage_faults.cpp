@@ -209,6 +209,16 @@ int __wrap_sqlite3_step(sqlite3_stmt* stmt) {
 int __real_sqlite3_exec(sqlite3*, const char*, sqlite3_callback, void*, char**);
 int __wrap_sqlite3_exec(sqlite3* db, const char* sql, sqlite3_callback callback, void* arg, char** error) {
     std::string_view command(sql);
+    const auto operation = command == "VACUUM"                                 ? "vacuum"
+                           : command.starts_with("PRAGMA incremental_vacuum(") ? "incremental"
+                           : command == "PRAGMA wal_checkpoint(TRUNCATE)"      ? "vacuum-sync"
+                                                                               : "";
+    if (*operation && selected.ends_with(operation)) {
+        interrupt("before-", operation);
+        const auto rc = __real_sqlite3_exec(db, sql, callback, arg, error);
+        if (rc == SQLITE_OK) interrupt("after-", operation);
+        return rc;
+    }
     if (command == "ROLLBACK") pending = {};
     if (command != "COMMIT") return __real_sqlite3_exec(db, sql, callback, arg, error);
     auto event = pending;

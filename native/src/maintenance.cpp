@@ -10,6 +10,7 @@
 #include <set>
 
 #include "collector_lease.hpp"
+#include "compaction.hpp"
 #include "delegated_jobs.hpp"
 #include "operations.hpp"
 #include "private_store.hpp"
@@ -290,17 +291,19 @@ Value maintenance(const std::vector<std::string>& command) {
     const auto action = args.empty() ? "" : args[0];
     const bool backup = action == "backup", restoring = action == "restore", verify = action == "verify";
     const bool reclaim = bundled && action == "reclaim";
+    const bool compact = action == "compact";
     const bool repacking = bundled && action == "repack";
     const bool transfer = backup || restoring || repacking;
     const bool compare = action == "audit" && args.size() == 3;
-    const size_t count = 2 + compare + transfer + (verify || restoring || repacking);
+    const size_t count = compact ? 5 : 2 + compare + transfer + (verify || restoring || repacking);
     const bool current = restoring && args.size() >= count + 2 && args[count] == "--current";
     const size_t options = count + (current ? 2 : 0);
-    const bool apply = (repacking && args.size() == 6 && args.back() == "--apply") ||
+    const bool apply = (compact && args.size() == 7 && args.back() == "--apply") ||
+        (repacking && args.size() == 6 && args.back() == "--apply") ||
         (reclaim && args.size()==4 && args.back()=="--apply") || (backup && args.size() == count + 1 && args.back() == "--apply") ||
         (restoring && args.size() == options + 3 && args[options] == "--reconciled" && args.back() == "--apply");
-    require((action == "audit" || transfer || verify || reclaim) && (apply || args.size() == options),
-            "use maintenance audit STATE [PREVIOUS_REPORT] | backup STATE DEST [--apply] | verify SNAPSHOT DIGEST | restore SNAPSHOT DEST DIGEST [--current STATE] [--reconciled REVIEW --apply]");
+    require((action == "audit" || transfer || verify || reclaim || compact) && (apply || args.size() == options),
+            "use maintenance audit STATE [PREVIOUS_REPORT] | compact STATE reuse|incremental|full MIN_BYTES WRITE_ESTIMATE_LIMIT [REVIEW --apply] | backup STATE DEST [--apply] | verify SNAPSHOT DIGEST | restore SNAPSHOT DEST DIGEST [--current STATE] [--reconciled REVIEW --apply]");
     State::prepare_directory(args[1], false);
     const auto root = fs::canonical(args[1]);
     CollectorLease lease;
@@ -403,6 +406,23 @@ Value maintenance(const std::vector<std::string>& command) {
             report.set("estimated_seconds_to_full", rate > 0 ? Value(free / rate) : Value());
             if (bundled) bundle.capacity(report, old, interval);
         } else if (bundled) bundle.capacity(report);
+    }
+    if (compact) {
+        const auto state = bundled ? root / "state" : root;
+        compact_database(state, args, report);
+        if (apply) {
+            Bundle updated(root);
+            auto verified = Value::object();
+            check_db(state, verified, bundled ? &updated : nullptr);
+            Inventory retained;
+            retained.originals = true;
+            retained.bundle = bundled ? &updated : nullptr;
+            retained.visit(root);
+            if (bundled) updated.report(verified);
+            report.set("verified", std::move(verified));
+            report.set("after_sha256", retained.hash.finish());
+        }
+        return report;
     }
     if (repack) {
         repack->review(target, digest, report);
