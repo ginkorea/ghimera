@@ -1,0 +1,20 @@
+{
+  "schema": "ghimera.resilience-inodes/1",
+  "fault": "ENOSPC with free data blocks on private tmpfs",
+  "delivery": {"volume_bytes": 8388608, "inodes": 64, "remaining": 0},
+  "backup": {"volume_bytes": 16777216, "inodes": 192, "remaining": 2},
+  "watch": {
+    "fixture": "resilience-storage.json",
+    "edit": "https://one.test/plain",
+    "sha256": "bdb4996fba0e2101b73f2db50c7c3d628714a0a76a56d715649c735e43978d6e",
+    "versions": [1, 2],
+    "first_attempt_pending": 1,
+    "source_requests_after_kill": 0,
+    "deliveries": 3
+  },
+  "independent": {"site": "two", "deliveries": 2},
+  "pending_after_recovery": 0,
+  "verified_raw_links": 5,
+  "failed_publications": 0,
+  "verified_snapshots": 2
+}
