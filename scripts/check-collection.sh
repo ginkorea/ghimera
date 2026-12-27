@@ -9,7 +9,7 @@ modules=(
     scripts/qualify_guest.py native/tests/guest_{trial,quota}.py
     scripts/{capabilities,evidence_pressure,inode_pressure,qualification_report,recovery_trial,verify_install}.py
     scripts/{sustained,sustained_report,profile_sustained,profile_target,check_sustained_report}.py
-    scripts/benchmark_{arrivals,artifacts,audit,confirmation,contention,delegation,history,scheduled,service,turnover}.py
+    scripts/benchmark_{arrivals,artifacts,audit,confirmation,contention,delegation,health,history,scheduled,service,turnover}.py
     native/tests/{artifact,resilience}_samples.py native/tests/relocated_{bundle,bursts,history}.py
     native/tests/control_{capacity,compaction,confirmation,disclosure,pressure,receivers,resilience,storage,transfers,turnover,upgrade,versions}.py
     native/tests/control_{fixtures,discovery,depth,application,delegation}.py

@@ -427,7 +427,8 @@ public:
     Control(State& state, const std::string& specs, const Value& capabilities,
             const std::function<bool(const Spec&)>& allowed, const std::function<bool(const Spec&)>& watch_request_allowed,
             const Acquire& acquire, const ServiceSettings& settings)
-        : state(state), specs(specs), capabilities(capabilities), checkpoint_standing_on_stop(flag(capabilities, "checkpoint_standing_on_stop")),
+        : mission_bytes(settings.listener && !settings.state_directory.empty() ? settings.state_directory + "/missions" : ""),
+          state(state), specs(specs), capabilities(capabilities), checkpoint_standing_on_stop(flag(capabilities, "checkpoint_standing_on_stop")),
           allowed(allowed),
           watch_request_allowed(watch_request_allowed), acquire(acquire), settings(settings), policy(settings.policy_sha256()),
           extra_missions(settings.max_active_jobs > 1 ? static_cast<size_t>(settings.max_active_jobs) : 0) {
@@ -442,6 +443,7 @@ public:
         else if (saved) throw std::runtime_error("saved limits require service.resources");
     }
 
+    ops::MissionBytes mission_bytes;
     Fd completed{::eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)};
     std::pair<int, Value> dispatch(const Request& req);
     void tick(bool stopping);
@@ -2191,7 +2193,9 @@ void Control::run(Value collection, Value record, std::optional<Work>& slot) {
                 return remaining;
             };
         }
-        auto receipt = acquire(spec, id + "-" + run_id, mission && !watch_request_max_items ? id : "",
+        const auto private_id = mission && !watch_request_max_items ? id : "";
+        ops::MissionBytes::Writer writing(mission_bytes, private_id);
+        auto receipt = acquire(spec, id + "-" + run_id, private_id,
                                stopped, interrupt_fetch, request_time, watch_request_max_items, capture_request,
                                source_rules);
         if (watch_request_max_items > 0 && !delivery_only && !cancel->load() && now_seconds() >= deadline)
@@ -2559,18 +2563,6 @@ private:
     bool closed = false;
 };
 
-Value folder_bytes(const std::string& path) {
-    namespace fs = std::filesystem;
-    long long bytes = 0;
-    std::error_code error;
-    for (fs::recursive_directory_iterator entry(path, error), end; !error && entry != end; entry.increment(error)) {
-        std::error_code gone;
-        if (entry->is_regular_file(gone) && !entry->is_symlink(gone))
-            if (const auto size = entry->file_size(gone); !gone) bytes += static_cast<long long>(size);
-    }
-    return bytes;
-}
-
 }  // namespace
 
 void serve_control(State& state, const std::string& socket_path, const std::string& specs_directory,
@@ -2604,7 +2596,7 @@ void serve_control(State& state, const std::string& socket_path, const std::stri
                 if (request.target == "/manifest") reply.second.set("research", settings.runs->manifest());
             }
             if (request.method == "GET" && request.target == "/health" && reply.first == 200)
-                reply.second.set("retained_archive_bytes", folder_bytes(settings.state_directory + "/missions"));
+                reply.second.set("retained_archive_bytes", control.mission_bytes.read());
             return {reply.first, json::dump(reply.second)};
         });
         auto ready = answer([] { return request_of("GET", "/health", ""); }).second;

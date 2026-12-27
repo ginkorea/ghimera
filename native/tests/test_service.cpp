@@ -328,6 +328,65 @@ TEST(helper_processes_run_side_by_side_from_a_pinned_copy_and_without_the_collec
     CHECK(says(with("environment = [\"A=b\"]\n"), "never values"));
 }
 
+TEST(mission_archive_size_survives_cold_start_retry_and_failure) {
+    const auto root = temp_dir() + "/missions";
+    ops::MissionBytes usage(root);
+    CHECK_EQ(usage.read(), 0);
+    make_dirs(root + "/one/nested");
+    make_dirs(root + "/two");
+    {
+        ops::MissionBytes::Writer first(usage, "one");
+        write_file_atomic(root + "/one/nested/partial", "1234");
+        std::filesystem::create_symlink("partial", root + "/one/nested/other");
+        CHECK_EQ(usage.read(), 4);
+        auto peer = std::async(std::launch::async, [&] {
+            ops::MissionBytes::Writer second(usage, "two");
+            write_file_atomic(root + "/two/record", "ABC");
+            CHECK_EQ(usage.read(), 7);
+        });
+        peer.get();
+        CHECK_EQ(usage.read(), 7);
+    }
+    CHECK_EQ(usage.read(), 7);
+
+    ops::MissionBytes restored(root);
+    CHECK_THROWS(([&] {
+        ops::MissionBytes::Writer retry(restored, "one");
+        CHECK_EQ(restored.read(), 7);
+        write_file_atomic(root + "/one/nested/partial", "12");
+        throw std::runtime_error("interrupted");
+    }()));
+    CHECK_EQ(restored.read(), 5);
+    {
+        ops::MissionBytes::Writer retry(restored, "one");
+        CHECK_EQ(restored.read(), 5);
+        write_file_atomic(root + "/one/nested/partial", "12345");
+        CHECK_EQ(restored.read(), 8);
+    }
+    CHECK_EQ(restored.read(), 8);
+    CHECK_EQ(ops::MissionBytes(root).read(), 8);
+}
+
+TEST(mission_archive_size_retries_a_failed_measurement_and_ignores_symlinks) {
+    const auto root = temp_dir();
+    const auto missions = root + "/missions";
+    write_file_atomic(missions, "unexpected file");
+    ops::MissionBytes usage(missions);
+    CHECK_EQ(usage.read(), -1);
+    std::filesystem::rename(missions, root + "/other");
+    make_dirs(missions + "/one");
+    std::filesystem::create_directory_symlink(root, missions + "/one/loop");
+    write_file_atomic(missions + "/one/body", "page");
+    CHECK_EQ(usage.read(), 4);
+    {
+        ops::MissionBytes::Writer first(usage, "one");
+        std::filesystem::rename(missions + "/one", root + "/old");
+        write_file_atomic(missions + "/one", "invalid");
+    }
+    CHECK_EQ(usage.read(), 7);
+    CHECK_EQ(ops::MissionBytes("").read(), 0);
+}
+
 TEST(resource_reservations_leave_both_schedulers_room_and_release_on_exit) {
     ghn::Resources gate(ghn::json::parse(R"({"max_active":3,"reserved_research":1,"reserved_collection":1})"));
     const ghn::Demand mission{"mission", "web", "one", {"one.test"}};

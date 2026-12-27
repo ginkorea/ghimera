@@ -1,6 +1,8 @@
 #include "operations.hpp"
 
 #include <algorithm>
+#include <filesystem>
+#include <limits>
 #include <set>
 #include <sys/resource.h>
 
@@ -10,6 +12,69 @@
 namespace ghn::ops {
 using ai::fields;
 using json::Value;
+
+namespace {
+long long measure(const std::filesystem::path& path, const std::set<std::string>& skip = {}) {
+    namespace fs = std::filesystem;
+    std::error_code error;
+    const auto root = fs::symlink_status(path, error);
+    if (error == std::errc::no_such_file_or_directory) return 0;
+    if (error || !fs::is_directory(root)) return -1;
+    long long total = 0;
+    for (fs::recursive_directory_iterator entry(path, error), end; !error && entry != end; entry.increment(error)) {
+        if (entry.depth() == 0 && skip.contains(entry->path().filename().string())) {
+            entry.disable_recursion_pending();
+            continue;
+        }
+        const auto status = entry->symlink_status(error);
+        if (error) return -1;
+        if (!fs::is_regular_file(status)) continue;
+        const auto size = entry->file_size(error);
+        if (error || size > static_cast<uintmax_t>(std::numeric_limits<long long>::max() - total)) return -1;
+        total += static_cast<long long>(size);
+    }
+    return error ? -1 : total;
+}
+}  // namespace
+
+MissionBytes::Writer::Writer(MissionBytes& owner, std::string id) : owner_(owner), id_(std::move(id)) {
+    owner_.adjust(id_, true);
+}
+
+MissionBytes::Writer::~Writer() {
+    owner_.adjust(id_, false);
+}
+
+void MissionBytes::adjust(const std::string& id, bool starting) {
+    if (id.empty() || directory_.empty()) return;
+    std::lock_guard lock(mutex_);
+    if (starting) active_.insert(id);
+    else active_.erase(id);
+    if (!settled_) return;
+    // Remove the whole previous directory before a retry, then add its
+    // resulting size once. This covers in-place changes and failed writes.
+    const auto size = measure(directory_ + "/" + id);
+    if (size < 0 || (starting ? size > *settled_ : size > std::numeric_limits<long long>::max() - *settled_))
+        settled_.reset();
+    else *settled_ += starting ? -size : size;
+}
+
+long long MissionBytes::read() {
+    if (directory_.empty()) return 0;
+    std::lock_guard lock(mutex_);
+    if (!settled_) {
+        const auto size = measure(directory_, active_);
+        if (size < 0) return -1;
+        settled_ = size;
+    }
+    auto total = *settled_;
+    for (const auto& id : active_) {
+        const auto size = measure(directory_ + "/" + id);
+        if (size < 0 || size > std::numeric_limits<long long>::max() - total) return -1;
+        total += size;
+    }
+    return total;
+}
 
 Value resources() {
     rusage r{};
