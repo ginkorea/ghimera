@@ -3,7 +3,8 @@
 #include <charconv>
 #include <ostream>
 
-#include "publication_policy.hpp"
+#include "publication_queue.hpp"
+#include "collector_lease.hpp"
 #include "record_json.hpp"
 
 namespace ghn::publication {
@@ -43,15 +44,28 @@ int command(const std::vector<std::string>& args, const std::atomic<bool>& stop,
         require(args.size() == 2 || (args.size() == 3 && args[0] == "approve"), "usage");
         const auto p = Policy::load(args[1]);
         auto response = ai::fields({{"ok", true}, {"producer", p.producer}});
-        if (args[0] == "prepare")
+        if (args[0] == "prepare") {
+            CollectorLease lease;
+            lease.acquire(p.state, false);
             response = p.prepare();
-        else if (args[0] == "review")
+            require(!std::filesystem::exists(p.state / ".ghimera-grants") ||
+                        std::filesystem::is_regular_file(p.state / "watch-state.sqlite3"),
+                    "missing_queue");
+            State state(p.state);
+            Ledger(state).install(p);
+        } else if (args[0] == "review")
             response = p.review();
-        else if (args[0] == "approve" && args.size() == 3)
-            p.approve(args[2]);
-        else if (args[0] == "check")
-            p.check_active();
-        else
+        else if ((args[0] == "approve" && args.size() == 3) || args[0] == "check" || args[0] == "status") {
+            State state(p.state, false, true);
+            Ledger ledger(state);
+            ledger.check(p);
+            if (args[0] == "approve")
+                p.approve(args[2]);
+            else if (args[0] == "check")
+                p.check_active();
+            else
+                response.set("publication", ledger.status(p.limits));
+        } else
             throw Refusal("usage");
         out << json::dump(response) << '\n';
         return 0;
@@ -63,9 +77,8 @@ int command(const std::vector<std::string>& args, const std::atomic<bool>& stop,
     }
     auto error = ai::fields({{"ok", false}, {"reason", code}});
     if (code == "usage")
-        error.set(
-            "usage",
-            "publish verify STREAM [--after N] [--through N] | prepare|review|check CONFIG | approve CONFIG SHA256");
+        error.set("usage", "publish verify STREAM [--after N] [--through N] | prepare|review|check|status CONFIG | "
+                           "approve CONFIG SHA256");
     out << json::dump(error) << '\n';
     return 1;
 }

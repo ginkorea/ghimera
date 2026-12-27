@@ -1,0 +1,45 @@
+#pragma once
+
+#include "publication_policy.hpp"
+
+namespace ghn {
+class State;
+}
+
+namespace ghn::publication {
+
+struct Ticket {
+    Manifest manifest;
+    std::string id, wire, status;
+    long long attempts = 0;
+    double verified_at = 0, published_at = 0;
+};
+
+struct Backlog {
+    long long deliveries = 0, bytes = 0;
+    bool full(const Limits& limits, long long extra_bytes = 0) const;
+};
+
+// Same SQLite connection as the local outbox. Admission and local settlement
+// commit together. Network operations must run outside these transactions.
+class Ledger {
+public:
+    explicit Ledger(State& state) : state_(state) {}
+    void install(const Policy&);
+    void check(const Policy&) const;
+    bool installed() const;
+    Backlog pending() const;
+    std::string enqueue(Manifest manifest, const Policy&);
+    json::Value status(const Limits&) const;
+    std::vector<std::string> due(int limit) const;
+    Ticket ticket(const std::string& id) const;
+    void begin(const Ticket&);
+    void published(const Ticket&);
+    void verified(const Ticket&);
+    void defer(const Ticket&, const std::string& reason, double retry_at = 0);
+
+private:
+    State& state_;
+};
+
+}  // namespace ghn::publication

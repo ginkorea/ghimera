@@ -151,7 +151,8 @@ CREATE TABLE IF NOT EXISTS native_outbox (
     raw_sha TEXT NOT NULL, raw_type TEXT NOT NULL, raw_body BLOB NOT NULL,
     item_offset INTEGER NOT NULL DEFAULT 0, attempt_count INTEGER NOT NULL DEFAULT 0,
     attempt_at REAL NOT NULL DEFAULT 0, item_total INTEGER,
-    private_mission INTEGER NOT NULL DEFAULT 0 CHECK(private_mission IN (0, 1)));
+    private_mission INTEGER NOT NULL DEFAULT 0 CHECK(private_mission IN (0, 1)),
+    publication_pin TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS native_outbox_queue ON native_outbox (destination, source, id);
 CREATE INDEX IF NOT EXISTS native_outbox_raw_sha ON native_outbox (raw_sha) WHERE raw_sha <> '';
 CREATE TABLE IF NOT EXISTS native_outbox_raw (
@@ -246,6 +247,8 @@ State::State(const std::string& directory, bool create, bool read_only) {
             if (!has_column("native_outbox", "private_mission"))
                 exec("ALTER TABLE native_outbox ADD COLUMN private_mission INTEGER NOT NULL DEFAULT 0"
                      " CHECK(private_mission IN (0, 1))");
+            if (!has_column("native_outbox", "publication_pin"))
+                exec("ALTER TABLE native_outbox ADD COLUMN publication_pin TEXT NOT NULL DEFAULT ''");
             if (!has_column("pages", "response_url"))
                 exec("ALTER TABLE pages ADD COLUMN response_url TEXT NOT NULL DEFAULT ''");
             if (!has_column("native_publisher_sitemaps", "validator_binding"))
@@ -1385,7 +1388,8 @@ void State::transaction(const std::function<void()>& operation, bool commit) {
 
 void State::stage_delivery(const std::string& destination, const std::string& source,
                            const std::string& items, long long count, const std::string& raw_sha,
-                           const std::string& raw_type, const std::string& raw_body, bool private_mission) {
+                           const std::string& raw_type, const std::string& raw_body, bool private_mission,
+                           const std::string& publication_pin) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
     if (!raw_sha.empty()) {
         Stmt exists(db_, "SELECT 1 FROM native_outbox_raw WHERE sha=?");
@@ -1395,10 +1399,10 @@ void State::stage_delivery(const std::string& destination, const std::string& so
             body.text(1, raw_sha).blob(2, raw_body).step();
         }
     }
-    Stmt stmt(db_, "INSERT INTO native_outbox(destination,source,items,item_total,raw_sha,raw_type,raw_body,private_mission)"
-                   " VALUES(?,?,?,?,?,?,X'',?)");
+    Stmt stmt(db_, "INSERT INTO native_outbox(destination,source,items,item_total,raw_sha,raw_type,raw_body,private_mission,publication_pin)"
+                   " VALUES(?,?,?,?,?,?,X'',?,?)");
     stmt.text(1, destination).text(2, source).text(3, items).integer(4, count).text(5, raw_sha).text(6, raw_type)
-        .integer(7, private_mission).step();
+        .integer(7, private_mission).text(8, publication_pin).step();
 }
 
 std::optional<State::ArchiveDelivery> State::archive_delivery(const std::string& watch) {
@@ -1456,7 +1460,7 @@ std::vector<PendingDelivery> State::pending_deliveries(const std::string& destin
     std::lock_guard<std::recursive_mutex> guard(mu_);
     // Count shared and legacy bodies toward the existing batch limit without loading their bytes.
     Stmt stmt(db_, "SELECT q.id,q.items,q.raw_sha,q.raw_type,coalesce(nullif(length(r.body),0),length(q.raw_body)),"
-                   " q.item_offset,q.attempt_count,q.attempt_at"
+                   " q.item_offset,q.attempt_count,q.attempt_at,q.publication_pin"
                    " FROM native_outbox q LEFT JOIN native_outbox_raw r ON r.sha=q.raw_sha"
                    " WHERE q.destination=? AND q.source=? ORDER BY q.id LIMIT 256");
     stmt.text(1, destination).text(2, source);
@@ -1467,7 +1471,7 @@ std::vector<PendingDelivery> State::pending_deliveries(const std::string& destin
         auto sha = stmt.col_text(2);
         if (!sha.empty() && bodies.insert(sha).second) size += static_cast<size_t>(stmt.col_int(4));
         PendingDelivery next{stmt.col_int(0), stmt.col_text(1), std::move(sha), stmt.col_text(3),
-                             static_cast<int>(stmt.col_int(5)), static_cast<int>(stmt.col_int(6)), stmt.col_real(7)};
+                             static_cast<int>(stmt.col_int(5)), static_cast<int>(stmt.col_int(6)), stmt.col_real(7), stmt.col_text(8)};
         size += next.items.size();
         if (size > 16 * 1024 * 1024 && !result.empty() && !next.count) break;
         result.push_back(std::move(next));

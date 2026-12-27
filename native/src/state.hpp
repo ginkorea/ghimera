@@ -21,6 +21,7 @@ namespace ghn {
 
 enum class PendingCollections { none, standing, missions, all };
 
+namespace publication { class Ledger; }
 struct IndexWindow;
 namespace json { class Value; }
 
@@ -83,6 +84,7 @@ struct PendingDelivery {
     std::string items, raw_sha, raw_type;
     int offset = 0, count = 0;
     double attempt_at = 0;
+    std::string publication_pin;
 };
 
 struct YoutubeVideoWork {
@@ -267,7 +269,8 @@ public:
     void transaction(const std::function<void()>& operation, bool commit = true);
     void stage_delivery(const std::string& destination, const std::string& source,
                         const std::string& items, long long count, const std::string& raw_sha,
-                        const std::string& raw_type, const std::string& raw_body, bool private_mission = false);
+                        const std::string& raw_type, const std::string& raw_body, bool private_mission = false,
+                        const std::string& publication_pin = {});
     std::vector<PendingDelivery> pending_deliveries(const std::string& destination, const std::string& source);
     bool has_pending_delivery(const std::string& destination, const std::string& source);
     bool has_pending_standing_delivery(const std::string& source);
@@ -303,6 +306,7 @@ public:
     void add_written(const std::string& source, const std::string& collector, const std::string& day, int n);
 
 private:
+    friend class publication::Ledger;
     bool has_column(const std::string& table, const std::string& name);
     long long publisher_pending(const std::string& watch, const std::string& site);
     void queue_publisher_sitemaps(const std::string& watch, const std::string& site, long long pass,

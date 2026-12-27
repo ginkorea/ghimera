@@ -1,0 +1,245 @@
+#include "publication_queue.hpp"
+
+#include <sqlite3.h>
+#include <algorithm>
+
+#include "private_store.hpp"
+#include "record_json.hpp"
+#include "state.hpp"
+
+namespace ghn::publication {
+using ai::fields;
+using json::Value;
+
+namespace {
+// Keep large immutable manifests off the hot receipt pages. The stream alias
+// is never silently rebound, even after all its deliveries were acknowledged.
+constexpr char schema[] = R"SQL(
+CREATE TABLE IF NOT EXISTS publication_identity (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1), installation TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS publication_stream (
+    destination TEXT PRIMARY KEY, binding TEXT NOT NULL, producer TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS publication_manifest (
+    delivery TEXT PRIMARY KEY, wire TEXT NOT NULL, digest TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS publication_queue (
+    delivery TEXT PRIMARY KEY, destination TEXT NOT NULL, sequence INTEGER NOT NULL,
+    source TEXT NOT NULL, mode TEXT NOT NULL, subject TEXT NOT NULL, approval TEXT NOT NULL,
+    bytes INTEGER NOT NULL, created REAL NOT NULL,
+    status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','sending','published','verified','uncertain','held')),
+    attempts INTEGER NOT NULL DEFAULT 0, retry_at REAL NOT NULL DEFAULT 0, reason TEXT NOT NULL DEFAULT '',
+    published_at REAL NOT NULL DEFAULT 0, verified_at REAL NOT NULL DEFAULT 0, UNIQUE(destination,sequence));
+CREATE INDEX IF NOT EXISTS publication_open ON publication_queue(retry_at,created) WHERE status <> 'verified';
+CREATE INDEX IF NOT EXISTS publication_latest ON publication_queue(verified_at);
+)SQL";
+
+void changed(sqlite3* db) {
+    require(sqlite3_changes(db) == 1, "receipt_conflict");
+}
+}  // namespace
+
+bool Backlog::full(const Limits& limits, long long extra) const {
+    return deliveries >= limits.deliveries || bytes >= limits.bytes || extra > limits.bytes - bytes;
+}
+
+void Ledger::install(const Policy& p) {
+    state_.transaction([&] {
+        if (!installed()) {
+            // Provision before first approval only. A missing queue later is a recovery event.
+            require(!std::filesystem::exists(p.state / ".ghimera-grants"), "missing_queue");
+            state_.exec(schema);
+            Sql(state_.db_, "INSERT INTO publication_identity VALUES(1,?)").text(p.installation()).run();
+        }
+        check(p);
+    });
+}
+
+void Ledger::check(const Policy& p) const {
+    std::lock_guard lock(state_.mu_);
+    Sql row(state_.db_, "SELECT installation FROM publication_identity WHERE singleton=1");
+    require(row.step() && row.bytes(0) == p.installation(), "queue_volume_mismatch");
+}
+
+bool Ledger::installed() const {
+    std::lock_guard lock(state_.mu_);
+    return state_.has_column("publication_queue", "verified_at");
+}
+
+Backlog Ledger::pending() const {
+    std::lock_guard lock(state_.mu_);
+    Sql rows(state_.db_, "SELECT count(*), coalesce(sum(bytes),0) FROM publication_queue WHERE status <> 'verified'");
+    require(rows.step(), "missing_queue");
+    return {rows.number(0), rows.number(1)};
+}
+
+std::string Ledger::enqueue(Manifest m, const Policy& p) {
+    auto grant = p.select(m.mode, m.source, m.subject, m.revision);
+    require(grant && grant->approval.sha256 == m.approval.sha256 && grant->destination == m.destination &&
+                p.producer == m.producer,
+            "approval_changed");
+    const auto id = m.id();
+    const auto binding = p.destinations.at(m.destination).fingerprint();
+    auto db = state_.db_;
+    state_.transaction([&] {
+        Sql(db, "INSERT OR IGNORE INTO publication_stream VALUES(?,?,?)")
+            .text(m.destination)
+            .text(binding)
+            .text(m.producer)
+            .run();
+        Sql stream(db, "SELECT binding,producer FROM publication_stream WHERE destination=?");
+        require(stream.text(m.destination).step() && stream.bytes(0) == binding && stream.bytes(1) == m.producer,
+                "stream_binding_changed");
+        Sql existing(db, "SELECT 1 FROM publication_queue WHERE delivery=?");
+        if (existing.text(id).step()) {
+            require(ticket(id).manifest.id() == id, "receipt_conflict");
+            return;
+        }
+        Sql last(db, "SELECT coalesce(max(sequence),0)+1 FROM publication_queue WHERE destination=?");
+        require(last.text(m.destination).step(), "missing_stream");
+        m.sequence = last.number(0);
+        auto wire = m.bytes();
+        auto bytes = m.transferred() + static_cast<long long>(wire.size());
+        require(bytes <= p.limits.bytes, "delivery_too_large");
+        require(!pending().full(p.limits, bytes), "publication_backpressure");
+        Sql(db, "INSERT INTO publication_manifest VALUES(?,?,?)").text(id).text(wire).text(sha256_hex(wire)).run();
+        Sql(db,
+            "INSERT INTO publication_queue(delivery,destination,sequence,source,mode,subject,approval,bytes,created)"
+            " VALUES(?,?,?,?,?,?,?,?,?)")
+            .text(id)
+            .text(m.destination)
+            .integer(m.sequence)
+            .text(m.source)
+            .text(m.mode)
+            .text(m.subject)
+            .text(m.approval.sha256)
+            .integer(bytes)
+            .real(now_seconds())
+            .run();
+    });
+    return id;
+}
+
+Value Ledger::status(const Limits& limits) const {
+    std::lock_guard lock(state_.mu_);
+    auto db = state_.db_;
+    auto info = fields({{"max_pending", limits.deliveries}, {"max_bytes", limits.bytes}});
+    auto categories = Value::object();
+    Sql counts(db, "SELECT status,count(*),sum(bytes),min(created),min(nullif(retry_at,0))"
+                   " FROM publication_queue WHERE status <> 'verified' GROUP BY status");
+    Backlog backlog;
+    double retry = 0, now = now_seconds(), oldest = now;
+    while (counts.step()) {
+        categories.set(counts.bytes(0), counts.number(1));
+        backlog.deliveries += counts.number(1);
+        backlog.bytes += counts.number(2);
+        oldest = std::min(oldest, counts.real_at(3));
+        if (!counts.null(4)) retry = retry ? std::min(retry, counts.real_at(4)) : counts.real_at(4);
+    }
+    info.set("pending", backlog.deliveries);
+    info.set("pending_bytes", backlog.bytes);
+    info.set("pressure", backlog.full(limits));
+    info.set("oldest_seconds", now - oldest);
+    info.set("retry_at", retry);
+    info.set("states", std::move(categories));
+    Sql last(
+        db, "SELECT delivery,verified_at FROM publication_queue WHERE verified_at>0 ORDER BY verified_at DESC LIMIT 1");
+    if (last.step()) info.set("last_verified", fields({{"delivery_id", last.bytes(0)}, {"at", last.real_at(1)}}));
+    auto unresolved = Value::array();
+    Sql rows(db, "SELECT delivery,destination,sequence,source,mode,status,reason,attempts,retry_at"
+                 " FROM publication_queue WHERE status <> 'verified' ORDER BY created LIMIT 32");
+    while (rows.step()) {
+        unresolved.push(fields({{"delivery_id", rows.bytes(0)},
+                                {"destination", rows.bytes(1)},
+                                {"sequence", rows.number(2)},
+                                {"source", rows.bytes(3)},
+                                {"mode", rows.bytes(4)},
+                                {"status", rows.bytes(5)},
+                                {"reason", rows.bytes(6)},
+                                {"attempts", rows.number(7)},
+                                {"retry_at", rows.real_at(8)},
+                                {"action", rows.bytes(5) == "held" ? "inspect_and_reconcile" : "automatic_retry"}}));
+    }
+    info.set("oldest", std::move(unresolved));
+    return info;
+}
+
+std::vector<std::string> Ledger::due(int limit) const {
+    std::lock_guard lock(state_.mu_);
+    require(limit >= 1 && limit <= 1024, "invalid_limit");
+    Sql rows(state_.db_, "SELECT delivery FROM publication_queue WHERE status <> 'verified'"
+                         " AND status <> 'held' AND retry_at<=? ORDER BY retry_at,created LIMIT ?");
+    rows.real(now_seconds()).integer(limit);
+    std::vector<std::string> ids;
+    while (rows.step())
+        ids.push_back(rows.bytes(0));
+    return ids;
+}
+
+Ticket Ledger::ticket(const std::string& id) const {
+    std::lock_guard lock(state_.mu_);
+    require(digest(id), "invalid_delivery");
+    Sql row(state_.db_, "SELECT m.wire,m.digest,q.status,q.attempts,q.verified_at,q.sequence,q.destination,"
+                        "q.source,q.mode,q.subject,q.approval,q.bytes,q.published_at FROM publication_queue q"
+                        " JOIN publication_manifest m ON m.delivery=q.delivery WHERE q.delivery=?");
+    require(row.text(id).step(), "missing_delivery");
+    Ticket t;
+    t.id = id;
+    t.wire = row.bytes(0);
+    require(sha256_hex(t.wire) == row.bytes(1), "manifest_mismatch");
+    t.manifest = Manifest::parse(t.wire);
+    const auto& m = t.manifest;
+    require(m.id() == id && m.sequence == row.number(5) && m.destination == row.bytes(6) && m.source == row.bytes(7) &&
+                m.mode == row.bytes(8) && m.subject == row.bytes(9) && m.approval.sha256 == row.bytes(10) &&
+                row.number(11) == m.transferred() + static_cast<long long>(t.wire.size()),
+            "receipt_conflict");
+    t.status = row.bytes(2);
+    t.attempts = row.number(3);
+    t.verified_at = row.real_at(4);
+    t.published_at = row.real_at(12);
+    return t;
+}
+
+void Ledger::begin(const Ticket& t) {
+    std::lock_guard lock(state_.mu_);
+    Sql(state_.db_, "UPDATE publication_queue SET status='sending',attempts=attempts+1,retry_at=0,reason=''"
+                    " WHERE delivery=? AND status=? AND attempts=? AND verified_at=0")
+        .text(t.id)
+        .text(t.status)
+        .integer(t.attempts)
+        .run();
+    changed(state_.db_);
+}
+
+void Ledger::published(const Ticket& t) {
+    std::lock_guard lock(state_.mu_);
+    Sql(state_.db_, "UPDATE publication_queue SET status='published',published_at=CASE WHEN published_at=0 THEN "
+                    "? ELSE published_at END WHERE delivery=? AND status='sending' AND attempts=?")
+        .real(now_seconds())
+        .text(t.id)
+        .integer(t.attempts + 1)
+        .run();
+    changed(state_.db_);
+}
+
+void Ledger::verified(const Ticket& t) {
+    std::lock_guard lock(state_.mu_);
+    Sql(state_.db_, "UPDATE publication_queue SET status='verified',reason='',retry_at=0,"
+                    "verified_at=CASE WHEN verified_at=0 THEN ? ELSE verified_at END"
+                    " WHERE delivery=? AND (status='published' OR verified_at>0)")
+        .real(now_seconds())
+        .text(t.id)
+        .run();
+    changed(state_.db_);
+}
+
+void Ledger::defer(const Ticket& t, const std::string& reason, double retry_at) {
+    std::lock_guard lock(state_.mu_);
+    require(identifier(reason) && (!t.verified_at || !retry_at), "invalid_deferral");
+    Sql(state_.db_, "UPDATE publication_queue SET status=?,reason=?,retry_at=? WHERE delivery=?")
+        .text(retry_at ? "uncertain" : "held")
+        .text(reason)
+        .real(retry_at)
+        .text(t.id)
+        .run();
+    changed(state_.db_);
+}
+}  // namespace ghn::publication

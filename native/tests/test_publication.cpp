@@ -1,5 +1,7 @@
 #include "publication_manifest.hpp"
 #include "publication_policy.hpp"
+#include "publication_queue.hpp"
+#include "state.hpp"
 #include "item.hpp"
 #include "media.hpp"
 #include "publication_evidence.hpp"
@@ -259,4 +261,81 @@ TEST(publication_policy_refuses_ambiguous_and_unsafe_configurations) {
     CHECK_THROWS(p.select("standing", "web_news", "harbour", sha256_hex("site")));
     write_file_atomic(files.config, replace_all(original, "\"producer\":", R"("password":"unexpected","producer":)"));
     CHECK_THROWS(Policy::load(files.config));
+}
+
+TEST(publication_atomic_queue_admission_pressure_and_reconciliation) {
+    Installation files;
+    const auto p = Policy::load(files.config);
+    const auto initial = p.prepare();
+    auto m = sample_manifest();
+    m.approval = p.grants.front().approval;
+    auto second = m;
+    second.objects[0].sha256 = sha256_hex("other");
+    auto third = m;
+    third.objects[0].sha256 = sha256_hex("later");
+    std::string id;
+    {
+        State state(files.state);
+        Ledger queue(state);
+        CHECK(!queue.installed());
+        queue.install(p);
+        p.approve(initial.str("review_sha256"));
+        CHECK(queue.installed());
+        state.stage_delivery("spool", m.source, "[]", 1, "", "", "", false, m.approval.sha256);
+        auto pending = state.pending_deliveries("spool", m.source).front();
+        CHECK_EQ(pending.publication_pin, m.approval.sha256);
+        pending.count = 1;
+        state.prepare_delivery(pending.id, 1, now_seconds());
+        auto settle = [&] {
+            state.settle_delivery(pending, 1);
+            id = queue.enqueue(m, p);
+        };
+        state.transaction(settle, false);
+        CHECK_EQ(queue.pending().deliveries, 0);
+        CHECK(state.has_pending_delivery("spool", m.source));
+        state.transaction(settle);
+        CHECK(!state.has_pending_delivery("spool", m.source));
+        CHECK_EQ(queue.enqueue(m, p), id);
+        CHECK_EQ(queue.pending().deliveries, 1);
+        auto first = queue.ticket(id);
+        CHECK_EQ(first.wire, m.bytes());
+        CHECK_EQ(queue.pending().bytes, static_cast<long long>(first.wire.size()) + m.transferred());
+        auto small = p;
+        small.limits.bytes = queue.pending().bytes + 5;
+        CHECK_THROWS(queue.enqueue(second, small));
+        auto next = queue.enqueue(second, p);
+        CHECK_EQ(queue.ticket(next).manifest.sequence, 2);
+        CHECK(queue.pending().full(p.limits));
+        CHECK_THROWS(queue.enqueue(third, p));
+        CHECK_EQ(queue.enqueue(m, p), id);
+        CHECK_THROWS(queue.verified(first));
+        queue.begin(first);
+        CHECK_THROWS(queue.begin(first));
+        queue.published(first);
+        CHECK_EQ(queue.ticket(id).status, "published");
+    }
+    State reopened(files.state);
+    Ledger ledger(reopened);
+    CHECK_EQ(ledger.due(2).size(), 2U);
+    auto t = ledger.ticket(id);
+    ledger.defer(t, "missing_member");
+    CHECK_EQ(ledger.due(2).size(), 1U);
+    CHECK_EQ(ledger.status(p.limits).integer("pending"), 2);
+    t = ledger.ticket(id);
+    ledger.begin(t);
+    ledger.published(t);
+    ledger.verified(t);
+    t = ledger.ticket(id);
+    CHECK(t.verified_at > 0);
+    CHECK_THROWS(ledger.begin(t));
+    CHECK_EQ(ledger.enqueue(m, p), id);
+    CHECK_EQ(ledger.pending().deliveries, 1);
+    auto next_id = ledger.enqueue(third, p);
+    CHECK_EQ(ledger.ticket(next_id).manifest.sequence, 3);
+    ledger.defer(ledger.ticket(next_id), "offline", now_seconds() + 300);
+    CHECK_EQ(ledger.due(8).size(), 1U);
+    files.write("changed/");
+    auto renamed = files.provision();
+    m.approval = renamed.grants.front().approval;
+    CHECK_THROWS(ledger.enqueue(m, renamed));
 }

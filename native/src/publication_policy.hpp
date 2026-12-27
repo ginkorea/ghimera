@@ -30,6 +30,7 @@ struct Policy {
     json::Value prepare() const;
     json::Value review() const;
     void approve(const std::string& review_sha256) const;
+    std::string installation() const;
     void check_storage() const;
     void check_active() const;
     std::optional<Manifest> select(const std::string& mode, const std::string& source, const std::string& subject,

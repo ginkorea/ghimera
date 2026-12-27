@@ -265,6 +265,10 @@ void Policy::approve(const std::string& review_sha256) const {
     sync_directory(state);
 }
 
+std::string Policy::installation() const {
+    return identity(*this);
+}
+
 void Policy::check_storage() const {
     identity(*this);
     require(!::access(state.c_str(), W_OK) && !::access(out.c_str(), W_OK), "read_only_volume");
