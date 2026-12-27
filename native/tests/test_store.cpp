@@ -28,6 +28,8 @@ using namespace ghn;
 using namespace ghn::corpus;
 using json::Value;
 
+std::string temp_dir();
+
 namespace {
 
 std::string fixture(const std::string& name) {
@@ -35,11 +37,6 @@ std::string fixture(const std::string& name) {
     return ends_with(name, ".gz") ? gunzip(bytes) : bytes;
 }
 Value fixture_json(const std::string& name) { return json::parse(fixture(name)); }
-
-std::string scratch() {
-    char name[] = "/tmp/ghn-store-XXXXXX";
-    return mkdtemp(name);
-}
 
 Value settings(const std::string& directory, const std::vector<std::pair<std::string, Value>>& changes = {}) {
     auto raw = fixture_json("config.json");
@@ -83,7 +80,7 @@ struct Digests : Encoder {
 };
 
 struct Kept {  // the Python store, opened here
-    std::string directory = scratch() + "/store";
+    std::string directory = temp_dir() + "/store";
     Corpus corpus;
     Digests passages, questions;
     explicit Kept(const std::string& name = "python.sqlite.gz", const std::vector<std::pair<std::string, Value>>& changes = {})
@@ -207,7 +204,7 @@ TEST(a_store_made_in_python_gives_the_same_answers_here) {
 }
 
 TEST(pages_are_kept_here_byte_for_byte_as_python_keeps_them) {
-    const auto directory = scratch() + "/store", python = scratch() + "/python";
+    const auto directory = temp_dir() + "/store", python = temp_dir() + "/python";
     place(python, "python.sqlite.gz");
     Corpus corpus(read_corpus_config(settings(directory)), true);
     Digests encoder(corpus.config().encoder);
@@ -294,7 +291,7 @@ TEST(a_call_with_no_known_outcome_waits_for_a_persons_decision) {
 }
 
 TEST(what_was_paid_for_before_a_failure_is_not_paid_for_again) {
-    const auto directory = scratch() + "/store";
+    const auto directory = temp_dir() + "/store";
     Corpus corpus(read_corpus_config(settings(directory)), true);
     Digests encoder(corpus.config().encoder);
     encoder.fail_at = 3;
@@ -318,7 +315,7 @@ TEST(what_was_paid_for_before_a_failure_is_not_paid_for_again) {
 }
 
 TEST(an_add_that_is_stopped_ends_between_two_calls_and_goes_on_later) {
-    const auto directory = scratch() + "/store";
+    const auto directory = temp_dir() + "/store";
     Corpus corpus(read_corpus_config(settings(directory)), true);
     Digests encoder(corpus.config().encoder);
     const auto harvest = fixture_json("harvest.json.gz");
@@ -331,7 +328,7 @@ TEST(an_add_that_is_stopped_ends_between_two_calls_and_goes_on_later) {
 }
 
 TEST(a_store_without_call_records_still_keeps_failures_and_never_half_an_answer) {
-    auto raw = settings(scratch() + "/store");
+    auto raw = settings(temp_dir() + "/store");
     raw.erase("encoding_recovery");
     Corpus corpus(read_corpus_config(raw), true);
     Digests encoder(corpus.config().encoder);
@@ -350,7 +347,7 @@ TEST(limits_and_other_recipes_are_refused_before_anything_is_paid) {
              {"max_documents", 2, "no room"}, {"max_chunks", 3, "no room"}, {"max_vector_bytes", 64, "no room"}, {"max_encoding_calls_per_append", 1, "max_encoding_calls"},
              {"max_audit_bytes", 100, "max_audit"}, {"max_document_bytes", 200, "max_document_bytes"},
              {"encoding_recovery", object({{"schema", "ghimera.encoding-recovery/1"}, {"max_calls", 9}, {"max_input_chars", 5}, {"max_stored_bytes", 1000000}}), "no more encoder calls"}}) {
-        Corpus corpus(read_corpus_config(settings(scratch() + "/store", {{key, value}})), true);
+        Corpus corpus(read_corpus_config(settings(temp_dir() + "/store", {{key, value}})), true);
         Digests encoder(corpus.config().encoder);
         CHECK(says(failure([&] { corpus.append(harvest, encoder); }), why));
         CHECK(encoder.asked.empty());
@@ -390,7 +387,7 @@ TEST(only_its_owner_reads_a_store_and_one_program_writes_it) {
     CHECK(says(failure([&] { Corpus(kept.corpus.config()); }), "mode 700"));
     CHECK(says(failure([&] { kept.corpus.check_ready(); }), "mode 700"));
     ::chmod(kept.directory.c_str(), 0700);
-    const auto link = scratch() + "/link";
+    const auto link = temp_dir() + "/link";
     std::filesystem::create_directory_symlink(kept.directory, link);
     CHECK(says(failure([&] { Corpus(read_corpus_config(settings(link))); }), "is a symlink"));
     CHECK(says(failure([&] { Corpus(kept.corpus.config(), true); }), "already"));
@@ -474,7 +471,7 @@ struct Ones : Encoder {  // as in the Python test this fixture comes from
 
 struct Reranked {
     Value python = fixture_json("reranked.json.gz");
-    std::string directory = scratch() + "/store";
+    std::string directory = temp_dir() + "/store";
     CorpusConfig config = [&] {
         place(directory, "reranked.sqlite.gz");
         auto raw = *python.find("config");
@@ -568,7 +565,7 @@ TEST(re_ranked_passages_are_chosen_with_a_reason_for_each_one_left_out) {
 
 TEST(model_files_are_all_there_and_unchanged) {
     Reranked r;
-    const auto root = std::filesystem::path(scratch()) / "model";
+    const auto root = std::filesystem::path(temp_dir()) / "model";
     std::filesystem::create_directory(root);
     auto policy = *r.config.reranking;
     policy.model_directory = root;
@@ -833,7 +830,7 @@ TEST(kept_pages_are_suggested_as_the_python_store_search_does) {
 }
 
 TEST(a_store_is_one_of_the_search_engines) {
-    const auto directory = scratch() + "/store";
+    const auto directory = temp_dir() + "/store";
     place(directory, "python.sqlite.gz");
     std::shared_ptr<Digests> encoder;
     const auto library = std::make_shared<Library>(read_corpus_config(settings(directory)), [&](const EmbeddingService& service) { return encoder = std::make_shared<Digests>(service); });
@@ -842,7 +839,7 @@ TEST(a_store_is_one_of_the_search_engines) {
         {"providers", json::Array{object({{"id", "kept"}, {"domains", json::Array{"open_web"}}, {"query_disclosure", "planned_query"}, {"use_contract", "crawl_and_retain"}, {"binding", binding}})}}})}});
     CHECK(says(failure([&] { search_plan(file); }), "--store"));
     FakeWire wire;
-    State state(scratch() + "/state", true);
+    State state(temp_dir() + "/state", true);
     SearchUse use;
     SearchAsk question;
     question.text = "ports";
@@ -876,7 +873,7 @@ TEST(a_store_is_one_of_the_search_engines) {
 }
 
 TEST(a_person_makes_fills_searches_and_checks_a_store) {
-    const auto home = scratch();
+    const auto home = temp_dir();
     const auto file = home + "/store.json";
     write_file_atomic(file, json::dump(settings(home + "/store")));
     write_file_atomic(home + "/run.json", json::dump(object({{"harvest", fixture_json("harvest.json.gz")}})));
@@ -976,7 +973,7 @@ static void replay_local(const std::string& root, const Value& raw, const Rerank
 
 #ifdef GHN_ONNX
 TEST(onnx_ranker_checks_the_declared_pairs_and_replays_without_the_files) {
-    const auto root = scratch(), files = root + "/model", work = root + "/worker";
+    const auto root = temp_dir(), files = root + "/model", work = root + "/worker";
     const auto fixture_root = std::string(GHN_FIXTURES) + "/page-models/";
     make_dirs(files);
     for (const auto* name : {"rank.onnx", "vocab.txt"})
@@ -1013,7 +1010,7 @@ TEST(onnx_ranker_checks_the_declared_pairs_and_replays_without_the_files) {
 
 #if defined(GHN_TOKENIZERS) && defined(GHN_ONNX)
 TEST(native_tokenizer_json_keeps_full_bpe_pairs_and_unicode_normalization) {
-    const auto root = scratch(), files = root + "/model";
+    const auto root = temp_dir(), files = root + "/model";
     const auto fixtures = std::string(GHN_FIXTURES) + "/page-models/";
     make_dirs(files);
     auto raw = toml_to_json(read_file(fixtures + "ranking.toml"));
@@ -1058,7 +1055,7 @@ TEST(native_tokenizer_json_keeps_full_bpe_pairs_and_unicode_normalization) {
 TEST(native_safetensors_score_pytorch_checkpoints_and_replay_without_weights) {
     const auto fixtures = std::string(GHN_FIXTURES) + "/page-models/";
     for (const auto* name : {"bert", "roberta", "xlm-roberta"}) {
-        const auto root = scratch(), files = root + "/model", folder = fixtures + name + "/";
+        const auto root = temp_dir(), files = root + "/model", folder = fixtures + name + "/";
         make_dirs(files);
         auto raw = toml_to_json(read_file(fixtures + "ranking.toml"));
         raw.set("work_directory", root + "/worker");
