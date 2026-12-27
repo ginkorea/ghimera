@@ -1,0 +1,27 @@
+{
+  "schema": "ghimera.portable-concurrent/1",
+  "hour": {
+    "inventory": "portable-hour.json",
+    "research": {"source_policy": "configured_only", "allowed_hosts": ["publisher0.test"]},
+    "verified_distinct": 43200,
+    "repeated_observations": 0,
+    "missed_edits": 0
+  },
+  "turnover": {
+    "inventory": "resilience-retention.json",
+    "occurrences_per_publisher": 2,
+    "import_per_study": "portable-load.json#imports",
+    "expected_records": 64000,
+    "published_watches": 1,
+    "watch_versions": 16,
+    "outages": 2,
+    "first_version_per_outage": [0, 8],
+    "pending_versions_per_outage": 4,
+    "max_pending": 4,
+    "max_pending_bytes": 1048576,
+    "recovery_seconds": 30,
+    "duplicate_deliveries": 0,
+    "refused_overflows": 2,
+    "remaining_backlog": 0
+  }
+}
