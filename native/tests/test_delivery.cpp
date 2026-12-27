@@ -222,6 +222,28 @@ TEST(a_copy_that_arrived_before_a_crash_is_acknowledged_and_not_written_again) {
     CHECK_EQ(sink.writes.load(), 1);
 }
 
+TEST(delivery_reconciliation_reads_an_independent_ledger_without_resending) {
+    Bench b("max_attempts = 1");
+    InterruptedSink sink(store_config(b.dir + "/other"), true);
+    const auto id = b.box.enqueue(harvest()).delivery_id;
+    std::atomic<bool> stopped{false};
+    std::thread sending([&] { b.box.dispatch(sink, &stopped); });
+    CHECK(eventually([&] { return sink.writes == 1; }));
+    stopped = true;
+    sending.join();
+    CHECK_THROWS(b.box.reconcile(id, sink));
+    b.now += 11;
+    AwaySink away;
+    CHECK_THROWS(b.box.reconcile(id, away));
+    CHECK_THROWS(b.box.reconcile(id, b.store));
+    CHECK(b.box.state(id).exhausted);
+    CHECK(b.box.dispatch(sink).empty());
+    auto settled = b.box.reconcile(id, sink);
+    CHECK(settled.acknowledged && settled.attempts == 1);
+    CHECK(b.box.reconcile(id, sink) == settled);
+    CHECK_EQ(sink.writes.load(), 1);
+}
+
 TEST(native_senders_share_claim_capacity_and_producers_keep_idempotency_under_pressure) {
     Bench b;
     DeliveryOutbox peer(b.box.config(), false, [&] { return b.now; });

@@ -18,6 +18,7 @@ constexpr const char* kUsage =
     "  create               make the queue and the local results store the file names, where they do not exist yet\n"
     "  run                  deliver what is queued until SIGTERM or SIGINT, one status line every status_seconds\n"
     "  enqueue RESULT...    put finished results (JSON files) in the queue\n"
+    "  reconcile ID         confirm a receiver receipt without sending again\n"
     "  status [ID]          the queue's counts, or one delivery's state\n"
     "  result ID            print one result from the local results store, or from the queue\n"
     "  unpack --out DIR     write the collector's files out of the local results store, each under its own name\n";
@@ -145,12 +146,13 @@ int delivery_command(const std::vector<std::string>& arguments, const std::atomi
             out << (store && store->lookup(names.front(), limit) ? store->result(names.front()) : outbox.result(names.front())) << std::endl;
         } else if (verb == "enqueue" && !names.empty()) {
             for (const auto& name : names) say(outbox.enqueue(read_file(name)).value());
-        } else if (verb == "run" && names.empty()) {
+        } else if ((verb == "run" && names.empty()) || (verb == "reconcile" && names.size() == 1)) {
             CurlServiceWire wire;
             std::unique_ptr<DeliverySink> sink;
             if (config.remote) sink = std::make_unique<RemoteDeliverySink>(*config.remote, wire);
             else sink = std::make_unique<DirectoryDeliverySink>(*config.directory);
-            return deliver_until_stopped(config, outbox, *sink, stop, say);
+            if (verb == "reconcile") say(outbox.reconcile(names.front(), *sink).value());
+            else return deliver_until_stopped(config, outbox, *sink, stop, say);
         } else {
             return refused("delivery_arguments_invalid", "see ghimera-native delivery");
         }

@@ -191,6 +191,7 @@ public:
     DeliveryState state(const std::string& delivery_id);
     std::string result(const std::string& delivery_id);
     DeliveryQueue summary();
+    DeliveryState reconcile(const std::string& id, DeliverySink& sink);
     std::vector<DeliveryState> dispatch(DeliverySink& sink, const std::atomic<bool>* stopped = nullptr);
     std::vector<std::string> acknowledged(long long limit, const std::string& after = "", std::optional<double> minimum_age_seconds = {});
     // Drops the payload once the destination, asked again, still holds it. The record of it stays.

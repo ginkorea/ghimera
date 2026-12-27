@@ -458,6 +458,32 @@ DeliveryState DeliveryOutbox::state(PrivateDatabase& db, const std::string& deli
     return state;
 }
 
+// Operator reconciliation reads the receiver ledger even if the attempt
+// budget is exhausted. Never write to a destination to discover its state.
+DeliveryState DeliveryOutbox::reconcile(const std::string& id, DeliverySink& sink) {
+    accepts(sink);
+    auto db = open();
+    auto before = state(*db, id);
+    if (before.acknowledged) return before;
+    if (!before.attempts) throw DeliveryRefused("no delivery attempt to reconcile");
+    auto ack = sink.lookup(id, DeliveryLimit(config_.delivery_timeout_seconds));
+    if (!ack) throw DeliveryRefused("no matching receiver receipt, delivery unchanged");
+    ack->binds(item(*db, id));
+    const auto bytes = ack->bytes();
+    if (static_cast<long long>(bytes.size()) > config_.max_ack_bytes)
+        throw DeliveryRefused("the acknowledgement is over max_ack_bytes");
+    db->transaction([&] {
+        db->query("UPDATE items SET state='acknowledged',claim=NULL,lease_until=0,ack=?,failure=NULL "
+                  "WHERE id=? AND attempts=? AND state!='acknowledged' AND lease_until<=?")
+            .blob(bytes).text(id).integer(before.attempts).real(now()).step();
+        if (db->changes() != 1) throw DeliveryRefused("delivery active or changed, inspect again");
+        db->query("UPDATE attempts SET outcome='acknowledged' WHERE rowid=(SELECT MAX(rowid) FROM attempts WHERE item=?)")
+            .text(id).step();
+        if (db->changes() != 1) throw DeliveryRefused("delivery attempt history missing");
+    });
+    return state(*db, id);
+}
+
 DeliveryQueue DeliveryOutbox::summary() {
     const auto db = open();
     auto row = db->query("SELECT COUNT(*),COALESCE(SUM(state='pending'),0),COALESCE(SUM(state='delivering'),0),COALESCE(SUM(state='acknowledged'),0),"
