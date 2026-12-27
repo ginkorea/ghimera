@@ -13,7 +13,7 @@ from collections import deque
 from pathlib import Path
 
 from benchmark_audit import populate, retire, verify
-from profile_sustained import snapshot
+from profile_sustained import monitor
 
 from control_fixtures import request, wait_until  # isort: skip
 from test_service_command import Models, research_fixture, toml  # isort: skip
@@ -141,41 +141,6 @@ def saturated(binary):
             assert len(publisher.editions) == 2
 
 
-@contextlib.contextmanager
-def monitor(root):
-    """Include subprocesses and sample peak allocation on the private tmpfs."""
-    done = threading.Event()
-    stats = dict(samples=0, failures=0)
-
-    def measure():
-        while not done.is_set():
-            try:
-                pss, rss, fds, count, denied = snapshot(os.getpid())
-                fs = os.statvfs(root)
-                for key, value in dict(
-                    pss_kib=pss,
-                    rss_kib=rss,
-                    fds=fds,
-                    processes=count,
-                    used_bytes=(fs.f_blocks - fs.f_bfree) * fs.f_frsize,
-                    inodes=fs.f_files - fs.f_ffree,
-                ).items():
-                    stats[key] = max(value, stats.get(key, 0))
-                stats["samples"] += 1
-                stats["failures"] += denied
-            except OSError:
-                stats["failures"] += 1
-            done.wait(1)
-
-    thread = threading.Thread(target=measure)
-    thread.start()
-    try:
-        yield stats
-    finally:
-        done.set()
-        thread.join()
-
-
 def turnover(binary, short):
     count = SPEC["publishers"]
     studies = count if short else SPEC["studies"]
@@ -184,7 +149,7 @@ def turnover(binary, short):
     assert studies == per_host * count
     with research_fixture(binary, research_jobs=SPEC["retained_slots"]) as (f, models, _):
         f.free("one")
-        with publish(f, count) as (options, sources), monitor(f.root) as tree:
+        with publish(f, count) as (options, sources), monitor(f.root, volume=True) as tree:
             start = time.monotonic()
             populate(f, studies, interval, options, sources)
             elapsed = time.monotonic() - start

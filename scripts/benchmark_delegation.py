@@ -9,6 +9,7 @@ from pathlib import Path
 from benchmark_service import distribution, usage, write_calls
 from control_delegation import alternate, approve, read_items, research_fixture, setup
 from control_fixtures import request, wait_until
+from profile_sustained import monitor as sample_tree
 
 
 def upgrade(baseline, current):
@@ -129,7 +130,7 @@ def burst(
 ):
     binary = f.binary
     start = time.perf_counter()
-    with f.running(*options) as proc:
+    with sample_tree(f.root, interval=0.25) as tree, f.running(*options) as proc:
         startup = time.perf_counter() - start
         if delegated and cycle == 0:
             approve(f, file, catalog)
@@ -264,8 +265,17 @@ def burst(
             status = request(f.sock, "operations")["research"]
             assert status["available"] == count and status["retired"] == len(old)
             assert request(f.sock, "operations")["missions"]["jobs"] == 0
+        total_cpu, _, total_writes = usage(proc.pid)
+        _, total_chars = write_calls(proc.pid)
         return {
             "cycle": cycle + 1,
+            "tree": tree,
+            "through_retirement": dict(
+                seconds=time.perf_counter() - started,
+                cpu_seconds=total_cpu - cpu,
+                write_bytes=total_writes - writes,
+                write_chars=total_chars - chars,
+            ),
             "mission_slots_released": len(collections) if recycle else 0,
             "research_slots_released": len(studies) if recycle else 0,
             "private_records": len(collections) * 2,

@@ -8,6 +8,7 @@ import resource
 import stat
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -95,6 +96,47 @@ def storage(root):
                 totals["allocated"] += info.st_blocks * 512
                 totals["files"] += 1
     return dict(stores=stores, vanished=vanished, scan_seconds=time.monotonic() - began)
+
+
+@contextlib.contextmanager
+def monitor(root, *, interval=1, volume=False):
+    """Measure all children of this driver. Use volume totals only on a private filesystem."""
+    done = threading.Event()
+    stats = dict(samples=0, failures=0)
+
+    def measure_tree():
+        while not done.is_set():
+            try:
+                pss, rss, fds, count, denied = snapshot(os.getpid())
+                values = dict(pss_kib=pss, rss_kib=rss, fds=fds, processes=count)
+                if volume:
+                    fs = os.statvfs(root)
+                    values.update(
+                        used_bytes=(fs.f_blocks - fs.f_bfree) * fs.f_frsize,
+                        inodes=fs.f_files - fs.f_ffree,
+                    )
+                else:
+                    stores = storage(root)["stores"]
+                    values.update(
+                        allocated_bytes=sum(store["allocated"] for store in stores.values()),
+                        files=sum(store["files"] for store in stores.values()),
+                        temp_bytes=stores.get("private", {}).get("allocated", 0),
+                    )
+                for key, value in values.items():
+                    stats[key] = max(value, stats.get(key, 0))
+                stats["samples"] += 1
+                stats["failures"] += denied
+            except OSError:
+                stats["failures"] += 1
+            done.wait(interval)
+
+    thread = threading.Thread(target=measure_tree)
+    thread.start()
+    try:
+        yield stats
+    finally:
+        done.set()
+        thread.join()
 
 
 def measure(args):
