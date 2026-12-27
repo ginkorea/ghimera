@@ -1,0 +1,31 @@
+{
+  "schema": "ghimera.resilience-rollover/1",
+  "import": {
+    "rows": 4000,
+    "commit": 64,
+    "sha256": {
+      "Port": "105c3ec75e3057c6c7f76db353743492d6c92fe183a73e6f9ab120ebcc8f8b95",
+      "Pier": "7820997319c769cb615fcc84739a020a1be5c1ba2831a41a299fd94da025a2b3"
+    },
+    "identity": "zero-based decimal key with physical line key + 1",
+    "replaced": {"Port": 64, "Pier": 4000, "version_2": 64, "reason": "artifact_import_changed"},
+    "replaced_pinned": {"Port": 64, "Pier": 0, "version_2": 0, "reason": "export_checksum_mismatch"},
+    "damaged_checkpoint": {"Port": 64, "Pier": 0, "version_2": 0, "reason": "export_checkpoint_invalid"},
+    "before_commit": {"Port": 4000, "Pier": 0, "version_2": 0},
+    "after_commit": {"Port": 4000, "Pier": 0, "version_2": 0, "reason": "artifact_resumed_rows"}
+  },
+  "indexes": {
+    "formats": ["cdx", "cdxj"],
+    "target": "https://example.org/port",
+    "initial": [1, 2],
+    "during_interruption": [2, 1, 3],
+    "revised": [3, 2, 1],
+    "revisit": {"2": 1},
+    "payloads": {"1": "Original", "2": "Original", "3": "Correction"},
+    "expected_prior_occurrences": 2,
+    "expected_complete_occurrences": 3,
+    "expected_unique_payloads": 2,
+    "withdrawals": 0,
+    "duplicates": 0
+  }
+}
