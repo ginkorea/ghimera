@@ -61,6 +61,11 @@ def measure(binary, count, delegated, cycles=1):
         rule.update(max_requests=2, max_units=2)
         _, site = alternate(f, rule)
         site["seeds"][0]["api"]["daily_units"] = 4 * count * cycles + 2
+        # These are run_now trials. A scheduled tick during the research drain
+        # would add a legitimate extra debit to the fixed work inventory.
+        catalog["profiles"]["monitor"]["schedule"] = (
+            "0 0 15 * *" if time.gmtime().tm_mday <= 10 else "0 0 5 * *"
+        )
         for i in range(1, cycles):
             catalog["profiles"][f"monitor{i}"] = catalog["profiles"]["monitor"].copy()
         catalog["sites"]["port"] = site
@@ -200,9 +205,12 @@ def burst(
             )
             assert "research_capacity" in str(refusal), refusal
         with sqlite3.connect(f.root / "state/watch-state.sqlite3") as db:
-            (spent,) = db.execute(
-                "SELECT value FROM native_control WHERE kind='api_quota_units'"
-            ).fetchone()
+            spent = sum(
+                int(row[0])
+                for row in db.execute(
+                    "SELECT value FROM native_control WHERE kind='api_quota_units'"
+                )
+            )
             assert int(spent) == 4 * count * (cycle + 1), spent
         for wave, cid in enumerate(collections):
             folder = f.root / "state/missions" / cid
