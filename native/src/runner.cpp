@@ -2229,6 +2229,7 @@ bool Visit::ask(const Seed& seed, const std::string& url, const Headers& headers
 }
 
 bool Visit::private_mission() const { return !runner_.options_.page_namespace.empty(); }
+artifacts::InputCache* Visit::artifact_inputs() const { return runner_.options_.artifact_inputs.get(); }
 
 bool Visit::keep(const std::string& key, const std::optional<SeenItem>& known, const std::string& url, const Got& got,
                  Extracted content, const RawBody& raw, const EventRecord& event, const std::function<void()>& commit) {

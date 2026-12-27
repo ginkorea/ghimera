@@ -1,4 +1,5 @@
 #include "runner_fixture.hpp"
+#include "artifact_cache.hpp"
 #include "testing.hpp"
 #include "profiles.hpp"
 using namespace ghn;
@@ -17,8 +18,10 @@ decision="collect"
 robots="api_terms"
 )");
     }
-    RunResult read(const std::string& config, const std::string& data) {
+    std::shared_ptr<artifacts::InputCache> cache = std::make_shared<artifacts::InputCache>();
+    RunResult read(const std::string& config, const std::string& data, const std::string& etag = "") {
         net.page(url, data, "application/octet-stream");
+        if (!etag.empty()) net.pages[url].headers["etag"] = etag;
         auto spec = load_spec_toml(R"(
 schema="ghimera.watch/2"
 watch_id="files"
@@ -36,7 +39,11 @@ kind="artifact"
 retain_original=true
 deliver_original=true
 )" + config);
-        return run(spec);
+        RunnerOptions options;
+        options.egress = "test-node";
+        options.robots = robots;
+        options.artifact_inputs = cache;
+        return Runner(net, state, pacer, decisions, options).run(spec, utc_stamp(clock));
     }
 };
 bool refused(const RunResult& result, const std::string& reason) {
@@ -240,4 +247,102 @@ TEST(artifact_bulk_commits_verified_prefix_and_resumes_without_duplicates) {
     CHECK_EQ(rest.items.size(), 10U);
     CHECK(refused(rest, "artifact_invalid_json"));
     CHECK_EQ(f.read(cfg, input + "{\"id\":71}\n").items.size(), 1U);
+}
+TEST(artifact_validated_windows_preserve_bytes_locations_and_fresh_limits) {
+    Files f;
+    f.net.revalidate.insert(url);
+    std::string rows = "\xef\xbb\xbf";
+    for (int i = 1; i <= 520; ++i)
+        rows += i == 256 ? "\n" : "{\"id\":" + std::to_string(i) + "}\r\n";
+    const auto body = gzip_deterministic(rows.substr(0, 123)) + gzip_deterministic(rows.substr(123));
+    auto pin = "format='jsonl'\nrevalidate_pinned=true\nsource_sha256='" + sha256_hex(body) + "'\n";
+    const auto first = pin + "first_line=1\nlast_line=2";
+    const auto last = pin + "first_line=512\nlast_line=520";
+    CHECK_THROWS(f.read("format='jsonl'\nrevalidate_pinned=true", body));
+    CHECK_THROWS(f.read(first + "\nlocal_sha256={input='" + sha256_hex(body) + "'}", body));
+    CHECK_EQ(f.read(first, body, "\"one\"").items.size(), 2U);
+    CHECK(refused(f.read(last + "\nmax_expanded_bytes=1024", body, "\"one\""), "artifact_expansion_limit"));
+    auto result = f.read(last, body, "\"one\"");
+    CHECK_EQ(result.items.size(), 9U);
+    CHECK_EQ(result.raw.size(), 1U);
+    if (result.raw.size()) CHECK_EQ(body, result.raw.front().body);
+    if (result.items.size()) {
+        const auto& item = result.items.front();
+        CHECK_EQ(item.str("text"), "{\"id\":512}");
+        CHECK_EQ(item.find("watch")->integer("http_status"), 304);
+        const auto* a = item.find("provider_record")->find("artifact");
+        CHECK_EQ(a->str("source_sha256"), sha256_hex(body));
+        CHECK_EQ(a->integer("row"), 512);
+        CHECK(!a->str("validated_from").empty());
+    }
+    CHECK_EQ(f.net.count(url), 3);
+    CHECK(refused(f.read(pin + "first_line=520\nlast_line=521", body, "\"one\""), "export_window_incomplete"));
+    CHECK(refused(f.read(first, body + "!", "\"two\""), "export_checksum_mismatch"));
+    auto third = f.read(pin + "first_line=3\nlast_line=3", body, "\"one\"");
+    CHECK_EQ(third.items.size(), 1U);
+    if (third.items.size()) CHECK_EQ(third.items[0].find("watch")->integer("http_status"), 200);
+}
+
+TEST(artifact_cache_ignores_ambiguous_validators_and_never_evicts_a_live_reader) {
+    Response r;
+    for (auto weak : {"", "tag", "W/\"one\"", "\"a b\"", "\"one\", \"two\"", "\"bad\r\nheader\""}) {
+        r.headers["etag"] = weak;
+        CHECK(!artifacts::reusable_validator(r));
+    }
+    r.headers["etag"] = "\"one\"";
+    CHECK(artifacts::reusable_validator(r));
+    for (auto header : {"vary", "content-range", "set-cookie", "content-encoding", "cache-control"}) {
+        r.headers[header] = "NO-store";
+        CHECK(!artifacts::reusable_validator(r));
+        r.headers.erase(header);
+    }
+    r.header_list = {{"ETag", "\"one\""}, {"etag", "\"one\""}};
+    CHECK(!artifacts::reusable_validator(r));
+    artifacts::InputCache cache;
+    auto held = std::make_shared<artifacts::PinnedInput>();
+    held->expanded.assign(5 * 1024 * 1024, 's');
+    cache.store("a", held);
+    auto newer = std::make_shared<artifacts::PinnedInput>(*held);
+    cache.store("b", newer);
+    CHECK(cache.find("a") == held);
+    CHECK(!cache.find("b"));
+    held.reset();
+    cache.store("b", newer);
+    CHECK(!cache.find("a"));
+    CHECK(cache.find("b") == newer);
+    cache.discard("b");
+    CHECK(!cache.find("b"));
+}
+
+TEST(artifact_revalidation_requires_a_fresh_manifest_and_rejects_in_place_reordering) {
+    Files f;
+    const std::string a = "https://files.example.test/a", b = "https://files.example.test/b";
+    for (auto path : {a, b}) {
+        f.net.page(path, std::string("id\n") + path.back() + "\n", "text/csv");
+        f.net.pages[path].headers["etag"] = "\"one\"";
+        f.net.revalidate.insert(path);
+    }
+    auto part = [&](const std::string& path) {
+        auto result = json::Value::object();
+        result.set("path", path.substr(path.size() - 1));
+        result.set("format", "csv");
+        result.set("sha256", sha256_hex(f.net.pages[path].body));
+        return json::dump(result);
+    };
+    auto manifest = [&](std::string v, std::string x, std::string y) {
+        return "{\"release\":\"" + v + "\",\"parts\":[" + part(x) + "," + part(y) + "]}";
+    };
+    const auto cfg = "format='export'\nmembers=['a','b']\nrevalidate_pinned=true";
+    CHECK_EQ(f.read(cfg, manifest("1", a, b)).items.size(), 3U);
+    CHECK(refused(f.read(cfg, manifest("1", b, a)), "export_release_changed"));
+    auto next = f.read(cfg, manifest("2", b, a));
+    CHECK_EQ(next.items.size(), 3U);
+    if (next.items.size() == 3) {
+        CHECK_EQ(next.items[0].find("watch")->integer("http_status"), 200);
+        CHECK_EQ(next.items[1].find("watch")->integer("http_status"), 304);
+        CHECK_EQ(next.items[2].find("watch")->integer("http_status"), 304);
+    }
+    CHECK_EQ(f.net.count(url), 3);
+    CHECK_EQ(f.net.count(a), 2);
+    CHECK_EQ(f.net.count(b), 2);
 }

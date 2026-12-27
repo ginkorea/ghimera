@@ -243,6 +243,7 @@ struct Walker {
             if (gzip) {
                 size_t used = 0;
                 inflated = inflate_member(data, s.expanded, used);
+                s.visit.count("artifact_expanded_bytes", static_cast<int>(inflated.size()));
                 data.remove_prefix(used);
             }
             auto body = gzip ? std::string_view(inflated) : data;
@@ -318,7 +319,8 @@ void archive(Session& s) {
     auto source = s.fetch();
     Walker reader{s, {}, 0, {}};
     if (s.settings.str("format") == "warc") return reader.ingest(source);
-    std::istringstream lines(source.raw.body);
+    s.visit.count("artifact_scanned_bytes", static_cast<int>(source.raw.body.size()));
+    std::istringstream lines(std::move(source.raw.body));
     std::vector<std::string> columns = {"N", "b", "a", "m", "s", "k", "r", "M", "S", "V", "g"};
     std::string line;
     long long n = 0;

@@ -1,4 +1,5 @@
 #include "artifact_reader.hpp"
+#include "artifact_cache.hpp"
 #include "state.hpp"
 #include "url.hpp"
 #include "util.hpp"
@@ -18,7 +19,7 @@ void Session::progress() {
     ensure(emitted < visit.site.max_items_per_run, "artifact_item_limit");
     if (dedicated) ensure(!visit.state.control_get("delegation-full", visit.spec.watch_id), "record_limit");
 }
-File Session::fetch(const std::string& name, std::optional<Range> range) {
+File Session::fetch(const std::string& name, std::optional<Range> range, const PinnedInput* prior) {
     progress();
     ensure(++requests <= settings.integer("max_objects"), "artifact_object_limit");
     ensure(requests <= visit.site.max_pages_per_run, "artifact_request_limit");
@@ -41,17 +42,37 @@ File Session::fetch(const std::string& name, std::optional<Range> range) {
         coordinates = std::to_string(range->start) + "-" + std::to_string(range->start + range->size - 1);
         headers.emplace_back("Range", "bytes=" + coordinates);
     }
+    if (prior && (range || prior->original.body.size() > static_cast<size_t>(cap) ||
+                  sha256_hex(prior->original.body) != prior->original.sha256))
+        prior = nullptr;
+    if (prior) headers.emplace_back("If-None-Match", prior->etag);
     if (auto pins = settings.find("local_sha256")) {
         f.got.gate = visit.gate(f.url);
         ensure(f.got.gate.ok, "artifact_local_refused");
         local_read(f, *pins, range, std::min(left, visit.spec.max_body_bytes));
     } else
         f.got = visit.fixed(f.url, headers, cap);
-    const auto& r = f.got.response;
+    auto& r = f.got.response;
     ensure(f.got.ok && direct_response(r, f.url), "artifact_unavailable");
     const auto bytes = static_cast<long long>(r.body.size());
     ensure(!r.truncated && bytes <= cap, "artifact_byte_limit");
     left -= bytes;
+    visit.count("artifact_objects");
+    visit.count("artifact_bytes", static_cast<int>(bytes));
+    if (prior && r.status == 304) {
+        if (bytes || !reusable_validator(r) || r.header("etag") != prior->etag ||
+            (!r.content_type().empty() && r.content_type() != prior->original.content_type)) {
+            visit.count("artifact_validator_fallback");
+            return fetch(name);
+        }
+        f.raw = prior->original;
+        f.validated_from = prior->acquired_at;
+        // The transfer saved bytes, but each independent import must still
+        // have authority and budget for the complete original.
+        left -= static_cast<long long>(f.raw.body.size());
+        visit.count("artifact_revalidated_bytes", static_cast<int>(f.raw.body.size()));
+        return f;
+    }
     if (range) {
         const auto prefix = "bytes " + coordinates + "/", actual = r.header("content-range");
         ensure(r.status == 206 && actual.starts_with(prefix) && bytes == range->size, "artifact_range_mismatch");
@@ -62,9 +83,7 @@ File Session::fetch(const std::string& name, std::optional<Range> range) {
                "artifact_range_mismatch");
     } else
         ensure(r.status == 200, "artifact_unavailable");
-    f.raw = {sha256_hex(r.body), r.content_type(), r.body, visit.spec.record_source};
-    visit.count("artifact_objects");
-    visit.count("artifact_bytes", static_cast<int>(bytes));
+    f.raw = {sha256_hex(r.body), r.content_type(), std::move(r.body), visit.spec.record_source};
     return f;
 }
 
@@ -76,6 +95,10 @@ void Session::emit(const File& file, std::string locator, std::string text, Valu
     info.set("format", settings.str("format"));
     info.set("locator", locator);
     info.set("source_sha256", file.raw.sha256);
+    if (!file.validated_from.empty()) {
+        info.set("validated_from", file.validated_from);
+        info.set("original_content_type", file.raw.content_type);
+    }
     info.set("source_bytes", static_cast<long long>(file.raw.body.size()));
     EventRecord event;
     event.key = visit.site.site_id + ":artifact:" + sha256_hex(seed.url + "\n" + (stable.empty() ? locator : stable));

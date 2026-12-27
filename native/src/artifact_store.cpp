@@ -186,7 +186,8 @@ void download(Session& s) {
     File piece;
     while (offset < size) {
         piece = s.fetch("", Range{offset, std::min(size - offset, chunk)});
-        auto& r = piece.got.response;
+        const auto& body = piece.raw.body;
+        const auto& r = piece.got.response;
         const auto etag = r.header("etag");
         if (etag.size() < 2 || etag.size() > 1024 || etag.front() != '"' || etag.back() != '"' ||
             (!validator.empty() && etag != validator) ||
@@ -195,18 +196,18 @@ void download(Session& s) {
         }
         validator = etag;
         if (linked) {
-            if (!matches_range(file.get(), offset, r.body)) discard("artifact_digest_mismatch");
-        } else if (fwrite(r.body.data(), 1, r.body.size(), file.get()) != r.body.size() || fflush(file.get()) ||
+            if (!matches_range(file.get(), offset, body)) discard("artifact_digest_mismatch");
+        } else if (fwrite(body.data(), 1, body.size(), file.get()) != body.size() || fflush(file.get()) ||
                    fsync(fileno(file.get())) || (!offset && fsync(dir.fd))) {
             const auto error = errno;
             if (error == ENOSPC) throw Failure{"artifact_storage_full"};
             if (error == EDQUOT) throw Failure{"artifact_storage_quota"};
             throw Failure{"artifact_storage_unavailable"};
         }
-        offset += r.body.size();
+        offset += body.size();
         if (offset < size) {
             if (offset % chunk == 0) {
-                prefix = extend_prefix(prefix, r.body);
+                prefix = extend_prefix(prefix, body);
                 checkpoint.set("prefix", prefix);
                 checkpoint.set("chunk", chunk);
             }

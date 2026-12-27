@@ -63,6 +63,7 @@
 #include "publication_research.hpp"
 #include "delegated_evidence.hpp"
 #include "artifact_policy.hpp"
+#include "artifact_cache.hpp"
 #include <functional>
 #include <dirent.h>
 #include <signal.h>
@@ -664,6 +665,7 @@ struct Core {
     std::mutex delivery_map_lock;
     std::map<std::string, std::mutex> delivery_locks, watch_locks;
     std::shared_ptr<RobotsCache> robots = std::make_shared<RobotsCache>();
+    std::shared_ptr<artifacts::InputCache> artifact_inputs = std::make_shared<artifacts::InputCache>();
     MovementMemory movement;
 
     explicit Core(Options o, bool recover_worker = false) : opt(std::move(o)) {
@@ -890,6 +892,7 @@ struct Core {
         ro.allow_robots_override = watch_request_max_items == 0 || opt.requests_under_decision;
         ro.resumable_run = resumable;
         ro.robots = robots;
+        ro.artifact_inputs = artifact_inputs;
         ro.movement = &movement;
         ro.cancelled = std::move(cancelled);
         ro.interrupt_fetch = std::move(interrupt_fetch);

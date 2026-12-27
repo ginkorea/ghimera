@@ -16,10 +16,12 @@ inline void ensure(bool valid, const char* reason) {
     if (!valid) throw Failure{reason};
 }
 
+struct PinnedInput;
 struct File {
     std::string url;
     Got got;
     RawBody raw;
+    std::string validated_from;
 };
 struct Range {
     long long start, size;
@@ -35,7 +37,7 @@ public:
     const Seed& seed;
     const Value& settings;
     long long expanded;
-    File fetch(const std::string& name = {}, std::optional<Range> range = {});
+    File fetch(const std::string& name = {}, std::optional<Range> range = {}, const PinnedInput* prior = nullptr);
     void emit(const File& file, std::string locator, std::string text, Value info, std::string stable = {});
     bool isolated_batch() const;
     void emit_rows(const File& file, std::vector<Row> rows, const std::function<void()>& checkpoint = {});

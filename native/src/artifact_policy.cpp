@@ -53,6 +53,9 @@ json::Value validate(const json::Value& raw, const std::string& url, const std::
         if (hash.size() != 64 || hash.find_first_not_of("0123456789abcdef") != std::string::npos)
             refuse(where, "pin the complete original file with source_sha256");
     }
+    if (raw.has("revalidate_pinned") && m.boolean("revalidate_pinned", false) &&
+        (raw.has("local_sha256") || !(kind == "export" || (kind == "jsonl" && raw.has("source_sha256")))))
+        refuse(where, "revalidate_pinned requires remote checksummed export parts or a pinned JSONL window");
     if (kind == "media" || kind == "hls" || kind == "audio" || kind == "video" || kind == "vtt" || kind == "srt" ||
         kind == "transcript") {
         if ((kind == "media" || kind == "hls") && names.empty())

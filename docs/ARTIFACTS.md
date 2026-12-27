@@ -117,9 +117,28 @@ disclosure limits in force. Give each new selection its own admission key.
 A truncated window or changed pin refuses completion. Treat committed
 batches as evidence of the rows already acquired.
 
+Set `revalidate_pinned = true` on remote JSONL windows or checksummed
+`export` parts to reuse the service's 8 MiB working set. Each read
+still needs permission, a request, the full byte budgets and a fresh
+response. The original and its expansion can serve another window only
+after an exact strong ETag match on HTTP 304. The reader verifies the
+pinned original again and records the original acquisition time in
+`provider_record.artifact.validated_from` alongside the fresh 304.
+The manifest itself always comes from a full read. A new service, an
+eviction, a weak validator or an ineligible response requires a full
+read. If a 304 is ambiguous, the reader can spend another approved
+request on a full read. A changed checksum refuses that file.
+
+Compare the same windows with and without reuse using
+`python scripts/benchmark_windows.py BINARY --rows 120000 [--reuse]`.
+The test counts transferred, expanded, indexed, scanned and retained bytes
+separately and opens every delivered original. A sparse index covers
+physical lines including blanks. The verified recovery cursor takes
+precedence over this in-memory index.
+
 Private single-file JSONL imports save the byte offset, line, count and
 key history in the same transaction as each completed batch of up to 64 rows.
-On recovery the reader rechecks the full input, expands gzip again, verifies
+After restart the reader rechecks the full input, expands gzip again, verifies
 the checkpoint and skips parsing the committed prefix. An unpinned source
 change restarts the scan under the new source digest. The live watch retains
 its separate version history. Multi-file exports and CSV restart at their

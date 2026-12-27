@@ -1,4 +1,5 @@
 #include "artifact_reader.hpp"
+#include "artifact_cache.hpp"
 #include "csv_rows.hpp"
 #include "record_json.hpp"
 #include "util.hpp"
@@ -86,24 +87,93 @@ public:
         if (!kind.empty() && batches) s.visit.state.control_clear(kind);
     }
 };
+struct Window {
+    File file;
+    std::string inflated;
+    std::shared_ptr<const PinnedInput> prior;
+
+    Window(Session& s, const std::string& name, const std::string& expected) {
+        auto* cache = s.visit.artifact_inputs();
+        std::string key;
+        auto revalidate = s.settings.find("revalidate_pinned");
+        if (cache && revalidate && revalidate->as_bool() && !expected.empty()) {
+            const auto& site = s.visit.site;
+            const auto& spec = s.visit.spec;
+            const auto gate = s.visit.gate(s.seed.url);
+            if (gate.ok && gate.decision) {
+                const auto& d = *gate.decision;
+                key = sha256_hex(json::dump(json::Array{s.seed.url, name, expected, spec.record_source, site.via_tor,
+                                                        site.user_agent, spec.impersonation_profile,
+                                                        spec.accept_language, d.id, d.decided_at, d.ua, d.robots}));
+                prior = cache->find(key);
+            }
+        }
+        file = s.fetch(name, {}, prior.get());
+        if (file.validated_from.empty() && prior) {
+            cache->discard(key);
+            prior.reset();
+        }
+        ensure(expected.empty() || file.raw.sha256 == expected, "export_checksum_mismatch");
+        std::string_view input = file.raw.body;
+        if (input.starts_with("\x1f\x8b")) {
+            if (prior) {
+                s.expanded -= static_cast<long long>(prior->expanded.size());
+                ensure(s.expanded >= 0, "artifact_expansion_limit");
+                s.visit.count("artifact_reused_expansion", static_cast<int>(prior->expanded.size()));
+            } else {
+                size_t used = 0;
+                while (!input.empty()) {
+                    s.progress();
+                    inflated += inflate_member(input, s.expanded, used);
+                    input.remove_prefix(used);
+                }
+                s.visit.count("artifact_expanded_bytes", static_cast<int>(inflated.size()));
+            }
+        }
+        if (!prior && !key.empty() && file.raw.body.size() + inflated.size() <= InputCache::limit &&
+            reusable_validator(file.got.response)) {
+            auto saved = std::make_shared<PinnedInput>();
+            saved->original = file.raw;
+            saved->etag = file.got.response.header("etag");
+            saved->acquired_at = utc_iso(s.visit.now());
+            saved->expanded = std::move(inflated);
+            if (s.settings.has("first_line") && saved->charge() <= InputCache::limit) {
+                saved->index_lines();
+                s.visit.count("artifact_indexed_bytes", static_cast<int>(saved->original.body.starts_with("\x1f\x8b")
+                                                                             ? saved->expanded.size()
+                                                                             : saved->original.body.size()));
+            }
+            cache->store(key, saved);
+            prior = std::move(saved);
+        }
+    }
+
+    std::string_view bytes() const {
+        std::string_view result = file.raw.body;
+        if (result.starts_with("\x1f\x8b")) result = prior ? prior->expanded : inflated;
+        if (result.starts_with("\xef\xbb\xbf")) result.remove_prefix(3);
+        return result;
+    }
+
+    void seek(std::string_view& remaining, long long& line, long long first) const {
+        if (line || !prior) return;
+        const auto blocks = std::min(static_cast<size_t>(first - 1) / PinnedInput::stride, prior->offsets.size());
+        if (!blocks) return;
+        remaining.remove_prefix(prior->offsets[blocks - 1]);
+        line = static_cast<long long>(blocks * PinnedInput::stride);
+    }
+};
+
 struct Release {
     Session& s;
     std::string version, manifest;
     std::map<std::string, std::string> seen;
     long long total = 0;
-    void rows(const File& file, const std::string& name, const std::string& format) {
-        std::string expanded;
-        std::string_view input = file.raw.body;
-        if (input.starts_with("\x1f\x8b")) {
-            size_t used = 0;
-            while (!input.empty()) {
-                s.progress();
-                expanded += inflate_member(input, s.expanded, used);
-                input.remove_prefix(used);
-            }
-            input = expanded;
-        }
-        if (input.starts_with("\xef\xbb\xbf")) input.remove_prefix(3);
+    void rows(const std::string& part, const std::string& format, const std::string& expected) {
+        Window window(s, part, expected);
+        const auto& file = window.file;
+        const auto name = part.empty() ? "file" : part;
+        auto input = window.bytes();
         long long line = 0;
         const auto length = input.size();
         ImportCursor cursor(s, file);
@@ -152,6 +222,8 @@ struct Release {
             } else {
                 const auto first = s.settings.integer("first_line", 1);
                 const auto last = s.settings.integer("last_line", std::numeric_limits<long long>::max());
+                window.seek(input, line, first);
+                const auto start = input.size();
                 while (!input.empty() && line < last) {
                     auto n = input.find('\n');
                     auto record = input.substr(0, n);
@@ -167,6 +239,7 @@ struct Release {
                     ensure(row.is_object(), "export_row_invalid");
                     read(std::move(row));
                 }
+                s.visit.count("artifact_scanned_bytes", static_cast<int>(start - input.size()));
                 if (s.settings.has("last_line")) ensure(line == last, "export_window_incomplete");
             }
         } catch (const Failure&) {
@@ -181,12 +254,10 @@ struct Release {
 };
 }  // namespace
 void bulk(Session& session) {
-    auto file = session.fetch();
     const auto format = session.settings.str("format");
-    if (session.settings.has("source_sha256"))
-        ensure(file.raw.sha256 == session.settings.str("source_sha256"), "export_checksum_mismatch");
     Release release{session, {}, {}, {}};
-    if (format != "export") return release.rows(file, "file", format);
+    if (format != "export") return release.rows({}, format, session.settings.str("source_sha256"));
+    auto file = session.fetch();
     ensure(file.raw.body.size() <= 1048576, "export_manifest_limit");
     auto root = parse_json(file.raw.body);
     release.version = root.str("release");
@@ -212,9 +283,7 @@ void bulk(Session& session) {
                  fields({{"release", release.version}, {"parts", static_cast<long long>(parts->size())}}),
                  "manifest:" + release.version);
     for (const auto& part : parts->as_array()) {
-        auto member = session.fetch(part.str("path"));
-        ensure(member.raw.sha256 == part.str("sha256"), "export_checksum_mismatch");
-        release.rows(member, part.str("path"), part.str("format"));
+        release.rows(part.str("path"), part.str("format"), part.str("sha256"));
     }
 }
 }  // namespace ghn::artifacts

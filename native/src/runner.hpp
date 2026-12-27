@@ -27,6 +27,9 @@ class Documents;
 
 namespace ghn {
 
+namespace artifacts {
+class InputCache;
+}
 class AttendedBrowser;
 class GatewayStatus;
 class BrowserLog;
@@ -92,6 +95,7 @@ struct RunnerOptions {
     std::optional<LanguageRules> detect_language;  // for sites that name no language and no rules of their own
     int site_workers = 4;  // sites of one watch read concurrently (hosts stay one-at-a-time)
     std::shared_ptr<RobotsCache> robots;  // shared across runs; a private one when absent
+    std::shared_ptr<artifacts::InputCache> artifact_inputs;
     MovementMemory* movement = nullptr;
     // Called after each site with that site's items and bytes, so a run never holds more than
     // a site's worth in memory (calls are serialized). Without it the run returns everything.

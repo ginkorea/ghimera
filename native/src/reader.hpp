@@ -69,6 +69,7 @@ public:
     Gate gate(const std::string& url) const;
     bool replaying() const;
     bool private_mission() const;
+    artifacts::InputCache* artifact_inputs() const;
 
     // Keeps an item. False when it is the version already held. `commit` runs in the same transaction.
     bool keep(const std::string& key, const std::optional<SeenItem>& known, const std::string& url, const Got& got,
