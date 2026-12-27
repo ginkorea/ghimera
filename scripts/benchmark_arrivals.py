@@ -91,7 +91,7 @@ def settle(sock, job, scheduled):
         state = result["state"]
         if state == "completed":
             break
-        assert state in ("queued", "running") and time.monotonic() < deadline, state
+        assert state in ("queued", "running") and time.monotonic() < deadline, result
         time.sleep(0.002)
     feed = result["receipt"]["feed"]
     assert feed["written"] == len(EXPECTED["paths"]) and not feed["delivery_pending"]
@@ -172,7 +172,19 @@ def sample(pid, elapsed, sent, accepted, settled):
     )
 
 
-def drive(f, proc, pool, seconds, rate, device=None, *, keys=None, sample_seconds=0):
+def drive(
+    f,
+    proc,
+    pool,
+    seconds,
+    rate,
+    device=None,
+    *,
+    keys=None,
+    sample_seconds=0,
+    clock=None,
+    retained_elsewhere=0,
+):
     configs = [
         request(
             f.sock,
@@ -190,7 +202,7 @@ def drive(f, proc, pool, seconds, rate, device=None, *, keys=None, sample_second
     missed = queued = retained = active = 0
     total = seconds * rate
     initial = block_counters(device) if device is not None else None
-    start = next_sample = time.monotonic()
+    start = next_sample = clock if clock is not None else time.monotonic()
     for number in range(total):
         due = start + number / rate
         if (pause := due - time.monotonic()) > 0:
@@ -234,7 +246,7 @@ def drive(f, proc, pool, seconds, rate, device=None, *, keys=None, sample_second
             raise RuntimeError("host block counters reset during the trial")
         delta = {k: final[k] - v for k, v in initial.items()}
         io["host_io"] = dict(device=device, seconds=round(end - start, 3), **delta)
-    assert f.http("GET", "/health")["jobs"] == 0
+    assert f.http("GET", "/health")["jobs"] == retained_elsewhere
     cpu, peak, writes = usage(proc.pid)
     # Retain both the final kernel reading and the largest live observation.
     observed_peak = max([peak, *(s["rss_kib"] for s in samples)])
