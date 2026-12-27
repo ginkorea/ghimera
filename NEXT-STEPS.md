@@ -53,6 +53,13 @@ structured documents, original media and publisher tracks. All use the
 same reader in watches and missions. Research requests a fixed, separately
 approved mission. These extensions preserve the original inventory of 192.
 
+The [Milestone 12 assessment](docs/MILESTONE-12.md) records measured
+limits, four-hour results, daily projections and hardware status. Use the
+[resilience runbook](docs/RESILIENCE.md) for research slot turnover,
+uncertain delivery, verified multi-store backups and safe reclamation.
+The [next qualification priorities](docs/COLLECTION-COVERAGE-PLAN.md#milestone-13--qualify-installations-and-reduce-repeated-work)
+carry forward unresolved production gates.
+
 ## What is here
 
 | Part | Where | State |
@@ -312,7 +319,10 @@ The inventory below is the source of `gate-work/build/capabilities.json`. Run
 IDs, paths and named native cases. The full native workflow also verifies that mapped cases
 passed. See the [qualification procedure](docs/PRODUCTION.md#qualification) for the packaged
 service, endurance tests, recovery, regression budgets and sanitizers. The
-[Milestone 6 assessment](docs/MILESTONE-6.md) records the latest checks and remaining gaps.
+[Milestone 6 assessment](docs/MILESTONE-6.md) explains the optional native integrations.
+The [Milestone 12 baseline](docs/MILESTONE-12-BASELINE.md) pins the previous build.
+Use the [current qualification results](docs/MILESTONE-12-RESULTS.json) for the
+tested binaries and inventories. Read physical duration separately from accelerated trials.
 
 ## The 192 capabilities
 
