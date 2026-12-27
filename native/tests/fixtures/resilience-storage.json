@@ -13,7 +13,9 @@
     "missing_raw", "substituted_raw", "broken_raw_link", "missing_outbox_body",
     "changed_outbox_body", "wrong_attempt_count", "missing_request", "changed_request",
     "missing_result", "substituted_result", "missing_receipt", "substituted_receipt",
-    "missing_retired_result", "changed_retired_request", "conflicting_manifest"
+    "missing_retired_result", "changed_retired_request", "conflicting_manifest",
+    "missing_reservation", "changed_reservation", "missing_ledger", "incomplete_ledger",
+    "changed_checkpoint", "missing_summary", "missing_retired_manifest"
   ],
   "published_invalid_backups": 0
 }
