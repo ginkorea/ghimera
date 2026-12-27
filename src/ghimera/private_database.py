@@ -11,6 +11,15 @@ from contextlib import contextmanager
 from pathlib import Path
 
 
+def require_unfenced(directory: Path) -> None:
+    """A sealed installation stays offline until its separate witness is released."""
+    try:
+        (directory / ".ghimera-fenced").lstat()
+    except FileNotFoundError:
+        return
+    raise PermissionError("store fenced for recovery")
+
+
 class PrivateDatabase:
     """Own descriptors and one thread-local connection; domain schemas stay outside."""
 
@@ -29,6 +38,7 @@ class PrivateDatabase:
         self._path_check()
         if create:
             directory.mkdir(mode=0o700, exist_ok=False)
+        require_unfenced(directory)
         self._directory = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             self.check()

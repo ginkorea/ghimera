@@ -37,6 +37,8 @@ private:
     int fd_;
 };
 
+inline constexpr const char* recovery_fence = ".ghimera-fenced";
+void require_unfenced(const std::string& directory);
 void refuse_symlinks(const std::string& path);      // in any part of the path
 void check_private_directory(const std::string& path);
 void sync_directory(const std::string& path);

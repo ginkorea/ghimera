@@ -49,6 +49,7 @@ from ghimera.model_reconciliation_types import (
 )
 from ghimera.models import Record
 from ghimera.persistent_collector import PersistentCollection
+from ghimera.private_database import require_unfenced
 from ghimera.research_recovery_store import ResearchRecoveryStore
 from ghimera.research_recovery_types import ResearchRecoveryModels
 from ghimera.research_types import ResearchRequest
@@ -464,6 +465,7 @@ class CollectionService:
         self._fd = os.open(self.config.directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             fcntl.flock(self._fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            require_unfenced(self.config.directory)
             if self._corpus is None and self.config.corpus is not None:
                 cfg = self.config.corpus
                 self._corpus = EvidenceCorpus(

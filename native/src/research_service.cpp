@@ -217,6 +217,7 @@ RunService::RunService(const Value& table, JobOptions options, Executor run, Ser
     check_private_directory(directory_);
     lock_.reset(::open(directory_.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
     if (!lock_ || ::flock(lock_.get(), LOCK_EX | LOCK_NB)) throw DatabaseError("another service is using " + directory_);
+    require_unfenced(directory_);
     if (store_) {
         library_ = std::make_unique<corpus::Library>(*store_, [this](const corpus::EmbeddingService& service) { return corpus::connect_encoder(service, services_); });
         library_->corpus.check_ready();

@@ -12,6 +12,7 @@
 #include <stdexcept>
 
 #include "api.hpp"
+#include "collector_lease.hpp"
 #include "dates.hpp"
 #include "fetch.hpp"
 #include "html.hpp"
@@ -58,6 +59,23 @@ std::string temp_dir() {
 }
 
 static const std::string kFix = GHN_FIXTURES;
+
+TEST(state_fence_blocks_writers_and_preserves_read_only_verification) {
+    for (bool symlink : {false, true}) {
+        const auto dir = temp_dir();
+        {
+            State writer(dir);
+            writer.control_set("snapshot", "identity", "retained");
+        }
+        const auto marker = dir + "/" + recovery_fence;
+        if (symlink) std::filesystem::create_symlink("absent", marker);
+        else write_private_file_once(marker, "sealed");
+        CHECK_THROWS(State(dir, false));
+        CHECK_THROWS(CollectorLease().acquire(dir, false));
+        State reader(dir, false, true);
+        CHECK(reader.control_get("snapshot", "identity") == "retained");
+    }
+}
 
 TEST(state_schema_updates_are_atomic_and_preserve_existing_page_size) {
     const auto dir = temp_dir(), path = dir + "/watch-state.sqlite3";

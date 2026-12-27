@@ -34,6 +34,7 @@ from ghimera.journal_types import (
     digest,
 )
 from ghimera.models import Goal, Harvest, LedgerRow, ModelIdentity, count_fetch_attempts
+from ghimera.private_database import require_unfenced
 from ghimera.refusals import GhimeraRefused, RefusalCode
 
 
@@ -196,6 +197,7 @@ class DirectoryLedgerSink:
         self._lock = threading.Lock()
         self._lease_fd = -1
         try:
+            require_unfenced(self._policy.directory)
             # Validate the first serialized record before creating any run.
             header = canonical(self._header)
             if len(header) > self._policy.max_record_bytes:

@@ -250,6 +250,7 @@ static int retry_writer(void*, int tries) noexcept {
 
 State::State(const std::string& directory, bool create, bool read_only) {
     prepare_directory(directory, create);
+    if (!read_only) require_unfenced(directory);
     std::string path = directory + "/watch-state.sqlite3";
     wal_path_ = path + "-wal";
     struct stat fst;

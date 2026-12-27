@@ -49,6 +49,12 @@ void refuse_symlinks(const std::string& path) {
     }
 }
 
+void require_unfenced(const std::string& directory) {
+    struct stat entry{};
+    if (!::lstat((directory + "/" + recovery_fence).c_str(), &entry) || errno != ENOENT)
+        throw PrivateStoreError("store fenced for recovery or unavailable");
+}
+
 void check_private_directory(const std::string& path) {
     struct stat info;
     if (::lstat(path.c_str(), &info)) fail("reading", path);
@@ -156,6 +162,7 @@ PrivateDatabase::PrivateDatabase(const std::string& directory, const std::string
     if (create && ::mkdir(path_.c_str(), 0700)) fail("making", path_);
     directory_.reset(::open(path_.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
     if (!directory_) fail("opening", path_);
+    require_unfenced(path_);
     check();
     file_.reset(::openat(directory_.get(), name.c_str(), O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | (create ? O_CREAT | O_EXCL : 0), 0600));
     if (!file_) fail("opening", name);

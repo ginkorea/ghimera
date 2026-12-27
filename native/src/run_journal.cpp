@@ -288,6 +288,7 @@ RunJournal::RunJournal(const JournalPolicy& policy, const std::string& run_id)
 std::unique_ptr<RunJournal> RunJournal::start(const JournalPolicy& policy, const std::string& run_id, const Value& goal,
                                               const Value& config, const Value& judge) {
     return carried("opening the run log", [&] {
+        require_unfenced(policy.directory);
         std::unique_ptr<RunJournal> journal(new RunJournal(policy, run_id));
         journal->compressed_ = retained::compress(retained::Store::journal);
         auto header = Value::object();
@@ -319,6 +320,7 @@ std::unique_ptr<RunJournal> RunJournal::start(const JournalPolicy& policy, const
 
 std::unique_ptr<RunJournal> RunJournal::resume(const JournalPolicy& policy, const std::string& run_id, const Value& expected) {
     return carried("reopening the run log", [&] {
+        require_unfenced(policy.directory);
         std::unique_ptr<RunJournal> journal(new RunJournal(policy, run_id));
         check_private_directory(policy.directory);
         check_private_directory(journal->path_);

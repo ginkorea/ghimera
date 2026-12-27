@@ -117,9 +117,11 @@ int command(const std::vector<std::string>& args, const std::atomic<bool>& stop,
             State state(p.state, false, true);
             Ledger ledger(state);
             ledger.check(p);
-            if (args[0] == "approve")
+            if (args[0] == "approve") {
+                CollectorLease lease;
+                lease.acquire(p.state, false);
                 p.approve(args[2]);
-            else if (args[0] == "check")
+            } else if (args[0] == "check")
                 p.check_active();
             else
                 response.set("publication", ledger.status(p.limits));

@@ -67,3 +67,19 @@ def test_inode_replacement_and_symlink_ancestors_refuse(tmp_path):
     (tmp_path / "alias").symlink_to(path, target_is_directory=True)
     with pytest.raises(ValueError, match="symlinks"):
         PrivateDatabase(tmp_path / "alias", "test.sqlite", timeout=2.0, create=False)
+
+
+@pytest.mark.parametrize("symlink", [False, True])
+def test_fenced_watch_and_private_stores_refuse_before_open(tmp_path, symlink):
+    from ghimera.watch_state import WatchState
+
+    fence = tmp_path / ".ghimera-fenced"
+    if symlink:
+        fence.symlink_to("absent")
+    else:
+        fence.write_text("transfer")
+    with pytest.raises(PermissionError, match="fenced"):
+        WatchState(tmp_path)
+    with pytest.raises(PermissionError, match="fenced"):
+        PrivateDatabase(tmp_path, "test.sqlite", timeout=2.0, create=False)
+    assert list(tmp_path.iterdir()) == [fence]

@@ -15,6 +15,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from ghimera.private_database import require_unfenced
+
 STATE_FILE = "watch-state.sqlite3"
 
 _SCHEMA = """
@@ -146,6 +148,7 @@ class WatchState:
             raise ValueError(f"watch state {directory} is not a real directory")
         if info.st_mode & 0o077 or info.st_uid != os.getuid():
             raise ValueError(f"watch state {directory} must be owned by this user and mode 0700")
+        require_unfenced(directory)
         path = directory / STATE_FILE
         if path.exists() and path.is_symlink():
             raise ValueError("watch state file is a symlink")
