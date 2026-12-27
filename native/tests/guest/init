@@ -46,14 +46,20 @@ case "$mode" in
         python3 -IB /scripts/evidence_pressure.py "$binary" "$edge"
         umount /tmp/site/out /tmp/site/state /tmp
     done ;;
+  inodes)
+    mount -t tmpfs -o size=32M tmpfs /tmp
+    mkdir -p /tmp/site/out /tmp/copies
+    mount -t tmpfs -o mode=0700,size=8M,nr_inodes=64 tmpfs /tmp/site/out
+    mount -t tmpfs -o mode=0700,size=16M,nr_inodes=192 tmpfs /tmp/copies
+    python3 -IB /scripts/inode_pressure.py "$binary" ;;
   scheduled)
     mount -t tmpfs -o size=1050M tmpfs /tmp
     python3 -uB /scripts/benchmark_scheduled.py "$binary" ;;
   history)
     mount -t tmpfs -o size=512M tmpfs /tmp
     python3 -uB /scripts/benchmark_history.py "$binary" --forward --research ;;
-  relocation)
-    python3 -uB /native/tests/guest_trial.py relocation ;;
+  relocation|transferred)
+    python3 -uB /native/tests/guest_trial.py "$mode" ;;
   quota)
     mkdir -m 700 /quota
     chown ghimera:ghimera /quota

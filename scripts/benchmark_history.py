@@ -355,6 +355,7 @@ def trial(
     index_control=False,
     relocate=False,
     tracer=None,
+    export=None,
 ):
     name, files, expected = inputs(kind, forward)
     with (
@@ -421,7 +422,7 @@ def trial(
                 print(json.dumps(completed), flush=True)
         if relocate:
             server.shutdown()
-            proof = relocate_history(f, kind, tracer)
+            proof = relocate_history(f, kind, tracer, export)
             print(json.dumps(dict(summary, restored=proof)), flush=True)
 
 
@@ -441,6 +442,11 @@ if __name__ == "__main__":
     parser.add_argument(
         "--index-baseline", type=Path, help="measure the Milestone 11 forward revisit refusal"
     )
+    parser.add_argument(
+        "--export-relocation",
+        type=Path,
+        help="new private directory for a synthetic second-host exercise",
+    )
     args = parser.parse_args()
     if not __debug__:
         parser.error("qualification requires assertions")
@@ -450,6 +456,11 @@ if __name__ == "__main__":
         parser.error("use --relocate with --forward --research on the staged candidate")
     if args.index_baseline and (not args.research or not args.forward or args.previous):
         parser.error("use --index-baseline with --forward --research on the candidate")
+    if args.export_relocation:
+        if not args.relocate or args.kinds:
+            parser.error("use --export-relocation with --relocate for the complete inventory")
+        args.export_relocation = args.export_relocation.absolute()
+        args.export_relocation.mkdir(mode=0o700)
     for kind in args.kinds or ("warc", "cdx", "cdxj", "hls", "export", "vtt"):
         if args.index_baseline and kind in ("cdx", "cdxj"):
             trial(str(args.index_baseline.resolve()), kind, True, True, True, index_control=True)
@@ -461,4 +472,5 @@ if __name__ == "__main__":
             args.research,
             relocate=args.relocate,
             tracer=args.strace,
+            export=args.export_relocation,
         )

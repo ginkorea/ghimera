@@ -248,6 +248,11 @@ def relocated_history(log, traced):
             and item["rejected"] == item["joins"]
             and item["empty"] == (plan["empty_limited_hls_return"] if kind == "hls" else 0)
             and item["network_syscalls"] == (plan["offline_requests"] if traced else None)
+            and item["records_sha256"].keys() == set(plan["modes"])
+            and all(
+                re.fullmatch("[0-9a-f]{64}", value)
+                for value in [item["snapshot_sha256"], *item["records_sha256"].values()]
+            )
             and len(keys) == len(set(keys)) == expected["digests"]
             and all(re.fullmatch("[0-9a-f]{64}", value) for value in keys + records),
             "incomplete or inconsistent offline replay",

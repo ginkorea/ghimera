@@ -106,10 +106,19 @@ SERVICE
 )
 umask 077
 python3 "$src/native/tests/control_upgrade.py" "$host" "$previous" --guest "$work/root/transfer" >transfer.log
-unshare --user --map-root-user mkfs.ext4 -q -O quota -b 4096 -m 0 -d root guest.ext4 196608
+blocks=196608
+proofs=()
+if [[ ${GHIMERA_TRANSFER_HISTORY:-0} == 1 ]]; then
+    python3 "$src/scripts/benchmark_history.py" "$host" --forward --research --relocate \
+        --export-relocation "$work/root/history" >history-export.log
+    proofs=(history-export.log root/history/*/review.json)
+    blocks=393216
+fi
+unshare --user --map-root-user mkfs.ext4 -q -O quota -b 4096 -m 0 -d root guest.ext4 "$blocks"
 git -C "$src" rev-parse HEAD >revision
 sha256sum revision transfer.log guest.ext4 packages.sha256 packages/lib/modules/*/vmlinuz root/init \
     root/opt/ghimera/current/bin/ghimera-native root/opt/ghimera/current/deploy/ghimera.service \
     root/native/tests/fixtures/resilience-guest.json root/transfer/review.json tools/usr/bin/qemu-system-x86_64 \
-    tools/usr/share/seabios/bios-256k.bin >SHA256SUMS
+    tools/usr/share/seabios/bios-256k.bin root/native/tests/fixtures/resilience-guest-transfer.json \
+    "${proofs[@]}" >SHA256SUMS
 echo "Boot with python3 scripts/qualify_guest.py $work"

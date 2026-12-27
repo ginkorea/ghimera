@@ -15,6 +15,7 @@ from pathlib import Path
 from control_delegation import read_items
 from control_fixtures import wait_until
 from relocated_bundle import checked_output, restore_and_check
+from relocated_history import EXPECTED, check_transfer, verify_history
 from test_service_command import Fixture, fixture
 
 PLAN = json.loads((Path(__file__).parent / "fixtures/resilience-guest.json").read_bytes())
@@ -168,23 +169,9 @@ def power(first_boot):
     )
 
 
-def relocation():
-    review = json.loads(Path("/transfer/review.json").read_text())
-    vault = Path("/vault")
-    vault.mkdir(mode=0o700)
+def relocation_executor(source):
     for key in ["current", "snapshot"]:
-        (Path("/transfer") / key).rename(Path("/") / key)
-    stale = maintenance(
-        "bundle",
-        "restore",
-        "/transfer/older",
-        "/vault/copy",
-        review["older"],
-        "--current",
-        "/current",
-    )
-    assert not stale["current_matches"] and "review_digest" not in stale
-    assert not Path("/vault/copy").exists()
+        (source / key).rename(Path("/") / key)
 
     def execute(*args, witness=False, refuse=False):
         if not witness:
@@ -198,13 +185,71 @@ def relocation():
         output = checked_output(result, refuse)
         if witness and "--apply" in args:
             for name in ("current", "snapshot"):
-                (Path("/") / name).rename(Path("/transfer") / name)
+                (Path("/") / name).rename(source / name)
         return output
+
+    return execute
+
+
+def relocation():
+    review = json.loads(Path("/transfer/review.json").read_text())
+    vault = Path("/vault")
+    vault.mkdir(mode=0o700)
+    execute = relocation_executor(Path("/transfer"))
+    stale = maintenance(
+        "bundle",
+        "restore",
+        "/transfer/older",
+        "/vault/copy",
+        review["older"],
+        "--current",
+        "/current",
+    )
+    assert not stale["current_matches"] and "review_digest" not in stale
+    assert not Path("/vault/copy").exists()
 
     checked = restore_and_check(
         execute, vault, Path(BINARY), review["digest"], review["study"], True
     )
     return dict(checked, stale_refused=True, digest=review["digest"])
+
+
+def transferred():
+    plan = json.loads(
+        (Path(__file__).parent / "fixtures/resilience-guest-transfer.json").read_bytes()
+    )
+    root = Path("/history")
+    reviews = {
+        kind: json.loads((root / kind / "review.json").read_bytes()) for kind in EXPECTED["sources"]
+    }
+    assert {review["producer"] for review in reviews.values()} == {plan["producer"]}
+    assert len({review["binary_sha256"] for review in reviews.values()}) == 1
+
+    # The two indexes refer to the same captures. Their independent authority,
+    # admission history, locations and receipts must still be distinguished.
+    vault = Path("/vault")
+    vault.mkdir(mode=0o700)
+    peer = maintenance(
+        "bundle",
+        "restore",
+        root / "cdx/snapshot",
+        vault / "copy",
+        reviews["cdx"]["proof"]["snapshot_sha256"],
+        "--current",
+        root / "cdxj/current",
+    )
+    assert not peer["current_matches"] and peer.get("refusal") == "current_state_diverged"
+    assert "review_digest" not in peer and not (vault / "copy").exists()
+
+    def replay(source, kind, digest):
+        execute = relocation_executor(source)
+        result = verify_history(execute, vault / "copy", digest, kind)
+        (vault / "copy").rename(vault / kind)
+        return result
+
+    for proof in check_transfer(root, replay):
+        print(json.dumps(proof), flush=True)
+    return dict(peer_refused=True, producer=plan["producer"], consumer=os.uname().machine)
 
 
 def service():
@@ -291,6 +336,8 @@ if __name__ == "__main__":
         raise SystemExit("use the dedicated offline qualification guest")
     if mode == "relocation":
         result = relocation()
+    elif mode == "transferred":
+        result = transferred()
     elif mode == "quota":
         result = quota()
     elif mode in {"cut", "resume"}:

@@ -8,7 +8,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from qualification_report import history, rows, scheduled
+from qualification_report import history, inode_pressure, relocated_history, rows, scheduled
 from sustained_report import digest, require
 
 MODES = (
@@ -82,7 +82,7 @@ def boot(mode, disk, log):
         ) as vm,
     ):
         prior = signal.signal(signal.SIGALRM, expired)
-        signal.alarm({"history": 2400, "scheduled": 14700}.get(mode, 480))
+        signal.alarm({"history": 2400, "scheduled": 14700, "transferred": 2400}.get(mode, 480))
         try:
             cut = False
             for line in vm.stdout:
@@ -101,6 +101,38 @@ def boot(mode, disk, log):
             signal.signal(signal.SIGALRM, prior)
             if vm.poll() is None:
                 vm.kill()
+
+
+def transfer_readback(log, result):
+    expected = json.loads(
+        Path("root/native/tests/fixtures/resilience-guest-transfer.json").read_bytes()
+    )
+    proof = expected["replay"]
+    source = Path("history-export.log")
+    history(source)
+    require(
+        result["peer_refused"]
+        and result["producer"] == expected["producer"]
+        and result["consumer"] == expected["consumer"],
+        "transfer authority mismatch",
+    )
+    host = relocated_history(source, False)
+    guest = relocated_history(log, False)
+
+    def inventory(path):
+        return {r["kind"]: r["restored"] for r in rows(path) if "restored" in r}
+
+    require(
+        host == guest
+        and inventory(source) == inventory(log)
+        and len(host["sources"]) == proof["source_trees"]
+        and host["original_digests"] == proof["distinct_source_sha256"]
+        and host["totals"]["archives"] == proof["sealed_journals"]
+        and host["totals"]["raw_links"] == proof["verified_raw_links"]
+        and host["totals"]["rejected"] == proof["mismatched_member_rejections"],
+        "changed source, delivery or location in transferred history",
+    )
+    return dict(result, coverage=guest, producer_log_sha256=digest(source))
 
 
 def verify(log, mode, binary):
@@ -137,6 +169,8 @@ def verify(log, mode, binary):
             "missing or duplicate delivery",
         )
         return checks
+    if mode == "inodes":
+        return inode_pressure(log)
     if mode == "scheduled":
         return scheduled(log, Path(BINARY), "expected")
     if mode == "history":
@@ -176,6 +210,8 @@ def verify(log, mode, binary):
     ]
     if mode != "cut":
         require(result["mode"] == mode, "wrong guest verification")
+    if mode == "transferred":
+        return transfer_readback(log, result)
     return result
 
 
@@ -188,7 +224,13 @@ def qualify(directory, readback, include_schedule):
         out.mkdir(mode=0o700)
     results = {}
     hashes = {}
-    modes = (*MODES, "scheduled") if include_schedule else MODES
+    modes = list(MODES)
+    if Path("root/native/tests/fixtures/resilience-guest-transfer.json").exists():
+        modes.append("inodes")
+    if Path("history-export.log").is_file():
+        modes.append("transferred")
+    if include_schedule:
+        modes.append("scheduled")
     for mode in modes:
         log = out / f"{mode}.log"
         if not readback:

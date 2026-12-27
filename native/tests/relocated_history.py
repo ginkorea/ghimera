@@ -1,7 +1,10 @@
 """Read back the exhaustive history fixture using only a relocated installation."""
 
+import argparse
 import gzip
 import json
+import platform
+import shutil
 from base64 import urlsafe_b64decode
 from pathlib import Path
 
@@ -103,6 +106,20 @@ def compare(monitor, collect, research, manifests):
     return joins, rejected
 
 
+def records_digest(rows):
+    # The tuple includes the immutable item identity, version, original and
+    # every native coordinate, including offsets and timing for tracks.
+    record_bytes = sorted(
+        json.dumps(
+            [item["item_id"], item["version"], item["provider_record"]["artifact"], item["text"]],
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+        for item in rows.values()
+    )
+    return sha("\n".join(record_bytes).encode())
+
+
 def verify_history(execute, root, digest, kind):
     spec = EXPECTED["sources"][kind]
     audit = restore_snapshot(execute, digest)
@@ -130,6 +147,12 @@ def verify_history(execute, root, digest, kind):
     )
     assert len(set(occurrences)) == len(occurrences)
     return dict(
+        snapshot_sha256=digest,
+        records_sha256=dict(
+            monitor=records_digest(monitor),
+            collect=records_digest(collect),
+            research=records_digest(research),
+        ),
         rows=len(monitor),
         originals=digests,
         captures=occurrences,
@@ -143,11 +166,61 @@ def verify_history(execute, root, digest, kind):
     )
 
 
-def relocate_history(f, kind, tracer):
-    snapshot = f.root / "snapshot"
+def relocate_history(f, kind, tracer, export=None):
+    directory = f.root if not export else export / kind
+    if export:
+        directory.mkdir(mode=0o700)
+    snapshot = directory / "snapshot"
     with fenced(f) as current:
         backup = maintenance(f.binary, "bundle", "backup", current, snapshot, "--apply")
+        if export:
+            # Preserve a separate copy of the actual stopped producer as
+            # witness. Never manufacture a witness by duplicating a backup.
+            current = Path(shutil.copytree(current, directory / "current"))
         with isolated(f.binary, current, snapshot, tracer=tracer) as (execute, scratch, _):
             proof = verify_history(execute, scratch / "copy", backup["sha256"], kind)
-            proof["network_syscalls"] = 0 if tracer else None
-            return proof
+        if export:
+            (directory / "review.json").write_text(
+                json.dumps(
+                    dict(
+                        producer=platform.machine(),
+                        binary_sha256=sha(Path(f.binary).read_bytes()),
+                        proof=proof,
+                    ),
+                    sort_keys=True,
+                )
+            )
+        return dict(proof, network_syscalls=0 if tracer else None)
+
+
+def check_transfer(export, replay):
+    assert {d.name for d in export.iterdir()} == EXPECTED["sources"].keys()
+    for kind in EXPECTED["sources"]:
+        source = export / kind
+        reviewed = json.loads((source / "review.json").read_bytes())
+        approved = reviewed["proof"]
+        result = replay(source, kind, approved["snapshot_sha256"])
+        assert result == approved, f"changed transfer for {kind}"
+        yield dict(kind=kind, restored=dict(result, network_syscalls=None))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(
+        description="Verify a trusted synthetic transfer on another Linux test host."
+    )
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("directory", type=Path)
+    args = parser.parse_args()
+    if not __debug__:
+        parser.error("use assertions for offline verification")
+
+    def check(source, kind, digest):
+        with isolated(args.binary.resolve(), source / "current", source / "snapshot") as (
+            execute,
+            scratch,
+            _,
+        ):
+            return verify_history(execute, scratch / "copy", digest, kind)
+
+    for result in check_transfer(args.directory.resolve(), check):
+        print(json.dumps(result), flush=True)

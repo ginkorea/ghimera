@@ -263,6 +263,22 @@ release and path. A part from a different release with the same filename
 must fail that comparison. The [frozen inventory](../native/tests/fixtures/resilience-relocation.json)
 distinguishes native relationship proofs from joins verified across journals.
 
+For a complete transfer use `--export-relocation` followed by a new
+private directory in the history command. Keep its contents private
+and transfer them by a trusted channel with their digests. The test
+copies the actual stopped installation separately from its backup.
+On a second Linux test host with bubblewrap and the same test revision,
+run the following with its own staged binary.
+
+```sh
+python native/tests/relocated_history.py STAGE/bin/ghimera-native TRANSFER
+```
+
+This compares the archived identity, version, location, original and
+text for each mode with the producer's reviewed inventory. Use only
+synthetic test data. This exercise cannot establish current authority
+for a production restore.
+
 ## Capacity and reclamation
 
 Check free bytes and inodes on each volume. Reserve space separately for
@@ -505,6 +521,14 @@ host and never installs system services there. Keep the work directory
 private. To use an existing verified set, pass `"$first_machine/rpms"` as
 the fifth argument to the builder. Review and retain its `SHA256SUMS`
 independently. The cross-build has its own package cache.
+
+Set `GHIMERA_TRANSFER_HISTORY=1` for the image builder to include
+all six historical families from ARM64 in a 1.5 GiB image. This adds
+the isolated host restore before the image is built. The guest must
+refuse a CDX restore with the CDXJ witness before verifying every
+transferred journal. The result includes separate hashes of the
+producer log and the guest console. The guest also runs its own
+acquisitions independently. The inode trial runs with either image size.
 
 The isolated x86-64 guest runs with three emulated CPUs, 2,304 MiB RAM
 and only loopback networking. Each case starts with its own copy of the
