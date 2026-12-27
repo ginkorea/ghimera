@@ -1193,7 +1193,7 @@ Value Control::replay(const std::string& route, const Value& body, const std::fu
     auto key = field(body, "idempotency_key");
     auto digest = sha256_hex(canonical_bytes(body));
     Value result;
-    state.transaction([&] {
+    state.write_with_pending([&] {
         auto held = state.control_get("idempotency:" + route, key);
         if (held) {
             auto value = json::parse(*held);
@@ -2361,7 +2361,7 @@ void Control::finish(std::optional<Work>& slot) {
             if (expired) collection.set("completion_reason", "deadline");
         }
     }
-    state.transaction([&] {
+    state.write_with_pending([&] {
         ops::attach_delivery_receipts(state, id + "-" + run_id, receipt);
         if (saved) state.control_erase(checkpoint_kind, id);
         if (!standing) state.control_erase(mission_checkpoint, id);

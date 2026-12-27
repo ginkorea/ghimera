@@ -2162,7 +2162,7 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
     if (dates.size()) item.set("event", std::move(dates));
     if (!site.read_linked.empty() && !withdrawn) queue_linked(run, site, key, url, ex.links);
     if (site.references && site.references->cited_by && version == 1 && !withdrawn) want_citing(run, site, key, url, ex.title);
-    state_.transaction([&] {
+    state_.write_with_pending([&] {
         if (run.grouped_origin) {
             if (withdrawn || run.grouped_origin != &raw) throw std::logic_error("mixed origins in a row group");
         } else if (options_.stage_items) {

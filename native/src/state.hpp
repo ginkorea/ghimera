@@ -284,6 +284,9 @@ public:
     // Only for local updates safe to run on a peer thread. No callbacks to
     // external systems, thread-local state, or locks held by another submitter.
     void grouped_write(const std::function<void()>& operation);
+    // Keep the primary operation on the caller's thread. Local, independently
+    // reversible updates already waiting can share its commit.
+    void write_with_pending(const std::function<void()>& operation);
     CommitStats commit_stats();
     void stage_delivery(const std::string& destination, const std::string& source,
                         const std::string& items, long long count, const std::string& raw_sha,
@@ -336,6 +339,7 @@ private:
     bool pinned_ = false;
     double next_request_cleanup_ = 0;
     struct Write;
+    void commit_ready(Write* leader, const std::function<void()>& primary);
     std::mutex writers_mu_;
     std::condition_variable writers_ready_;
     std::deque<Write*> writers_;

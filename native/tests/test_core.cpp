@@ -132,6 +132,55 @@ TEST(state_group_commits_are_bounded_and_isolate_local_refusals) {
     CHECK(!observer.control_get("batch", "nested"));
 }
 
+TEST(state_group_join_preserves_writer_identity_and_the_outer_boundary) {
+    for (const std::string mode : {"success", "refuse_primary", "refuse_peer", "rollback"}) {
+        const auto dir = temp_dir();
+        State state(dir);
+        State observer(dir, false, true);
+        if (mode == "rollback") {
+            sqlite3* db = nullptr;
+            CHECK_EQ(sqlite3_open((dir + "/watch-state.sqlite3").c_str(), &db), SQLITE_OK);
+            CHECK_EQ(sqlite3_exec(db,
+                "CREATE TRIGGER reject BEFORE INSERT ON native_control WHEN NEW.id='peer'"
+                " BEGIN SELECT RAISE(ROLLBACK, 'failed outer write'); END;", nullptr, nullptr, nullptr), SQLITE_OK);
+            CHECK_EQ(sqlite3_close(db), SQLITE_OK);
+        }
+        const auto caller = std::this_thread::get_id();
+        std::jthread peer;
+        bool accepted = false, joined = false, committed = false;
+        try {
+            state.write_with_pending([&] {
+                CHECK(std::this_thread::get_id() == caller);
+                state.control_set("batch", "primary", "stored");
+                peer = std::jthread([&] {
+                    try {
+                        state.grouped_write([&] {
+                            joined = std::this_thread::get_id() == caller;
+                            state.control_set("batch", "peer", "stored");
+                            if (mode == "refuse_peer") throw std::invalid_argument("refused");
+                        });
+                        accepted = observer.control_get("batch", "peer") == "stored";
+                    } catch (const std::exception&) {}
+                });
+                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                while (!state.commit_stats().waiting && std::chrono::steady_clock::now() < until)
+                    std::this_thread::yield();
+                CHECK_EQ(state.commit_stats().waiting, 1);
+                CHECK(!observer.control_get("batch", "primary"));
+                if (mode == "refuse_primary") throw std::invalid_argument("refused");
+            });
+            committed = true;
+        } catch (const std::exception&) {}
+        if (peer.joinable()) peer.join();
+        CHECK_EQ(joined, mode != "refuse_primary");
+        CHECK_EQ(committed, mode == "success" || mode == "refuse_peer");
+        CHECK_EQ(accepted, mode == "success" || mode == "refuse_primary");
+        CHECK_EQ(committed, observer.control_get("batch", "primary").has_value());
+        CHECK_EQ(accepted, observer.control_get("batch", "peer").has_value());
+        CHECK_EQ(state.commit_stats().waiting, 0);
+    }
+}
+
 TEST(state_group_rollback_rejects_every_submitter) {
     const auto dir = temp_dir();
     State state(dir);
