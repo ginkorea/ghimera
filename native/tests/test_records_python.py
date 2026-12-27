@@ -360,8 +360,10 @@ def native_research_is_read(root: Path) -> None:
     """A paused run's saved places, and a finished run held against its log and pages, as the Python core does it."""
     from ghimera.config import GhimeraConfig
     from ghimera.continuation import CheckpointStore
-    from ghimera.research_recovery_types import ResearchQueryControlSnapshot
-    from ghimera.research_recovery_types import ResearchControlSnapshot
+    from ghimera.research_recovery_types import (
+        ResearchControlSnapshot,
+        ResearchQueryControlSnapshot,
+    )
     from ghimera.research_types import ResearchRequest
     from ghimera.result_archive import ArchiveReservation, ResearchResultArchive
 
@@ -400,6 +402,49 @@ def native_research_is_read(root: Path) -> None:
             folder / "out", reservation=reservation, config=config, request=request,
             max_bytes=50000000, max_reservation_bytes=10000)) == (receipt, result)
         assert ask("research", "--check", str(folder / "out"), "--with-records")[0] == 0
+
+
+def compressed_native_research_is_read(root: Path) -> None:
+    from ghimera.config import GhimeraConfig
+    from ghimera.continuation import CheckpointStore
+    from ghimera.refusals import GhimeraRefused
+    from ghimera.research_types import ResearchRequest
+    from ghimera.result_archive import ArchiveReservation, ResearchResultArchive
+
+    environment = dict(os.environ, GHN_RESEARCH_RUNS=str(root), GHIMERA_JOURNAL_STORAGE="gzip",
+                       GHIMERA_RESULT_STORAGE="gzip")
+    done = subprocess.run([tests, "native_research_runs_are_left"], env=environment,
+                          capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stdout + done.stderr
+    for name in ("paused", "finished"):
+        folder = root / name
+        config = GhimeraConfig.model_validate_json((folder / "recipe.json").read_bytes())
+        request = ResearchRequest.model_validate_json((folder / "question.json").read_bytes())
+        report = read_journal(config.journal, "r1")
+        journal = folder / "runs/r1"
+        checkpoint = gzip.decompress((journal / "checkpoint.json.gz").read_bytes())
+        saved = CheckpointStore(config, "r1").read(hashlib.sha256(checkpoint).hexdigest())
+        assert saved.model_dump_json().encode() == checkpoint and saved.request == request
+        ledger = journal / "ledger.jsonl.bgz"
+        data = ledger.read_bytes()
+        assert len(gzip.decompress(data).splitlines()) == len(report.rows)
+        if name == "paused":
+            ledger.write_bytes(data[:-1])
+            cut = read_journal(config.journal, "r1")
+            assert cut.incomplete_tail and cut.rows == report.rows[:-1]
+            continue
+        reservation = ArchiveReservation(
+            schema="ghimera.command-output/1", run_id="r1",
+            config_sha256=hashlib.sha256(config.model_dump_json().encode()).hexdigest(), request_sha256=request.content_digest())
+        receipt, result = asyncio.run(ResearchResultArchive.acknowledged_research(
+            folder / "out", reservation=reservation, config=config, request=request,
+            max_bytes=50000000, max_reservation_bytes=10000))
+        assert report.state == "complete" and result.status == "answered" and receipt.documents == 3
+        assert ask("research", "--check", str(folder / "out"), "--with-records")[0] == 0
+        ledger.write_bytes(data[:-1])
+        with pytest.raises(GhimeraRefused):
+            read_journal(config.journal, "r1")
+        assert ask("research", "--check", str(folder / "out"), "--with-records")[0] != 0
 
 
 def kept_versions_are_shared(root: Path) -> None:
@@ -452,6 +497,7 @@ decision = "collect"
 
 for check in (
     native_research_is_read,
+    compressed_native_research_is_read,
     kept_versions_are_shared,
     python_runs_are_read,
     model_calls_and_pages_are_continued,

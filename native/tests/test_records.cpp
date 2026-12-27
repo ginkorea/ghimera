@@ -169,6 +169,56 @@ TEST(a_run_log_is_chained_sealed_and_checked) {
     CHECK(says(why([&] { j.read(); }), "fetches"));
 }
 
+TEST(a_run_log_pins_its_encoding_and_checks_each_gzip_block) {
+    Journal j;
+    constexpr auto key = "GHIMERA_JOURNAL_STORAGE";
+    ::setenv(key, "unknown", 1);
+    CHECK_THROWS(j.start());
+    ::setenv(key, "gzip", 1);
+    auto log = j.start();
+    ::unsetenv(key);
+    const auto path = j.file("ledger.jsonl.bgz");
+    CHECK(log->compressed());
+    CHECK(j.read().entries.empty());
+    log->append(ledger_row("policy", "first"));
+    const auto first = read_file(path);
+    log->append(ledger_row("policy", "second"));
+    const auto both = read_file(path);
+    log.reset();
+    const auto second = both.substr(first.size());
+    for (auto count : {size_t(1), size_t(11), second.size() / 2, second.size() - 1}) {
+        overwrite(path, first + second.substr(0, count));
+        auto report = j.read();
+        CHECK(report.incomplete_tail);
+        CHECK_EQ(report.entries.size(), size_t(1));
+        CHECK_THROWS(j.again());
+    }
+    auto invalid = both;
+    invalid.back() ^= 1;
+    for (const auto& corrupt : {second + first, first + first, invalid, both + gzip_deterministic(""),
+                                gzip_deterministic(gunzip(first) + gunzip(second))}) {
+        overwrite(path, corrupt);
+        CHECK_THROWS(j.read());
+    }
+    overwrite(path, both);
+    log = j.again();
+    CHECK(log->compressed());
+    log->append(ledger_row("stop", "frontier_empty"));
+    log->finish(receipt_of(*log, "frontier_empty"), {});
+    const auto sealed = j.read();
+    CHECK(sealed.complete());
+    CHECK(sealed.stored_bytes < sealed.bytes);
+    CHECK_EQ(sealed.entries.size(), size_t(3));
+    const auto data = read_file(path);
+    overwrite(path, both);
+    CHECK_THROWS(j.read());
+    overwrite(path, data.substr(0, data.size() - 1));
+    CHECK_THROWS(j.read());
+    overwrite(path, data);
+    write_private_file_once(j.file("ledger.jsonl"), "");
+    CHECK_THROWS(j.read());
+}
+
 TEST(a_cut_off_line_is_shown_and_never_repaired) {
     Journal j;
     j.start()->append(ledger_row("policy", "kept"));

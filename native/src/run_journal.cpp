@@ -243,7 +243,8 @@ JournalReport read_journal(const JournalPolicy& policy, const std::string& run_i
         must(record::same(report.header.find("config")->find("journal"), &policy.record), "the run was logged under another [journal] policy");
         report.last_entry_sha256 = report.header_sha256;
         std::string line;
-        retained::scan(retained::required(path + "/ledger.jsonl"), policy.max_journal_bytes, [&](std::string_view data) {
+        const auto ledger = retained::required(path + "/ledger.jsonl");
+        const auto read = retained::scan_ledger(ledger, policy.max_journal_bytes, policy.max_record_bytes, [&](std::string_view data) {
             report.bytes += static_cast<long long>(data.size());
             while (!data.empty()) {
                 const auto end = data.find('\n');
@@ -264,7 +265,8 @@ JournalReport read_journal(const JournalPolicy& policy, const std::string& run_i
                 line.clear();
             }
         });
-        report.incomplete_tail = !line.empty();
+        report.stored_bytes = read.stored;
+        report.incomplete_tail = read.incomplete || !line.empty();
         const auto rows = report.rows();
         const auto& config = *report.header.find("config");
         check_model_rows(config, rows, report.header);
@@ -287,6 +289,7 @@ std::unique_ptr<RunJournal> RunJournal::start(const JournalPolicy& policy, const
                                               const Value& config, const Value& judge) {
     return carried("opening the run log", [&] {
         std::unique_ptr<RunJournal> journal(new RunJournal(policy, run_id));
+        journal->compressed_ = retained::compress(retained::Store::journal);
         auto header = Value::object();
         header.set("schema", "chimera.run-journal-header/1");
         header.set("run_id", run_id);
@@ -305,9 +308,9 @@ std::unique_ptr<RunJournal> RunJournal::start(const JournalPolicy& policy, const
             throw JournalError("making the log of run " + run_id + " failed: " + std::strerror(errno));
         }
         sync_directory(policy.directory);
-        write_private_file_once(journal->path_ + "/header.json", bytes);
-        const auto ledger = journal->path_ + "/ledger.jsonl";
-        journal->lease_.reset(::open(ledger.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0600));
+        retained::save(journal->path_ + "/header.json", bytes, journal->compressed_);
+        journal->ledger_ = journal->path_ + (journal->compressed_ ? "/ledger.jsonl.bgz" : "/ledger.jsonl");
+        journal->lease_.reset(::open(journal->ledger_.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0600));
         must(journal->lease_ && !::flock(journal->lease_.get(), LOCK_EX | LOCK_NB) && !::fsync(journal->lease_.get()), "the log file cannot be made");
         sync_directory(journal->path_);
         return journal;
@@ -319,7 +322,12 @@ std::unique_ptr<RunJournal> RunJournal::resume(const JournalPolicy& policy, cons
         std::unique_ptr<RunJournal> journal(new RunJournal(policy, run_id));
         check_private_directory(policy.directory);
         check_private_directory(journal->path_);
-        journal->lease_ = open_private_file(journal->path_ + "/ledger.jsonl", O_WRONLY | O_APPEND, policy.max_journal_bytes);
+        const auto ledger = retained::required(journal->path_ + "/ledger.jsonl");
+        must(ledger.extension() != ".gz", "a single compressed archive cannot accept new entries");
+        journal->ledger_ = ledger.string();
+        journal->compressed_ = ledger.extension() == ".bgz";
+        const auto limit = journal->compressed_ ? retained::storage_limit(policy.max_journal_bytes) : policy.max_journal_bytes;
+        journal->lease_ = open_private_file(journal->ledger_, O_WRONLY | O_APPEND, limit);
         must(!::flock(journal->lease_.get(), LOCK_EX | LOCK_NB), "another process is writing this log");
         auto report = read_journal(policy, run_id);
         must(!report.complete(), "the run was sealed");
@@ -330,6 +338,8 @@ std::unique_ptr<RunJournal> RunJournal::resume(const JournalPolicy& policy, cons
         journal->previous_ = report.last_entry_sha256;
         journal->rows_ = std::move(report.entries);
         journal->bytes_ = report.bytes;
+        journal->stored_bytes_ = report.stored_bytes;
+        journal->active();
         return journal;
     });
 }
@@ -341,8 +351,8 @@ void RunJournal::active() const {
     check_private_directory(policy_.directory);
     check_private_directory(path_);
     struct stat held, named;
-    must(!::fstat(lease_.get(), &held) && !::lstat((path_ + "/ledger.jsonl").c_str(), &named) && held.st_dev == named.st_dev &&
-             held.st_ino == named.st_ino && held.st_size == bytes_,
+    must(!::fstat(lease_.get(), &held) && !::lstat(ledger_.c_str(), &named) && held.st_dev == named.st_dev &&
+             held.st_ino == named.st_ino && held.st_size == stored_bytes_ && retained::required(path_ + "/ledger.jsonl") == ledger_,
          "the log file was replaced or written by someone else");
 }
 
@@ -385,6 +395,7 @@ void RunJournal::write(std::vector<Value> added) {
         carried("writing the run log", [&] {
             active();
             std::string data;
+            long long logical = 0;
             auto previous = previous_;
             for (auto& row : added) {
                 row.set("sequence", static_cast<long long>(rows_.size()) + (&row - added.data()));
@@ -397,12 +408,18 @@ void RunJournal::write(std::vector<Value> added) {
                 const auto line = record::canonical(entry);
                 must(static_cast<long long>(line.size()) < policy_.max_record_bytes, "a record is over max_record_bytes");
                 previous = sha256_hex(line);
-                data += line + "\n";
+                logical += static_cast<long long>(line.size()) + 1;
+                if (compressed_) data += gzip_deterministic(line + "\n");
+                else data += line + "\n";
             }
-            must(static_cast<long long>(rows_.size() + added.size()) <= policy_.max_records && bytes_ + static_cast<long long>(data.size()) <= policy_.max_journal_bytes,
+            must(static_cast<long long>(rows_.size() + added.size()) <= policy_.max_records && logical <= policy_.max_journal_bytes - bytes_,
                  "the run log is full");
+            if (compressed_)
+                must(static_cast<long long>(data.size()) <= retained::storage_limit(policy_.max_journal_bytes) - stored_bytes_,
+                     "the stored run log is full");
             write_and_sync(lease_.get(), data);
-            bytes_ += static_cast<long long>(data.size());
+            bytes_ += logical;
+            stored_bytes_ += static_cast<long long>(data.size());
             previous_ = previous;
             for (auto& row : added) rows_.push_back(std::move(row));
         });
@@ -452,7 +469,7 @@ void RunJournal::finish(const Value& receipt, json::Array documents, json::Array
             check_summary(report, report.rows());
             const auto bytes = record::canonical(summary);
             must(static_cast<long long>(bytes.size()) <= policy_.max_summary_bytes, "the summary is over max_summary_bytes");
-            write_private_file_once(path_ + "/summary.json", bytes);
+            retained::save(path_ + "/summary.json", bytes, compressed_);
         });
     } catch (const std::exception& e) {
         if (failed_.empty()) failed_ = e.what();

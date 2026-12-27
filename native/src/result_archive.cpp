@@ -100,7 +100,7 @@ Value ResultArchive::write(const Value& result, long long most_bytes) {
     if (static_cast<long long>(data.size()) > most_bytes) throw std::invalid_argument("the result is " + std::to_string(data.size()) + " bytes, over max_result_bytes");
     auto receipt = record::read("ArchiveReceipt", fields({{"schema", "chimera.research-archive/1"}, {"run_id", run_id_}, {"result_sha256", sha256_hex(data)}, {"result_bytes", data.size()},
                                                           {"status", result.str("status")}, {"documents", result.find("harvest")->find("documents")->size()}}));
-    write_private_file_once(path_ + "/result.json", data);
+    retained::save(path_ + "/result.json", data, retained::compress(retained::Store::result));
     write_private_file_once(path_ + "/receipt.json", record::text(receipt));
     return receipt;
 }

@@ -29,6 +29,11 @@ public:
     ~GzipReader() { inflateEnd(&stream_); }
 
     void accept(std::string_view data, const Visit& visit) {
+        if (consume_member(data, visit)) throw GzipError("unexpected_gzip_tail");
+    }
+
+    // A block reader can give the remaining input to a fresh decoder.
+    size_t consume_member(std::string_view data, const Visit& visit) {
         if (done_) throw GzipError("unexpected_gzip_tail");
         if (data.size() > UINT_MAX) throw GzipError("input_block_limit");
         stream_.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(data.data()));
@@ -43,11 +48,14 @@ public:
             if (left_ < 0) throw GzipError("expanded_limit");
             if (n) visit({reinterpret_cast<const char*>(output_.data()), n});
             if (rc == Z_STREAM_END) {
-                if (stream_.avail_in) throw GzipError("unexpected_gzip_tail");
                 done_ = true;
+                return stream_.avail_in;
             }
         }
+        return 0;
     }
+
+    bool complete() const { return done_; }
 
     void finish() const {
         if (!done_) throw GzipError("incomplete_gzip");

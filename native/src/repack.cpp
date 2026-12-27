@@ -105,7 +105,7 @@ Repack::Repack(fs::path root, const std::string& codec) : root_(std::move(root))
 bool Repack::convert(const fs::path& file) const {
     const auto parent = file.parent_path();
     const auto store = parent.parent_path();
-    const bool undo = file.extension() == ".gz";
+    const bool undo = file.extension() == ".gz" || file.filename() == "ledger.jsonl.bgz";
     if (undo != (codec_ == "plain")) return false;
     auto base = undo ? file.stem() : file.filename();
     std::string id;

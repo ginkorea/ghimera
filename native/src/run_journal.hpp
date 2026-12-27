@@ -45,7 +45,7 @@ struct JournalReport {
     json::Value summary;              // null: the run was not sealed
     bool incomplete_tail = false;     // the last line was cut off, as a power cut leaves it
     std::string header_sha256, last_entry_sha256;
-    long long bytes = 0;
+    long long bytes = 0, stored_bytes = 0;
 
     bool complete() const { return !summary.is_null(); }
     Rows rows() const;
@@ -70,6 +70,7 @@ public:
     const json::Value& config() const { return *header_.find("config"); }
     const std::string& header_sha256() const { return header_sha256_; }
     const std::string& directory() const { return path_; }  // the run's own
+    bool compressed() const { return compressed_; }
     const JournalPolicy& policy() const { return policy_; }
 
     Rows rows() const override;  // stay valid while the journal lives
@@ -97,7 +98,9 @@ private:
     std::string run_id_, path_, header_sha256_, previous_;
     json::Value header_;
     std::deque<json::Value> rows_;
-    long long bytes_ = 0;
+    long long bytes_ = 0, stored_bytes_ = 0;
+    std::string ledger_;
+    bool compressed_ = false;
     bool closed_ = false;
     std::string failed_;  // why it takes no more
     Descriptor lease_;

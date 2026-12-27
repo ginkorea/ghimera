@@ -1106,7 +1106,7 @@ private:
 
     std::string keep_file(const std::string& name, const std::string& data, long long most, const std::string& setting) const {
         if (static_cast<long long>(data.size()) > most) throw JournalError("the saved place of the run is over " + setting);
-        write_file_atomic(journal_->directory() + "/" + name, data, 0600);
+        retained::save(journal_->directory() + "/" + name, data, journal_->compressed(), true);
         return sha256_hex(data);
     }
 

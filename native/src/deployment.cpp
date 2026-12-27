@@ -1,4 +1,5 @@
 #include "deployment.hpp"
+#include "retained.hpp"
 
 #include <elf.h>
 #include <unistd.h>
@@ -100,6 +101,10 @@ Value operations(const Value& native, bool native_only, bool plugin, bool sealed
         if (auto* corpus = service.find("corpus"); corpus && record::given(*corpus, "reranking"))
             selected.set("reranking", corpus->find("reranking")->str("runtime"));
     }
-    return ai::fields({{"schema", "ghimera.deployment/1"}, {"native_only", native_only}, {"operations", selected}});
+    return ai::fields({{"schema", "ghimera.deployment/1"},
+                       {"native_only", native_only},
+                       {"operations", selected},
+                       {"journal_storage", retained::compress(retained::Store::journal) ? "gzip" : "plain"},
+                       {"result_storage", retained::compress(retained::Store::result) ? "gzip" : "plain"}});
 }
 }  // namespace ghn::deployment

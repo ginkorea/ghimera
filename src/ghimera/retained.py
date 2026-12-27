@@ -14,7 +14,10 @@ def select(name: Path | str, *, directory: int | None = None) -> str:
     """Select a unique regular file without following the final component."""
     base = os.fspath(name)
     selected = None
-    for candidate in (base, base + ".gz"):
+    candidates = [base, base + ".gz"]
+    if os.path.basename(base) == "ledger.jsonl":
+        candidates.append(base + ".bgz")
+    for candidate in candidates:
         try:
             info = os.stat(candidate, dir_fd=directory, follow_symlinks=False)
         except FileNotFoundError:
@@ -73,3 +76,36 @@ def lines(parts: Iterator[bytes], max_record: int) -> Iterator[bytes]:
             start = through
     if line:
         yield bytes(line)
+
+
+def blocks(stream: BinaryIO, limit: int, max_record: int) -> Iterator[bytes | None]:
+    """Yield one CRC-checked line per member. None marks an incomplete final member."""
+    remaining = storage_limit(limit, True)
+    decoder = None
+    line = bytearray()
+    while data := stream.read(_BLOCK):
+        remaining -= len(data)
+        if remaining < 0:
+            raise ValueError("journal exceeds storage limit")
+        while data:
+            if decoder is None:
+                decoder = zlib.decompressobj(31)
+            try:
+                part = decoder.decompress(data, min(_BLOCK, limit + 1, max_record - len(line) + 1))
+            except zlib.error:
+                raise ValueError("invalid gzip journal block") from None
+            limit -= len(part)
+            line.extend(part)
+            if limit < 0 or len(line) > max_record:
+                raise ValueError("journal block exceeds limit")
+            if not decoder.eof:
+                data = decoder.unconsumed_tail
+                continue
+            if not line or line.find(b"\n") != len(line) - 1:
+                raise ValueError("expected one line per journal block")
+            yield bytes(line)
+            line.clear()
+            data = decoder.unused_data
+            decoder = None
+    if decoder is not None:
+        yield None

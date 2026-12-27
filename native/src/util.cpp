@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <climits>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -259,6 +260,8 @@ std::string Sha256::finish() {
     return hex(md, len);
 }
 std::string gzip_deterministic(const std::string& data) {
+    if (data.size() > UINT_MAX - UINT_MAX / 16)
+        throw std::length_error("gzip input exceeds single-buffer limit");
     z_stream zs{};
     if (deflateInit2(&zs, 6, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY) != Z_OK)
         throw std::runtime_error("gzip: deflateInit2 failed");

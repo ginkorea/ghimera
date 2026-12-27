@@ -11,7 +11,7 @@ modules=(
     scripts/{sustained,sustained_report,profile_sustained,profile_target,check_sustained_report}.py
     scripts/benchmark_{arrivals,artifacts,audit,confirmation,contention,delegation,health,history,scheduled,service,turnover,writes}.py
     native/tests/portable_*.py
-    src/ghimera/{journal,retained,result_archive}.py tests/test_retained.py
+    src/ghimera/{continuation,journal,retained,result_archive}.py tests/test_retained.py
     native/tests/{artifact,resilience}_samples.py native/tests/relocated_{bundle,bursts,history}.py
     native/tests/control_{capacity,compaction,confirmation,disclosure,pressure,receivers,repack,resilience,storage,transfers,turnover,upgrade,versions}.py
     native/tests/control_{fixtures,discovery,depth,application,delegation}.py
@@ -25,7 +25,7 @@ sh -n native/tests/guest/init
 "$python" native/tests/artifact_samples.py
 "$python" -m ruff check "${modules[@]}"
 "$python" -m ruff format --check "${modules[@]}"
-"$python" -m ruff check --select F,I native/tests/test_{control,service_command,golive_api,watch_command}.py
+"$python" -m ruff check --select F,I native/tests/test_{control,records_python,service_command,golive_api,watch_command}.py
 "$formatter" --dry-run --Werror native/src/{coverage,site_discovery,page_collector,profile_reader,run_reports}.{cpp,hpp} \
     native/src/{discovery_links,discovery_frontier,extraction_review,api_page,dynamic}.{cpp,hpp} native/src/runner_discovery.cpp \
     native/src/gzip_stream.hpp native/src/{retained,repack}.{cpp,hpp} native/src/commit_group.cpp native/src/deployment.{cpp,hpp} native/src/publication_*.{cpp,hpp} native/tests/test_publication.cpp \

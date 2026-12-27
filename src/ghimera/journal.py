@@ -107,6 +107,16 @@ def _retained_chunks(path: Path, limit: int) -> Iterator[bytes]:
         yield from retained_files.chunks(stream, limit, gzip=gzip)
 
 
+def _journal_lines(path: Path, limit: int, max_record: int) -> Iterator[bytes | None]:
+    selected = Path(retained_files.select(path))
+    if selected.suffix != ".bgz":
+        yield from retained_files.lines(_retained_chunks(path, limit), max_record)
+        return
+    size = retained_files.storage_limit(limit, True)
+    with os.fdopen(_checked_file(selected, os.O_RDONLY | os.O_NONBLOCK, size), "rb") as stream:
+        yield from retained_files.blocks(stream, limit, max_record)
+
+
 def _read_file(path: Path, limit: int) -> bytes:
     if path.name in {
         "checkpoint.json",
@@ -394,8 +404,12 @@ def read_journal(policy: JournalConfig, run_id: str) -> JournalReport:
         rows: list[LedgerRow] = []
         total = 0
         incomplete = False
-        parts = _retained_chunks(path / "ledger.jsonl", policy.max_journal_bytes)
-        for data in retained_files.lines(parts, policy.max_record_bytes):
+        for data in _journal_lines(
+            path / "ledger.jsonl", policy.max_journal_bytes, policy.max_record_bytes
+        ):
+            if data is None:
+                incomplete = True
+                break
             total += len(data)
             if len(data) > policy.max_record_bytes or total > policy.max_journal_bytes:
                 raise _refuse()

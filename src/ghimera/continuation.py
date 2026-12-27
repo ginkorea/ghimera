@@ -125,6 +125,9 @@ class CheckpointStore:
                 os.close(fd)
             self._check()
             target = self._path / "checkpoint.json"
+            compressed = target.with_suffix(".json.gz")
+            if compressed.exists() or compressed.is_symlink():
+                raise ValueError("resume compressed checkpoints in native mode")
             if target.exists() or target.is_symlink():
                 _read_file(target, self._maximum)
             os.replace(staging, target)
