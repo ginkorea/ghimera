@@ -71,7 +71,7 @@ def single_source(f, source):
     return options, [(server, base.replace("127.0.0.1", "localhost.localdomain"))]
 
 
-def populate(f, studies, interval, options, sources):
+def populate(f, studies, interval, options, sources, *, checkpoint=None):
     first = None
     for start in range(0, studies, interval):
         if shutil.disk_usage(f.root).free < (16 + min(interval, studies - start)) * 1024**2:
@@ -117,6 +117,8 @@ def populate(f, studies, interval, options, sources):
                     ),
                     flush=True,
                 )
+        if checkpoint:
+            checkpoint(f, limit, first, options)
 
 
 def compare(current, previous, studies, pairs, interval, seeded):
