@@ -4,6 +4,21 @@ Use the [profile guide](PROFILES.md) for deployment prerequisites and separate
 trigger approvals. All examples here use synthetic sources. Run commands from
 the repository root with the Release build on PATH.
 
+## Check an import without disturbing a live watch
+
+Use the [artifact guide](ARTIFACTS.md) to review source, storage, recipient
+and research permissions. A separate watch ID isolates historical state.
+Enable `--parallel-standing` for eligible scheduled single-site HTTP watches
+during private backfills. A busy host retains its own pacing constraint.
+Use bounded transfers and allow room in the global and per-source limits.
+A manual `run_now` may wait behind a running mission. Inspect scheduled,
+queued, start and finish times separately.
+
+Run `python scripts/benchmark_artifacts.py gate-work/build/ghimera-native --interrupt`
+on a synthetic deployment to compare a stopped import with an uninterrupted
+one and check both host arrangements. Use a private `TMPDIR` on the intended
+storage class when measuring disk cost.
+
 ## Discover a site from one page
 
 Use `try --discover NAME URL` to create a validated catalog with the

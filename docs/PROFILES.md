@@ -61,6 +61,14 @@ For a separate comments endpoint, metered API, channel or stream, add an
 bounded collection template. The [disabled example](../examples/delegation.toml)
 also shows how a standing watch uses the same site independently.
 
+## Historical and file profiles
+
+Use [artifacts.toml](../examples/artifacts.toml) for an independent live
+site, historical watch, bounded backfill and disabled research binding.
+Review the [storage and disclosure requirements](ARTIFACTS.md) before
+installing the catalog. The collection route reports its original store,
+delivery form and selection policy in the profile preview.
+
 ## Install and run
 
 When you run `api --specs DIR`, the service looks for one operator-owned file

@@ -9,7 +9,8 @@ The [Milestone 7 results and reader matrix](MILESTONE-7.md) and
 [profile guide](PROFILES.md). The sequence below records the original scope.
 The [Milestone 11 implementation goal](MILESTONE-11-GOAL.md) carries forward
 the archive, document and media priorities and the research capacity and
-disclosure checks from Milestone 10.
+disclosure checks from Milestone 10. See the [measured results](MILESTONE-11.md)
+and [configuration and operating limits](ARTIFACTS.md).
 
 ## Goal
 
@@ -232,6 +233,49 @@ roadmap stage or implementation goal, with a way to verify completion.
 | 10. Dedicated protocols and evidence | Give research an explicit way to request a finite slice from an approved collector for streams, channels, separate comment endpoints and metered APIs. Enforce both budgets, one admission per request and a verified evidence return. Add reusable protocol families where coverage data supports them. | Research cites stable item versions from a bounded time window. No unrestricted subscription, recursive launch, duplicated quota spend or watch cursor movement. |
 | 11. Historical and non-HTML material | Add WARC and CDX ingestion, public bulk exports, spreadsheets, presentations and tables. Collect source audio and video, metadata and existing caption or transcript tracks. Keep heavy integrations optional. | Verify original bytes and observation times, archive provenance, cell or page coordinates, track language and timing. Distinguish missing tracks from failed downloads and historical observations from current ones. |
 | 12. Resilience and scale | Verify recovery and rollback of approved changes under sustained load. Run mixed workloads on physical ARM64 and x86-64. Add distributed execution only for measured single-host limits. | Maintain coverage and freshness through redesigns, contention, restarts, storage pressure and delivery outages. Verify restored state and reconcile uncertain external outcomes. |
+
+### Milestone 12 qualification after historical imports
+
+Carry the following checks into the resilience and scale work. Keep the
+[Milestone 11 inventory](../native/tests/fixtures/artifacts/inventory.json)
+and all earlier qualification gates as controls.
+
+1. **Recovery under storage pressure.** Exercise the SQLite databases,
+   outbox, staged downloads, raw store and private content directory on a
+   quota-limited filesystem. Force ENOSPC before and after each sync,
+   checkpoint, publication, receipt and acknowledgment. Restore a consistent
+   backup with pending and completed work, then roll back an upgrade.
+   Compare every digest, cited version, grant, quota debit and delivery key
+   against an uninterrupted control. Require no unexpected retry or loss.
+2. **Retention and capacity.** Run at least three cycles of 20 admitted
+   studies plus overflow using one research worker. Race direct admissions
+   against pending returns. Reclaim only inactive, verified state and
+   unreferenced partial files. Verify that a full queue spends no additional
+   units, accepted work drains, earlier keys cannot re-execute, and every
+   retained reference still verifies offline. Report queue depth, oldest
+   wait, disk use and time to completion per cycle.
+3. **Freshness and hardware.** Reproduce the blocked-host and 4,000-row
+   tests, then sustain mixed collection for at least 24 hours on physical
+   ARM64 and x86-64 hosts including a constrained board. Test independent
+   and shared origins with long responses and expired validators. Require
+   the independent scheduled watch to deliver before releasing the blocked
+   origin and all eligible edits within three polls without violating
+   per-host limits. Report CPU, memory, write traffic, retained bytes,
+   open files and p95 lag by mode. Consider distributed work only if the
+   measured single-host ceiling misses the approved workload.
+4. **Large collections and format boundaries.** Measure repeated scanning
+   of large approved indexes, gzip exports and manifests. Test cross-file
+   revisit ordering, multiple releases, reused byte ranges and rolling
+   caption corrections. Before expanding a format, freeze a new independent
+   inventory, compare request and storage costs and verify every original,
+   locator and parent through restart. Require explicit refusals for
+   unsupported encodings, encrypted media and unavailable members.
+5. **Disclosure and replay.** Exercise separate store and journal recipients
+   through policy revocation, restoration and relocation of pinned files.
+   Require zero hidden bytes outside approved stores. Any future excerpt-only
+   route must pass the restricted-sheet test with no original or hidden
+   text at the recipient, including logs, caches and replay files. Until
+   then keep the full-container refusal.
 
 ## How to measure the limit
 

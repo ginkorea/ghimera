@@ -46,12 +46,21 @@ The collector's credential bindings and raw responses stay outside that
 projection. Use this feature only when the full stored responses are
 authorized in those locations.
 
+For [artifact collection](ARTIFACTS.md), require independent storage,
+delivery and research approval even for a single visible cell. A pinned
+remote audio or video download has a separate private content store.
+Its journal carries a verified reference, counts the file against the
+byte allowance and requires the store for offline replay.
+
 ## Limits and time
 
 - All times are integer UTC epoch seconds. The lower bound is included
   and the upper bound excluded. Choose `from` and `until`, or use
   `lookback_seconds` for an interval ending at admission. Preview resolves
   against its own clock. Retry of an admitted key retains the original window.
+- `captured` selects the original WARC observation time. Use `observed` for
+  a local import or a new acquisition of a published file. The two clocks
+  can be years apart.
 - `published` uses source publication time. `event` uses Jetstream
   `time_us`. `observed` uses collection time. For a future observation
   choose an absolute interval covering the intended run. A lookback
@@ -68,6 +77,14 @@ authorized in those locations.
   The service caps pending delegations at 256 and retains its existing
   worker limits and reserved capacity. Size research job retention and
   command input for the expected load. A held transfer occupies capacity.
+  At admission the service checks retained research jobs plus pending
+  delegated acquisitions against `research.max_jobs`. A full or draining
+  service returns HTTP 409 with `research_capacity` before a new delegated
+  provider call. Direct work arriving after admission can still fill the
+  last place. The existing handoff then remains held for reconciliation.
+  Completed jobs also occupy retention slots. Waiting for a drain alone
+  does not free them. Inspect `/health` and size the retention allowance
+  before planned bursts. See the [measured queue](MILESTONE-11.md#capacity).
 - The proof limit is 256 records per return. The maximum raw allowance
   is 16 MiB. Per-response allowance is at most the raw allowance divided
   by approved attempts, rounded down. Allow room for the largest page

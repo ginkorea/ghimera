@@ -66,7 +66,14 @@ action needs no changes to the engine.
 ## Choose how to run it
 
 Check the [three-mode matrix](MILESTONE-7.md#compatibility-matrix) for
-supported seed types, ability differences and required approvals.
+supported seed types, ability differences and required approvals. The
+[artifact guide](ARTIFACTS.md) adds fixed archives, files and media.
+For another instance of a supported format use a new catalog site.
+For another file format, add its settings to `artifact_policy.cpp`,
+dispatch in `artifact_reader.cpp`, then use `Session::fetch` and
+`Session::emit` in the adapter for approved file access, provenance and
+staging. Give it an independent fixture and extend the three-mode
+readback and refusal cases.
 
 - **Standing watch.** Use the schedule in the recipe. Follow [the deployment guide](GOLIVE.md)
   for a trial, approvals and rollback.

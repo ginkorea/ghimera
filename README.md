@@ -28,6 +28,12 @@ work across all three modes and defines which tasks belong downstream.
 See [reader compatibility](docs/MILESTONE-7.md), [discovery and freshness results](docs/MILESTONE-8.md)
 or [replay the five-article example offline](docs/OPERATIONS.md#inspect-acquisition-coverage).
 
+Use the [artifact collection guide](docs/ARTIFACTS.md) for WARC/CDX
+history, dataset releases, spreadsheets, presentations, tables and
+published media. The [disabled example](examples/artifacts.toml) shares
+one archive definition across a watch, a mission and an independently
+approved [research binding](docs/DELEGATION.md).
+
 ## Installation
 
 The Python package requires **3.11+**. Install the wheel in a dedicated environment.

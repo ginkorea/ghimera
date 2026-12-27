@@ -47,7 +47,11 @@ layout repair and recovery measurements. The
 read-only API traversal across the same three modes. See the
 [Milestone 10 assessment](docs/MILESTONE-10.md) and
 [operator instructions](docs/DELEGATION.md) for independently approved
-research requests to dedicated collectors.
+research requests to dedicated collectors. The [Milestone 11 assessment](docs/MILESTONE-11.md)
+and [artifact guide](docs/ARTIFACTS.md) cover historical captures, datasets,
+structured documents, original media and publisher tracks. All use the
+same reader in watches and missions. Research requests a fixed, separately
+approved mission. These extensions preserve the original inventory of 192.
 
 ## What is here
 
@@ -256,6 +260,7 @@ By config alone:
 | Lists, feeds, sitemaps, index files, search | `pages` | WordPress sites, BBC News |
 | `publisher_articles` mode | `pages`; its separate code path goes away | |
 | Forums described in a config (`[sites.thread]`) | `forum`, as now | phpBB, Discourse |
+| Indexed and sequential WARC, exports, Office, tables and published media | `artifact` | [Disabled fixture catalog](examples/artifacts.toml) |
 | JSON and CSV files, JSON APIs | `rows` (moved) | GitHub's API, data.gov |
 | `discord_messages` | `rows` from a page | Discord, public chat archives |
 | `ranked_html` | `rows` from a page | music and app charts |
@@ -381,7 +386,7 @@ service, endurance tests, recovery, regression budgets and sanitizers. The
 | B4 | Read pages in any declared text encoding | C++ | html.cpp | test_read.cpp: `body_selectors_dropped_tags_and_encodings_are_the_owners_choice`; test_core.cpp: `shift_jis_decodes_as_cp932_with_the_jis_forms` | watch_extract.py, fast_reader.py | test_fast_reader.py, test_watch.py |
 | B5 | Read dates as publishers write them (ISO, Chinese, Republic of China, Japanese eras, English, RFC 2822) and dates in addresses | C++ | dates.cpp | test_core.cpp: `dates_read_as_publishers_write_them`; test_read.cpp: `dates_in_squared_and_circled_signs_are_read_when_asked` | watch_dates.py | test_watch.py |
 | B6 | Read links from list pages, feeds and sitemaps, and addresses from pointer and zipped index files | C++ | html.cpp, index.cpp, sitemap.cpp, runner_discovery.cpp, discovery_frontier.cpp, discovery_links.cpp | test_runner.cpp: `index_windows_include_named_archives_before_older_days`; test_sources.cpp: `depth_rotates_approved_heads_while_recovering_archive_and_new_articles`; test_sources.cpp: `depth_rejects_traps_and_keeps_disallowed_targets_off_the_wire` | watch_extract.py | test_watch.py |
-| B7 | Read an official JSON or CSV file as one item per record | C++ | records.cpp, rows_reader.cpp, reader.cpp | test_runner.cpp: `records_parse_a_bom_and_quoted_multiline_csv_fields`; test_sources.cpp: `mapped_row_pictures_wait_for_admission_and_recheck_an_unchanged_document` | watch_records.py | test_watch.py |
+| B7 | Read an official JSON or CSV file as one item per record | C++ | records.cpp, rows_reader.cpp, reader.cpp, bulk.cpp, artifact_reader.cpp | test_artifacts.cpp: `artifact_release_conflicts_checksums_and_stable_keys`; test_runner.cpp: `records_parse_a_bom_and_quoted_multiline_csv_fields`; test_sources.cpp: `mapped_row_pictures_wait_for_admission_and_recheck_an_unchanged_document` | watch_records.py | test_watch.py |
 | B8 | Keep the links found inside the body, with their link words | C++ | html.cpp | test_core.cpp: `article_evidence_links_follow_the_extracted_body_sections` | watch_extract.py, html_worker.py, fast_reader.py, extraction_types.py | test_fast_reader.py, test_watch.py |
 | B9 | Strip menus, link blocks and other clutter by scoring each block, and keep headings, lists and tables as Markdown | C++ | reading.cpp | test_read.cpp: `the_strong_reader_scores_clutter_away_and_keeps_structure` | html_worker.py, extraction.py | test_html_extraction.py, test_extraction_recovery.py |
 | B10 | Choose the general body selectors and the tags to drop | C++ | html.cpp | test_read.cpp: `body_selectors_dropped_tags_and_encodings_are_the_owners_choice` | html_worker.py, extraction_config.py, fast_reader.py | test_fast_reader.py, test_html_extraction.py |
@@ -397,7 +402,7 @@ service, endurance tests, recovery, regression budgets and sanitizers. The
 | B20 | Read the text layer of a PDF and the web links written into it | C++ | pdfium.cpp, documents.cpp | test_documents.cpp: `a_watch_reads_pdf_and_word_files_without_python` | watch_extract.py, native_worker.py | test_native_worker.py, test_watch.py |
 | B21 | Convert a PDF to structured text (headings, lists, page count) with no AI models | C++ | pdf_layout.cpp | test_documents.cpp: `a_pdf_becomes_headings_columns_tables_and_captions` | documents.py, document_worker.py, document_types.py, native_document.py | test_browser_downloads.py, test_browser_guarded_collection.py |
 | B22 | Convert a Word (.docx) file to text with headings, lists, tables and links | C++ | docx.cpp | test_documents.cpp: `word_files_become_headings_lists_tables_and_links` | documents.py, document_worker.py | test_browser_downloads.py, test_browser_guarded_collection.py |
-| B23 | Refuse unsafe or oversized documents (zip bombs, odd paths, XML entities, too many pages) | C++ | docx.cpp, documents.cpp | test_documents.cpp: `unsafe_word_files_are_refused_before_they_are_read` | document_worker.py, document_config.py | test_document_extraction.py, test_document_media.py |
+| B23 | Refuse unsafe or oversized documents (zip bombs, odd paths, XML entities, too many pages) | C++ | docx.cpp, documents.cpp, structured.cpp | test_artifacts.cpp: `artifact_policy_rejects_unapproved_transfers_before_reading`; test_documents.cpp: `unsafe_word_files_are_refused_before_they_are_read` | document_worker.py, document_config.py | test_document_extraction.py, test_document_media.py |
 | B24 | Read a PDF a site serves as a plain download | C++ | documents.cpp | test_documents.cpp: `a_plain_download_is_taken_as_a_pdf_only_where_the_settings_say_so` | document_media.py | test_document_media.py, test_browser_downloads.py |
 | B25 | Keep the converted document's full structure and where each link stood in it | C++ | doc_tree.cpp, documents.cpp | test_documents.cpp: `word_files_become_headings_lists_tables_and_links` | document_types.py, document_worker.py, documents.py, native_document.py | test_pdf_figures.py, test_browser_downloads.py |
 | B26 | Convert several documents at once and set threads and time limits | C++ | documents.cpp, document_helper.cpp | test_documents.cpp: `documents_are_opened_in_a_locked_down_child` | documents.py, document_config.py, passive_worker.py | test_document_extraction.py, test_document_media.py |
