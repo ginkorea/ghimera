@@ -14,7 +14,9 @@ and [configuration and operating limits](ARTIFACTS.md).
 The [Milestone 12 implementation goal](MILESTONE-12-GOAL.md) turns
 the remaining resilience and scale checks into an ordered work plan.
 See the [four-hour results and daily projections](MILESTONE-12.md) and the
-[recovery runbook](RESILIENCE.md). Milestone 13 below is a proposal.
+[recovery runbook](RESILIENCE.md). The proposed
+[Milestone 13 goal](MILESTONE-13-GOAL.md) covers portable evidence
+delivery, write reduction, storage reclamation and qualification.
 
 ## Goal
 
@@ -154,7 +156,7 @@ The watch must keep its place during both missions.
 
 ## Engineering review and cleanup
 
-Run this work alongside coverage development across Milestones 7–12. Each
+Run this work alongside coverage development through Milestone 13. Each
 refactor should remove a specific source of inconsistency or make a
 capability independently testable. Keep formatting, code movement and
 behavior changes in separate commits. Preserve public names, wire formats,
@@ -237,7 +239,7 @@ roadmap stage or implementation goal, with a way to verify completion.
 | 10. Dedicated protocols and evidence | Give research an explicit way to request a finite slice from an approved collector for streams, channels, separate comment endpoints and metered APIs. Enforce both budgets, one admission per request and a verified evidence return. Add reusable protocol families where coverage data supports them. | Research cites stable item versions from a bounded time window. No unrestricted subscription, recursive launch, duplicated quota spend or watch cursor movement. |
 | 11. Historical and non-HTML material | Add WARC and CDX ingestion, public bulk exports, spreadsheets, presentations and tables. Collect source audio and video, metadata and existing caption or transcript tracks. Keep heavy integrations optional. | Verify original bytes and observation times, archive provenance, cell or page coordinates, track language and timing. Distinguish missing tracks from failed downloads and historical observations from current ones. |
 | 12. Resilience and scale | Verify recovery and rollback of approved changes under sustained load. Run mixed workloads on physical ARM64 and x86-64. Add distributed execution only for measured single-host limits. | Maintain coverage and freshness through redesigns, contention, restarts, storage pressure and delivery outages. Verify restored state and reconcile uncertain external outcomes. |
-| 13. Installation qualification and efficiency (proposed) | Prove deployment, relocation and storage lifecycle on target hardware. Reduce repeated reads and receipt writes while preserving proof. | Pass the physical, verification, retention and performance checks below with every outstanding hold accounted for. |
+| 13. Efficient collection and portable delivery (proposed) | Deliver verifiable evidence outside each installation. Reduce writes, retained space and historical rescans. | Validate deliveries from independent collectors without access to their state. Increase verified versions per GB written while protecting coverage, freshness and recovery. |
 
 ### Milestone 12 qualification after historical imports
 
@@ -300,91 +302,47 @@ Separate short runs and emulation from physical endurance results.
 Write a local readiness assessment for each tested deployment class
 with explicit blockers for unverified requirements.
 
-### Milestone 13 — Qualify installations and reduce repeated work
+### Milestone 13 — Collect efficiently and deliver portable evidence
 
-Proposed priorities from the [Milestone 12 assessment](MILESTONE-12.md).
-Keep unfinished Milestone 12 checks open until the original gate passes.
-Preserve the [frozen inputs](MILESTONE-12-BASELINE.md), all 192 capabilities
-and all three independent callers. Continue to use synthetic sources only.
+The [Milestone 13 goal](MILESTONE-13-GOAL.md) makes verified delivery
+outside the collector part of the efficiency measurement. Keep the
+three execution modes independent. Give each installation a distinct
+producer identity so multiple installations can share a destination.
 
-1. **Close the hardware gates first.** Run the [physical workload](RESILIENCE.md#continuous-qualification)
-   for at least 86,400 continuous seconds on each intended physical x86-64,
-   server ARM64 and Raspberry Pi Linux target. Record the actual package,
-   installation, worker selection, medium, power, cooling and cgroup limits.
-   Require a complete final audit, at most three polls per eligible edit,
-   no unexplained loss or duplicate, and the frozen queue, descriptor and
-   memory limits. Repeat with the installed systemd unit on a disposable
-   host, including boot, drain and automatic recovery. Interrupt power at
-   write, checkpoint, publication, provider and receipt boundaries on
-   expendable test storage. Verify all committed versions, charges, holds
-   and receipts against an independent receiver after each recovery.
-   Check optional library combinations separately on the intended target,
-   including any selected transport, with zero skipped required tests.
-2. **Prove relocation and loss of the current installation.** Move a real
-   synthetic bundle between two physical hosts. Fence the old writer.
-   Verify every citation and original offline with the old paths absent,
-   then replay old admission keys and verify no new provider or delivery
-   effects. Exercise both upgrade directions with pending work. For total
-   loss, evaluate a separately retained, current record of authority,
-   admissions, debits and receipts. Require refusal on missing, conflicting
-   or stale proof. Test a revocation, debit and accepted delivery newer than
-   the backup in separate trials. Keep unknown outcomes held through restart.
-   Preserve independent decisions for full-container storage, delivery and
-   research. Repeat the restricted workbook and same-length substitution tests.
-3. **Control long-term storage.** Measure cold startup, queue lookup,
-   compaction, full verification and restore at 7,200 and 72,000 retained
-   studies. Also repeat the 2,048-mission health comparison at 20,480
-   and 72,000 missions. Time the first read after restart separately.
-   Compare every reported total with an independent directory walk
-   before, during and after retry, retirement and a fresh admission.
-   Report a measurement failure for an unreadable store. Keep repeated
-   read latency independent of the settled population and verify every
-   retained key and original after a restart. Exercise multiple rounds of
-   archival and interruption. Require a preview identifying protected
-   references and forecasting space by store.
-   After each round, re-audit the retained and archived sets, replay every
-   prior key and account for every byte removed. Keep shared originals,
-   incomplete work, proofs and suppression identities until independently
-   verified safe. Reopening a retired result must never spend a provider
-   unit. Preserve a full offline check even if an incremental audit is added.
-4. **Explain pressure and prove fair service.** Distinguish an hourly
-   pacing limit during a robots lookup from a policy denial, timeout or
-   unreachable publisher. With a saturated ledger require zero outbound
-   requests to that source, a redacted cause and retry indication, continued
-   independent collection and one eligible acquisition when capacity
-   returns. Repeat the three 20-study bursts and eight-publisher turnover
-   during archive imports and a receiver outage. Keep the existing per-cycle
-   charges and 240-second drain limit. Report p95 queue age, delay and
-   throughput by workload, whole-process-tree memory and temporary bytes.
-5. **Reduce write cost without weakening receipts.** Compare paired
-   durable-volume and tmpfs trials at the same concurrency, including
-   queued bursts, idle service and monitoring. Measure WAL, logical writes,
-   device writes and syncs per distinct delivered item. Accept a new
-   batching or checkpoint strategy only after repeatable improvement under
-   sustained load, unchanged visibility of acknowledged batches, all crash
-   and exhaustion boundaries passing and no regression in watch freshness.
-   Repeat the fixed-rate tests on the target storage with the selected
-   worker limits, a slow receiver and an active competing watch. Confirm
-   the proposed rate for an hour and the deployment rate for a full day.
-   Require zero client misses, refusals, unexplained deliveries or replay
-   requests at the proposed rate. Above it, report refusals separately
-   from client misses and verify that every admitted job drains.
-   Publish a tested operating range per profile before increasing limits.
-   Reconsider distribution only after a specified, approved workload
-   repeatedly misses an agreed target on an optimized single host.
-6. **Avoid rescanning immutable historical material.** Compare indexed,
-   compressed and partitioned sources at 12,000 and 120,000 rows. Measure
-   bytes read, inflated, retransmitted and retained. Test safe range
-   continuation only with a pinned identity and a verifiable restart
-   boundary. Keep a verified full-read fallback. Test changed validators,
-   reordered parts, repeated ranges, deep or missing revisits and multiple
-   research returns. Require 100% of expected occurrences, exact locations
-   and relationships without overlapping admissions. Verify cross-journal
-   joins offline against the sealed manifest and reject a mismatched member.
-   No change may widen a previously approved byte, recipient or source limit.
+```text
+Pi A   standing watches  ─┐
+Pi B   bounded missions  ─┼─► verified, portable batches ─┐
+Pi C   research evidence ─┘                               ├─► central platform
+Independent external feeds ───────────────────────────────┘
+```
 
-These checks stay within acquisition, integrity, delivery and operation.
-No new content generation or external coordination service is implied.
+The labels illustrate one deployment. Each Pi can run all three modes.
+Ghimera owns collection, preservation, delivery and recovery through
+the agreed handoff. The receiving platform owns ingestion, its database,
+joins with other feeds and further enrichment. A complete delivery must
+stand on its own when the Pi is offline. Local SQLite continues to support
+scheduling, checkpoints, approvals, deduplication and reliable delivery.
+
+| Priority | Implementation | Evidence required |
+| --- | --- | --- |
+| 1. Establish the handoff | Reuse [external-item/2](EXTERNAL-ITEM-2.md), deterministic gzip JSON Lines, published media bindings and existing delivery contracts. Add a versioned manifest where needed. | An independent reader with only the delivered files and public contract can verify each permitted original, version, occurrence, relationship and citation. Two producers can report the same item without losing either observation. |
+| 2. Reduce writes | Measure SQLite log and database writes, file syncs and checkpoint costs. Batch compatible state changes and avoid rewriting unchanged data. | Fewer bytes per distinct verified item on durable storage at equal work. Repeat process kills, full-volume tests and lost acknowledgments before accepting any change. |
+| 3. Reduce retained bytes | Compare lossless compression of sealed research journals and results first. Measure active journal blocks, shared immutable data and internal encodings separately. | Identical evidence and offline replay after migration, corruption checks, restore and rollback. Count CPU, storage blocks, overhead and maintenance writes. |
+| 4. Reclaim safely | Preview and bound archival, pruning and compaction. Verify acknowledged copies before retiring eligible local payloads. | No lost shared original, repeated delivery, charge or admission after interruption. Full database rebuilds must justify their extra writes and space. |
+| 5. Increase useful collection | Avoid historical rescans, protect fresh work and measure sustained rates with a slow or unavailable receiver. | Recover all eligible evidence under sufficient limits. Show what improves under equal budgets and explain every omission. |
+| 6. Qualify installations | Carry forward hardware, relocation, recovery and long-term storage checks from [Milestone 12](MILESTONE-12.md). | Four-hour engineering comparisons with explicit projections. Separate physical 24-hour, power interruption and second-host checks before deployment sign-off. |
+
+Track **distinct verified source versions delivered per GB written** and
+per hour. Count publisher occurrences, producer observations and shared
+bytes separately. Replaying a batch cannot improve the score. A
+smaller queue achieved by delaying delivery, dropping work or moving
+writes to an unmeasured process is a failed optimization.
+
+The [measurement plan](MILESTONE-13-GOAL.md#measurement-and-targets)
+distinguishes controller writes, Linux storage accounting and retained
+bytes. The [qualification requirements](MILESTONE-13-GOAL.md#qualification-and-handoff)
+retain every open physical gate. No central database design, distributed
+scheduler or downstream processing is part of this milestone.
 
 ## How to measure the limit
 

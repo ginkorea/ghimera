@@ -600,7 +600,7 @@ power interruption and a full day on the intended hardware are open.
 A current authority and outcome witness is still required for restore.
 
 **Release decision.** Hold publication. No release, tag, push or deployment
-was made. The [proposed Milestone 13 gates](COLLECTION-COVERAGE-PLAN.md#milestone-13--qualify-installations-and-reduce-repeated-work)
+was made. The [proposed Milestone 13 gates](COLLECTION-COVERAGE-PLAN.md#milestone-13--collect-efficiently-and-deliver-portable-evidence)
 carry forward physical qualification, longer retention and rate trials,
 verification after relocation, pressure diagnostics, write costs and
 historical rescans. Keep the original hardware gate intact.

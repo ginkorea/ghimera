@@ -19,8 +19,8 @@ More rules:
 
 ## Collection coverage
 
-Follow the [approved collection roadmap](docs/COLLECTION-COVERAGE-PLAN.md)
-and the [Milestone 12 goal](docs/MILESTONE-12-GOAL.md). Share acquisition
+Follow the [collection roadmap](docs/COLLECTION-COVERAGE-PLAN.md)
+and the [Milestone 13 goal](docs/MILESTONE-13-GOAL.md). Share acquisition
 across standing watches, bounded collection missions and research missions.
 
 Keep new work focused on collecting and preserving source evidence.
@@ -57,8 +57,13 @@ The [Milestone 12 assessment](docs/MILESTONE-12.md) records measured
 limits, four-hour results, daily projections and hardware status. Use the
 [resilience runbook](docs/RESILIENCE.md) for research slot turnover,
 uncertain delivery, verified multi-store backups and safe reclamation.
-The [next qualification priorities](docs/COLLECTION-COVERAGE-PLAN.md#milestone-13--qualify-installations-and-reduce-repeated-work)
-carry forward unresolved production gates.
+The [Milestone 13 proposal](docs/COLLECTION-COVERAGE-PLAN.md#milestone-13--collect-efficiently-and-deliver-portable-evidence)
+prioritizes complete, portable evidence delivery from independent collectors.
+The receiving system must be able to verify approved deliveries with the
+collectors offline and their SQLite files unavailable. Database design and
+enrichment belong to the receiving platform. Measure verified versions per
+hour and per GB written. Keep the [Milestone 12 hardware requirements](docs/MILESTONE-12-GOAL.md)
+open until the physical trials pass.
 
 ## What is here
 
