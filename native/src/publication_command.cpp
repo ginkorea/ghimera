@@ -3,7 +3,7 @@
 #include <charconv>
 #include <ostream>
 
-#include "publication_queue.hpp"
+#include "publication_worker.hpp"
 #include "collector_lease.hpp"
 #include "record_json.hpp"
 
@@ -41,8 +41,10 @@ int command(const std::vector<std::string>& args, const std::atomic<bool>& stop,
             out << json::dump(check_stream(args)) << '\n';
             return 0;
         }
-        require(args.size() == 2 || (args.size() == 3 && args[0] == "approve"), "usage");
+        require(args.size() == 2 || (args.size() == 3 && (args[0] == "approve" || args[0] == "reconcile")), "usage");
         const auto p = Policy::load(args[1]);
+        if (args[0] == "serve" || args[0] == "run" || (args[0] == "reconcile" && args.size() == 3))
+            return work(p, args[0], args.size() == 3 ? args[2] : "", stop, out);
         auto response = ai::fields({{"ok", true}, {"producer", p.producer}});
         if (args[0] == "prepare") {
             CollectorLease lease;
@@ -78,7 +80,7 @@ int command(const std::vector<std::string>& args, const std::atomic<bool>& stop,
     auto error = ai::fields({{"ok", false}, {"reason", code}});
     if (code == "usage")
         error.set("usage", "publish verify STREAM [--after N] [--through N] | prepare|review|check|status CONFIG | "
-                           "approve CONFIG SHA256");
+                           "approve CONFIG SHA256 | run|serve CONFIG | reconcile CONFIG DELIVERY_ID");
     out << json::dump(error) << '\n';
     return 1;
 }

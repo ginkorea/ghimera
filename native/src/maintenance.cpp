@@ -291,9 +291,12 @@ Value maintenance(const std::vector<std::string>& command) {
     const auto root = fs::canonical(args[1]);
     CollectorLease lease;
     Bundle bundle(root);
-    Descriptor research;
+    Descriptor research, publisher;
     auto acquire = [&](const fs::path& dir) {
-        lease.acquire((bundled ? dir / "state" : dir).string(), false);
+        const auto state = bundled ? dir / "state" : dir;
+        lease.acquire(state.string(), false);
+        publisher.reset(::open(state.c_str(), O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW | O_RDONLY));
+        require(publisher && !flock(publisher.get(), LOCK_EX | LOCK_NB), "state unavailable or publisher active");
         if (bundled) {
             research.reset(::open((dir / "research").c_str(), O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW | O_RDONLY));
             require(research && !flock(research.get(), LOCK_EX | LOCK_NB), "research store unavailable or active");

@@ -59,6 +59,8 @@ public:
                       const std::string& content_type) override;
     std::string read_sha256(const std::string& key, uint64_t bytes) override;
     std::string read(const std::string& key) override;
+    // A missing key is distinct from an inaccessible destination or damaged content.
+    std::optional<std::string> probe_sha256(const std::string& key, uint64_t bytes);
     bool live() const override { return true; }
     std::string describe() const override { return "s3://" + bucket_; }
     std::string identity() const override;
@@ -66,7 +68,8 @@ public:
 private:
     bool put(const std::string& key, const std::string& digest, const std::string& content_type,
              uint64_t bytes, const char* payload, std::FILE* file);
-    void read_into(const std::string& key, size_t (*write)(char*, size_t, size_t, void*), void* data);
+    bool read_into(const std::string& key, size_t (*write)(char*, size_t, size_t, void*), void* data,
+                   bool allow_missing = false);
     std::string object_url(const std::string& key) const;
     std::string bucket_, region_, endpoint_;
     std::string access_, secret_, token_;

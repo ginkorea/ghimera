@@ -185,6 +185,7 @@ struct Feed {
 
 void inventory(Manifest& m, const Value& key, const Locate& locate) {
     require(m.objects.empty() && key.is_object(), "invalid_batch");
+    if (m.format.empty()) m.format = item_schema();
     m.records = key.integer("items");
     require(m.records > 0 && m.records <= 100000, "record_count");
     m.objects.push_back({"items", key.str("key"), key.str("sha256"), key.integer("bytes", -1), {}, 0});

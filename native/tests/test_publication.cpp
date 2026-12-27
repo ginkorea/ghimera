@@ -1,6 +1,10 @@
 #include "publication_manifest.hpp"
 #include "publication_policy.hpp"
 #include "publication_queue.hpp"
+#include "publication_worker.hpp"
+#include <sstream>
+#include <sys/file.h>
+#include "private_store.hpp"
 #include "state.hpp"
 #include "item.hpp"
 #include "media.hpp"
@@ -197,6 +201,8 @@ struct Installation {
     Policy provision() const {
         auto p = Policy::load(config);
         auto review = p.prepare();
+        State db(state);
+        Ledger(db).install(p);
         p.approve(review.str("review_sha256"));
         p.check_active();
         return p;
@@ -338,4 +344,66 @@ TEST(publication_atomic_queue_admission_pressure_and_reconciliation) {
     auto renamed = files.provision();
     m.approval = renamed.grants.front().approval;
     CHECK_THROWS(ledger.enqueue(m, renamed));
+}
+
+TEST(publication_worker_readback_is_idempotent_and_refuses_lost_or_damaged_receipts) {
+    using ai::fields;
+    Installation files;
+    write_file_atomic(files.config, replace_all(read_file(files.config), "web_news", "forum_web"));
+    auto p = files.provision();
+    auto m = p.grants.front();
+    m.subject = "harbour";
+    const std::string original = "Synthetic report.";
+    const auto hash = sha256_hex(original), key = "raw/forum_web/" + hash + ".html.gz";
+    make_dirs(files.out / "raw/forum_web");
+    write_file_atomic(files.out / key, gzip_deterministic(original));
+    auto row = valid_item();
+    row.set("watch",
+            fields({{"watch_id", m.subject}, {"spec_sha256", m.revision}, {"run_id", "probe"}, {"body_sha256", hash}}));
+    row.find("provider_record")->set("raw", fields({{"sha256", hash}, {"key", key}, {"bytes", original.size()}}));
+    auto payload = gzip_deterministic(item_line(row) + "\n");
+    auto batch = fields(
+        {{"key", "one.items.jsonl.gz"}, {"sha256", sha256_hex(payload)}, {"bytes", payload.size()}, {"items", 1}});
+    write_file_atomic(files.out / batch.str("key"), payload);
+    inventory(m, batch, p.local(m));
+    State state(p.state);
+    Ledger queue(state);
+    const auto id = queue.enqueue(m, p);
+    std::atomic<bool> stop = false;
+    std::ostringstream output;
+    Descriptor lock(::open(files.state.c_str(), O_DIRECTORY | O_RDONLY));
+    CHECK(lock && !::flock(lock.get(), LOCK_EX | LOCK_NB));
+    CHECK_THROWS(work(p, "run", {}, stop, output));
+    lock.reset();
+    CHECK_EQ(work(p, "run", {}, stop, output), 0);
+    const auto t = queue.ticket(id);
+    CHECK_EQ(t.status, "verified");
+    CHECK_EQ(t.attempts, 1);
+    CHECK(t.published_at > 0);
+    auto stream = files.remote / p.destinations.at(m.destination).stream(p.producer);
+    auto completion = stream / completion_key(1);
+    CHECK_EQ(read_file(completion), t.wire);
+    auto stamp = fs::last_write_time(completion);
+    fs::remove(files.out / key);
+    CHECK_EQ(work(p, "reconcile", id, stop, output), 0);
+    CHECK(stamp == fs::last_write_time(completion));
+    CHECK_EQ(queue.ticket(id).attempts, 1);
+    const auto member = published(stream)(t.manifest.objects.front());
+    write_file_atomic(member, std::string(payload.size(), 'Y'));
+    CHECK_EQ(work(p, "reconcile", id, stop, output), 1);
+    CHECK_EQ(queue.ticket(id).status, "held");
+    CHECK_EQ(work(p, "run", {}, stop, output), 0);
+    CHECK_EQ(read_file(member), std::string(payload.size(), 'Y'));
+    write_file_atomic(member, payload);
+    CHECK_EQ(work(p, "reconcile", id, stop, output), 0);
+    fs::remove(completion);
+    CHECK_EQ(work(p, "reconcile", id, stop, output), 1);
+    CHECK(!fs::exists(completion));
+    write_file_atomic(completion, t.wire);
+    CHECK_EQ(work(p, "reconcile", id, stop, output), 0);
+    CHECK_EQ(queue.ticket(id).verified_at, t.verified_at);
+    CHECK_EQ(queue.pending().deliveries, 0);
+    fs::rename(stream / "objects", stream / "disconnected");
+    fs::create_directory_symlink(stream / "disconnected", stream / "objects");
+    CHECK_THROWS(check_receipt(p, t));
 }

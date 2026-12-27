@@ -269,7 +269,15 @@ std::string S3Store::read_sha256(const std::string& key, uint64_t bytes) {
     return body.sha.finish();
 }
 
-void S3Store::read_into(const std::string& key, size_t (*write)(char*, size_t, size_t, void*), void* data) {
+std::optional<std::string> S3Store::probe_sha256(const std::string& key, uint64_t bytes) {
+    DigestBody body{Sha256(), bytes};
+    if (!read_into(key, digest_body, &body, true)) return std::nullopt;
+    if (body.remaining) throw SinkRefused("object_length", "stored object length differs");
+    return body.sha.finish();
+}
+
+bool S3Store::read_into(const std::string& key, size_t (*write)(char*, size_t, size_t, void*), void* data,
+                        bool allow_missing) {
     CURL* h = curl_easy_init();
     if (!h) throw SinkRefused("readback_failed", "cannot initialize S3 transfer");
     std::string sigv4 = "aws:amz:" + region_ + ":s3";
@@ -290,8 +298,13 @@ void S3Store::read_into(const std::string& key, size_t (*write)(char*, size_t, s
     curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE, &status);
     curl_slist_free_all(headers);
     curl_easy_cleanup(h);
+    // A bounded digest callback may stop before consuming an error response.
+    if (status == 404 && allow_missing) return false;
+    if (status == 200 && allow_missing && rc == CURLE_WRITE_ERROR)
+        throw SinkRefused("object_length", "stored object exceeds declared length");
     if (rc != CURLE_OK) throw SinkRefused("readback_failed", std::string("GET: ") + curl_easy_strerror(rc));
     if (status != 200) throw SinkRefused("readback_failed", "GET answered HTTP " + std::to_string(status));
+    return true;
 }
 
 // ── the writer ──
