@@ -321,47 +321,51 @@ void Ledger::mark_copy(const std::string& id, bool complete) {
 }
 
 void Ledger::begin(const Ticket& t) {
-    std::lock_guard lock(state_.mu_);
-    Sql(state_.db_, "UPDATE publication_queue SET status='sending',attempts=attempts+1,retry_at=0,reason=''"
-                    " WHERE delivery=? AND status=? AND attempts=? AND verified_at=0")
-        .text(t.id)
-        .text(t.status)
-        .integer(t.attempts)
-        .run();
-    changed(state_.db_);
+    state_.grouped_write([&] {
+        Sql(state_.db_, "UPDATE publication_queue SET status='sending',attempts=attempts+1,retry_at=0,reason=''"
+                        " WHERE delivery=? AND status=? AND attempts=? AND verified_at=0")
+            .text(t.id)
+            .text(t.status)
+            .integer(t.attempts)
+            .run();
+        changed(state_.db_);
+    });
 }
 
 void Ledger::published(const Ticket& t) {
-    std::lock_guard lock(state_.mu_);
-    Sql(state_.db_, "UPDATE publication_queue SET status='published',published_at=CASE WHEN published_at=0 THEN "
-                    "? ELSE published_at END WHERE delivery=? AND status='sending' AND attempts=?")
-        .real(now_seconds())
-        .text(t.id)
-        .integer(t.attempts + 1)
-        .run();
-    changed(state_.db_);
+    state_.grouped_write([&] {
+        Sql(state_.db_, "UPDATE publication_queue SET status='published',published_at=CASE WHEN published_at=0 THEN "
+                        "? ELSE published_at END WHERE delivery=? AND status='sending' AND attempts=?")
+            .real(now_seconds())
+            .text(t.id)
+            .integer(t.attempts + 1)
+            .run();
+        changed(state_.db_);
+    });
 }
 
 void Ledger::verified(const Ticket& t) {
-    std::lock_guard lock(state_.mu_);
-    Sql(state_.db_, "UPDATE publication_queue SET status='verified',reason='',retry_at=0,"
-                    "verified_at=CASE WHEN verified_at=0 THEN ? ELSE verified_at END"
-                    " WHERE delivery=? AND (status='published' OR verified_at>0)")
-        .real(now_seconds())
-        .text(t.id)
-        .run();
-    changed(state_.db_);
+    state_.grouped_write([&] {
+        Sql(state_.db_, "UPDATE publication_queue SET status='verified',reason='',retry_at=0,"
+                        "verified_at=CASE WHEN verified_at=0 THEN ? ELSE verified_at END"
+                        " WHERE delivery=? AND (status='published' OR verified_at>0)")
+            .real(now_seconds())
+            .text(t.id)
+            .run();
+        changed(state_.db_);
+    });
 }
 
 void Ledger::defer(const Ticket& t, const std::string& reason, double retry_at) {
-    std::lock_guard lock(state_.mu_);
-    require(identifier(reason) && (!t.verified_at || !retry_at), "invalid_deferral");
-    Sql(state_.db_, "UPDATE publication_queue SET status=?,reason=?,retry_at=? WHERE delivery=?")
-        .text(retry_at ? "uncertain" : "held")
-        .text(reason)
-        .real(retry_at)
-        .text(t.id)
-        .run();
-    changed(state_.db_);
+    state_.grouped_write([&] {
+        require(identifier(reason) && (!t.verified_at || !retry_at), "invalid_deferral");
+        Sql(state_.db_, "UPDATE publication_queue SET status=?,reason=?,retry_at=? WHERE delivery=?")
+            .text(retry_at ? "uncertain" : "held")
+            .text(reason)
+            .real(retry_at)
+            .text(t.id)
+            .run();
+        changed(state_.db_);
+    });
 }
 }  // namespace ghn::publication

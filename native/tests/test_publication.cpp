@@ -266,6 +266,11 @@ TEST(publication_policy_refuses_ambiguous_and_unsafe_configurations) {
     CHECK_THROWS(Policy::load(files.config));
     files.write();
     std::string original = read_file(files.config);
+    for (auto n : {"0", "5", "true"}) {
+        write_file_atomic(files.config, replace_all(original, "\"max_pending\":",
+                                                    std::string("\"directory_workers\":") + n + ",\"max_pending\":"));
+        CHECK_THROWS(Policy::load(files.config));
+    }
     write_file_atomic(files.config, replace_all(original, files.remote.string(), files.state.string() + "/delivery"));
     CHECK_THROWS(Policy::load(files.config));
     write_file_atomic(files.config, replace_all(original, "\"standing\"", "\"request\""));

@@ -16,6 +16,7 @@ struct Destination {
 
 struct Limits {
     long long deliveries, bytes, retry_seconds, poll_seconds;
+    long long directory_workers = 1;
 };
 
 struct Retention {
@@ -44,5 +45,8 @@ struct Policy {
                                    const std::string& revision) const;
     const Destination& authorize(const Manifest&) const;
     Locate local(const Manifest&) const;
+
+private:
+    std::string source_hash_;
 };
 }  // namespace ghn::publication

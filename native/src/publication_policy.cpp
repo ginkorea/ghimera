@@ -203,7 +203,9 @@ Policy Policy::load(const fs::path& path) {
     Policy p;
     p.path = fs::absolute(path);
     refuse_symlinks(p.path);
-    const auto raw = json::parse(read_private_file(p.path, 1 << 20));
+    const auto source = read_private_file(p.path, 1 << 20);
+    p.source_hash_ = sha256_hex(source);
+    const auto raw = json::parse(source);
     unique_fields(raw);
     strict::Model config(raw, "publication");
     config.literal("schema", "", {"ghimera.publication-config/1"}, true);
@@ -214,7 +216,8 @@ Policy Policy::load(const fs::path& path) {
     if (auto s = config.str("research", ""); !s.empty()) p.research = root(s);
     require(identifier(p.producer) && !inside(p.state, p.out), "invalid_installation");
     p.limits = {config.integer("max_pending", 256, 1, 100000), config.integer("max_bytes", 1LL << 30, 1, 1LL << 44),
-                config.integer("retry_seconds", 30, 1, 86400), config.integer("poll_seconds", 5, 1, 3600)};
+                config.integer("retry_seconds", 30, 1, 86400), config.integer("poll_seconds", 5, 1, 3600),
+                config.integer("directory_workers", 1, 1, 4)};
     if (const auto* raw_policy = config.get("retention")) {
         strict::Model policy(*raw_policy, "retention");
         auto& retention = p.retention.emplace();
@@ -231,6 +234,7 @@ Policy Policy::load(const fs::path& path) {
             "invalid_routes");
     for (const auto& row : targets->as_array()) {
         const auto d = read_target(row);
+        require(!d.directory.empty() || p.limits.directory_workers == 1, "directory_workers_require_directory");
         if (!d.directory.empty()) {
             for (const auto& dir : {p.state, p.out, p.originals, p.research})
                 if (!dir.empty())
@@ -316,7 +320,7 @@ void Policy::check_active() const {
 std::optional<Manifest> Policy::select(const std::string& mode, const std::string& source, const std::string& subject,
                                        const std::string& revision) const {
     bool wrong_revision = false;
-    for (auto grant : grants) {
+    for (const auto& grant : grants) {
         if (grant.mode != mode || grant.source != source || (!grant.subject.empty() && grant.subject != subject))
             continue;
         if (grant.revision != revision) {
@@ -324,9 +328,10 @@ std::optional<Manifest> Policy::select(const std::string& mode, const std::strin
             continue;
         }
         require(*parse_instant(grant.approval.expires_at) > now_seconds(), "grant_expired");
-        grant.subject = subject;
-        grant.installation_sha256 = sha256_hex(installation());
-        return grant;
+        auto selected = grant;
+        selected.subject = subject;
+        selected.installation_sha256 = sha256_hex(installation());
+        return selected;
     }
     require(!wrong_revision, "unapproved_revision");
     return std::nullopt;
@@ -334,8 +339,16 @@ std::optional<Manifest> Policy::select(const std::string& mode, const std::strin
 
 const Destination& Policy::authorize(const Manifest& m) const {
     check_actor(*this, m);
-    const auto current = load(path);
-    check_actor(current, m);
+    // Read the actual configuration at each publication boundary. Only an
+    // identical file can reuse the parsed routes. Volume and approval proofs
+    // still have to match on every access.
+    refuse_symlinks(path);
+    std::optional<Policy> changed;
+    if (sha256_hex(read_private_file(path, 1 << 20)) != source_hash_) {
+        changed = load(path);
+        check_actor(*changed, m);
+    }
+    const auto& current = changed ? *changed : *this;
     const auto proof = active(current, &m);
     require(current.state == state && current.out == out && current.research == research &&
                 current.originals == originals,

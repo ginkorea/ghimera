@@ -69,7 +69,7 @@ def update(path, body):
     stage.replace(path)
 
 
-def configure(f, target, portable):
+def configure(f, target, portable, workers):
     install(f)
     if portable:
         settings = f.root / "service.settings"
@@ -148,6 +148,7 @@ def configure(f, target, portable):
                 max_bytes=LIMITS["max_pending_bytes"],
                 poll_seconds=LIMITS["poll_seconds"],
                 retry_seconds=LIMITS["retry_seconds"],
+                directory_workers=workers,
             ),
         )
         options.extend(["--publication", config])
@@ -394,14 +395,14 @@ def replay(f, opts, keys, target, portable):
     )
 
 
-def measure(binary, portable, seconds, rate):
+def measure(binary, portable, seconds, rate, workers):
     period = WATCH["interval_seconds"]
     editions = (seconds + period - 1) // period
     role = "portable" if portable else "legacy"
     with research_fixture(str(binary)) as (f, server, base), tempfile.TemporaryDirectory() as dest:
         target = Path(dest)
         assert list(f.names) == PLAN["publishers"]
-        opts, cmd = configure(f, target, portable)
+        opts, cmd = configure(f, target, portable, workers)
         (target / RULES["prefix"]).mkdir(mode=0o500)
         inbox = [sys.executable, RECEIVER, "receiver", target, role]
         for i in range(len(f.names)):
@@ -474,6 +475,7 @@ def measure(binary, portable, seconds, rate):
             binary_sha256=digest(binary),
             role=role,
             reserved_watch_queue=int(portable),
+            workers=workers if portable else 1,
             metrics=metrics,
             **peers,
             evidence=evidence,
@@ -500,6 +502,7 @@ def main():
     parser.add_argument("prior", type=Path)
     parser.add_argument("candidate", type=Path)
     parser.add_argument("--quick", action="store_true")
+    parser.add_argument("--workers", type=int, choices=range(1, 5), default=3)
     parser.add_argument("--pairs", type=int, default=LOAD["repeats"])
     parser.add_argument("--only", choices=["portable", "legacy"])
     args = parser.parse_args()
@@ -514,7 +517,7 @@ def main():
         for binary, portable in arms[:: (-1 if pair % 2 else 1)]:
             if args.only and portable != (args.only == "portable"):
                 continue
-            result = measure(binary.resolve(), portable, seconds, rate)
+            result = measure(binary.resolve(), portable, seconds, rate, args.workers)
             if not args.quick:
                 assert result["evidence"]["eligible_versions"] == LOAD["eligible_versions"]
             print(

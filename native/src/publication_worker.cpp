@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include <chrono>
+#include <future>
 #include <ostream>
 #include <set>
 #include <thread>
@@ -212,7 +213,11 @@ void transfer(const Policy& p, Ledger& queue, const Ticket& t, const std::atomic
     recipient.check();
 }
 
-bool attempt(const Policy& p, Ledger& queue, const std::string& id, const std::atomic<bool>& stop,
+struct Outcomes {
+    long long verified = 0, deferred = 0;
+};
+
+void attempt(Outcomes& result, const Policy& p, Ledger& queue, const std::string& id, const std::atomic<bool>& stop,
              std::set<std::string>& offline) {
     Ticket ticket;
     ticket.id = id;
@@ -220,10 +225,11 @@ bool attempt(const Policy& p, Ledger& queue, const std::string& id, const std::a
     bool retry = false;
     try {
         ticket = queue.ticket(id);
-        if (offline.contains(ticket.manifest.destination)) return false;
+        if (offline.contains(ticket.manifest.destination)) return;
         transfer(p, queue, ticket, stop);
         queue.verified(ticket);
-        return true;
+        ++result.verified;
+        return;
     } catch (const Refusal& error) {
         reason = error.what();
         retry = reason == "recipient_unavailable" || reason == "missing_producer" || reason == "stopping";
@@ -242,7 +248,37 @@ bool attempt(const Policy& p, Ledger& queue, const std::string& id, const std::a
     if (reason == "recipient_unavailable") offline.insert(ticket.manifest.destination);
     if (!identifier(reason)) reason = "publication_failed";
     queue.defer(ticket, reason, retry && !ticket.verified_at ? now_seconds() + p.limits.retry_seconds : 0);
-    return false;
+    ++result.deferred;
+}
+
+Outcomes drain(const Policy& p, Ledger& queue, const std::vector<std::string>& due, const std::atomic<bool>& stop) {
+    Outcomes result;
+    if (due.empty() || stop) return result;
+    // The oldest entry may need to establish ownership after an outage.
+    std::set<std::string> offline;
+    attempt(result, p, queue, due.front(), stop, offline);
+    std::atomic_size_t next{1};
+    auto consume = [&, unavailable = std::move(offline)]() mutable {
+        Outcomes part;
+        while (!stop) {
+            const auto slot = next.fetch_add(1);
+            if (slot >= due.size()) break;
+            attempt(part, p, queue, due[slot], stop, unavailable);
+        }
+        return part;
+    };
+    auto merge = [&](Outcomes part) {
+        result.verified += part.verified;
+        result.deferred += part.deferred;
+    };
+    std::vector<std::future<Outcomes>> helpers;
+    auto threads = std::min<size_t>(p.limits.directory_workers, due.size() - 1);
+    for (size_t i = 1; i < threads; ++i)
+        helpers.push_back(std::async(std::launch::async, consume));
+    merge(consume());
+    for (auto& helper : helpers)
+        merge(helper.get());
+    return result;
 }
 
 }  // namespace
@@ -271,14 +307,9 @@ int work(const Policy& p, const std::string& action, const std::string& id, cons
         p.check_storage();
         require(fs::equivalent(pinned(lease.get()), p.state), "producer_volume_mismatch");
         auto due = reconcile ? std::vector<std::string>{id} : queue.due(64);
-        std::set<std::string> offline;
-        for (const auto& key : due) {
-            if (stop) break;
-            if (attempt(p, queue, key, stop, offline))
-                ++success;
-            else
-                ++unresolved;
-        }
+        auto result = drain(p, queue, due, stop);
+        success += result.verified;
+        unresolved += result.deferred;
         if (continuous && due.empty())
             for (long long i = 0; i < p.limits.poll_seconds * 5 && !stop; ++i)
                 std::this_thread::sleep_for(std::chrono::milliseconds(200));

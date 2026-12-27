@@ -255,6 +255,41 @@ def shared(binary, sample=None):
         return info
 
 
+def parallel():
+    with watches.bench() as b:
+        root = b.root / "receiver"
+        root.mkdir(mode=0o700)
+        recipe = b.watch("harbour")
+        data = policy(
+            b.root,
+            "primary",
+            [dict(id="news", directory=str(root))],
+            [watch_grant(b, recipe)],
+            directory_workers=4,
+        )
+        config = enable(b, data)
+        stream = root / "portable/v1/primary/news"
+        previous = ""
+        ids = [
+            deliver(b, config, recipe, f"item-{n}", edition) for n, edition in enumerate("XYZ" * 8)
+        ]
+        assert len(ids) == len(set(ids))
+        (report,) = b.call("publish", "run", config)
+        assert report["verified"] == len(ids) and not report["unresolved"]
+        (report,) = b.call("publish", "verify", stream)
+        assert report["deliveries"] == report["records"] == len(ids)
+        for i, identity in enumerate(ids, start=1):
+            wire = (stream / f"complete/{i:020d}.json").read_bytes()
+            manifest = json.loads(wire)
+            assert manifest["delivery_id"] == identity
+            assert manifest.get("previous_manifest_sha256", "") == previous
+            objects(stream, manifest)
+            previous = digest(wire)
+        assert len(list((stream / "objects").glob("*/*"))) == len(ids) + 3
+        (again,) = b.call("publish", "run", config)
+        assert again["verified"] == again["publication"]["pending"] == 0
+
+
 def pressure():
     with watches.bench() as b:
         root = b.root / "receiver"
@@ -489,6 +524,7 @@ if __name__ == "__main__":
     watches.BINARY = args.binary
     print(json.dumps(shared(args.binary, args.sample)))
     pressure()
+    parallel()
     request_scope()
     metadata_only()
     print("OK native publication, overlap, replay, pressure, volumes and request binding")
