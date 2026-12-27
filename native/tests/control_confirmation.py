@@ -12,9 +12,12 @@ from control_artifacts import idle, launch
 from control_delegation import approve, read_items, research_fixture, returned
 from control_ranges import Publisher as Blocked
 from control_resilience import fenced, maintenance
-from control_transfers import FILM, Publisher, checkpoint, film_source, receipt
+from control_transfers import FILM, Publisher, checkpoint, film_source, receipt, restore_prefix
 
 SPEC = json.loads((Path(__file__).parent / "fixtures/resilience-confirmation.json").read_bytes())
+RELOCATION = json.loads(
+    (Path(__file__).parent / "fixtures/resilience-confirmation-restore.json").read_bytes()
+)
 EXPECTED = SPEC["expected"]
 RANGES = EXPECTED["ranges_per_mode"]
 
@@ -26,7 +29,41 @@ def one(folder):
     return item
 
 
-def shared(binary, previous):
+def concurrent(binary, original):
+    """Collect in a second installation while the first holds the original open."""
+    plan = RELOCATION["additional_work"]
+    with research_fixture(binary) as (f, server, base):
+        server.RequestHandlerClass = Publisher
+        _, _, options, _ = film_source(f, server, base)
+        with f.running(*options, replay=False):
+            mission = launch(f, plan["profile"], "separate")
+            f.reach(mission, "completed")
+            item = one(f.root / "state/missions")
+            assert [item["version"]] == plan["versions"]
+            assert server.calls == plan["ranges"]
+            assert original.read_bytes() == server.video
+            assert not read_items(f.root / "out") and checkpoint(f) is None
+            return server.calls
+
+
+def relocate(f, binary, original, content):
+    first = checkpoint(f)
+    backup, preview = restore_prefix(f, binary, published=True)
+    assert checkpoint(f) == first and original.read_bytes() == content
+    results = dict(
+        verified_offset=first["offset"],
+        pending_transfers=backup["partial_transfers"],
+        protected_partials=preview["retained_partial_files"],
+        reclaimable_bytes=preview["reclaimable_logical_bytes"],
+        committed_references=backup["original_references"],
+        verified_objects=backup["private_objects"],
+    )
+    assert results == RELOCATION["during_interruption"]
+    return results
+
+
+def shared(binary, previous, *, relocation=False):
+    extra = {}
     with research_fixture(binary) as (f, server, base):
         server.RequestHandlerClass = Publisher
         catalog, file, options, store = film_source(f, server, base)
@@ -54,11 +91,20 @@ def shared(binary, previous):
                         else "additional_staged_data_bytes"
                     )
                     assert size == EXPECTED[key]
+                    if relocation:
+                        extra["concurrent_ranges"] = concurrent(binary, original)
+                        assert server.calls == RANGES[:2] and stage.samefile(original)
+                        assert checkpoint(f)["offset"] == RANGES[1]
                     proc.kill()
                     assert proc.wait(timeout=5) == -signal.SIGKILL
                 finally:
                     server.go.set()
             assert not read_items(f.root / "out")
+            if relocation:
+                assert original.stat().st_mtime_ns == stat.st_mtime_ns
+                extra["restored"] = relocate(f, binary, original, server.video)
+                assert server.calls == RANGES[:2] and original.stat().st_ino != stat.st_ino
+                stat = original.stat()
             with f.running(*options, replay=False):
                 idle(f, watch)
                 if not read_items(f.root / "out"):
@@ -106,6 +152,7 @@ def shared(binary, previous):
                         units=evidence["usage"]["units"],
                         references=proof["original_references"],
                         objects=proof["private_objects"],
+                        **extra,
                     )
                 ),
                 flush=True,
@@ -181,5 +228,6 @@ if __name__ == "__main__":
         shared(str(args.previous.resolve()), True)
     binary = str(args.binary.resolve())
     shared(binary, False)
+    shared(binary, False, relocation=True)
     for case in SPEC["holds"]:
         refuse(binary, case)

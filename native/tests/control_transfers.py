@@ -46,19 +46,23 @@ def checkpoint(f):
         return json.loads(entries[0][0]) if entries else None
 
 
-def restore_prefix(f, binary):
+def restore_prefix(f, binary, *, published=False):
     with fenced(f) as root:
         bundle, dest = f.root / "archive", f.root / "recovery"
         backup = maintenance(binary, "bundle", "backup", root, bundle, "--apply")
         assert backup["partial_transfers"] == backup["partial_files"] == 1
         sealed = maintenance(binary, "bundle", "verify", bundle, backup["sha256"])
         assert sealed["partial_files"] == 1 and "partial_transfers" not in sealed
-        assert maintenance(binary, "bundle", "reclaim", root)["retained_partial_files"] == 1
+        preview = maintenance(binary, "bundle", "reclaim", root)
+        assert preview["retained_partial_files"] == 1
         (partial,) = (root / "originals").glob(".partial-*")
         content = partial.read_bytes()
-        partial.write_bytes(bytes([content[0] ^ 1]) + content[1:])
-        refused(binary, "audit", root)
-        partial.write_bytes(content)
+        if published:
+            assert partial.samefile(root / "originals" / FILM["sha256"])
+        else:
+            partial.write_bytes(bytes([content[0] ^ 1]) + content[1:])
+            refused(binary, "audit", root)
+            partial.write_bytes(content)
         args = ("bundle", "restore", bundle, dest, backup["sha256"], "--current", root)
         token = maintenance(binary, *args)["review_digest"]
         assert (
@@ -68,6 +72,7 @@ def restore_prefix(f, binary):
         assert (dest / "originals" / partial.name).read_bytes() == content
         root.rename(f.root / "before")
         dest.rename(root)
+        return backup, preview
 
 
 def receipt(f, watch):

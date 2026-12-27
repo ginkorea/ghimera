@@ -513,7 +513,7 @@ def coverage(work):
     )
 
 
-def confirmation(path):
+def confirmation(path, *, relocated):
     plan = json.loads((FIXTURES / "resilience-confirmation.json").read_bytes())
     trial, *holds = rows(path)
     expected = plan["expected"]
@@ -527,6 +527,20 @@ def confirmation(path):
         and trial["objects"] == expected["published_objects"],
         "inconsistent observation of a published original",
     )
+    extra = {}
+    if relocated:
+        relocation = json.loads((FIXTURES / "resilience-confirmation-restore.json").read_bytes())
+        result = holds.pop(0)
+        require(
+            result
+            == dict(
+                trial,
+                concurrent_ranges=relocation["additional_work"]["ranges"],
+                restored=relocation["during_interruption"],
+            ),
+            "inconsistent confirmation after relocation",
+        )
+        extra["relocated"] = result
     require(
         [e["point"] for e in holds] == plan["holds"]
         and all(
@@ -540,7 +554,7 @@ def confirmation(path):
         ),
         "missing range confirmation refusals",
     )
-    return dict(transfer=trial, refusals=holds)
+    return dict(transfer=trial, refusals=holds, **extra)
 
 
 def inode_pressure(path):
@@ -841,7 +855,11 @@ def summarize(work, sustained, physical):
     )
     recovery_checks = recovery(work)
     if "native/tests/fixtures/resilience-confirmation.json" in run["fixtures"]:
-        recovery_checks["confirmation"] = confirmation(work / "confirmation.log")
+        recovery_checks["confirmation"] = confirmation(
+            work / "confirmation.log",
+            relocated="native/tests/fixtures/resilience-confirmation-restore.json"
+            in run["fixtures"],
+        )
     if "native/tests/fixtures/resilience-inodes.json" in run["fixtures"]:
         recovery_checks["inode_pressure"] = inode_pressure(work / "inode-pressure.log")
     (local,) = [item for item in recovery_checks["upgrade"]["relocation"] if not item["emulated"]]
