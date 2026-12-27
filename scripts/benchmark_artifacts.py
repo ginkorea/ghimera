@@ -186,8 +186,8 @@ def window(binary, start, rows, total, interrupt, workers, scheduled):
             else:
                 watch = launch(f, "monitor", "live", run_now=True)
                 idle(f, watch)
-                initial, _, _ = usage(proc.pid)
-                _, chars = write_calls(proc.pid)
+                initial, _, start_io = usage(proc.pid)
+                start_writes, chars = write_calls(proc.pid)
                 started = time.perf_counter()
                 job = launch(f, "collect", "backfill")
                 mission = f.root / "state/missions" / job["id"]
@@ -204,8 +204,8 @@ def window(binary, start, rows, total, interrupt, workers, scheduled):
                 f.reach(other, "completed")
                 f.reach(job, "completed")
                 elapsed = time.perf_counter() - started
-                cpu, peak, _ = usage(proc.pid)
-                _, written = write_calls(proc.pid)
+                cpu, peak, end_io = usage(proc.pid)
+                end_writes, written = write_calls(proc.pid)
                 assert len(read_items(f.root / "state/missions" / other["id"])) == 1
                 output = sorted(read_items(f.root / "out"), key=lambda r: r["version"])
                 assert [r["title"] for r in output] == [
@@ -228,6 +228,8 @@ def window(binary, start, rows, total, interrupt, workers, scheduled):
                             cpu=cpu - initial,
                             peak_kib=peak,
                             write_chars=written - chars,
+                            write_bytes=end_io - start_io,
+                            write_syscalls=end_writes - start_writes,
                             state_bytes=storage(f.root / "state"),
                             output_bytes=storage(mission),
                         )

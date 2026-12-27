@@ -2,22 +2,13 @@
 
 import argparse
 import json
-import math
 import sqlite3
-import statistics
 import time
 from pathlib import Path
 
-from benchmark_service import usage, write_calls
+from benchmark_service import distribution, usage, write_calls
 from control_delegation import alternate, approve, read_items, research_fixture, setup
 from control_fixtures import request, wait_until
-
-
-def distribution(values):
-    return {
-        "median_ms": round(statistics.median(values), 3),
-        "p95_ms": round(sorted(values)[math.ceil(0.95 * len(values)) - 1], 3),
-    }
 
 
 def upgrade(baseline, current):

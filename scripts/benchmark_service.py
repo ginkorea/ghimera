@@ -13,6 +13,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "native/tests"))
 from test_service_command import fixture  # noqa: E402
 
 
+def distribution(values):
+    return {
+        "median_ms": round(statistics.median(values), 3),
+        "p95_ms": round(sorted(values)[math.ceil(0.95 * len(values)) - 1], 3),
+    }
+
+
 def write_calls(pid):
     io = (Path("/proc") / str(pid) / "io").read_text()
     counters = dict(line.split(": ") for line in io.splitlines())
@@ -90,8 +97,20 @@ def measure(binary, workers, count, monitor, limits=False, idle=0):
             # Inspect completed receipts after the timed interval. The two replay pages
             # have fixed bodies. Robots requests remain part of the host counters.
             requests = page_bytes = 0
+            queue, processing, completion = [], [], []
             for i, job in enumerate(jobs):
-                receipt = f.items(job)
+                route = f"/v1/collections/{job['id']}/runs"
+                (run,) = f.http("GET", route)["items"]
+                result = f.http("GET", route + "/" + run["id"])
+                receipt = result["receipt"]
+                assert receipt["feed"]["written"] == 2
+                queued, active, finished = (
+                    result[key] for key in ("queued_at", "started_at", "finished_at")
+                )
+                assert queued <= active <= finished
+                queue.append(1000 * (active - queued))
+                processing.append(1000 * (finished - active))
+                completion.append(1000 * (finished - queued))
                 requests += sum(host["requests"] for host in receipt["hosts"])
                 name = f.names[i % len(f.names)]
                 for page in ("plain", f"held-{name}"):
@@ -109,6 +128,9 @@ def measure(binary, workers, count, monitor, limits=False, idle=0):
                 p95_submit_ms=sorted(latencies)[math.ceil(0.95 * count) - 1],
                 ready_ms=startup * 1000,
                 median_submit_ms=statistics.median(latencies),
+                queue=distribution(queue),
+                processing=distribution(processing),
+                completion=distribution(completion),
                 items_per_second=count * 2 / elapsed,
                 seconds=elapsed,
                 cpu_seconds=cpu - before,
@@ -126,6 +148,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binaries", nargs="+")
     parser.add_argument("--count", type=int, default=24)
+    parser.add_argument(
+        "--widths",
+        type=int,
+        choices=range(1, 17),
+        nargs="+",
+        default=(1, 3),
+        help="concurrent collection limits, with the same three replay workers",
+    )
     parser.add_argument("--pairs", type=int, default=3)
     parser.add_argument(
         "--monitor", action="store_true", help="poll operations on the last binary per submission"
@@ -145,7 +175,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.count < 1 or args.pairs < 1 or args.idle < 0:
         parser.error("use positive counts and nonnegative idle seconds")
-    for width in (1, 3):
+    for width in args.widths:
         runs = [(name, False, args.all_limits) for name in args.binaries]
         if args.monitor:
             runs.append((args.binaries[-1], True, args.all_limits))
