@@ -41,5 +41,9 @@ private:
     std::set<std::string> saved;
 };
 void archive(Session&);
+void bulk(Session&);
+json::Value parse_json(std::string_view text);
+void local_read(File&, const json::Value& pins, std::optional<Range>, long long cap);
+
 std::string inflate_member(std::string_view input, long long& left, size_t& used);
 }  // namespace ghn::artifacts

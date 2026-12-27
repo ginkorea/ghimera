@@ -59,7 +59,7 @@ def configure(f, server, base, source):
     recipe.write_text(
         recipe.read_text().replace("max_pages_per_round = 4", "max_pages_per_round = 13")
     )
-    return catalog, file, options
+    return catalog, file, (*options, "--raw-store")
 
 
 def launch(f, profile, key, **options):

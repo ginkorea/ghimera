@@ -56,6 +56,7 @@
 //          --documents FILE (ghimera.native-documents/1: read PDF, Word and picture files without Python, for sites
 //                          whose document_config_sha256 is this file's digest, and PDFs where no worker reads them)
 #include "delegated_evidence.hpp"
+#include "artifact_policy.hpp"
 #include <functional>
 #include <dirent.h>
 #include <signal.h>
@@ -823,6 +824,8 @@ struct Core {
             return error_line("source_not_deliverable", why);
         if (!allows(spec))
             return error_line("source_not_allowed", spec.watch_id + " writes " + spec.record_source + ", not in --allow-sources");
+        if (private_collection.empty() && !opt.raw_store && artifacts::needs_originals(spec))
+            return error_line("artifact_requires_raw_store", "approve full original delivery with --raw-store");
         if (private_collection.empty() && spec.wants_ptt_origin_evidence() && !opt.standing_ptt_origin_evidence())
             return error_line("recipe_requires_ptt_origin_evidence", "the standing recipe requires protected PTT output");
         std::unique_lock<std::mutex> alone;
@@ -1541,6 +1544,8 @@ const char* preflight_refusal(const Options& o, const Spec& spec, const json::Va
         std::find(o.watch_request_sources.begin(), o.watch_request_sources.end(), spec.record_source) ==
             o.watch_request_sources.end())
         return "watch_request_source_not_allowed";
+    if ((!mission || watch_request) && !o.raw_store && artifacts::needs_originals(spec))
+        return "artifact_requires_raw_store";
     if ((!mission || watch_request) && spec.wants_ptt_origin_evidence() && !o.standing_ptt_origin_evidence())
         return "recipe_requires_ptt_origin_evidence";
     return delivery_only ? nullptr : recipe_capability_refusal(spec, capabilities, mission);

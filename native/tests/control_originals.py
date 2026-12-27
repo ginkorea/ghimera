@@ -1,0 +1,113 @@
+"""Qualification inventory for the shared artifact reader."""
+
+import gzip
+import json
+import os
+import sys
+import time
+from unittest.mock import patch
+
+from artifact_samples import OLD, URL, packed, samples, sha, warc
+from control_artifacts import EXPECTED, configure, idle, launch, publish, site
+from control_delegation import approve, read_items, research_fixture, returned
+from control_fixtures import request
+
+
+def indexed(f, files):
+    publish(f, "alternate.cdxj", files["alternate.cdxj"])
+    member = packed(warc())
+    publish(
+        f,
+        "history.warc.gz",
+        member,
+        status=206,
+        **{"content-range": f"bytes 0-{len(member) - 1}/{len(files['history.warc.gz'])}"},
+    )
+    return site("alternate.cdxj", "cdxj", target=URL, members=["history.warc.gz"])
+
+
+def sequential(f, files):
+    name = "history.warc.gz"
+    (f.root / name).write_bytes(files[name])
+    return site(name, "warc", target=URL, local_sha256={name: sha(files[name])})
+
+
+def export(f, files):
+    names = ["ports.csv", "ports.jsonl.gz"]
+    for name in ["release.json", *names]:
+        publish(f, name, files[name])
+    return site("release.json", "export", members=names)
+
+
+def check(case, rows):
+    by_id = {(r["item_id"], r["version"]) for r in rows}
+    assert len(rows) == len(by_id)
+    info = [r["provider_record"]["artifact"] for r in rows]
+    assert all(
+        a["locator"] == r["title"] and a["source_sha256"] == r["watch"]["body_sha256"]
+        for a, r in zip(info, rows, strict=True)
+    )
+    if case in (sequential, indexed):
+        times = [EXPECTED["historical"]["capture"]]
+        if case is sequential:
+            times.append(EXPECTED["historical"]["repeat"])
+            earlier, later = sorted(info, key=lambda r: r["captured_at"])
+            assert later["refers_to"] == earlier["record_id"] and earlier["input"] == "local"
+        assert sorted(a["captured_at"] for a in info) == times
+        assert {r["text"] for r in rows} == {OLD}
+        assert all(a["payload_sha256"] == EXPECTED["historical"]["payload_sha256"] for a in info)
+    if case is export:
+        assert len(info) == 4
+        assert sorted(a["key"] for a in info if "key" in a) == EXPECTED["bulk"]["rows"]
+        assert all(a["release"] == "R1" for a in info)
+        assert {a["source_sha256"] for a in info} == {
+            EXPECTED["sha256"][name] for name in ["release.json", "ports.csv", "ports.jsonl.gz"]
+        }
+        assert any('"West\\nbay"' in r["text"] for r in rows)
+    return sorted((r["title"], r["text"], r["watch"]["body_sha256"]) for r in rows)
+
+
+def exercise(binary, case):
+    with (
+        research_fixture(binary) as (f, server, base),
+        patch.dict(os.environ, GHIMERA_ARTIFACT_ROOT=str(f.root)),
+    ):
+        source = case(f, samples())
+        catalog, file, options = configure(f, server, base, source)
+        file.write_text(json.dumps(catalog))
+        with f.running(*options):
+            approve(f, file, catalog)
+            start = time.perf_counter()
+            watch = launch(f, "monitor", "watch", run_now=True)
+            job = launch(f, "collect", "bounded")
+            study = launch(f, "study", "archive", delegation=dict(binding="notices"))
+            f.reach(job, "completed")
+            idle(f, watch)
+            rows = read_items(f.root / "out")
+            if not rows:
+                raise AssertionError(request(f.sock, "collections/" + watch["id"] + "/runs"))
+            for delivered in rows:
+                key = delivered["provider_record"]["raw"]["key"]
+                original = gzip.decompress((f.root / "out" / key).read_bytes())
+                assert sha(original) == delivered["watch"]["body_sha256"]
+            expected = check(case, rows)
+            assert expected == check(case, read_items(f.root / "state/missions" / job["id"]))
+            elapsed = time.perf_counter() - start
+            evidence, _ = returned(f, study)
+            assert evidence["status"] == "exhausted", evidence["omissions"]
+            assert expected == check(case, [r["item"] for r in evidence["records"]])
+            assert len(evidence["originals"]) == len({r[-1] for r in expected})
+            print(
+                case.__name__,
+                len(rows),
+                len(evidence["originals"]),
+                round(elapsed, 4),
+                evidence["usage"],
+                flush=True,
+            )
+
+
+if __name__ == "__main__":
+    for test in (indexed, sequential, export):
+        if len(sys.argv) == 2 or test.__name__ in sys.argv[2:]:
+            exercise(sys.argv[1], test)

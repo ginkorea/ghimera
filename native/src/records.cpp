@@ -1,4 +1,5 @@
 #include "records.hpp"
+#include "csv_rows.hpp"
 
 #include <algorithm>
 #include <set>
@@ -93,13 +94,15 @@ std::string fragment(const std::string& key) {
     return out;
 }
 
-json::Array csv_records(std::string_view text) {
+}  // namespace
+
+void each_csv_row(std::string_view text, const std::function<void(json::Value)>& accept, bool strict) {
     enum class Field { Start, Plain, Quoted, Closed };
     Field state = Field::Start;
     std::vector<std::string> headers, fields;
     std::string field;
-    json::Array result;
     auto field_end = [&] {
+        if (strict && fields.size() >= 4096) throw std::invalid_argument("too many CSV columns");
         fields.push_back(std::move(field));
         field.clear();
         state = Field::Start;
@@ -108,12 +111,15 @@ json::Array csv_records(std::string_view text) {
         if (state == Field::Start && fields.empty()) return;
         field_end();
         if (headers.empty()) {
+            if (strict && std::set<std::string>(fields.begin(), fields.end()).size() != fields.size())
+                throw std::invalid_argument("duplicate CSV columns");
             headers = std::move(fields);
         } else {
+            if (strict && fields.size() != headers.size()) throw std::invalid_argument("CSV width changed");
             auto row = json::Value::object();
             for (size_t i = 0; i < headers.size(); ++i)
                 row.set(headers[i], i < fields.size() ? json::Value(std::move(fields[i])) : json::Value{});
-            result.push_back(std::move(row));
+            accept(std::move(row));
         }
         fields.clear();
     };
@@ -140,7 +146,14 @@ json::Array csv_records(std::string_view text) {
             state = Field::Plain;
         }
     }
+    if (strict && state == Field::Quoted) throw std::invalid_argument("unfinished CSV row");
     row_end();
+}
+
+namespace {
+json::Array csv_records(std::string_view text) {
+    json::Array result;
+    each_csv_row(text, [&](json::Value row) { result.push_back(std::move(row)); }, false);
     if (result.empty()) throw std::invalid_argument("the CSV document holds no rows");
     return result;
 }

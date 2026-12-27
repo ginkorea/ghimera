@@ -4,6 +4,12 @@
 #include <algorithm>
 namespace ghn::artifacts {
 using strict::refuse;
+bool needs_originals(const Spec& spec) {
+    for (auto& site : spec.sites)
+        for (auto& seed : site.seeds)
+            if (seed.kind == "artifact") return true;
+    return false;
+}
 bool safe_name(const std::string& name) {
     return !name.empty() && name.size() <= 255 && name.front() != '.' &&
            name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") ==
@@ -14,7 +20,7 @@ json::Value validate(const json::Value& raw, const std::string& url, const std::
     const auto u = url_split(url);
     if (!is_authored_http_url(url) || u.has_query || u.has_fragment || !safe_name(u.path.substr(u.path.rfind('/') + 1)))
         refuse(where, "use a fixed public file URL without query, fragment or credentials");
-    const auto kind = m.literal("format", "", {"warc", "cdx", "cdxj"});
+    const auto kind = m.literal("format", "", {"warc", "cdx", "cdxj", "csv", "jsonl", "export"});
     if (!m.boolean("retain_original", false))
         refuse(where, "approve full original storage and collection delivery with retain_original");
     m.boolean("research_original", false);
@@ -30,6 +36,19 @@ json::Value validate(const json::Value& raw, const std::string& url, const std::
         if (!is_authored_http_url(target) || url_split(target).has_query || url_split(target).has_fragment)
             refuse(where, "give an exact credential-free archive target");
         if (kind != "warc" && names.empty()) refuse(where, "approve archive files in members");
+    }
+    if (kind == "csv" || kind == "jsonl" || kind == "export") {
+        if (m.str("key", "id").empty()) refuse(where, "name a stable row key");
+        if (kind == "export" && names.empty()) refuse(where, "approve manifest parts in members");
+    }
+    if (auto files = m.get("local_sha256")) {
+        if (!files->is_object() || files->size() > 4097 || !files->has(u.path.substr(u.path.rfind('/') + 1)))
+            refuse(where, "pin each local file by name and SHA-256");
+        for (auto& [name, digest] : files->members())
+            if (!safe_name(name) || !digest.is_string() || digest.as_string().size() != 64 ||
+                digest.as_string().find_first_not_of("0123456789abcdef") != std::string::npos)
+                refuse(where, "use safe file names and lowercase SHA-256 digests");
+        m.put("local_sha256", *files);
     }
     m.finish();
     return m.out();

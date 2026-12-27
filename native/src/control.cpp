@@ -1,5 +1,6 @@
 #include "coverage.hpp"
 #include "delegated_jobs.hpp"
+#include "artifact_policy.hpp"
 #include "run_reports.hpp"
 #include "control.hpp"
 #include "operations.hpp"
@@ -721,6 +722,8 @@ Value Control::resolve_mission_site(const Value& config, const Value& body) {
 }
 
 void Control::require_recipe_admission(const Spec& spec, bool mission) const {
+    if (!mission && !flag(settings.options, "raw_store") && artifacts::needs_originals(spec))
+        throw BadRequest(409, "artifact_requires_raw_store");
     if (!allowed(spec)) throw BadRequest(403, "source_not_allowed");
     require_recipe_capabilities(spec, capabilities, mission);
 }

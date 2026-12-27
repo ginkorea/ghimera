@@ -93,13 +93,14 @@ Index index_line(const std::string& line, const std::vector<std::string>& column
         row >> key >> index.stamp;
         std::string rest;
         std::getline(row, rest);
-        auto entry = json::parse(rest);
+        auto entry = parse_json(rest);
         index.url = entry.str("url");
         index.name = entry.str("filename");
         index.digest = entry.str("digest");
         auto coordinate = [&](const char* name) {
             auto* pos = entry.find(name);
             ensure(pos, "archive_index_invalid");
+            ensure(pos->is_int() || pos->is_string(), "archive_index_invalid");
             return pos->is_int() ? pos->as_int() : number(pos->as_string());
         };
         index.range = {coordinate("offset"), coordinate("length")};

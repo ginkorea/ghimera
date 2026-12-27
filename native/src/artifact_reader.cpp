@@ -38,7 +38,12 @@ File Session::fetch(const std::string& name, std::optional<Range> range) {
         coordinates = std::to_string(range->start) + "-" + std::to_string(range->start + range->size - 1);
         headers.emplace_back("Range", "bytes=" + coordinates);
     }
-    f.got = visit.fixed(f.url, headers, cap);
+    if (auto pins = settings.find("local_sha256")) {
+        f.got.gate = visit.gate(f.url);
+        ensure(f.got.gate.ok, "artifact_local_refused");
+        local_read(f, *pins, range, std::min(left, visit.spec.max_body_bytes));
+    } else
+        f.got = visit.fixed(f.url, headers, cap);
     const auto& r = f.got.response;
     ensure(f.got.ok && direct_response(r, f.url), "artifact_unavailable");
     const auto bytes = static_cast<long long>(r.body.size());
@@ -63,6 +68,7 @@ File Session::fetch(const std::string& name, std::optional<Range> range) {
 void Session::emit(const File& file, std::string locator, std::string text, Value info, std::string stable) {
     progress();
     ensure(!locator.empty() && locator.size() <= 2048 && utf8_sanitize(text) == text, "artifact_invalid_projection");
+    info.set("input", settings.has("local_sha256") ? "local" : "http");
     info.set("format", settings.str("format"));
     info.set("locator", locator);
     info.set("source_sha256", file.raw.sha256);
@@ -90,10 +96,20 @@ void Session::emit(const File& file, std::string locator, std::string text, Valu
         visit.count("artifact_records");
     }
 }
+Value parse_json(std::string_view text) {
+    try {
+        return json::parse(std::string(text));
+    } catch (const std::runtime_error&) {
+        throw Failure{"artifact_invalid_json"};
+    }
+}
 void Reader::read(Visit& visit, const Seed& seed) {
     Session session(visit, seed);
     try {
-        archive(session);
+        if (session.settings.has("target"))
+            archive(session);
+        else
+            bulk(session);
         visit.count("artifact_complete");
     } catch (const Failure& f) {
         visit.refuse(seed.url, f.reason);
