@@ -107,6 +107,9 @@ include(CTest)
 if(BUILD_TESTING)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   # The installed binary contains no injection hooks.
+  add_executable(ghn_write_profile EXCLUDE_FROM_ALL src/main.cpp tests/write_profile.cpp)
+  target_link_libraries(ghn_write_profile PRIVATE ghn_core)
+  target_link_options(ghn_write_profile PRIVATE "LINKER:--wrap=sqlite3_exec,--wrap=sqlite3_step")
   add_executable(ghn_fault_cli EXCLUDE_FROM_ALL src/main.cpp tests/storage_faults.cpp)
   target_link_libraries(ghn_fault_cli PRIVATE ghn_core)
   target_link_options(ghn_fault_cli PRIVATE

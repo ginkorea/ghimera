@@ -9,7 +9,7 @@ modules=(
     scripts/qualify_guest.py scripts/verify_native_image.py native/tests/guest_{trial,quota}.py
     scripts/{capabilities,evidence_pressure,inode_pressure,qualification_report,recovery_trial,verify_install}.py
     scripts/{sustained,sustained_report,profile_sustained,profile_target,check_sustained_report}.py
-    scripts/benchmark_{arrivals,artifacts,audit,confirmation,contention,delegation,health,history,scheduled,service,turnover}.py
+    scripts/benchmark_{arrivals,artifacts,audit,confirmation,contention,delegation,health,history,scheduled,service,turnover,writes}.py
     native/tests/portable_*.py
     native/tests/{artifact,resilience}_samples.py native/tests/relocated_{bundle,bursts,history}.py
     native/tests/control_{capacity,compaction,confirmation,disclosure,pressure,receivers,resilience,storage,transfers,turnover,upgrade,versions}.py
@@ -30,5 +30,5 @@ sh -n native/tests/guest/init
     native/src/deployment.{cpp,hpp} native/src/publication_*.{cpp,hpp} native/tests/test_publication.cpp \
     native/src/{delegation,delegated_evidence,delegated_jobs}.{cpp,hpp} \
     native/src/{artifact_reader,artifact_policy,recovery_bundle}.{cpp,hpp} native/src/transfer_prefix.hpp native/src/csv_rows.hpp \
-    native/src/{artifact_store,bulk,published_media,structured,warc}.cpp native/tests/{storage_faults.cpp,runner_fixture.hpp,test_artifacts.cpp}
+    native/src/{artifact_store,bulk,published_media,structured,warc}.cpp native/tests/{storage_faults.cpp,write_profile.cpp,runner_fixture.hpp,test_artifacts.cpp}
 "$python" scripts/capabilities.py >/dev/null
