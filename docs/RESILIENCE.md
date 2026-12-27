@@ -305,6 +305,33 @@ status is `partial` even after a successful one-document acquisition.
 Study latency includes deliberate pacing. This trial measures retention
 and audit cost separately from scheduled freshness.
 
+## Scheduled watches and automatic missions
+
+Run one service with a minutely watch, distinct grants for its two triggers,
+a two-slot mission pool and one retained study. A manual import holds a
+worker on a blocked input at each restart interval. The test releases
+the input only after observing the scheduled delivery. It checks both
+launch decisions and the actual results, releases occupied slots, and
+alternates graceful and forced restarts. The last edit must be refused
+by each launch limit. The final check reads back the watch, private
+batches, every import coordinate and each research archive with the
+publisher offline.
+
+```sh
+python scripts/benchmark_scheduled.py STAGE/bin/ghimera-native --short
+python scripts/benchmark_scheduled.py STAGE/bin/ghimera-native > "$TMPDIR/three-hours.jsonl"
+python scripts/benchmark_scheduled.py STAGE/bin/ghimera-native --extended > "$TMPDIR/extended.jsonl"
+```
+
+The [frozen inventory](../native/tests/fixtures/resilience-scheduled.json)
+specifies 3, 181 and 1,081 scheduled changes. The longer tests use
+the same 12,000 unique historical rows and block 12 times. Allow
+about three and 18 hours respectively. `lag_ms` measures lateness
+relative to the scheduled poll, `detection_ms` starts at the edit,
+`events_ms` includes the paginated decision lookup and any wait for it,
+and `settlement_ms` also includes completion and slot release.
+This exercise complements the full physical gate below.
+
 ## Continuous qualification
 
 Use only the synthetic development environment. Prepare a staged native
@@ -336,6 +363,26 @@ For a supplemental process-tree measurement on Linux, use
 `python scripts/profile_sustained.py "$binary" NEW_LOG --seconds 3600`.
 This samples worker and controller memory and descriptors. Its CPU total also
 includes the fixture driver. CPU affinity on a server does not qualify a Pi.
+
+To record the full fault-inclusive run and process-tree readings together
+use the following in place of the direct `sustained.py` command. Supply new
+log and trace paths. Run the same `sustained_report.py` check on `mixed.jsonl`.
+
+```sh
+python scripts/profile_sustained.py "$binary" "$TMPDIR/mixed.jsonl" \
+  --seconds 86400 --restart 900 --with-faults --interval 1 --storage-interval 1800 \
+  --trace "$TMPDIR/usage.jsonl" > "$TMPDIR/tree.json"
+```
+
+The trace includes isolated trial processes while they are active.
+Summed resident memory double counts shared pages. Use proportional set
+size (PSS) to estimate the tree's share of memory. Check `unreadable`
+before interpreting peaks. File samples group regular files by store
+and count logical lengths and allocated blocks in bytes. Live scans
+can overlap file replacement. These estimates do not account for
+shared extents, compression, metadata or write traffic at the device.
+The final offline audit is authoritative for the checked evidence.
+
 For host-wide Linux readings run
 `python scripts/profile_target.py "$TMPDIR" --seconds 86400 > "$TMPDIR/cooling.jsonl"`
 alongside the test in a separate terminal. It reports scratch headroom,

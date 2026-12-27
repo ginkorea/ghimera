@@ -1,15 +1,17 @@
-"""Measure Linux process-tree cost alongside a bounded, fault-free mixed load."""
+"""Measure Linux process-tree cost alongside a bounded mixed load."""
 
 import argparse
+import contextlib
 import json
 import os
 import resource
+import stat
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-from sustained_report import distribution, report
+from sustained_report import digest, distribution, report
 
 
 def snapshot(root):
@@ -49,6 +51,51 @@ def snapshot(root):
     return pss, rss, fds, processes, denied
 
 
+def service_root(driver, binary):
+    """Find only the native API child of the measured workload's main thread."""
+    task = Path("/proc") / str(driver) / "task" / str(driver)
+    try:
+        children = (task / "children").read_text().split()
+    except (ProcessLookupError, FileNotFoundError):
+        return None
+    for child in children:
+        try:
+            args = (Path("/proc") / child / "cmdline").read_bytes().split(b"\0")
+        except (ProcessLookupError, FileNotFoundError):
+            continue
+        if len(args) > 3 and args[:3] == [os.fsencode(binary), b"api", b"--socket"]:
+            path = Path(os.fsdecode(args[3]))
+            if path.name == "api.sock" and path.parent.name.startswith("ghn-"):
+                return path.parent
+    return None
+
+
+def storage(root):
+    """Sample sizes only. A live scan can overlap file creation or retirement."""
+    began = time.monotonic()
+    stores = {}
+    vanished = 0
+    for directory, _, files in os.walk(root):
+        parts = Path(directory).relative_to(root).parts
+        store = parts[0] if parts else "other"
+        if store == "state":
+            store = "missions" if parts[1:2] == ("missions",) else "control"
+        if store not in {"control", "missions", "runs", "out", "research", "private"}:
+            store = "other"
+        for name in files:
+            try:
+                info = os.stat(os.path.join(directory, name), follow_symlinks=False)
+            except FileNotFoundError:
+                vanished += 1
+                continue
+            if stat.S_ISREG(info.st_mode):
+                totals = stores.setdefault(store, dict(logical=0, allocated=0, files=0))
+                totals["logical"] += info.st_size
+                totals["allocated"] += info.st_blocks * 512
+                totals["files"] += 1
+    return dict(stores=stores, vanished=vanished, scan_seconds=time.monotonic() - began)
+
+
 def measure(args):
     command = [
         sys.executable,
@@ -59,12 +106,50 @@ def measure(args):
         "--restart",
         str(args.restart),
     ]
+    if args.with_faults:
+        command.append("--with-faults")
     samples = []
+    sizes = []
     started = time.monotonic()
-    with args.log.open("x") as stream, subprocess.Popen(command, stdout=stream) as job:
+    next_size = started
+    with (
+        args.trace.open("x") if args.trace else contextlib.nullcontext() as trace,
+        args.log.open("x") as stream,
+        subprocess.Popen(command, stdout=stream) as job,
+    ):
         try:
+            if trace:
+                header = dict(
+                    binary_sha256=digest(args.binary),
+                    interval=args.interval,
+                    storage_interval=args.storage_interval,
+                    started=time.time(),
+                    affinity=sorted(os.sched_getaffinity(0)),
+                )
+                print(json.dumps(header), file=trace, flush=True)
             while job.poll() is None:
                 samples.append(snapshot(job.pid))
+                now = time.monotonic()
+                scan = None
+                if args.storage_interval and now >= next_size:
+                    root = service_root(job.pid, args.binary.resolve())
+                    if root:
+                        scan = dict(seconds=now - started, **storage(root))
+                        sizes.append(scan)
+                        next_size = now + args.storage_interval
+                if trace:
+                    pss, rss, fds, processes, denied = samples[-1]
+                    sample = dict(
+                        seconds=now - started,
+                        pss_kib=pss,
+                        rss_kib=rss,
+                        fds=fds,
+                        processes=processes,
+                        unreadable=denied,
+                    )
+                    if scan is not None:
+                        sample["storage"] = scan
+                    print(json.dumps(sample), file=trace, flush=True)
                 try:
                     job.wait(timeout=args.interval)
                 except subprocess.TimeoutExpired:
@@ -74,6 +159,8 @@ def measure(args):
         finally:
             if job.poll() is None:
                 job.terminate()
+    if args.storage_interval and not sizes:
+        raise RuntimeError("no storage samples available")
     elapsed = time.monotonic() - started
     spent = resource.getrusage(resource.RUSAGE_CHILDREN)
     usage = report(args.log, args.binary)
@@ -96,6 +183,8 @@ def measure(args):
                 aggregate_rss_kib=distribution(rss),
                 aggregate_fds=distribution(fds),
                 processes=distribution(counts),
+                fault_cycles=usage["fault_cycles"],
+                storage=sizes,
             )
         )
     )
@@ -105,9 +194,25 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("log", type=Path, help="New path for the workload's JSON lines")
+    parser.add_argument(
+        "--trace",
+        type=Path,
+        help="write individual process and storage samples to a new JSON lines file",
+    )
     parser.add_argument("--seconds", type=int, default=3600)
     parser.add_argument("--restart", type=int, default=900)
     parser.add_argument("--interval", type=float, default=1)
+    parser.add_argument(
+        "--with-faults",
+        action="store_true",
+        help="include separate fault trials in measured child processes",
+    )
+    parser.add_argument(
+        "--storage-interval",
+        type=int,
+        default=0,
+        help="sample logical and allocated bytes every N seconds (at least 60, 0 disables)",
+    )
     options = parser.parse_args()
     if (
         not __debug__
@@ -115,4 +220,6 @@ if __name__ == "__main__":
         or min(options.seconds, options.restart) < 1
     ):
         parser.error("enable assertions and use positive durations with an interval of 0.1 to 60 s")
+    if options.storage_interval and options.storage_interval < 60:
+        parser.error("use a storage interval of 0 or at least 60 s")
     measure(options)
