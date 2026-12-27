@@ -11,6 +11,7 @@ import sys
 import time
 from pathlib import Path
 
+from profile_target import SCOPE, group_stats, start_group
 from sustained_report import digest, distribution, report
 
 
@@ -108,10 +109,14 @@ def measure(args):
     ]
     if args.with_faults:
         command.append("--with-faults")
+    plan = json.loads(SCOPE.read_bytes()) if args.constrained else None
+    scope = {}
+    if plan:
+        scope["cgroup"] = start_group(plan)
     samples = []
     sizes = []
     started = time.monotonic()
-    next_size = started
+    next_size = next_group = started
     with (
         args.trace.open("x") if args.trace else contextlib.nullcontext() as trace,
         args.log.open("x") as stream,
@@ -125,6 +130,7 @@ def measure(args):
                     storage_interval=args.storage_interval,
                     started=time.time(),
                     affinity=sorted(os.sched_getaffinity(0)),
+                    **scope,
                 )
                 print(json.dumps(header), file=trace, flush=True)
             while job.poll() is None:
@@ -147,6 +153,9 @@ def measure(args):
                         processes=processes,
                         unreadable=denied,
                     )
+                    if plan and now >= next_group:
+                        sample["cgroup"] = group_stats(plan)
+                        next_group = now + 60
                     if scan is not None:
                         sample["storage"] = scan
                     print(json.dumps(sample), file=trace, flush=True)
@@ -166,6 +175,14 @@ def measure(args):
     usage = report(args.log, args.binary)
     if not samples or usage["status"] != "completed" or not usage["settled"]["verified_archives"]:
         raise RuntimeError("missing workload or incomplete measurement")
+    if plan:
+        scope["cgroup"]["final"] = group_stats(plan)
+        scope["cgroup"]["full_trial"] = (
+            args.with_faults
+            and args.seconds == plan["duration_seconds"]
+            and args.restart == plan["restart_seconds"]
+            and usage["fault_cycles"] == plan["fault_cycles"]
+        )
     pss, rss, fds, counts, denied = zip(*samples, strict=True)
     print(
         json.dumps(
@@ -185,6 +202,7 @@ def measure(args):
                 processes=distribution(counts),
                 fault_cycles=usage["fault_cycles"],
                 storage=sizes,
+                **scope,
             )
         )
     )
@@ -212,6 +230,11 @@ if __name__ == "__main__":
         type=int,
         default=0,
         help="sample logical and allocated bytes every N seconds (at least 60, 0 disables)",
+    )
+    parser.add_argument(
+        "--constrained",
+        action="store_true",
+        help="verify the limits in resilience-scope.json and measure this cgroup",
     )
     options = parser.parse_args()
     if (

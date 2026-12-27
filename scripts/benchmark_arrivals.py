@@ -15,7 +15,7 @@ from benchmark_service import usage, write_calls
 from control_delegation import read_items
 from control_fixtures import UnixConnection, request
 from control_turnover import requests
-from profile_target import block_counters, block_device
+from profile_target import SCOPE, block_counters, block_device, group_stats, start_group
 from sustained_report import LIMITS, ROOT, digest, distribution
 from test_service_command import fixture
 
@@ -255,6 +255,11 @@ if __name__ == "__main__":
         type=block_device,
         help="measure host-wide block I/O during each timed trial",
     )
+    parser.add_argument(
+        "--constrained",
+        action="store_true",
+        help="require the dedicated limits in resilience-scope.json and record aggregate counters",
+    )
     args = parser.parse_args()
     if not __debug__ or args.pairs < 1:
         parser.error("enable assertions and use at least one repetition")
@@ -266,9 +271,11 @@ if __name__ == "__main__":
         parser.error(
             "insufficient scratch inodes, choose a private TMPDIR or check-memory-arrivals.sh"
         )
+    group = json.loads(SCOPE.read_bytes()) if args.constrained else None
     for rate in plan["per_second"]:
         for pair in range(args.pairs):
             for binary in args.binaries[:: (-1 if pair % 2 else 1)]:
+                initial = start_group(group) if group else None
                 result = measure(
                     binary.resolve(),
                     plan["seconds"],
@@ -277,6 +284,8 @@ if __name__ == "__main__":
                     replay_keys=plan.get("replay", False),
                     sample_seconds=plan.get("sample_seconds", 0),
                 )
+                if group:
+                    result["cgroup"] = dict(initial, final=group_stats(group))
                 print(
                     json.dumps(
                         dict(

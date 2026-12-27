@@ -651,3 +651,45 @@ settings where available. Empty lists or nulls indicate unavailable
 telemetry. Host-wide readings include concurrent work.
 Use the [full workflow](PRODUCTION.md#qualification) for the regression,
 installation, upgrade, failure injection and sanitizer gates.
+
+## Constrained ARM64 comparison
+
+This supplemental Linux cgroup v2 trial caps the complete test group.
+Run it in a fresh user scope with CPU, memory, swap, I/O and task accounting
+available. Choose two CPUs allowed for the test user in place of `4,5`.
+Use separate paths on a disk volume. A 256 MiB temporary filesystem is
+deliberately filled in each isolated recovery trial. The group limit
+includes that allocation, the test drivers, page cache and kernel memory.
+
+```sh
+systemd-run --user --scope --quiet --collect \
+  -p CPUQuota=100% -p MemoryHigh=512M -p MemoryMax=768M \
+  -p MemorySwapMax=0 -p TasksMax=128 -p IOAccounting=yes \
+  taskset --cpu-list 4,5 "$(command -v python)" scripts/profile_sustained.py \
+  "$binary" "$TMPDIR/constrained.jsonl" --with-faults --constrained \
+  --seconds 61200 --restart 900 --interval 1 --storage-interval 1800 \
+  --trace "$TMPDIR/group-trace.jsonl" > "$TMPDIR/group.json"
+python scripts/sustained_report.py "$TMPDIR/constrained.jsonl" \
+  --binary "$binary" > "$TMPDIR/group-verified.json"
+jq -e '.cgroup.full_trial' "$TMPDIR/group.json"
+```
+
+The two CPUs share one CPU of compute per 100 ms period. A different
+group configuration fails before admission. The trace records aggregate
+counters about once a minute, alongside the separate process-tree samples.
+Inspect `memory_events`, `pids_events`, `cpu` and per-device `io` before
+and after the run. Report throttling and cache reclaim separately from
+process memory. Short checks with `--seconds 180 --restart 60` must
+return `full_trial=false`. Only the complete
+[17-hour profile](../native/tests/fixtures/resilience-scope.json) with
+nine fault cycles qualifies this comparison. The independent physical
+24-hour gate remains required.
+
+To measure admission rates under the same ceiling, run the disk profiles
+in [the fixed-rate trial](#measure-a-single-host-under-steady-demand) with
+the same `systemd-run` and `taskset` prefix. Add `--constrained` to
+`benchmark_arrivals.py`. Initial and final cgroup counters include setup,
+readback, optional key replay and teardown. Use their differences for CPU
+and I/O. Kernel peaks are cumulative within each scope. Give each binary
+its own fresh scope when comparing those peaks. Limit comparisons to disk
+profiles because a memory filesystem also counts against the memory cap.

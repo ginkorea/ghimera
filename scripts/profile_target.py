@@ -6,6 +6,60 @@ import os
 import time
 from pathlib import Path
 
+from sustained_report import ROOT, digest, require
+
+SCOPE = ROOT / "native/tests/fixtures/resilience-scope.json"
+
+
+def group_stats(plan):
+    """Read only counters from our own cgroup, including the driver and page cache."""
+    group = next(
+        row[3:]
+        for row in Path("/proc/self/cgroup").read_text().splitlines()
+        if row.startswith("0::")
+    )
+    path = Path("/sys/fs/cgroup") / group.lstrip("/")
+    limits = {key: (path / key).read_text().strip() for key in plan["cgroup_v2"]}
+    require(limits == plan["cgroup_v2"], "resource limits differ from resilience-scope.json")
+    require(len(os.sched_getaffinity(0)) == plan["allowed_cpus"], "expected two allowed CPUs")
+
+    def counters(file):
+        return {
+            key: int(value)
+            for key, value in (line.split() for line in (path / file).read_text().splitlines())
+        }
+
+    events = counters("memory.events")
+    tasks = counters("pids.events")
+    require(all(events[k] == plan[k] for k in ("oom", "oom_kill")), "out of memory in test scope")
+    require(tasks["max"] == plan["pids_limit_failures"], "task limit reached in test scope")
+    memory = counters("memory.stat")
+    io = {}
+    for line in (path / "io.stat").read_text().splitlines():
+        device, *fields = line.split()
+        io[device] = {k: int(v) for k, v in (field.split("=") for field in fields)}
+    return dict(
+        totals={
+            name: int((path / name).read_text())
+            for name in (
+                "memory.current",
+                "memory.peak",
+                "memory.swap.current",
+                "pids.current",
+                "pids.peak",
+            )
+        },
+        memory_bytes={k: memory[k] for k in ("anon", "file", "shmem", "kernel", "slab")},
+        memory_events=events,
+        pids_events=tasks,
+        cpu=counters("cpu.stat"),
+        io=io,
+    )
+
+
+def start_group(plan):
+    return dict(inventory=digest(SCOPE), limits=plan["cgroup_v2"], initial=group_stats(plan))
+
 
 def read(path):
     try:
