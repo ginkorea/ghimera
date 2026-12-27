@@ -59,6 +59,10 @@ limits, four-hour results, daily projections and hardware status. Use the
 uncertain delivery, verified multi-store backups and safe reclamation.
 The [Milestone 13 proposal](docs/COLLECTION-COVERAGE-PLAN.md#milestone-13--collect-efficiently-and-deliver-portable-evidence)
 prioritizes complete, portable evidence delivery from independent collectors.
+Use the existing installation as a compatibility baseline. Provide native
+background delivery and [prove the standard deployment without Python](docs/MILESTONE-13-GOAL.md#prove-operation-without-python)
+while preserving Python functionality. Under pressure, deliver more distinct
+versions by the same deadline at equal resource limits.
 The receiving system must be able to verify approved deliveries with the
 collectors offline and their SQLite files unavailable. Database design and
 enrichment belong to the receiving platform. Measure verified versions per

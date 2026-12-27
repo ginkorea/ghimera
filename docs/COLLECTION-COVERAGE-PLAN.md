@@ -323,13 +323,23 @@ joins with other feeds and further enrichment. A complete delivery must
 stand on its own when the Pi is offline. Local SQLite continues to support
 scheduling, checkpoints, approvals, deduplication and reliable delivery.
 
+The existing deployment sets the minimum for compatibility. Start with
+[an upgrade trial](MILESTONE-13-GOAL.md#preserve-existing-collection-and-delivery)
+that preserves mixed Python and native watches, their separate state,
+parallel collection and pending deliveries. Then replace the external
+shipping script with [native background delivery](MILESTONE-13-GOAL.md#provide-native-background-delivery).
+Keep the local spool bounded so collection can continue during an outage.
+Prove that a [clean installation without Python](MILESTONE-13-GOAL.md#prove-operation-without-python)
+can operate all three modes, deliver, verify and recover. Keep existing
+Python interfaces and optional integrations available.
+
 | Priority | Implementation | Evidence required |
 | --- | --- | --- |
-| 1. Establish the handoff | Reuse [external-item/2](EXTERNAL-ITEM-2.md), deterministic gzip JSON Lines, published media bindings and existing delivery contracts. Add a versioned manifest where needed. | An independent reader with only the delivered files and public contract can verify each permitted original, version, occurrence, relationship and citation. Two producers can report the same item without losing either observation. |
+| 1. Establish the handoff | Reuse [external-item/2](EXTERNAL-ITEM-2.md), deterministic gzip JSON Lines, media bindings and existing delivery contracts. Publish a versioned completion manifest for portable deliveries. | An independent reader can verify permitted originals, versions, occurrences, relationships and citations using the published material alone. [Three producers](MILESTONE-13-GOAL.md#verify-a-shared-destination) retain distinct observations through retries and out-of-order arrival. |
 | 2. Reduce writes | Measure SQLite log and database writes, file syncs and checkpoint costs. Batch compatible state changes and avoid rewriting unchanged data. | Fewer bytes per distinct verified item on durable storage at equal work. Repeat process kills, full-volume tests and lost acknowledgments before accepting any change. |
 | 3. Reduce retained bytes | Compare lossless compression of sealed research journals and results first. Measure active journal blocks, shared immutable data and internal encodings separately. | Identical evidence and offline replay after migration, corruption checks, restore and rollback. Count CPU, storage blocks, overhead and maintenance writes. |
 | 4. Reclaim safely | Preview and bound archival, pruning and compaction. Verify acknowledged copies before retiring eligible local payloads. | No lost shared original, repeated delivery, charge or admission after interruption. Full database rebuilds must justify their extra writes and space. |
-| 5. Increase useful collection | Avoid historical rescans, protect fresh work and measure sustained rates with a slow or unavailable receiver. | Recover all eligible evidence under sufficient limits. Show what improves under equal budgets and explain every omission. |
+| 5. Increase useful collection | Avoid historical rescans, protect fresh work and measure sustained rates with a slow or unavailable receiver. | Recover all eligible evidence under sufficient limits. Deliver more distinct versions by the same deadline under overload at equal budgets. Report lag, backlog drain time and every omission by source and mode. |
 | 6. Qualify installations | Carry forward hardware, relocation, recovery and long-term storage checks from [Milestone 12](MILESTONE-12.md). | Four-hour engineering comparisons with explicit projections. Separate physical 24-hour, power interruption and second-host checks before deployment sign-off. |
 
 Track **distinct verified source versions delivered per GB written** and

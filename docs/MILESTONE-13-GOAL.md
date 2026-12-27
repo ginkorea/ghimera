@@ -5,7 +5,8 @@ Implement Milestone 13 of Ghimera's modernization roadmap.
 Read [NEXT-STEPS.md](../NEXT-STEPS.md), the [collection roadmap](COLLECTION-COVERAGE-PLAN.md),
 the [Milestone 12 assessment](MILESTONE-12.md) and its
 [measurements](MILESTONE-12-RESULTS.json), the [item format](EXTERNAL-ITEM-2.md),
-[delivery contract](DELIVERY_OUTBOX.md), [artifact guide](ARTIFACTS.md),
+[collection API](COLLECTION-API.md), [delivery contract](DELIVERY_OUTBOX.md),
+[artifact guide](ARTIFACTS.md),
 [delegation guide](DELEGATION.md), [resilience runbook](RESILIENCE.md)
 and [production procedures](PRODUCTION.md) before making changes.
 
@@ -29,6 +30,13 @@ can complete an external delivery. Preserve existing local-only workflows.
 Keep the platform's database design, loaders, integration of unrelated
 feeds, enrichment and analytics outside Ghimera. No direct database
 credentials, shared SQLite file, broker or central scheduler are required.
+
+The existing installation sets the minimum for compatibility. Preserve
+its useful behavior while allowing a simpler deployment. An operator
+should be able to configure a source and its approved destination once,
+then collect, queue, publish, verify and recover unattended with the
+packaged native tools. Keep the number of processes, local folder layout
+and choice of shipping script out of the new consumer contract.
 
 ## Measurement and targets
 
@@ -65,9 +73,10 @@ cannot be used as counts of distinct evidence.
 - For a fair comparison run the same existing delivery route on both
   binaries. Separately measure the complete new external handoff, including
   spooling, manifests, receiver verification, retries and reclamation.
-  Report the collector process tree and receiver independently. Avoid
-  double-counting child processes. Include deferred writes through drain
-  and checkpoint. Compare idle, startup, steady and burst costs.
+  Count all producer services, including independently scheduled shippers.
+  Report the receiver separately. Avoid double-counting child processes.
+  Include deferred writes through drain and checkpoint. Compare idle,
+  startup, steady and burst costs.
 - Split database, write-ahead log (WAL), files, network traffic and sync
   time. Record cancellation counters, device activity, filesystem settings,
   free space, logical and allocated bytes, temporary peaks and inode use.
@@ -79,13 +88,53 @@ cannot be used as counts of distinct evidence.
 
 ### 1. Prove delivery outside the collector
 
-Start with a standing watch publishing to a separate directory. Repeat
-against a synthetic S3-compatible destination using the existing
-[native sink](../native/src/sink.cpp). Then prove the handoff across
-bounded collection and authorized research. Reuse [configured names](NAMES.md),
-the delivery outbox, health reporting and the appropriate remote adapters.
-Preserve the distinction between publishing feed items and delivering
-a completed research result.
+#### Preserve existing collection and delivery
+
+Build a synthetic upgrade fixture with independently supervised native
+collectors and a Python watch. Give each its own state, output directory
+and separately scheduled publisher. Distribute the directories across
+two volumes. Include scheduled and one-time requests, parallel sources,
+stop checkpoints, daily caps, deferred items and restricted originals.
+Exercise separate failures of a publisher, a collector and the secondary
+volume. A missing, replaced or read-only volume must hold affected writes
+without filling the system disk or starting an empty state. Keep other
+sources working.
+
+- Preserve [Python watch files and receipts](NATIVE.md#watches-from-files-without-the-api),
+  native gzip batches, media bindings, [configured names](NAMES.md),
+  source prefixes and destination approvals. Compare each format against
+  its own contract, including empty runs, edits and withdrawals. Keep new
+  manifests separate from legacy file discovery. Require no change to
+  an existing reader or local-only configuration.
+- Provide a read-only migration preview using `preflight --inspect-state`.
+  Account for queued records, unshipped files, verified deliveries and
+  uncertain outcomes per source. Verify destination bytes independently
+  of local receipts and files under `.shipped/`.
+  If the prior outcome cannot be verified, hold it for review.
+- Compare both versions on isolated inputs with publication disabled for
+  the candidate. Drain or reconcile the previous route under its original
+  approvals. Transfer one source at a time, ensuring only one collector
+  can advance its state and only one publisher can deliver its backlog.
+  Block conflicting prefix changes while work is pending. Exercise a
+  crash during transfer and rollback after the replacement has published
+  an edit. Preserve versions, cursors, quota use and replay protection.
+
+#### Provide native background delivery
+
+Start with a standing watch publishing from a durable local spool to a
+separate directory. Repeat against a synthetic S3-compatible destination
+using the [native sink](../native/src/sink.cpp). Ship complete approved
+batches asynchronously without a deployment-specific script or a Python
+runtime. Preserve parallel standing work, shutdown checkpointing, per-source
+routing and private original storage where these require local `--out`.
+Keep direct publication and separately operated shippers available.
+Verify that the replacement works with the old shipper stopped.
+
+Then prove the handoff across bounded collection and authorized research.
+Reuse the delivery outbox, health reporting and appropriate remote adapters.
+Keep private mission evidence, completed research results and standing feeds
+separate. Require an explicit grant for each export. A source allowlist
+alone cannot authorize delivery to a bucket, prefix or other recipient.
 
 - Keep `ghimera.external-item/2` as deterministic UTF-8 gzip JSON Lines
   and retain existing media bindings, result formats and legacy readers.
@@ -136,10 +185,45 @@ a completed research result.
   reconciliation actions through the CLI and API. Protect pending evidence
   during receiver outages. Apply backpressure before exhausting disk.
   Keep independent work progressing within its approved limits.
+- Route scheduled items and one-time responses to their approved
+  recipients. Test two outputs with the same relative key and different
+  grants. A stale approval, swapped destination or missing request binding
+  must hold the affected batch without exporting it to a default feed.
 
-**Acceptance fixture.** Run three independent installations against one
-separate synthetic destination. Give A and B an explicitly shared publisher
-item. Use distinct original bodies X, Y and Z.
+#### Prove operation without Python
+
+Make the standard production profile native C++ throughout. Provide
+installable settings and service units for a single collector and for
+independent instances on one machine. Keep Python libraries, commands,
+plugins and tests supported. No new production step may require Python.
+
+- Map each selected operation to its actual runtime. Prefer the
+  [native operations](WORKER-PROTOCOL.md#native-operation-selection)
+  already available. The current `--native-only` guard checks external
+  worker flags. Include separately configured research helpers, model
+  bindings, shipping, verification and maintenance in the deployment
+  check. Explain any dependency before starting work. Reject an
+  incompatible profile without silently switching backend or dropping
+  an operation. Keep optional Python integrations explicitly selectable.
+- Install the package in a clean Linux image without a Python interpreter,
+  Python libraries or a virtual environment. From that image run
+  preflight, scheduled and one-time collection, both mission types,
+  delivery, inspection, reconciliation, backup, restore and rollback.
+  Interrupt the publisher after destination commit and before local
+  acknowledgment. Restart, drain and verify offline. Confirm the package,
+  loaded libraries and all launched helpers used no Python. Keep the
+  synthetic providers and test driver outside the image.
+- Repeat the upgrade fixture with Python available only to the legacy
+  installation. Match approved observations and verify receipts against
+  each format's contract. Report every remaining Python dependency,
+  its operation, the native alternative if available and any migration
+  blocker. Separate development tools from installed requirements.
+
+#### Verify a shared destination
+
+Run three independent installations against one separate synthetic
+destination. Give A and B an explicitly shared publisher item. Use
+distinct original bodies X, Y and Z.
 
 | Producer | Publisher item | Observations in producer order |
 | --- | --- | --- |
@@ -246,6 +330,14 @@ Prove the effect of the changes on coverage and freshness at equal
 resource limits. Include historical work, a busy source, a slow receiver
 and fresh observations in the same trial.
 
+- Freeze a second, oversubscribed inventory with short-lived items and
+  edits. Compare the previous deployment pattern and the native replacement
+  with the same source schedule, cutoff, approvals, CPU, memory, storage
+  and network limits. Measure distinct versions verified by the deadline,
+  p95 publication lag and time to clear the outage backlog. Require a
+  repeatable increase in timely verified versions, with no loss in the
+  exhaustive trial. Report each source and mode so gains on one busy feed
+  cannot conceal starvation elsewhere.
 - Compare indexed, compressed and partitioned sources at 12,000 and
   120,000 rows. Count bytes scanned, expanded, retransmitted and retained.
   Resume only from a verifiable boundary with a pinned identity. Keep a
@@ -291,7 +383,9 @@ Use **four continuous hours** for the engineering comparison on available
 hardware. Run through a normal final audit with identical workload,
 limits and fault schedules. Record the exact binary, fixture hashes,
 operating system, CPU, memory, medium, filesystem settings and limits.
-Include a constrained ARM64 profile. Label extrapolations explicitly.
+Include a constrained ARM64 profile and a Raspberry Pi 5 class profile
+with 8 GB of memory and separate ext4 system and data volumes. Label
+simulations and extrapolations explicitly.
 
 Keep the [physical deployment requirements](RESILIENCE.md#continuous-qualification)
 open until independently passed. A full day requires at least 86,400
@@ -306,6 +400,10 @@ CPU limits and projections cannot qualify a physical deployment.
 
 ### Acceptance
 
+- Pass both the mixed installation upgrade and the Python-free production
+  trial. Verify all three producers' permitted evidence from the shared
+  destination alone. Report the results of the oversubscribed trial
+  separately from the exhaustive inventory.
 - Demonstrate repeatable gains in verified versions delivered per GB
   written and a smaller retained footprint for the same evidence. Keep
   throughput and freshness within limits frozen before optimization.
