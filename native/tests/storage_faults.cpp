@@ -37,6 +37,7 @@ std::string_view boundary(sqlite3_stmt* stmt) {
     if (query.find("'artifact-import:") != query.npos && query.find("'cursor'") != query.npos) kind = "import";
     if (query.find("'artifact-download'") != query.npos) kind = "checkpoint";
     if (query.find("'api_quota_units'") != query.npos) kind = "debit";
+    if (query.find("'runs:") != query.npos && query.find(R"("receipt_gzip")") != query.npos) kind = "compact";
     if (query.find("'idempotency:") != query.npos && query.find("'fault-key'") != query.npos) kind = "admit";
     if (query.find("'delegation-status'") != query.npos && query.find(R"("accepted")") != query.npos) kind = "return";
     sqlite3_free(expanded);
