@@ -56,6 +56,7 @@
 //          --documents FILE (ghimera.native-documents/1: read PDF, Word and picture files without Python, for sites
 //                          whose document_config_sha256 is this file's digest, and PDFs where no worker reads them)
 #include "publication_command.hpp"
+#include "publication_feed.hpp"
 #include "delegated_evidence.hpp"
 #include "artifact_policy.hpp"
 #include <functional>
@@ -152,7 +153,7 @@ void on_signal(int) { g_stop = true; }
 struct Options {
     std::string state, out, s3_bucket, s3_region, s3_endpoint, prefix = names().prefix, egress, specs_dir;
     std::string person_ruling, worker, record, replay, socket, media_admissions, tor_proxy, search, store, records;
-    std::string preflight_state, run_id, requests_dir, watch_out;
+    std::string preflight_state, run_id, requests_dir, watch_out, publication_file;
     std::string service, delivery_queue, credentials, worker_pool, sealed_pages, source_versions, browser, attended_browser, documents, gateway;
     std::vector<std::string> decisions, specs, allow_sources, watch_request_sources;
     std::map<std::string, std::string> source_prefixes;
@@ -267,6 +268,7 @@ Options parse(int argc, char** argv, int start, bool preflight = false) {
                 throw std::invalid_argument("--standing-slots must be 2 or 3");
             o.standing_slots = count == "3" ? 3 : 2;
         }
+        else if (a == "--publication") o.publication_file = next();
         else if (a == "--raw-store") o.raw_store = true;
         else if (a == "--ptt-origin-evidence") {
             const auto mode = next();
@@ -319,6 +321,8 @@ Options parse(int argc, char** argv, int start, bool preflight = false) {
         throw std::invalid_argument("--checkpoint-standing-on-stop requires --parallel-standing-sources and local --out");
     if (o.ptt_origin_spool && (o.out.empty() || !o.s3_bucket.empty()))
         throw std::invalid_argument("--ptt-origin-evidence private-spool requires local --out");
+    if (!o.publication_file.empty() && !o.local_spool())
+        throw std::invalid_argument("--publication requires local --out");
     if (!o.delivery_queue.empty() && (!o.out.empty() || !o.s3_bucket.empty()))
         throw std::invalid_argument("--delivery-queue takes the place of --out and --s3-bucket");
     if (o.native_only && (!o.worker.empty() || !o.worker_pool.empty()))
@@ -628,6 +632,7 @@ int cmd_first_alert_handoff(int argc, char** argv, bool exporting) {
 
 struct Core {
     Options opt;
+    std::optional<publication::Policy> publishing;
     CollectorLease lease;
     std::optional<DecisionBook> book;
     std::optional<WatchFiles> watch_files;
@@ -656,11 +661,14 @@ struct Core {
     explicit Core(Options o, bool recover_worker = false) : opt(std::move(o)) {
         if (opt.state.empty()) throw std::runtime_error("--state is required");
         if (opt.decisions.empty()) throw std::runtime_error("--decisions is required: no recorded decision, no fetch");
+        if (!opt.publication_file.empty())
+            publishing = publication::open(opt.publication_file, opt.state, opt.out);
         book.emplace(opt.decisions, opt.reload_decisions);
         if (!opt.watch_out.empty()) watch_files.emplace(opt.watch_out);
         if (opt.ptt_origin_spool) State::prepare_directory(opt.out, true, "PTT output spool");
         lease.acquire(opt.state, true);
         state = std::make_unique<State>(opt.state, false);
+        if (publishing) publication::Ledger(*state).check(*publishing);
         if (!opt.replay.empty()) {
             wrapper = std::make_unique<ReplayTransport>(opt.replay);  // no network at all
             transport = wrapper.get();
@@ -825,6 +833,10 @@ struct Core {
             return error_line("source_not_deliverable", why);
         if (!allows(spec))
             return error_line("source_not_allowed", spec.watch_id + " writes " + spec.record_source + ", not in --allow-sources");
+        if (publishing) {
+            try { publishing->check_storage(); }
+            catch (const std::exception&) { return error_line("publication_storage", "check the pinned volumes"); }
+        }
         if (private_collection.empty() && !opt.raw_store && artifacts::needs_originals(spec))
             return error_line("artifact_requires_raw_store", "approve full original delivery with --raw-store");
         if (private_collection.empty() && spec.wants_ptt_origin_evidence() && !opt.standing_ptt_origin_evidence())
@@ -928,6 +940,10 @@ struct Core {
                 sc.outbox_shard = sc.quota_scope = first_alert_counter(alert->provider);
             }
         }
+        if (publishing) {
+            try { publication::bind(sc, *publishing, *state, spec, watch_request_max_items > 0); }
+            catch (const publication::Refusal& e) { return error_line(e.what(), "check publication grants and backlog"); }
+        }
         ro.retain_origin_evidence = sc.raw_store || sc.ptt_origin_spool;
         auto& destination = private_store ? static_cast<ObjectStore&>(*private_store) : *store;
         ro.telegram_public_audio = !private_store && destination.live() && !opt.s3_bucket.empty() && ro.telegram_worker && opt.s3_endpoint.empty();
@@ -954,7 +970,7 @@ struct Core {
                 shard_sinks.emplace(site.site_id, std::make_unique<FeedSink>(std::move(shard), destination, *state, run_decisions));
             }
         }
-        if (spec.record_source == "bluesky") {
+        if (spec.record_source == "bluesky" || !sc.publication_pin.empty()) {
             try { sink.check_source(spec.record_source); }
             catch (const SinkRefused& e) { return error_line(e.code(), e.what()); }
         }
@@ -1025,6 +1041,7 @@ struct Core {
             file_run->stage(first);
             for (const auto& item : rest) file_run->stage(item);
         };
+        std::string publication_hold;
         auto drain_writer = [&](FeedSink& writer, const std::string& shard, bool all) {
             auto batch = [&](json::Value receipt) {
                 if (spec.jetstream_shards && !shard.empty()) receipt.set("site_id", shard);
@@ -1040,6 +1057,7 @@ struct Core {
                 } while (all);
             } catch (const SinkRefused& e) {
                 json::Value failure = json::Value::object();
+                if (publishing) publication_hold = e.code();
                 failure.set("refused", e.code());
                 batch(std::move(failure));
             } catch (const std::exception&) {
@@ -1060,6 +1078,10 @@ struct Core {
             taken_over = take_over_archive(*state, spec, run_decisions, watch_files.has_value(),
                                            [&](const json::Value& item) { sink.stage(source, item, {}, RawBody{}); });
         drain(true);
+        if (!publication_hold.empty())
+            return error_line(publication_hold, "resolve the prior publication before collecting");
+        if (!sc.publication_pin.empty() && publication::Ledger(*state).pending().full(publishing->limits))
+            return error_line("publication_backpressure", "drain the publisher before collecting");
         if (watch_files && !private_store) {
             const auto waiting = state->archive_delivery(spec.watch_id);
             if (waiting && !(resumable && waiting->run_id == run_id)) {
@@ -1680,6 +1702,9 @@ int cmd_preflight(const Options& o) {
     const auto capabilities = collection_capabilities(o, text_streams, worker.get(), documents.get());
     const auto worker_status = o.worker.empty() ? "unconfigured" : worker ? "ready" : "unavailable";
     bool ready = (o.worker.empty() || worker != nullptr) && search_ready;
+    std::optional<publication::Policy> publishing;
+    if (!o.publication_file.empty())
+        publishing = publication::open(o.publication_file, o.preflight_state.empty() ? o.state : o.preflight_state, o.out);
     std::unique_ptr<State> state;
     if (!o.preflight_state.empty()) {
         try { state = std::make_unique<State>(o.preflight_state, false, true); }
@@ -1691,6 +1716,7 @@ int cmd_preflight(const Options& o) {
         row.set("recipe", std::filesystem::path(path).stem().string());
         try {
             const auto spec = load_spec_file(path);
+            if (publishing) publication::preflight(*publishing, "standing", spec, o.raw_store || spec.publisher_articles);
             const auto* standing = preflight_refusal(o, spec, capabilities, false);
             const bool prefix_pending = !standing && state && pending_prefix_change(*state, o, spec.record_source);
             if (prefix_pending) standing = "standing_prefix_change_pending";
@@ -1709,6 +1735,10 @@ int cmd_preflight(const Options& o) {
             row.set("credential_refusals", std::move(routes.credential_refusals));
             row.set("ok", ok);
             ready = ready && ok;
+        } catch (const publication::Refusal& e) {
+            row.set("ok", false);
+            row.set("reason", e.what());
+            ready = false;
         } catch (const std::exception&) {
             row.set("ok", false);
             row.set("reason", "invalid_recipe");
@@ -1774,6 +1804,10 @@ int cmd_preflight(const Options& o) {
     result.set("native_operations", *capabilities.find("native_operations"));
     result.set("search", std::move(search_status));
     result.set("recipes", std::move(checks));
+    if (publishing) {
+        State db(publishing->state,false,true);
+        result.set("publication", publication::Ledger(db).status(publishing->limits));
+    }
     result.set("standing_spool_prefix", o.local_spool() ? json::Value(o.prefix) : json::Value());
     auto overrides = json::Value::object();
     for (const auto& [source, prefix] : o.source_prefixes) overrides.set(source, prefix);
@@ -1814,6 +1848,7 @@ json::Value options_in_force(const Options& o) {
     text("media_admissions", o.media_admissions);
     text("worker", o.worker.empty() ? "" : py_split(o.worker).front());
     file("delivery_queue", o.delivery_queue);
+    if (!o.publication_file.empty()) file("publication", o.publication_file);
     file("credentials", o.credentials);
     if (o.native_only) v.set("native_only", true);
     file("worker_pool", o.worker_pool);
@@ -1863,6 +1898,7 @@ int cmd_api(const Options& o) {
     signal(SIGTERM, on_signal);
     signal(SIGINT, on_signal);
     Core core(o, true);
+    if (core.publishing) settings.publication = &*core.publishing;
     if (auto* queue = dynamic_cast<QueueStore*>(core.store.get())) {
         if (settings.resources) queue->backlog_limit([limits = settings.resources] { return limits->delivery_limit(); });
         settings.delivery_status = [queue] { return queue->status(); };

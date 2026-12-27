@@ -13,6 +13,7 @@
 #include "media.hpp"
 #include "naver.hpp"
 #include "publisher_state.hpp"
+#include "publication_feed.hpp"
 #include "rx.hpp"
 #include "telegram.hpp"
 #include "util.hpp"
@@ -314,7 +315,7 @@ FeedSink::FeedSink(SinkConfig config, ObjectStore& store, State& state, const De
 
 void FeedSink::check_source(const std::string& source) const {
     // The US-persons hold: a held source is never written live without the ruling named.
-    if (store_.live() && std::find(person_sources().begin(), person_sources().end(), source) != person_sources().end() &&
+    if ((store_.live() || !config_.publication_pin.empty()) && std::find(person_sources().begin(), person_sources().end(), source) != person_sources().end() &&
         !person_ruling_given(config_.person_ruling))
         throw SinkRefused(outside_word("person_held"), source + " holds posts by private persons: "
                                        "no live collection until the ruling is named");
@@ -423,7 +424,7 @@ void FeedSink::stage(const std::string& source, const json::Value& first, const 
         static const std::string empty;
         if (!rows.empty()) state_.stage_delivery(destination(comment_queue), source, json::dump(rows), static_cast<long long>(rows.size()),
             keep_original ? raw.sha256 : "", keep_original ? raw.content_type : "", keep_original ? raw.body : empty,
-            config_.mission_evidence);
+            config_.mission_evidence, config_.publication_pin);
     };
     stage(items, false);
     stage(comments, true);
@@ -482,7 +483,8 @@ json::Value FeedSink::drain_queue(const std::string& source, double now, bool co
     const double attempt_at = retry ? pending.front().attempt_at : now;
     const auto day = utc_day(attempt_at);
     const int cap = comments ? *config_.youtube_comment_daily_cap : config_.daily_cap;
-    const bool shared_queue = config_.shared_standing_queue;
+    const auto& pin = pending.front().publication_pin;
+    const bool shared_queue = config_.shared_standing_queue || !pin.empty();
     int room = retry ? 0 : std::min(config_.batch_max_items,
         std::max(0, cap - state_.written_on(source, quota_counter(comments), day)));
     std::vector<json::Value> batch;
@@ -490,6 +492,7 @@ json::Value FeedSink::drain_queue(const std::string& source, double now, bool co
     std::pair<std::string, std::string> batch_run;
     for (auto& next : pending) {
         if ((retry && (!next.count || next.attempt_at != attempt_at)) || (!retry && !room)) break;
+        if (next.publication_pin != pin) break;
         auto decoded = json::parse(next.items);
         auto& items = decoded.as_array();
         // A staged response can span batches. Keep the whole protected response on its admitted route.
@@ -565,13 +568,39 @@ json::Value FeedSink::drain_queue(const std::string& source, double now, bool co
         legacy_comments = static_cast<int>(std::count_if(batch.begin(), batch.end(), [](const json::Value& item) {
             return item.str("collected_via") == "comments";
         }));
+    std::optional<publication::Manifest> grant;
+    try {
+        grant = publication::pinned(config_.publication, pin, source, batch.front(), config_.mission_evidence);
+        if (grant && std::find(person_sources().begin(), person_sources().end(), source) != person_sources().end())
+            publication::require(person_ruling_given(config_.person_ruling), "person_held");
+        if (config_.publication) config_.publication->check_storage();
+    } catch (const publication::Refusal& e) {
+        throw SinkRefused(e.what(), "the queued publication grant must be restored");
+    }
     auto receipt = write_batch(source, std::move(batch), {}, attempt_at, pending, comments);
+    if (grant) {
+        const auto& keys = receipt.find("keys")->as_array();
+        if (keys.size() != 1) throw SinkRefused("publication_batch", "expected one reserved batch");
+        try {
+            publication::inventory(*grant, keys.front(), config_.publication->local(*grant));
+        } catch (const publication::Refusal& e) {
+            throw SinkRefused(e.what(), "the local publication inventory could not be verified");
+        }
+    }
     const int written = static_cast<int>(receipt.integer("written"));
     if (written + duplicates != sent)
         throw SinkRefused("outbox_validation_changed", "pending batch no longer validates");
     receipt.set("duplicates", duplicates);
     if (!config_.receipt_site_id.empty()) receipt.set("site_id", config_.receipt_site_id);
     state_.transaction([&] {
+        if (grant) {
+            try {
+                auto id = publication::Ledger(state_).enqueue(std::move(*grant), *config_.publication);
+                receipt.set("publication_id", id);
+            } catch (const publication::Refusal& e) {
+                throw SinkRefused(e.what(), "external publication is pending");
+            }
+        }
         for (size_t i = 0; i < totals.size(); ++i) state_.settle_delivery(pending[i], totals[i]);
         if (!config_.standing_run_id.empty()) {
             // SQLite can reuse an outbox row ID after the queue empties.

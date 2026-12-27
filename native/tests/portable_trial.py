@@ -1,0 +1,358 @@
+"""Native spool, background publication and independent offline readback."""
+
+import argparse
+import contextlib
+import gzip
+import hashlib
+import json
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+import test_watch_command as watches
+
+INVENTORY = json.loads((Path(__file__).parent / "fixtures/portable.json").read_text())
+SHARED = INVENTORY["shared"]
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def policy(root, producer, targets, grants, **options):
+    state = root / "state"
+    out = root / "out"
+    for folder in state, out:
+        folder.mkdir(mode=0o700, exist_ok=True)
+    return dict(
+        schema="ghimera.publication-config/1",
+        producer=producer,
+        state=str(state),
+        out=str(out),
+        destinations=targets,
+        grants=grants,
+        **options,
+    )
+
+
+def grant(scope, destination, **options):
+    return dict(
+        **scope,
+        destination=destination,
+        id=destination + "-" + scope["mode"],
+        expires_at="2035-04-01T00:00:00Z",
+        originals="required",
+        **options,
+    )
+
+
+def watch_grant(b, path, dest="news", **options):
+    (row,) = b.call("check", path)
+    return grant(
+        dict(
+            mode="standing",
+            subject=row["watch_id"],
+            source=row["record_source"],
+            revision=row["sha256"],
+        ),
+        dest,
+        **options,
+    )
+
+
+def write_policy(config, data):
+    config.write_text(json.dumps(data))
+    config.chmod(0o600)
+
+
+def enable(b, data):
+    config = b.root / "publication.json"
+    write_policy(config, data)
+    (approval,) = b.call("publish", "prepare", config)
+    b.call("publish", "approve", config, approval["review_sha256"])
+    b.call("publish", "check", config)
+    return config
+
+
+def deliver(b, config, watch, run, edition, url="https://one.test/a", extra=()):
+    body = SHARED["original"].format(edition=edition)
+    b.page(url, body)
+    (receipt,) = b.call(
+        "run",
+        *b.options(),
+        "--native-only",
+        "--raw-store",
+        "--publication",
+        config,
+        "--run-id",
+        run,
+        *extra,
+        watch,
+    )
+    feed = receipt["feed"]
+    assert feed["written"] == 1 and not feed["delivery_pending"], receipt
+    (batch,) = feed["batches"]
+    return batch["publication_id"]
+
+
+def objects(stream, manifest):
+    """Independent consumer, using no Ghimera code or SQLite."""
+    assert manifest["schema"] == "ghimera.publication/1"
+    body = {k: v for k, v in manifest.items() if k not in {"sequence", "delivery_id"}}
+    assert (
+        digest(json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode())
+        == manifest["delivery_id"]
+    )
+    members = {}
+    for part in manifest["objects"]:
+        sha = part["sha256"]
+        assert part["key"] == f"objects/{sha[:2]}/{sha}"
+        payload = (stream / part["key"]).read_bytes()
+        assert len(payload) == part["bytes"] and digest(payload) == sha
+        assert part["name"] not in members
+        if part["role"] == "raw":
+            payload = gzip.decompress(payload)
+            assert (
+                len(payload) == part["original_bytes"]
+                and digest(payload) == part["original_sha256"]
+            )
+        members[part["name"]] = payload
+    return members
+
+
+def consume(root, previous):
+    observations = {}
+    articles = set()
+    versions = set()
+    originals = set()
+    deliveries = set()
+    aliases = {}
+    for arrival in SHARED["ordered_with_retry"]:
+        producer = arrival[0]
+        seq = int(arrival[1:])
+        stream = root / f"{producer}/news"
+        manifest = json.loads((stream / f"complete/{seq:020d}.json").read_bytes())
+        members = objects(stream, manifest)
+        assert manifest["sequence"] == seq and manifest["producer"] == producer
+        assert manifest["destination"] == "news" and manifest["mode"] == "standing"
+        assert manifest["delivery_id"] == previous[arrival]
+        assert manifest["records"] == 1 and manifest["format"] == "ghimera.external-item/2"
+        deliveries.add(manifest["delivery_id"])
+        row = json.loads(gzip.decompress(members[manifest["objects"][0]["name"]]))
+        watch = row["watch"]
+        assert watch["run_id"] == arrival and watch["spec_sha256"] == manifest["revision"]
+        expected = SHARED["producers"][producer]
+        article = expected["article"]
+        articles.add(article)
+        assert row["url"] == f"https://one.test/article-{article}"
+        assert (
+            row["version"] == seq and aliases.setdefault(article, row["item_id"]) == row["item_id"]
+        )
+        raw = row["provider_record"]["raw"]
+        fingerprint = digest(members[raw["key"]])
+        assert (
+            fingerprint
+            == watch["body_sha256"]
+            == raw["sha256"]
+            == SHARED["sha256"][expected["versions"][seq - 1]]
+        )
+        obs = (producer, row["item_id"], seq, watch["run_id"])
+        assert observations.setdefault(obs, fingerprint) == fingerprint
+        versions.add((article, fingerprint))
+        originals.add(fingerprint)
+    counts = dict(
+        observations=len(observations),
+        publisher_items=len(articles),
+        publisher_versions=len(versions),
+        source_digests=len(originals),
+        deliveries=len(deliveries),
+        original_links=len(observations),
+    )
+    assert counts == SHARED["counts"] and len(set(aliases.values())) == len(articles)
+    return counts
+
+
+def shared(binary, sample=None):
+    ids = {}
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        unrelated = root / SHARED["unrelated"]["key"]
+        unrelated.parent.mkdir()
+        unrelated.write_text(SHARED["unrelated"]["bytes"])
+        before = unrelated.stat()
+        with contextlib.ExitStack() as stack:
+            nodes = {}
+            for name, fixture in SHARED["producers"].items():
+                b = stack.enter_context(watches.bench())
+                url = "/article-" + str(fixture["article"])
+                watch = b.watch("harbour", path=url, extra="[sites.extraction]\nmin_body_chars=1")
+                config = enable(
+                    b,
+                    policy(
+                        b.root,
+                        name,
+                        [dict(id="news", directory=directory, prefix="approved/")],
+                        [watch_grant(b, watch)],
+                    ),
+                )
+                nodes[name] = (b, config)
+                for index, edition in enumerate(fixture["versions"], 1):
+                    run = name + str(index)
+                    ids[run] = deliver(b, config, watch, run, edition, "https://one.test" + url)
+                assert not (root / f"approved/portable/v1/{name}").exists()
+            processes = [
+                subprocess.Popen([binary, "publish", "run", nodes[name][1]], stdout=subprocess.PIPE)
+                for name in "bca"
+            ]
+            for process in processes:
+                data, _ = process.communicate(timeout=20)
+                assert (
+                    process.returncode == 0 and json.loads(data)["publication"]["pending"] == 0
+                ), data
+            a, config = nodes["a"]
+            a.call("publish", "reconcile", config, ids["a2"])
+            for node, config in nodes.values():
+                (report,) = node.call("publish", "run", config)
+                assert report["verified"] == report["unresolved"] == 0
+        # All producer directories have been removed, including replay fixtures.
+        streams = root / "approved/portable/v1"
+        for name, fixture in SHARED["producers"].items():
+            stream = streams / name / "news"
+            report = json.loads(
+                subprocess.check_output([binary, "publish", "verify", stream], timeout=10)
+            )
+            assert report["records"] == report["originals"] == len(fixture["versions"])
+            if report["records"] > 1:
+                delta = json.loads(
+                    subprocess.check_output(
+                        [binary, "publish", "verify", stream, "--after", "1"], timeout=10
+                    )
+                )
+                assert delta["records"] == 1 and delta["through"] == 2
+        info = consume(streams, ids)
+        assert (
+            before.st_mtime_ns == unrelated.stat().st_mtime_ns
+            and unrelated.read_text() == SHARED["unrelated"]["bytes"]
+        )
+        if sample:
+            shutil.copytree(streams / "a", Path(sample) / "a")
+        return info
+
+
+def pressure():
+    with watches.bench() as b:
+        root = b.root / "receiver"
+        root.mkdir(mode=0o700)
+        recipe = b.watch("harbour")
+        limit = INVENTORY["backlog"]
+        data = policy(
+            b.root,
+            "primary",
+            [dict(id="news", directory=str(root))],
+            [watch_grant(b, recipe)],
+            max_pending=limit["deliveries"],
+            max_bytes=limit["bytes"],
+        )
+        config = enable(b, data)
+        first = deliver(b, config, recipe, "start", "X")
+        second = deliver(b, config, recipe, "edit", "Y")
+        (report,) = b.call("publish", "status", config)
+        assert report["publication"]["pressure"]
+        (run,) = b.call("run", *b.options(), "--raw-store", "--publication", config, recipe)
+        assert run["what"] == "publication_backpressure"
+        independent = b.watch("inland", host="two.test")
+        (run,) = b.call("run", *b.options(), "--raw-store", "--publication", config, independent)
+        assert run["feed"]["written"] == 1
+        assert "publication_id" not in run["feed"]["batches"][0]
+        # A changed approval does not authorize work already staged for another recipient.
+        data["destinations"][0]["prefix"] = "other/"
+        write_policy(config, data)
+        (result,) = b.call("publish", "run", config, code=1)
+        assert result["publication"]["states"] == {"held": 2} and not (root / "other").exists()
+        data["destinations"][0].pop("prefix")
+        write_policy(config, data)
+        for delivery in (second, first):
+            b.call("publish", "reconcile", config, delivery, code=int(delivery == second))
+        b.call("publish", "reconcile", config, second)
+        assert deliver(b, config, recipe, "return", "X") not in {first, second}
+        b.call("publish", "run", config)
+        (report,) = b.call("publish", "verify", root / "portable/v1/primary/news")
+        assert report["records"] == 3
+        rows = sorted(
+            (r for r in b.delivered() if r["watch"]["watch_id"] == "harbour"),
+            key=lambda r: r["version"],
+        )
+        assert [r["version"] for r in rows] == SHARED["holdout"]["versions"]
+        assert [r["watch"]["body_sha256"] for r in rows] == [
+            SHARED["sha256"][k] for k in SHARED["holdout"]["return_to_original"]
+        ]
+        # Removing either mount can't initialize an empty replacement.
+        for key in ("out", "state"):
+            path = Path(data[key])
+            old = path.with_suffix(".old")
+            path.rename(old)
+            b.call("run", *b.options(), "--raw-store", "--publication", config, recipe, code=1)
+            assert not path.exists()
+            path.mkdir(mode=0o700)
+            b.call("run", *b.options(), "--raw-store", "--publication", config, recipe, code=1)
+            assert not list(path.iterdir())
+            path.rmdir()
+            old.rename(path)
+
+
+def request_scope():
+    with watches.bench() as b:
+        target = b.root / "receiver"
+        target.mkdir(mode=0o700)
+        request_file = b.root / "request.json"
+
+        def ask(name):
+            request_file.write_text(watches.ask(name, "https://one.test/asked"))
+
+        ask("answer")
+        b.page("https://one.test/asked", "<article>Asked for</article>")
+        (scope,) = b.call("publish", "request", request_file)
+        recipe = b.watch("harbour")
+        config = enable(
+            b,
+            policy(
+                b.root,
+                "primary",
+                [dict(id=name, directory=str(target)) for name in ("news", "responses")],
+                [watch_grant(b, recipe), grant(scope, "responses")],
+            ),
+        )
+        args = (
+            *b.options(),
+            "--allow-sources",
+            "outlet_fetch",
+            "--raw-store",
+            "--publication",
+            config,
+            request_file,
+        )
+        (result,) = b.call("request", *args)
+        assert result["feed"]["written"] == 1, result
+        ask("unbound")
+        (bad,) = b.call("request", *args)
+        assert bad["what"] == "missing_request_binding", bad
+        (report,) = b.call("publish", "run", config)
+        assert report["verified"] == 1
+        stream = target / "portable/v1/primary"
+        assert not (stream / "news").exists()
+        manifest = json.loads(next((stream / "responses/complete").glob("*.json")).read_bytes())
+        assert all(manifest[key] == value for key, value in scope.items())
+        b.call("publish", "verify", stream / "responses")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("binary")
+    parser.add_argument("--sample")
+    args = parser.parse_args()
+    watches.BINARY = args.binary
+    print(json.dumps(shared(args.binary, args.sample)))
+    pressure()
+    request_scope()
+    print("OK native publication, overlap, replay, pressure, volumes and request binding")

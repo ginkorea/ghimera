@@ -13,6 +13,7 @@
 namespace ghn {
 
 namespace research { class RunService; }
+namespace publication { struct Policy; }
 
 struct RecoveryRule {
     bool hold = true;  // or carry on by itself, while attempts are left
@@ -36,6 +37,7 @@ struct ServiceSettings {
     std::string state_directory;
     std::shared_ptr<Resources> resources;
     std::function<json::Value()> delivery_status;
+    const publication::Policy* publication = nullptr;
     // What a cut-off mission must find unchanged to go on. The limits here are not part of it, so raising
     // max_attempts lets a person take up a mission that used up its attempts.
     std::string policy_sha256() const;

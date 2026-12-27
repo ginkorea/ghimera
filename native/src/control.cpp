@@ -4,6 +4,7 @@
 #include "run_reports.hpp"
 #include "control.hpp"
 #include "operations.hpp"
+#include "publication_queue.hpp"
 
 #include "research_service.hpp"
 #include "triggers.hpp"
@@ -1855,6 +1856,18 @@ Demand Control::demand(const Value& collection) {
 }
 
 std::string Control::blocked(const Value& collection, bool waiting) {
+    if (settings.publication && publication::Ledger(state).pending().full(settings.publication->limits)) {
+        const bool request = collection.integer("max_items") > 0;
+        const bool watch = collection.str("mode") == "standing";
+        const auto config = request ? fetch("watch_request_specs", collection.str("id")) :
+            fetch("revision:" + collection.str("configuration_id"), collection.str("revision"));
+        const auto& spec = request ? config : *config.find("spec");
+        const auto subject = watch || request ? spec.str("watch_id") : "mission-" + collection.str("id");
+        for (const auto& m : settings.publication->grants)
+            if (m.mode == (request ? "request" : watch ? "standing" : "mission") &&
+                m.source == spec.str("record_source") && (m.subject.empty() || m.subject == subject))
+                return "publication_backpressure";
+    }
     if (settings.delivery_status && collection.str("mode") == "standing") {
         const auto reason = settings.delivery_status().str("reason");
         if (!reason.empty()) return reason;
@@ -1920,6 +1933,7 @@ Value Control::operations(const Request& req, const std::vector<std::string>& pa
                 {"max_active_per_profile", settings.max_active_per_profile}, {"max_active_per_source", settings.max_active_per_source}})}});
         if (settings.resources) report.set("scheduler", settings.resources->status());
         if (settings.delivery_status) report.set("delivery_queue", settings.delivery_status());
+        if (settings.publication) report.set("publication", publication::Ledger(state).status(settings.publication->limits));
         if (settings.runs) report.set("research", settings.runs->health());
         report.set("alerts", ops::alerts(report));
         return report;

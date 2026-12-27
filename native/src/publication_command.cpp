@@ -6,6 +6,7 @@
 #include "publication_worker.hpp"
 #include "collector_lease.hpp"
 #include "record_json.hpp"
+#include "spec.hpp"
 
 namespace ghn::publication {
 namespace {
@@ -42,6 +43,15 @@ int command(const std::vector<std::string>& args, const std::atomic<bool>& stop,
             return 0;
         }
         require(args.size() == 2 || (args.size() == 3 && (args[0] == "approve" || args[0] == "reconcile")), "usage");
+        if (args[0] == "request") {
+            const auto request = watch_request_from_value(json::parse(bounded_read(args[1], 1 << 20)));
+            out << json::dump(ai::fields({{"mode", "request"},
+                                          {"source", request.spec.record_source},
+                                          {"subject", request.spec.watch_id},
+                                          {"revision", request.spec.digest}}))
+                << '\n';
+            return 0;
+        }
         const auto p = Policy::load(args[1]);
         if (args[0] == "serve" || args[0] == "run" || (args[0] == "reconcile" && args.size() == 3))
             return work(p, args[0], args.size() == 3 ? args[2] : "", stop, out);
@@ -79,8 +89,10 @@ int command(const std::vector<std::string>& args, const std::atomic<bool>& stop,
     }
     auto error = ai::fields({{"ok", false}, {"reason", code}});
     if (code == "usage")
-        error.set("usage", "publish verify STREAM [--after N] [--through N] | prepare|review|check|status CONFIG | "
-                           "approve CONFIG SHA256 | run|serve CONFIG | reconcile CONFIG DELIVERY_ID");
+        error.set(
+            "usage",
+            "publish request FILE | verify STREAM [--after N] [--through N] | prepare|review|check|status CONFIG | "
+            "approve CONFIG SHA256 | run|serve CONFIG | reconcile CONFIG DELIVERY_ID");
     out << json::dump(error) << '\n';
     return 1;
 }

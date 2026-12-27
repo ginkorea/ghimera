@@ -19,6 +19,8 @@
 
 namespace ghn {
 
+namespace publication { struct Policy; }
+
 class ObjectStore {
 public:
     virtual ~ObjectStore() = default;
@@ -96,6 +98,8 @@ struct SinkConfig {
     // The decisions an item is checked against, by the watch and run that read it; the sink's own when unset.
     std::function<std::shared_ptr<const Decisions>(const std::string& watch, const std::string& run)> decisions_of;
     std::string receipt_site_id;
+    const publication::Policy* publication = nullptr;
+    std::string publication_pin;
 };
 
 inline std::string standing_delivery_receipts(const std::string& run_id) {
