@@ -11,6 +11,8 @@ The [Milestone 11 implementation goal](MILESTONE-11-GOAL.md) carries forward
 the archive, document and media priorities and the research capacity and
 disclosure checks from Milestone 10. See the [measured results](MILESTONE-11.md)
 and [configuration and operating limits](ARTIFACTS.md).
+The [Milestone 12 implementation goal](MILESTONE-12-GOAL.md) turns
+the remaining resilience and scale checks into an ordered work plan.
 
 ## Goal
 
@@ -247,13 +249,19 @@ and all earlier qualification gates as controls.
    backup with pending and completed work, then roll back an upgrade.
    Compare every digest, cited version, grant, quota debit and delivery key
    against an uninterrupted control. Require no unexpected retry or loss.
+   Move the private content store to a second host and verify sealed
+   citations offline. Test stale backups against later revocations and
+   external receipts. Hold uncertain outcomes until reconciled.
 2. **Retention and capacity.** Run at least three cycles of 20 admitted
    studies plus overflow using one research worker. Race direct admissions
    against pending returns. Reclaim only inactive, verified state and
    unreferenced partial files. Verify that a full queue spends no additional
    units, accepted work drains, earlier keys cannot re-execute, and every
    retained reference still verifies offline. Report queue depth, oldest
-   wait, disk use and time to completion per cycle.
+   wait, disk use and time to completion per cycle. Reuse the same 20
+   retained-job slots across cycles. For the unchanged metered fixture
+   require 40 private records, 21 watch versions and 80 units per cycle.
+   Retry old keys after cleanup and verify no new acquisition or delivery.
 3. **Freshness and hardware.** Reproduce the blocked-host and 4,000-row
    tests, then sustain mixed collection for at least 24 hours on physical
    ARM64 and x86-64 hosts including a constrained board. Test independent
@@ -261,7 +269,10 @@ and all earlier qualification gates as controls.
    the independent scheduled watch to deliver before releasing the blocked
    origin and all eligible edits within three polls without violating
    per-host limits. Report CPU, memory, write traffic, retained bytes,
-   open files and p95 lag by mode. Consider distributed work only if the
+   open files and p95 lag by mode. Exercise approved configuration changes,
+   rollback, worker failures and delivery outages during the run. Verify
+   pinned jobs, bounded backlog and eventual delivery after recovery.
+   Consider distributed work only if the
    measured single-host ceiling misses the approved workload.
 4. **Large collections and format boundaries.** Measure repeated scanning
    of large approved indexes, gzip exports and manifests. Test cross-file
@@ -270,12 +281,21 @@ and all earlier qualification gates as controls.
    inventory, compare request and storage costs and verify every original,
    locator and parent through restart. Require explicit refusals for
    unsupported encodings, encrypted media and unavailable members.
+   Compare restart costs with an uninterrupted scan. Reduce measured
+   repeat work with version-bound checkpoints. Verify changed indexes,
+   releases and validators invalidate incompatible progress.
 5. **Disclosure and replay.** Exercise separate store and journal recipients
    through policy revocation, restoration and relocation of pinned files.
    Require zero hidden bytes outside approved stores. Any future excerpt-only
    route must pass the restricted-sheet test with no original or hidden
    text at the recipient, including logs, caches and replay files. Until
    then keep the full-container refusal.
+
+Record the revision, hardware, resources, actual elapsed time, fault
+boundaries, omissions and pass or failure for every qualification run.
+Separate short runs and emulation from physical endurance results.
+Write a local readiness assessment for each tested deployment class
+with explicit blockers for unverified requirements.
 
 ## How to measure the limit
 
