@@ -112,6 +112,8 @@ if [[ ${GHIMERA_CLANG_CHECKS:-0} == 1 ]]; then
 fi
 echo "All local checks passed for $(cat "$work/commit") on $(cat "$work/platform")" > "$work/result"
 "$python" scripts/qualification_report.py "$work" > "$work/summary.json"
+# Replay the stored software summary through the hardware attachment path.
+"$python" scripts/qualification_report.py "$work" --sustained "$work/mixed.jsonl" >/dev/null
 cat "$work/result"
 if [[ ${GHIMERA_PHYSICAL_ENDURANCE:-0} == 1 ]]; then
     "$python" scripts/sustained.py "$binary" --with-faults | tee "$work/sustained.jsonl"
