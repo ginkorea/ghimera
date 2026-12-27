@@ -508,6 +508,26 @@ def coverage(work):
     )
 
 
+def inode_pressure(path):
+    plan = json.loads((FIXTURES / "resilience-inodes.json").read_bytes())
+    watch = plan["watch"]
+    reading = single(path)
+    require(
+        0 < reading["delivery_free_bytes"] <= plan["delivery"]["volume_bytes"]
+        and 0 < reading["backup_free_bytes"] <= plan["backup"]["volume_bytes"]
+        and reading["watch"] == watch["deliveries"]
+        and reading["versions"] == watch["versions"]
+        and reading["replay_candidates"] == watch["source_requests_after_kill"]
+        and reading["independent"] == plan["independent"]["deliveries"]
+        and reading["pending"] == plan["pending_after_recovery"]
+        and reading["raw_links"] == plan["verified_raw_links"]
+        and reading["failed_publications"] == plan["failed_publications"]
+        and reading["verified"] == plan["verified_snapshots"],
+        "incomplete recovery after inode exhaustion",
+    )
+    return reading
+
+
 def pressure_cuts(path):
     spec = json.loads((FIXTURES / "resilience-pressure.json").read_bytes())
     cases = [f"{edge}-{event}" for event in spec["events"] for edge in spec["edges"]]
@@ -785,6 +805,8 @@ def summarize(work, sustained, physical):
         "continuous run controls missing",
     )
     recovery_checks = recovery(work)
+    if "native/tests/fixtures/resilience-inodes.json" in run["fixtures"]:
+        recovery_checks["inode_pressure"] = inode_pressure(work / "inode-pressure.log")
     (local,) = [item for item in recovery_checks["upgrade"]["relocation"] if not item["emulated"]]
     require(
         local["binary_sha256"] == digest(binary), "isolated restore used a different executable"
@@ -801,9 +823,9 @@ def summarize(work, sustained, physical):
         for path in sorted(work.iterdir())
         if path.is_file() and path.suffix in (".log", ".jsonl") and path.name != "sustained.jsonl"
     }
-    tests = coverage(work)
+    evidence_checks = coverage(work)
     if "native/tests/fixtures/resilience-relocation.json" in run["fixtures"]:
-        tests["relocated_history"] = relocated_history(
+        evidence_checks["relocated_history"] = relocated_history(
             work / "history-exhaustive.log", bool(run["strace_sha256"])
         )
     return dict(
@@ -815,7 +837,7 @@ def summarize(work, sustained, physical):
         binary_sha256=digest(binary),
         tests=suites(work, run["clang_checks"]),
         installation=installed,
-        coverage=tests,
+        coverage=evidence_checks,
         scheduled=scheduled(work / "scheduled.jsonl", binary),
         arrivals=arrivals(
             work / "arrivals.jsonl", run["previous_sha256"]["ghimera-native"], digest(binary)

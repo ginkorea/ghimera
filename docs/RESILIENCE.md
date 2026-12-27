@@ -326,6 +326,24 @@ failed writes and check its response. Use the guest trial for actual
 user quota exhaustion and interruption of the entire guest. None of
 these tests fills the host volume.
 
+A filesystem can have free blocks and no remaining file entries. Run
+`scripts/check-inode-pressure.sh STAGE` on a test host with bubblewrap,
+unprivileged user namespaces and util-linux (`unshare`, `mount` and
+`setpriv`). The test creates two tiny tmpfs mounts inside a nested
+user namespace and drops all capabilities before starting the service.
+It exhausts the output volume's 64 inodes, checks the independent mission
+still finishes, kills the service and removes the edited source. A delivery
+retry must recover the original version chain without acquisition. The
+second mount has 192 inodes. The test leaves two for backup staging,
+requires refusal without a published copy, frees the reservations and
+verifies both the previous snapshot and the retry.
+
+Set `min_free_inodes` and `min_temp_free_inodes` alongside the byte
+reserves. Check `df -i` on output and backup volumes separately. These
+can be on different mounts from the collector database and scratch space.
+Use the [inventory](../native/tests/fixtures/resilience-inodes.json) to
+compare the watch, private deliveries and pending counts.
+
 ## Research retention trial
 
 Run `python scripts/benchmark_audit.py STAGE/bin/ghimera-native` for a
