@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import shutil
 import signal
 import threading
 from pathlib import Path
@@ -17,7 +18,18 @@ from control_transfers import CHUNK, FILM, checkpoint, film_source
 from relocated_bundle import verify_offline
 
 
-def qualify(binary, previous, *, isolated=False, alternate=None):
+def export_guest(binary, destination, root, stale, digest, run):
+    """Transfer the synthetic witness and both source snapshots to the guest."""
+    destination.mkdir(mode=0o700)
+    latest = maintenance(binary, "bundle", "backup", root, destination / "snapshot", "--apply")
+    shutil.copytree(root, destination / "current")
+    shutil.copytree(stale, destination / "older")
+    (destination / "review.json").write_text(
+        json.dumps(dict(digest=latest["sha256"], older=digest, study=run))
+    )
+
+
+def qualify(binary, previous, *, isolated=False, alternate=None, guest=None):
     with research_fixture(previous) as (f, server, base):
         server.RequestHandlerClass = Publisher
         server.calls, server.change = [], False
@@ -106,6 +118,8 @@ def qualify(binary, previous, *, isolated=False, alternate=None):
             with fenced(f) as root:
                 audit = maintenance(binary, "bundle", "audit", root)
                 assert audit["pending_deliveries"] == audit["partial_transfers"] == 0
+                if guest:
+                    export_guest(binary, guest, root, before, pending["sha256"], study["run_id"])
             print(
                 json.dumps(
                     dict(
@@ -130,6 +144,9 @@ if __name__ == "__main__":
         "--isolated", action="store_true", help="verify a relocated package with bubblewrap"
     )
     parser.add_argument("--alternate", nargs=3, type=Path, metavar=("CLI", "QEMU", "SYSROOT"))
+    parser.add_argument(
+        "--guest", type=Path, help="new private folder for the synthetic guest trial"
+    )
     args = parser.parse_args()
     if not __debug__:
         parser.error("qualification requires assertions")
@@ -138,4 +155,5 @@ if __name__ == "__main__":
         str(args.previous.resolve()),
         isolated=args.isolated or args.alternate is not None,
         alternate=args.alternate,
+        guest=args.guest,
     )

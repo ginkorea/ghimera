@@ -89,63 +89,72 @@ def verify_offline(binary, current, archive, digest, run_id, alternate=None):
                 timeout=90,
                 capture_output=True,
             )
-            if refuse:
-                assert result.returncode == 1, result.returncode
-                assert b"delegated source, scope or receipt" in result.stdout, result.stdout
-            else:
-                assert result.returncode == 0, (
-                    result.returncode,
-                    result.stderr[:500],
-                    result.stdout[:500],
-                )
-            return result.stdout
 
-        restore = (
-            "maintenance",
-            "bundle",
-            "restore",
-            "/snapshot",
-            "/vault/copy",
-            digest,
-            "--current",
-            "/current",
+            return checked_output(result, refuse)
+
+        return restore_and_check(execute, Path(scratch), target, digest, run_id, bool(alternate))
+
+
+def checked_output(result, refuse):
+    if refuse:
+        assert result.returncode == 1, result.returncode
+        assert b"delegated source, scope or receipt" in result.stdout, result.stdout
+    else:
+        assert result.returncode == 0, (
+            result.returncode,
+            result.stderr[:500],
+            result.stdout[:500],
         )
-        preview = json.loads(execute(*restore, witness=True))
-        assert preview["current_matches"] and not preview["applied"]
-        applied = json.loads(
-            execute(*restore, "--reconciled", preview["review_digest"], "--apply", witness=True)
-        )
-        assert applied["applied"] and applied["sha256"] == digest
-        audit = json.loads(execute("maintenance", "bundle", "audit", "/vault/copy"))
-        assert audit["checked_research_archives"] == 1 and audit["checked_batches"] == 2
-        assert audit["original_references"] == 2 and audit["private_objects"] == 1
-        assert not audit["pending_deliveries"]
-        replay = (
-            "research",
-            "--bindings",
-            "/vault/copy/authority/bindings.json",
-            "--check",
-            f"/vault/copy/research/{run_id}.output",
-            "--with-records",
-            "--journal-directory",
-            "/vault/copy/runs",
-        )
-        execute(*replay)
-        (original,) = (Path(scratch) / "copy/originals").iterdir()
-        with original.open("r+b") as stream:
-            old = stream.read(1)
-            stream.seek(0)
-            stream.write(bytes([old[0] ^ 1]))
-            stream.flush()
-            execute(*replay, refuse=True)
-            stream.seek(0)
-            stream.write(old)
-        execute(*replay)
-        return dict(
-            binary_sha256=hashlib.sha256(target.read_bytes()).hexdigest(),
-            emulated=bool(alternate),
-            checked_batches=audit["checked_batches"],
-            checked_archives=audit["checked_research_archives"],
-            references=audit["original_references"],
-            substitution_refused=True,
-        )
+    return result.stdout
+
+
+def restore_and_check(execute, scratch, target, digest, run_id, emulated):
+    restore = (
+        "maintenance",
+        "bundle",
+        "restore",
+        "/snapshot",
+        "/vault/copy",
+        digest,
+        "--current",
+        "/current",
+    )
+    preview = json.loads(execute(*restore, witness=True))
+    assert preview["current_matches"] and not preview["applied"]
+    applied = json.loads(
+        execute(*restore, "--reconciled", preview["review_digest"], "--apply", witness=True)
+    )
+    assert applied["applied"] and applied["sha256"] == digest
+    audit = json.loads(execute("maintenance", "bundle", "audit", "/vault/copy"))
+    assert audit["checked_research_archives"] == 1 and audit["checked_batches"] == 2
+    assert audit["original_references"] == 2 and audit["private_objects"] == 1
+    assert not audit["pending_deliveries"]
+    replay = (
+        "research",
+        "--bindings",
+        "/vault/copy/authority/bindings.json",
+        "--check",
+        f"/vault/copy/research/{run_id}.output",
+        "--with-records",
+        "--journal-directory",
+        "/vault/copy/runs",
+    )
+    execute(*replay)
+    (original,) = (scratch / "copy/originals").iterdir()
+    with original.open("r+b") as stream:
+        old = stream.read(1)
+        stream.seek(0)
+        stream.write(bytes([old[0] ^ 1]))
+        stream.flush()
+        execute(*replay, refuse=True)
+        stream.seek(0)
+        stream.write(old)
+    execute(*replay)
+    return dict(
+        binary_sha256=hashlib.sha256(target.read_bytes()).hexdigest(),
+        emulated=emulated,
+        checked_batches=audit["checked_batches"],
+        checked_archives=audit["checked_research_archives"],
+        references=audit["original_references"],
+        substitution_refused=True,
+    )
