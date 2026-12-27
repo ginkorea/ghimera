@@ -45,6 +45,33 @@ std::string pinned(int fd) {
     return "/proc/self/fd/" + std::to_string(fd);
 }
 
+// A public key appears only after all bytes, content checks and a fresh
+// authorization. Anonymous staging also disappears on SIGKILL. Filesystems
+// without O_TMPFILE use the existing exclusive, same-directory writer.
+template <class Write, class Authorize>
+bool anonymous_publish(int parent, const std::string& leaf, Write write, Authorize authorize) {
+    Descriptor staging(::openat(parent, ".", O_TMPFILE | O_WRONLY | O_CLOEXEC, 0600));
+    if (!staging) {
+        if (errno == EOPNOTSUPP || errno == EINVAL || errno == EISDIR || errno == ENOSYS) return false;
+        throw Refusal("recipient_unavailable");
+    }
+    write([&](std::string_view bytes) {
+        while (!bytes.empty()) {
+            const auto count = ::write(staging.get(), bytes.data(), bytes.size());
+            if (count < 0 && errno == EINTR) continue;
+            require(count > 0, "recipient_unavailable");
+            bytes.remove_prefix(static_cast<size_t>(count));
+        }
+    });
+    require(!::fchmod(staging.get(), 0600) && !::fsync(staging.get()), "recipient_unavailable");
+    authorize();
+    require(!::linkat(AT_FDCWD, pinned(staging.get()).c_str(), parent, leaf.c_str(), AT_SYMLINK_FOLLOW) ||
+                errno == EEXIST,
+            "recipient_unavailable");
+    require(!::fsync(parent), "recipient_unavailable");
+    return true;
+}
+
 struct Recipient {
     const Policy& p;
     const Manifest& m;
@@ -70,7 +97,7 @@ struct Recipient {
     }
 
     // An absent key can be created. Every other failure must stop publication.
-    bool matches(const std::string& key, const std::string& sha, long long bytes) const {
+    bool matches(const std::string& key, const std::string& sha, long long bytes, bool resume = false) const {
         auto name = prefix + key;
         if (s3) {
             auto result = s3->probe_sha256(name, bytes);
@@ -91,27 +118,35 @@ struct Recipient {
             struct stat info{};
             require(!::fstat(fd, &info) && S_ISREG(info.st_mode) && info.st_size == bytes, "recipient_conflict");
             require(sha256_file(file.get(), bytes) == sha, "recipient_conflict");
+            // A lost reply could be a crash between link and directory sync.
+            if (resume) require(!::fsync(parent.get()), "recipient_unavailable");
         }
         return true;
     }
 
     void payload(const Member& member, const Locate& locate) const {
         auto key = object_key(member.sha256);
-        if (matches(key, member.sha256, member.bytes)) return;
-        auto file = open_member(locate(member), member.bytes);
-        require(sha256_file(file.get(), member.bytes) == member.sha256, "local_substitution");
+        if (matches(key, member.sha256, member.bytes, true)) return;
+        const auto path = locate(member);
         check();
-        if (s3) {
-            s3->put_new_file(prefix + key, file.get(), member.bytes, member.sha256, "application/octet-stream");
-        } else {
-            auto parent = parent_at(root.get(), prefix + key, true);
-            create_exclusive(pinned(parent.get()) + "/" + member.sha256, file.get(), member.bytes);
+        auto parent = s3 ? Descriptor{} : parent_at(root.get(), prefix + key, true);
+        auto stream = [&](const Block& write) {
+            require(read_member(path, member.bytes, write) == member.sha256, "local_substitution");
+        };
+        if (s3 || !anonymous_publish(parent.get(), member.sha256, stream, [&] { check(); })) {
+            auto file = open_member(path, member.bytes);
+            require(sha256_file(file.get(), member.bytes) == member.sha256, "local_substitution");
+            check();
+            if (s3)
+                s3->put_new_file(prefix + key, file.get(), member.bytes, member.sha256, "application/octet-stream");
+            else
+                create_exclusive(pinned(parent.get()) + "/" + member.sha256, file.get(), member.bytes);
         }
         require(matches(key, member.sha256, member.bytes), "missing_payload");
     }
 
-    bool complete(const std::string& wire) const {
-        return matches(completion_key(m.sequence), sha256_hex(wire), wire.size());
+    bool complete(const std::string& wire, bool resume = false) const {
+        return matches(completion_key(m.sequence), sha256_hex(wire), wire.size(), resume);
     }
 
     void publish(const std::string& name, const std::string& wire) const {
@@ -121,7 +156,9 @@ struct Recipient {
             s3->put_new(key, wire, "application/json");
         } else {
             auto parent = parent_at(root.get(), key, true);
-            create_exclusive(pinned(parent.get()) + "/" + fs::path(key).filename().string(), wire);
+            const auto name = fs::path(key).filename().string();
+            if (!anonymous_publish(parent.get(), name, [&](const Block& write) { write(wire); }, [&] { check(); }))
+                create_exclusive(pinned(parent.get()) + "/" + name, wire);
         }
     }
 
@@ -129,7 +166,7 @@ struct Recipient {
         const std::string key = "producer.json";
         const auto wire = m.owner();
         const auto hash = sha256_hex(wire);
-        if (matches(key, hash, wire.size())) return;
+        if (matches(key, hash, wire.size(), claim)) return;
         require(claim, "missing_producer");
         publish(key, wire);
         require(matches(key, hash, wire.size()), "missing_producer");
@@ -151,7 +188,7 @@ void transfer(const Policy& p, Ledger& queue, const Ticket& t, const std::atomic
     Recipient recipient(p, m);
     // The sender may have lost the reply to the final create. Read first,
     // including on the first attempt from a newly restored installation.
-    if (recipient.complete(t.wire)) {
+    if (recipient.complete(t.wire, true)) {
         recipient.owner(false);
         recipient.check_members();
         queue.begin(t);

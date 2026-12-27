@@ -173,6 +173,16 @@ int __wrap_renameat2(int from, const char* old, int to, const char* path, unsign
 
 int __real_linkat(int, const char*, int, const char*, int);
 int __wrap_linkat(int from, const char* old, int to, const char* path, int flags) {
+    if (std::string_view(old).starts_with("/proc/self/fd/") && descriptor_matches(to, "/portable/v1/")) {
+        auto leaf = std::string_view(path);
+        const auto kind = leaf == "producer.json"   ? "stream-owner"
+                          : leaf.ends_with(".json") ? "completion"
+                                                    : "recipient-payload";
+        interrupt("before-", kind);
+        const auto rc = __real_linkat(from, old, to, path, flags);
+        if (!rc) interrupt("after-", kind);
+        return rc;
+    }
     bool publish = std::string_view(old).starts_with(".partial-");
     if (publish) interrupt("before-", "original");
     int result = __real_linkat(from, old, to, path, flags);

@@ -114,10 +114,18 @@ def migration(current, old, fault, point):
         (held,) = b.call("publish", "transfer", c, SOURCE)
         assert not held["applicable"] and not held["ready_to_switch"]
         if point.endswith(
-            ("publication-intent", "completion", "publication-exposed", "publication-verified")
+            (
+                "publication-intent",
+                "stream-owner",
+                "recipient-payload",
+                "completion",
+                "publication-exposed",
+                "publication-verified",
+            )
         ):
             cut(fault, point, "publish", "run", c)
         (drain,) = b.call("publish", "run", c)
+        assert not list(remote.rglob(".ghimera-object-*"))
         assert drain["publication"]["pending"] == 0
         pending = transfer(b, c)
         assert pending["archive"] == 1 and not pending["admit"] and not pending["ready_to_switch"]
@@ -225,6 +233,8 @@ if __name__ == "__main__":
         "publication-queue",
         "archive-batch",
         "publication-intent",
+        "stream-owner",
+        "recipient-payload",
         "completion",
         "publication-exposed",
         "publication-verified",
@@ -232,5 +242,5 @@ if __name__ == "__main__":
         for side in ("before-", "after-"):
             migration(args.current, args.previous, args.fault, side + event)
     print(
-        "OK old outbox, destination substitution, 14 process cuts, rollback and edit after resume"
+        "OK old outbox, destination substitution, 18 process cuts, rollback and edit after resume"
     )
