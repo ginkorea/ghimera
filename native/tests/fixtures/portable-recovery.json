@@ -9,7 +9,7 @@
     "symlink", "revoked", "prior_destination", "unrelated_source"
   ],
   "terminations": [
-    "intent", "writer_fence", "seal", "release", "claim", "publication", "confirmation"
+    "intent", "writer_fence", "seal", "release", "claim", "publication", "confirmation", "vote"
   ],
   "expected": {
     "minted_installations_per_witness": 1,

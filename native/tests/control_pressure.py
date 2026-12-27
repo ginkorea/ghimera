@@ -75,12 +75,41 @@ def publication():
     assert len(expected) == spec["expected"]["recovered"]
 
 
+def processing():
+    import portable_outbox
+    import portable_processing
+
+    spec = portable_processing.TRIAL
+    expected = set()
+    for event in spec["events"]:
+        for edge in spec["edges"]:
+            point = f"{edge}-{event}"
+            if event == "handoff":
+                portable_processing.handoff(CLI, FAULT, point)
+            else:
+                assert event == "unpack"
+                portable_outbox.exercise(CLI, "/previous", FAULT, point)
+                # Preparing the old delivery also makes a genuine ENOSPC cut.
+                setup = "after-deliver-for-" + point
+                (PROOF / "after-deliver").rename(PROOF / setup)
+                expected.add(setup)
+            assert (PROOF / point).is_dir() and point not in expected
+            expected.add(point)
+            print(json.dumps(dict(exhausted_and_recovered=point)), flush=True)
+    assert {p.name for p in PROOF.iterdir()} == expected
+    assert len(expected) == spec["expected"]["recovered"] + len(spec["edges"])
+
+
 def main():
     root = Path("/trials")
     info = os.statvfs(root)
     assert Path(tempfile.gettempdir()) == root and root.is_mount() and PROOF.is_mount()
     assert root.stat().st_dev != PROOF.stat().st_dev and not list(PROOF.iterdir())
     assert info.f_blocks * info.f_frsize == SPEC["volume_bytes"]
+    if sys.argv[1:] == ["--processing"]:
+        processing()
+        assert not list(root.iterdir()), "unexpected retained test files"
+        return
     if sys.argv[1:] == ["--recovery"]:
         import portable_recovery
 

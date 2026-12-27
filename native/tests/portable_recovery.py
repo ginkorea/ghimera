@@ -309,7 +309,7 @@ def transfer(injected=None, point="", edge="after"):
 
 
 def interruptions():
-    for point in [*TRIAL["terminations"], "vote"]:
+    for point in TRIAL["terminations"]:
         for edge in ("before", "after"):
             yield edge, point
 

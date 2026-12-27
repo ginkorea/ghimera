@@ -198,6 +198,17 @@ int __real_rename(const char*, const char*);
 int __wrap_rename(const char* from, const char* to) {
     const std::string_view path(to);
     const char* event = "";
+    if (selected.ends_with("-handoff") && path.find("/research/") != path.npos && path.ends_with(".json")) {
+        char wire[65536];
+        int fd = ::open(from, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        const auto n = ::read(fd, wire, sizeof wire);
+        if (fd < 0 || n <= 0) std::_Exit(77);
+        ::close(fd);
+        const std::string_view text(wire, n);
+        if (text.find(R"("phase":"handoff_pending")") != text.npos &&
+            text.find(R"("handoff_attempts":1)") != text.npos && text.find(R"("archive":{)") != text.npos)
+            event = "handoff";
+    }
     if (selected.starts_with("after-witness-") || selected.starts_with("before-witness-")) {
         if (path.ends_with("/state/.ghimera-fenced")) event = "witness-writer";
         if (path.ends_with("/current.json")) {
