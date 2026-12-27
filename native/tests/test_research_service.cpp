@@ -339,7 +339,13 @@ TEST(profile_research_admission_is_bounded_and_replayable_after_restart) {
     CHECK(p.service->contains_origin(id, "https://example.org"));
     CHECK(!p.service->contains_origin(id, "https://other.test"));
     const auto legs = p.legs.load();
+    CHECK(!p.service->retire(id, false).find("applied")->as_bool());
+    CHECK_EQ(p.service->health().integer("jobs"), 1);
+    CHECK(p.service->retire(id, true).find("applied")->as_bool());
+    CHECK_EQ(p.service->health().integer("jobs"), 0);
+    CHECK(p.service->contains_origin(id, "https://example.org"));
     p.open();
+    CHECK_EQ(p.service->health().integer("retired"), 1);
     CHECK_EQ(p.service->submit_profile(plan, "event").str("phase"), "completed");
     CHECK_EQ(p.legs.load(), legs);
     const auto decisions = p.dir + "/decisions.toml";

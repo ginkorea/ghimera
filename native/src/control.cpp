@@ -477,6 +477,7 @@ private:
     profiles::Catalog catalog;
     Value rules = Value::object(), research_policies = Value::object();
     bool pending_events = false, draining = false, pending_delegations = false;
+    void refresh_returns();
     Value bindings() const {
         if (!catalog.delegations.size()) return Value::object();
         try { return delegation::bind(catalog, trigger_policy(), research_policies); }
@@ -746,6 +747,13 @@ Value Control::prepare_catalog(const profiles::Catalog& next, Value& policies) c
     return next.plans.empty() ? Value::object() : profiles::bind(next, trigger_policy(), policies);
 }
 
+void Control::refresh_returns() {
+    std::set<std::string> ids;
+    for (const auto& [run, _] : state.control_list("delegation-pending", "", 256)) ids.insert(run);
+    pending_delegations = !ids.empty();
+    if (settings.runs) settings.runs->pending_returns(std::move(ids));
+}
+
 void Control::load_catalog() {
     // Existing file-based deployments keep their restart behavior until the first explicit activation.
     auto current = state.control_get("catalog", "active");
@@ -755,7 +763,7 @@ void Control::load_catalog() {
         if ((saved.is_null() ? "empty" : catalog.revision) != *current) throw SpecError("catalog snapshot mismatch");
     } else catalog = profiles::installed(specs);
     rules = prepare_catalog(catalog, research_policies);
-    pending_delegations = !state.control_list("delegation-pending", "", 1).empty();
+    refresh_returns();
     pending_events = !state.control_list("trigger-pending", "", 1).empty();
     for (const auto& [target, rule] : rules.members()) {
         pending_events |= flag(rule, "enabled");
@@ -960,8 +968,9 @@ Value Control::delegate(const std::string& caller, Value selection, const std::s
             return preview;
         }
         // Pending collections also need a retained research slot when their evidence arrives.
-        if (!settings.runs->has_room(state.control_list("delegation-pending", "", 256).size()))
+        if (!settings.runs->reserve_return(request.parameters.str("run_id")))
             throw BadRequest(409, "research_capacity");
+        pending_delegations = true;  // Reconcile even if the admission transaction rolls back.
         delegation::admit(state, request, key);
     } catch (const SpecError&) { throw BadRequest(409, "delegation_outside_approval"); }
     catch (const std::length_error&) { throw BadRequest(409, "delegation_capacity"); }
@@ -1901,6 +1910,15 @@ Value Control::operations(const Request& req, const std::vector<std::string>& pa
         }
         return result;
     }
+    if (!get && path.size() == 5 && path[3] == "research" && path[4] == "retire") {
+        fields(req.body, {"run_id", "apply"});
+        const auto id = field(req.body, "run_id");
+        if (!settings.runs || state.control_get("delegation-pending", id))
+            throw BadRequest(409, "research_unavailable_or_pending");
+        try { return settings.runs->retire(id, flag(req.body, "apply")); }
+        catch (const std::invalid_argument&) { throw BadRequest(409, "research_not_settled"); }
+        catch (const std::exception&) { throw BadRequest(503, "research_archive_unavailable"); }
+    }
     if (!get && path.size() == 5 && path[4] == "compact") {
         fields(req.body, {"keep", "apply", "after"});
         const auto* count = req.body.find("keep");
@@ -2304,8 +2322,10 @@ void Control::tick(bool stopping) {
     if (stopping && checkpoint_standing_on_stop) stop_standing.store(true);
     for (auto* slot : slots()) finish(*slot);
     if (stopping) return;
-    if (pending_delegations && !draining)
-        pending_delegations = delegation::advance(state, catalog, bindings(), settings.runs.get(), static_cast<long long>(now_seconds()));
+    if (pending_delegations && !draining) {
+        delegation::advance(state, catalog, bindings(), settings.runs.get(), static_cast<long long>(now_seconds()));
+        refresh_returns();
+    }
     if (pending_events && !draining && queue_refusal().empty()) process_events();
     const auto now = now_seconds();
     const bool overlap_sources = flag(capabilities, "parallel_standing_sources");

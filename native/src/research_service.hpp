@@ -9,6 +9,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <set>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -46,7 +47,9 @@ public:
     Value inspect(const std::string& id) const;
     bool contains_origin(const std::string& id, const std::string& origin) const;
     void drain(bool enabled);
-    bool has_room(size_t pending) const;
+    bool reserve_return(const std::string& id);
+    void pending_returns(std::set<std::string> pending);
+    Value retire(const std::string& id, bool apply);
     Value health() const;
     Value manifest() const;
     void closing();  // takes no more work; what runs may finish
@@ -108,6 +111,8 @@ private:
     std::condition_variable_any changed_;
     std::map<std::string, Job> jobs_;
     std::deque<std::string> waiting_;
+    std::set<std::string> reservations_;
+    long long retired_ = 0;
     bool draining_ = false, closing_ = false, cut_off_ = false;
     std::vector<std::thread> workers_;
 };

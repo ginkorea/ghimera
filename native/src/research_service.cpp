@@ -213,6 +213,7 @@ RunService::~RunService() { stop(); }
 void RunService::open_jobs() {
     const Lock lock(mu_);
     for (const auto& entry : std::filesystem::directory_iterator(directory_)) {
+        if (entry.path().extension() == ".retired") ++retired_;
         if (entry.path().extension() != ".json") continue;
         auto job = record::parse("CollectionJob", read_private_file(entry.path().string(), config_.integer("max_manifest_bytes")));
         if (entry.path().filename().string() != job.str("run_id") + ".json") throw std::runtime_error(entry.path().string() + " is another job's file");
@@ -453,7 +454,8 @@ bool RunService::unchanged(const Value& job) const {
 
 Value RunService::request_of(const std::string& run_id) const {
     const auto request = record::parse("ResearchRequest", read_private_file(directory_ + "/" + run_id + ".request", most_input_));
-    const auto& job = jobs_.at(run_id).record;
+    const auto job = inspect(run_id);
+    need(!job.is_null(), "unknown research request");
     need(!given(job, "request_sha256") || job.str("request_sha256") == ai::content_digest_of(request), "the job's question changed");
     return request;
 }
@@ -565,7 +567,13 @@ std::string RunService::preview(const profiles::Plan& plan) const {
 
 Value RunService::inspect(const std::string& id) const {
     const Lock lock(mu_);
-    return jobs_.contains(id) ? jobs_.at(id).record : Value{};
+    if (jobs_.contains(id)) return jobs_.at(id).record;
+    if (id.size() != 32 || id.find_first_not_of("0123456789abcdef") != std::string::npos) return {};
+    const auto path = directory_ + "/" + id + ".retired";
+    if (!std::filesystem::exists(std::filesystem::symlink_status(path))) return {};
+    auto job = record::parse("CollectionJob", read_private_file(path, config_.integer("max_manifest_bytes")));
+    need(job.str("run_id") == id && job.str("phase") == "completed", "invalid retired research job");
+    return job;
 }
 
 bool RunService::contains_origin(const std::string& id, const std::string& origin) const {
@@ -617,8 +625,8 @@ Value RunService::enqueue(const Value& request, const Recipe& recipe, const std:
     const auto snapshot = key.empty() ? "" : json::dump(recipe.raw);
     const auto policy = key.empty() ? policy_ : binding(snapshot, text);
     need(approved.empty() || approved == policy, "research access changed since review");
-    if (!key.empty() && jobs_.contains(run_id)) {
-        const auto& held = jobs_.at(run_id).record;
+    if (const auto held = inspect(run_id); !held.is_null()) {
+        need(!key.empty(), "duplicate run id");
         need(held.str("policy_sha256") == policy && request_of(run_id) == request, "profile admission key conflict");
         return held;
     }
@@ -627,7 +635,8 @@ Value RunService::enqueue(const Value& request, const Recipe& recipe, const std:
         need(pressure.empty(), pressure);
     }
     need(!draining_, "the service is draining");
-    need(static_cast<long long>(jobs_.size()) < config_.integer("max_jobs"), "research.max_jobs jobs are kept already");
+    const auto occupied = jobs_.size() + reservations_.size() - reservations_.count(run_id);
+    need(occupied < static_cast<size_t>(config_.integer("max_jobs")), "research.max_jobs jobs are kept or reserved already");
     static const std::map<std::string, const char*> forms{{"", "1"}, {"1", "2"}, {"3", "2"}, {"2", "3"}, {"4", "5"}, {"5", "6"}, {"6", "7"}, {"7", "8"}};
     const auto form = recovery_form(config_);
     auto job = fields({{"schema", std::string("ghimera.collection-job/") + forms.at(form)}, {"run_id", run_id}, {"policy_sha256", policy}, {"recipe_sha256", record::digest(recipe.record)}, {"phase", "queued"}, {"updated_at", now_seconds()}});
@@ -650,6 +659,7 @@ Value RunService::enqueue(const Value& request, const Recipe& recipe, const std:
         jobs_.erase(run_id);
         throw;
     }
+    reservations_.erase(run_id);
     launch(run_id);
     return held.record;
 }
@@ -779,9 +789,10 @@ ApiReply RunService::route(const std::string& method, const std::vector<std::str
     if (post && what == "observe-model-unknown") return reply(200, unknown_call(run_id, body, false));
     if (post && what == "reconcile-model") return reply(200, unknown_call(run_id, body, true));
     Lock lock(mu_);
-    if (get && what.empty()) return reply(200, at(run_id).record);
-    if (get && what == "coverage") {
-        const auto job = at(run_id).record;
+    if (get && (what.empty() || what == "coverage")) {
+        const auto job = inspect(run_id);
+        need(!job.is_null(), "there is no such run");
+        if (what.empty()) return reply(200, job);
         lock.unlock();
         if (!given(job, "archive")) {
             auto report = Coverage{}.report(job.str("failure") == "interrupted");
@@ -835,9 +846,50 @@ void RunService::drain(bool enabled) {
     draining_ = enabled;
 }
 
-bool RunService::has_room(size_t pending) const {
+bool RunService::reserve_return(const std::string& id) {
     const Lock lock(mu_);
-    return !closing_ && !draining_ && jobs_.size() + pending < static_cast<size_t>(config_.integer("max_jobs"));
+    if (closing_ || draining_ || jobs_.size() + reservations_.size() >= static_cast<size_t>(config_.integer("max_jobs")))
+        return false;
+    return reservations_.insert(id).second;
+}
+
+void RunService::pending_returns(std::set<std::string> pending) {
+    const Lock lock(mu_);
+    std::erase_if(pending, [&](const auto& id) { return jobs_.contains(id); });
+    reservations_ = std::move(pending);
+}
+
+// Release a scheduler slot only. Keep the immutable manifest, inputs, log,
+// journal, result and delivery proof for lookup and admission-key replay.
+Value RunService::retire(const std::string& id, bool apply) {
+    Lock lock(mu_);
+    const auto job = inspect(id);
+    need(!job.is_null(), "unknown research run");
+    auto report = fields({{"run_id", id}, {"applied", false}, {"retired", !jobs_.contains(id)}});
+    if (!jobs_.contains(id)) return report;
+    need(!at(id).active && job.str("phase") == "completed" && given(job, "archive") &&
+         !given(job, "recovery_hold"), "only completed, settled research can be retired");
+    lock.unlock();
+    if (given(job, "delivery_id"))
+        need(outbox_ && outbox_->state(job.str("delivery_id")).acknowledged.has_value(), "delivery not acknowledged");
+    const auto held = read_archive(output(id), most_result_);
+    need(held.receipt == *job.find("archive"), "research archive receipt mismatch");
+    report.set("result_bytes", held.receipt.integer("result_bytes"));
+    report.set("action", "retain_evidence_release_slot");
+    if (!apply) return report;
+    lock.lock();
+    need(!closing_ && at(id).record == job && !at(id).active, "research job changed");
+    const auto prefix = directory_ + "/" + id;
+    need(record::parse("CollectionJob", read_private_file(prefix + ".json", config_.integer("max_manifest_bytes"))) == job,
+         "research manifest changed");
+    if (::renameat2(AT_FDCWD, (prefix + ".json").c_str(), AT_FDCWD, (prefix + ".retired").c_str(), RENAME_NOREPLACE))
+        throw DatabaseError("cannot retire job");
+    jobs_.erase(id);
+    ++retired_;
+    sync_directory(directory_);
+    report.set("applied", true);
+    report.set("retired", true);
+    return report;
 }
 
 Value RunService::health() const {
@@ -866,6 +918,20 @@ Value RunService::health() const {
         for (const auto& hold : kHolds) held.set(hold, holds[hold]);
     }
     out.set("states", states);
+    const auto occupied = static_cast<long long>(jobs_.size() + reservations_.size());
+    out.set("occupied", occupied);
+    out.set("pending_returns", reservations_.size());
+    out.set("retired", retired_);
+    const auto free = std::max(0LL, config_.integer("max_jobs") - occupied);
+    out.set("available", free);
+    double oldest = 0;
+    const auto now = now_seconds();
+    for (const auto& id : waiting_) {
+        const auto* when = jobs_.at(id).record.find("updated_at");
+        if (when && when->is_number()) oldest = std::max(oldest, now - when->as_number());
+    }
+    out.set("oldest_wait_seconds", oldest);
+    out.set("admission", closing_ ? "stopping" : draining_ ? "draining" : free ? "available" : "research_capacity");
     if (given(config_, "recovery")) out.set("adoption_attempts", attempts), out.set("recovery_holds", held);
     return out;
 }

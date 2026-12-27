@@ -162,7 +162,7 @@ def blocked_page(f):
 
 def interrupted_handoff(binary):
     """A conflicting staged research request must never replace the approved return."""
-    with research_fixture(binary) as (f, server, base):
+    with research_fixture(binary, research_jobs=1) as (f, server, base):
         catalog, file, options = setup(f, server, base)
         rule = catalog["delegations"]["notices"]
         rule.update(max_units=2)
@@ -180,6 +180,12 @@ def interrupted_handoff(binary):
             job = request(f.sock, start, payload, 202)
             route = "delegations/" + job["run_id"]
             wait_until(lambda: request(f.sock, route), lambda r: r.get("unsettled_attempt") == 2)
+            capacity = request(f.sock, "operations")["research"]
+            assert capacity["available"] == 0 and capacity["pending_returns"] == 1
+            f.http("POST", "/runs", {"intent": "What happened?", "languages": ["en"]}, status=409)
+            request(
+                f.sock, "operations/research/retire", dict(run_id=job["run_id"], apply=True), 409
+            )
             pending = f.root / "research" / (job["run_id"] + ".request")
             pending.write_text("{}")
             pending.chmod(0o600)
