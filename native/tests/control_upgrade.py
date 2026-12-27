@@ -14,9 +14,10 @@ from control_fixtures import request
 from control_ranges import Publisher
 from control_resilience import fenced, maintenance, refused
 from control_transfers import CHUNK, FILM, checkpoint, film_source
+from relocated_bundle import verify_offline
 
 
-def qualify(binary, previous):
+def qualify(binary, previous, *, isolated=False, alternate=None):
     with research_fixture(previous) as (f, server, base):
         server.RequestHandlerClass = Publisher
         server.calls, server.change = [], False
@@ -74,6 +75,14 @@ def qualify(binary, previous):
                 after, dest = f.root / "settled", f.root / "restored"
                 backup = maintenance(binary, "bundle", "backup", root, after, "--apply")
                 assert backup["partial_transfers"] == backup["partial_files"] == 0
+                relocation = []
+                if isolated:
+                    for target in [None, alternate] if alternate else [None]:
+                        relocation.append(
+                            verify_offline(
+                                binary, root, after, backup["sha256"], study["run_id"], target
+                            )
+                        )
                 recover = ("restore", after, dest, backup["sha256"], "--current", root)
                 token = maintenance(binary, "bundle", *recover)["review_digest"]
                 assert maintenance(binary, "bundle", *recover, "--reconciled", token, "--apply")[
@@ -105,6 +114,7 @@ def qualify(binary, previous):
                         delivered=2,
                         originals=1,
                         stale_refused=True,
+                        relocation=relocation,
                         rollback_replay_requests=0,
                     )
                 ),
@@ -116,7 +126,16 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("previous", type=Path)
+    parser.add_argument(
+        "--isolated", action="store_true", help="verify a relocated package with bubblewrap"
+    )
+    parser.add_argument("--alternate", nargs=3, type=Path, metavar=("CLI", "QEMU", "SYSROOT"))
     args = parser.parse_args()
     if not __debug__:
         parser.error("qualification requires assertions")
-    qualify(str(args.binary.resolve()), str(args.previous.resolve()))
+    qualify(
+        str(args.binary.resolve()),
+        str(args.previous.resolve()),
+        isolated=args.isolated or args.alternate is not None,
+        alternate=args.alternate,
+    )

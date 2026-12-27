@@ -162,6 +162,23 @@ builds that do not understand pending returns, retired manifests or newer
 checkpoints must stay off the current state. Revert only to a compatible,
 verified recovery point after accounting for later approvals and effects.
 
+For an isolated synthetic drill, from the configured development checkout run
+
+```sh
+python native/tests/control_upgrade.py STAGE/bin/ghimera-native PREVIOUS/ghimera-native --isolated
+```
+
+This interrupts a Milestone 11 transfer, finishes it under the new build
+and checks a restored installation under both versions. The isolated restore
+mounts the fenced source read-only except for the writer lock. Replay runs
+in a new mount and network namespace with the source and backup absent.
+The drill verifies a sealed citation, corrupts one byte of a temporary
+original, checks the expected evidence refusal and restores the byte for
+another verification. Add `--alternate CLI QEMU SYSROOT` with a compatible
+cross-build, static user-mode emulator and runtime tree to repeat verification
+in a second architecture. This measures portability on the test machine.
+Record a separate result for any physical second host.
+
 ## Capacity and reclamation
 
 Check free bytes and inodes on each volume. Reserve space separately for
