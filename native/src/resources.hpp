@@ -33,7 +33,7 @@ public:
     json::Value status();
     double priority(bool standing) const;
 private:
-    std::string capacity(const Demand& demand);
+    std::string capacity(const Demand& demand, const Demand* contender = nullptr);
     std::string reason(const Demand& demand, bool waiting);
     using Clock = std::chrono::steady_clock;
     struct Waiting {

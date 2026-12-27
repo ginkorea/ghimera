@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <future>
+#include <set>
 
 #include "credentials.hpp"
 #include "private_api.hpp"
@@ -359,6 +360,42 @@ TEST(waiting_schedulers_alternate_when_a_single_slot_is_contended) {
         CHECK(!gate.acquire(question));
         current = gate.acquire(mission);
     }
+}
+
+TEST(waiting_schedulers_can_drain_overlapping_hosts_before_the_last_permit_returns) {
+    const ghn::Demand first{"mission", "first", "a", {"one.test"}};
+    const ghn::Demand second{"mission", "second", "b", {"two.test"}};
+    const ghn::Demand third{"mission", "third", "c", {"three.test"}};
+    for (const auto& hosts : {std::set<std::string>{}, std::set<std::string>{"one.test", "two.test"}}) {
+        ghn::Resources gate(ghn::json::parse(R"({"max_active":3,"max_per_host":1,"reserved_research":1,"reserved_collection":1})"));
+        gate.start(".", {});
+        const ghn::Demand study{"research", "study", "q", hosts};
+        auto one = gate.acquire(first), two = gate.acquire(second);
+        CHECK(one && two && !gate.acquire(study));
+        one.reset();
+        CHECK_EQ(gate.check(study), "host_capacity");
+        CHECK_EQ(gate.check(first), "scheduler_turn");
+        CHECK_EQ(gate.check(third), hosts.empty() ? "scheduler_turn" : "");
+        two.reset();
+        auto research = gate.acquire(study);
+        CHECK(research && !gate.acquire(first) && !gate.acquire(second));
+    }
+}
+
+TEST(waiting_schedulers_preserve_standing_capacity_without_blocking_spare_permits) {
+    ghn::Resources gate(ghn::json::parse(R"({"max_active":6,"max_per_host":2,"max_per_source":1,"max_per_profile":1})"));
+    gate.start(".", {});
+    const ghn::Demand watch{"standing", "feed", "daily", {"one.test", "two.test"}};
+    auto a = gate.acquire({"research", "a", "a", {"one.test"}});
+    auto b = gate.acquire({"research", "b", "b", {"one.test"}});
+    CHECK(a && b && gate.check(watch, true) == "host_capacity");
+    CHECK_EQ(gate.check({"research", "feed", "c", {"three.test"}}), "scheduler_turn");
+    CHECK_EQ(gate.check({"research", "c", "daily", {"three.test"}}), "scheduler_turn");
+    const ghn::Demand peer{"research", "d", "d", {"two.test"}};
+    auto spare = gate.acquire({"research", "c", "c", {"two.test"}});
+    CHECK(spare && !gate.acquire(peer));
+    a.reset();
+    CHECK(gate.acquire(watch));
 }
 
 TEST(watch_alerts_track_missed_schedules_and_failures_within_one_revision) {

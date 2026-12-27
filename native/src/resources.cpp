@@ -145,7 +145,7 @@ double Resources::priority(bool standing) const {
     return standing ? limits_.integer("standing_priority_seconds") : 0;
 }
 
-std::string Resources::capacity(const Demand& d) {
+std::string Resources::capacity(const Demand& d, const Demand* contender) {
     if (directory_.empty()) return "starting";
     if (auto reason = pressure_at(limits_, directory_); !reason.empty()) return reason;
     int total = 0, research = 0, same = 0, source = 0, profile = 0, any = 0;
@@ -166,9 +166,27 @@ std::string Resources::capacity(const Demand& d) {
                                  : total - research >= maximum - limits_.integer("reserved_research"))
         return "reserved_capacity";
     if (same >= limits_.integer("max_" + d.workload)) return "workload_capacity";
-    if (source >= limits_.integer("max_per_source")) return "source_capacity";
-    if (profile >= limits_.integer("max_per_profile")) return "profile_capacity";
+    const auto source_cap = limits_.integer("max_per_source");
+    const auto profile_cap = limits_.integer("max_per_profile");
     const auto cap = limits_.integer("max_per_host");
+    if (contender) {
+        // A waiter can need several slots at once. Refilling each as soon as
+        // it opens can starve it forever, even with a reserved worker.
+        if ((source + 1 >= source_cap && d.source == contender->source) ||
+            (profile + 1 >= profile_cap && d.profile == contender->profile))
+            return "scheduler_turn";
+        const auto includes = [](const Demand& job, const std::string& host) {
+            return job.hosts.empty() || job.hosts.contains(host);
+        };
+        if (any + 1 >= cap && (d.hosts.empty() || contender->hosts.empty() ||
+            std::ranges::any_of(d.hosts, [&](const auto& host) { return includes(*contender, host); })))
+            return "scheduler_turn";
+        for (const auto& [host, count] : hosts)
+            if (any + count + 1 >= cap && includes(d, host) && includes(*contender, host))
+                return "scheduler_turn";
+    }
+    if (source >= source_cap) return "source_capacity";
+    if (profile >= profile_cap) return "profile_capacity";
     if (any >= cap) return "host_capacity";
     for (const auto& [host, count] : hosts)
         if (any + count >= cap && (d.hosts.empty() || d.hosts.contains(host))) return "host_capacity";
@@ -182,8 +200,10 @@ std::string Resources::reason(const Demand& d, bool waiting) {
     auto why = capacity(d);
     const auto now = Clock::now();
     const auto& other = waiting_[1 - pool];
-    if (why.empty() && last_ == pool && other && other->until > now && capacity(other->demand).empty())
-        why = "scheduler_turn";
+    if (why.empty() && last_ == pool && other && other->until > now) {
+        const auto peer = capacity(other->demand, &d);
+        if (peer.empty() || peer == "scheduler_turn") why = "scheduler_turn";
+    }
     if (waiting && (why == "global_capacity" || why == "host_capacity" || why == "source_capacity" ||
                     why == "profile_capacity" || why == "scheduler_turn"))
         waiting_[pool] = Waiting{d, now + std::chrono::seconds(2)};
