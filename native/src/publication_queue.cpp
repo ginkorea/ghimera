@@ -240,8 +240,9 @@ std::map<std::string, long long> Ledger::local_queues() const {
     std::lock_guard lock(state_.mu_);
     std::map<std::string, long long> counts;
     if (state_.has_column("native_outbox", "items")) {
-        Sql rows(state_.db_,
-                 "SELECT source,sum(json_array_length(items)-item_offset) FROM native_outbox GROUP BY source");
+        Sql rows(
+            state_.db_,
+            "SELECT source,sum(json_array_length(ghimera_rows(items))-item_offset) FROM native_outbox GROUP BY source");
         while (rows.step())
             counts[rows.bytes(0)] += rows.number(1);
     }

@@ -29,7 +29,9 @@ bool present(const fs::path& path) {
 }  // namespace
 
 bool compress(Store store) {
-    const char* name = store == Store::journal ? "GHIMERA_JOURNAL_STORAGE" : "GHIMERA_RESULT_STORAGE";
+    const char* name = store == Store::journal  ? "GHIMERA_JOURNAL_STORAGE"
+                       : store == Store::outbox ? "GHIMERA_OUTBOX_STORAGE"
+                                                : "GHIMERA_RESULT_STORAGE";
     const auto* value = std::getenv(name);
     if (!value || std::string_view(value) == "plain") return false;
     if (std::string_view(value) == "gzip") return true;

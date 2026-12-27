@@ -7,7 +7,7 @@
 
 namespace ghn::retained {
 
-enum class Store { journal, result };
+enum class Store { journal, result, outbox };
 bool compress(Store store);
 void save(const std::filesystem::path& base, const std::string& data, bool compressed, bool replace = false);
 

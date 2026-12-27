@@ -10,6 +10,7 @@
 #include <set>
 
 #include "collector_lease.hpp"
+#include "outbox_codec.hpp"
 #include "compaction.hpp"
 #include "delegated_jobs.hpp"
 #include "operations.hpp"
@@ -61,6 +62,7 @@ void check_db(const fs::path& root, Value& report, Bundle* bundle = nullptr) {
     const auto status = sqlite3_open_v2(path.c_str(), &ptr, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOFOLLOW, nullptr);
     std::unique_ptr<sqlite3, decltype(&sqlite3_close)> db(ptr, sqlite3_close);
     require(status == SQLITE_OK, "cannot open collector database");
+    outbox::install(ptr);
     auto query = [&](const char* sql, auto visit) {
         sqlite3_stmt* raw = nullptr;
         require(sqlite3_prepare_v2(ptr, sql, -1, &raw, nullptr) == SQLITE_OK, "unexpected collector schema");
@@ -118,11 +120,13 @@ void check_db(const fs::path& root, Value& report, Bundle* bundle = nullptr) {
         ++retired;
     });
     report.set("archived_delegations", retired);
-    empty("SELECT 1 FROM native_outbox WHERE item_offset < 0 OR item_offset > coalesce(item_total,json_array_length(items)) "
-          "OR attempt_count<0 LIMIT 1", "invalid delivery cursor");
+    empty("SELECT 1 FROM native_outbox WHERE item_offset < 0 OR attempt_count < 0 OR "
+          "item_offset > coalesce(item_total,json_array_length(ghimera_rows(items))) LIMIT 1", "invalid delivery cursor");
+    empty("SELECT 1 FROM native_outbox WHERE item_offset+attempt_count > json_array_length(ghimera_rows(items)) "
+          "OR item_total <> json_array_length(ghimera_rows(items)) LIMIT 1", "invalid delivery reservation");
+    query("SELECT count(*) FROM native_outbox WHERE typeof(items)='blob'",
+          [&](const auto& count) { report.set("compressed_outbox_entries", std::stoll(count)); });
     if (bundle) {
-        empty("SELECT 1 FROM native_outbox WHERE item_offset+attempt_count > json_array_length(items) "
-              "OR item_total <> json_array_length(items) LIMIT 1", "invalid delivery reservation");
         // Read shared originals once, with the same fallback to inline bodies used by delivery.
         Sql bodies(ptr, "SELECT sha,body FROM native_outbox_raw WHERE length(body)>0 "
                         "UNION ALL SELECT o.raw_sha,o.raw_body FROM native_outbox o "
@@ -188,7 +192,7 @@ void check_db(const fs::path& root, Value& report, Bundle* bundle = nullptr) {
         query("SELECT json_extract(value,'$.item') FROM native_control WHERE kind GLOB 'delegation-items:*'", [&](const auto& row) {
             bundle->item(json::parse(row));
         });
-        query("SELECT j.value FROM native_outbox o, json_each(o.items) j", [&](const auto& row) {
+        query("SELECT j.value FROM native_outbox o, json_each(ghimera_rows(o.items)) j", [&](const auto& row) {
             bundle->item(json::parse(row));
         });
     }
@@ -293,6 +297,7 @@ Value maintenance(const std::vector<std::string>& command) {
     const bool backup = action == "backup", restoring = action == "restore", verify = action == "verify";
     const bool reclaim = bundled && action == "reclaim";
     const bool compact = action == "compact";
+    const bool unpack = action == "unpack-outbox";
     const bool repacking = bundled && action == "repack";
     const bool transfer = backup || restoring || repacking;
     const bool compare = action == "audit" && args.size() == 3;
@@ -301,10 +306,10 @@ Value maintenance(const std::vector<std::string>& command) {
     const size_t options = count + (current ? 2 : 0);
     const bool apply = (compact && args.size() == 7 && args.back() == "--apply") ||
         (repacking && args.size() == 6 && args.back() == "--apply") ||
-        (reclaim && args.size()==4 && args.back()=="--apply") || (backup && args.size() == count + 1 && args.back() == "--apply") ||
+        ((reclaim || unpack) && args.size()==4 && args.back()=="--apply") || (backup && args.size() == count + 1 && args.back() == "--apply") ||
         (restoring && args.size() == options + 3 && args[options] == "--reconciled" && args.back() == "--apply");
-    require((action == "audit" || transfer || verify || reclaim || compact) && (apply || args.size() == options),
-            "use maintenance audit STATE [PREVIOUS_REPORT] | compact STATE reuse|incremental|full MIN_BYTES WRITE_ESTIMATE_LIMIT [REVIEW --apply] | backup STATE DEST [--apply] | verify SNAPSHOT DIGEST | restore SNAPSHOT DEST DIGEST [--current STATE] [--reconciled REVIEW --apply]");
+    require((action == "audit" || transfer || verify || reclaim || compact || unpack) && (apply || args.size() == options),
+            "use maintenance audit STATE [PREVIOUS_REPORT] | unpack-outbox STATE [REVIEW --apply] | compact STATE reuse|incremental|full MIN_BYTES WRITE_ESTIMATE_LIMIT [REVIEW --apply] | backup STATE DEST [--apply] | verify SNAPSHOT DIGEST | restore SNAPSHOT DEST DIGEST [--current STATE] [--reconciled REVIEW --apply]");
     State::prepare_directory(args[1], false);
     const auto root = fs::canonical(args[1]);
     CollectorLease lease;
@@ -408,9 +413,10 @@ Value maintenance(const std::vector<std::string>& command) {
             if (bundled) bundle.capacity(report, old, interval);
         } else if (bundled) bundle.capacity(report);
     }
-    if (compact) {
+    if (compact || unpack) {
         const auto state = bundled ? root / "state" : root;
-        compact_database(state, args, report);
+        if (unpack) unpack_outbox(state, args, report);
+        else compact_database(state, args, report);
         if (apply) {
             Bundle updated(root);
             auto verified = Value::object();

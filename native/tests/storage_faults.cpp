@@ -50,6 +50,7 @@ thread_local std::string_view pending;
 std::string_view boundary(sqlite3_stmt* stmt) {
     std::string_view sql(sqlite3_sql(stmt));
     if (sql.starts_with("INSERT INTO native_outbox(")) return "enqueue";
+    if (sql.starts_with("UPDATE native_outbox SET items=ghimera_rows")) return "unpack";
     if (sql.starts_with("DELETE FROM native_outbox WHERE")) return "ack";
     if (sql.starts_with("UPDATE publication_copy SET status=")) {
         auto* statement = sqlite3_expanded_sql(stmt);

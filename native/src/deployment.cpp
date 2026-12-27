@@ -104,6 +104,7 @@ Value operations(const Value& native, bool native_only, bool plugin, bool sealed
     return ai::fields({{"schema", "ghimera.deployment/1"},
                        {"native_only", native_only},
                        {"operations", selected},
+                       {"outbox_storage", retained::compress(retained::Store::outbox) ? "gzip" : "plain"},
                        {"journal_storage", retained::compress(retained::Store::journal) ? "gzip" : "plain"},
                        {"result_storage", retained::compress(retained::Store::result) ? "gzip" : "plain"}});
 }

@@ -9,6 +9,7 @@
 #include <memory>
 
 #include "private_store.hpp"
+#include "outbox_codec.hpp"
 #include "record_json.hpp"
 #include "util.hpp"
 
@@ -125,7 +126,7 @@ std::string quote(const std::string& name) {
     return "\"" + name + "\"";
 }
 
-std::string records(sqlite3* db) {
+std::string records(sqlite3* db, bool unpack = false) {
     Sha256 digest;
     rows(db, "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name", digest);
     Sql tables(db, "SELECT name,sql FROM sqlite_schema WHERE type='table' ORDER BY name");
@@ -140,11 +141,77 @@ std::string records(sqlite3* db) {
             if (!order.empty()) order += ",";
             order += quote(keys.bytes(0));
         }
-        rows(db, "SELECT * FROM " + quote(table) + " ORDER BY " + (order.empty() ? "rowid" : order), digest);
+        std::string columns = "*";
+        if (unpack && table == "native_outbox") {
+            columns.clear();
+            Sql names(db, "SELECT name FROM pragma_table_info('native_outbox') ORDER BY cid");
+            while (names.step()) {
+                const auto name = names.bytes(0);
+                if (!columns.empty()) columns += ",";
+                columns += name == "items" ? "ghimera_rows(items)" : quote(name);
+            }
+        }
+        rows(db, "SELECT " + columns + " FROM " + quote(table) + " ORDER BY " + (order.empty() ? "rowid" : order),
+             digest);
     }
     return digest.finish();
 }
 }  // namespace
+
+void unpack_outbox(const fs::path& state, const std::vector<std::string>& args, Value& report) {
+    const auto path = state / "watch-state.sqlite3";
+    const FileUsage file(path);
+    auto db = open_database(path, false);
+    outbox::install(db.get());
+    auto logical = records(db.get(), true);
+    long long count, before, expanded;
+    {
+        Sql stats(
+            db.get(),
+            "SELECT count(*),coalesce(sum(length(items)),0),"
+            "coalesce(sum(length(CAST(ghimera_rows(items) AS BLOB))),0) FROM native_outbox WHERE typeof(items)='blob'");
+        need(stats.step(), "cannot inspect compressed queue");
+        count = stats.number(0);
+        before = stats.number(1);
+        expanded = stats.number(2);
+    }
+    db.reset();
+    auto review = fields({{"schema", "ghimera.unpack-outbox/1"},
+                          {"source", report.str("sha256")},
+                          {"root_id", sha256_hex(state.string())},
+                          {"records_sha256", logical},
+                          {"entries", count},
+                          {"compressed_bytes", before},
+                          {"expanded_bytes", expanded},
+                          {"estimated_workspace", 2 * expanded + file.size}});
+    const auto token = ai::content_digest_of(review);
+    report.set("review", review);
+    report.set("review_digest", token);
+    if (args.size() != 4) return;
+    need(args.at(2) == token, "queue review changed, preview again");
+    if (!count) return;
+    need(static_cast<long long>(fs::space(state).available) >= review.integer("estimated_workspace"),
+         "insufficient space to unpack queue");
+    db = open_database(path, true);
+    outbox::install(db.get());
+    auto execute = [&](const char* query) {
+        need(sqlite3_exec(db.get(), query, nullptr, nullptr, nullptr) == SQLITE_OK,
+             "queue conversion interrupted, audit and preview again");
+    };
+    // A failed check closes the connection with the transaction uncommitted.
+    execute("BEGIN EXCLUSIVE");
+    need(records(db.get(), true) == logical, "state changed before queue conversion");
+    {
+        Sql update(db.get(), "UPDATE native_outbox SET items=ghimera_rows(items) WHERE typeof(items)='blob'");
+        need(!update.step() && sqlite3_changes64(db.get()) == count, "queue conversion count changed");
+    }
+    need(records(db.get()) == logical, "queue conversion changed evidence");
+    execute("COMMIT");
+    db.reset();
+    sync_directory(state);
+    report.set("applied", true);
+    report.set("records_verified", true);
+}
 
 void compact_database(const fs::path& state, const std::vector<std::string>& args, Value& report) {
     const auto& method = args.at(2);

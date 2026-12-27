@@ -1,5 +1,6 @@
 #include "state.hpp"
 #include "revisit.hpp"
+#include "outbox_codec.hpp"
 
 #include <sqlite3.h>
 #include <sys/stat.h>
@@ -235,6 +236,7 @@ State::State(const std::string& directory, bool create, bool read_only) {
     if (opened != SQLITE_OK)
         throw std::runtime_error("cannot open watch state " + path);
     sqlite3_busy_timeout(db_, 5000);
+    outbox::install(db_);
     if (!read_only) {
         if (fresh) ::chmod(path.c_str(), 0600);
         // Small frames limit amplification on the many short admission and debit records.
@@ -1434,7 +1436,10 @@ void State::stage_delivery(const std::string& destination, const std::string& so
     }
     Stmt stmt(db_, "INSERT INTO native_outbox(destination,source,items,item_total,raw_sha,raw_type,raw_body,private_mission,publication_pin)"
                    " VALUES(?,?,?,?,?,?,X'',?,?)");
-    stmt.text(1, destination).text(2, source).text(3, items).integer(4, count).text(5, raw_sha).text(6, raw_type)
+    stmt.text(1, destination).text(2, source);
+    if (auto packed = outbox::encode(items)) stmt.blob(3, *packed);
+    else stmt.text(3, items);
+    stmt.integer(4, count).text(5, raw_sha).text(6, raw_type)
         .integer(7, private_mission).text(8, publication_pin).step();
 }
 
@@ -1492,7 +1497,7 @@ void State::settle_archive_delivery(const std::string& watch, const std::string&
 std::vector<PendingDelivery> State::pending_deliveries(const std::string& destination, const std::string& source) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
     // Count shared and legacy bodies toward the existing batch limit without loading their bytes.
-    Stmt stmt(db_, "SELECT q.id,q.items,q.raw_sha,q.raw_type,coalesce(nullif(length(r.body),0),length(q.raw_body)),"
+    Stmt stmt(db_, "SELECT q.id,ghimera_rows(q.items),q.raw_sha,q.raw_type,coalesce(nullif(length(r.body),0),length(q.raw_body)),"
                    " q.item_offset,q.attempt_count,q.attempt_at,q.publication_pin"
                    " FROM native_outbox q LEFT JOIN native_outbox_raw r ON r.sha=q.raw_sha"
                    " WHERE q.destination=? AND q.source=? ORDER BY q.id LIMIT 256");
@@ -1548,14 +1553,14 @@ void State::move_unreserved_youtube_comments(const std::string& from, const std:
     // Do not disturb the membership or key of a batch that may already have reached the store.
     Stmt stmt(db_, "UPDATE native_outbox SET destination=? WHERE destination=? AND source='youtube' AND attempt_count=0"
                    " AND json_extract(items,'$[0].collected_via')='comments'"
-                   " AND NOT EXISTS (SELECT 1 FROM json_each(native_outbox.items) AS item"
+                   " AND NOT EXISTS (SELECT 1 FROM json_each(ghimera_rows(native_outbox.items)) AS item"
                    " WHERE json_extract(item.value,'$.collected_via') IS NOT 'comments')");
     stmt.text(1, to).text(2, from).step();
 }
 
 long long State::pending_delivery_items(const std::string& destination, const std::string& source) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
-    Stmt stmt(db_, "SELECT coalesce(sum(coalesce(item_total,json_array_length(items))-item_offset),0)"
+    Stmt stmt(db_, "SELECT coalesce(sum(coalesce(item_total,json_array_length(ghimera_rows(items)))-item_offset),0)"
                    " FROM native_outbox WHERE destination=? AND source=?");
     stmt.text(1, destination).text(2, source);
     return stmt.step() ? stmt.col_int(0) : 0;
@@ -1573,7 +1578,7 @@ WorkloadCounts State::workload_counts() {
         result.queued = runs.col_int(0);
         result.running = runs.col_int(1);
     }
-    Stmt outbox(db_, "SELECT count(*), coalesce(sum(coalesce(item_total,json_array_length(items))-item_offset),0),"
+    Stmt outbox(db_, "SELECT count(*), coalesce(sum(coalesce(item_total,json_array_length(ghimera_rows(items)))-item_offset),0),"
                      " count(*) FILTER (WHERE attempt_count>0) FROM native_outbox");
     if (outbox.step()) {
         result.delivery_entries = outbox.col_int(0);
@@ -1596,7 +1601,7 @@ std::vector<MissionCount> State::mission_counts() {
 bool State::has_pending_watch(const std::string& source, const std::string& watch, const std::string& site,
                               const std::string& item_id) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
-    Stmt stmt(db_, "SELECT 1 FROM native_outbox AS pending, json_each(pending.items) AS item"
+    Stmt stmt(db_, "SELECT 1 FROM native_outbox AS pending, json_each(ghimera_rows(pending.items)) AS item"
                    " WHERE pending.source=? AND item.key>=pending.item_offset"
                    " AND json_extract(item.value,'$.watch.watch_id')=?"
                    " AND (?3='' OR json_extract(item.value,'$.watch.site_id')=?3)"

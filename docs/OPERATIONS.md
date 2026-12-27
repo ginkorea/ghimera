@@ -683,6 +683,38 @@ freed space without reducing the database file. A rollback to software predating
 packed receipts requires a compatible backup. Catalog rollback needs no file
 format change.
 
+### Reduce local queue writes
+
+Set `GHIMERA_OUTBOX_STORAGE=gzip` in the collector environment to compress
+new staged delivery arrays of 1 KiB through 2 MiB when doing so saves space.
+The setting defaults to `plain`. The native reader accepts a mix of both.
+The stored BLOB starts with `ghimera.outbox/1` and a newline, followed by the
+64 lowercase hexadecimal characters of the original array's SHA-256 and
+one gzip member. The decoder bounds expansion, refuses trailing bytes and
+checks the digest before delivering. The destination still receives the
+usual gzip JSON Lines and original objects. No recipient changes are needed.
+
+Before rolling back to a binary without this codec, turn off the setting.
+Drain pending work if possible, stop the collector and publisher, and back
+up the complete fenced installation. Check `compressed_outbox_entries` in
+the offline audit. If any remain, convert just those private queue entries.
+
+```sh
+ghimera-native maintenance bundle unpack-outbox "$root"
+ghimera-native maintenance bundle unpack-outbox "$root" "$review_digest" --apply
+ghimera-native maintenance bundle audit "$root"
+```
+
+For a state-only installation omit `bundle` and give the state directory.
+Review available space, entry counts, expanded bytes and the current record
+digest. Supply the first command's `review_digest` for the commit. The
+command checks all decoded records and reservation fields in an exclusive
+transaction and rechecks the installation after commit. After an interruption
+audit again and refresh the preview. Zero compressed entries means the queue
+can be opened by the older reader. Keep all evidence, receipts and current
+permissions through the [rollback procedure](PRODUCTION.md). Never submit a
+replacement job to clear an existing reservation.
+
 ## Reproduce the demonstration
 
 Run `scripts/verify.sh native` after [setup](FINISHING.md). The service suite
