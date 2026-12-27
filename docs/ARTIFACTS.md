@@ -53,7 +53,7 @@ python native/tests/control_originals.py "$PWD/gate-work/build/ghimera-native" s
 | Format | Configuration and meaning of one delivered item |
 |---|---|
 | `warc` | Give a `target`. A response, resource or resolved revisit is one capture. Plain WARC and concatenated gzip members are accepted. Sequential revisits can refer forward or backward within the file, up to 16 links. |
-| `cdx`, `cdxj` | Give `target` and `members`. Use the standard eleven-column CDX order or a CDX header naming at least `b a S V g`. CDXJ takes a key, 14-digit UTC time and JSON with `url`, `offset`, `length`, `filename` and optional `digest`. Each selected range must contain one record. Put indexed revisit parents first. |
+| `cdx`, `cdxj` | Give `target` and `members`. Use the standard eleven-column CDX order or a CDX header naming at least `b a S V g`. CDXJ takes a key, 14-digit UTC time and JSON with `url`, `offset`, `length`, `filename` and optional `digest`. Each selected range must contain one record. A revisit can precede its parent or refer to another approved file in the selected index. The reader follows up to 16 links and reuses matching indexed ranges. An unresolved dependency remains an omission. |
 | `csv`, `jsonl` | A UTF-8 row with a string or integer key. Set `key` if the field differs from `id`. Accept plain or gzip input. CSV row numbers count records after the header. JSON Lines counts physical lines. |
 | `export` | A manifest and one row per distinct release key. Approve each part by name. Matching repeated rows collapse. A conflicting key, replacement under the same release ID or digest mismatch stops the scan. |
 | `xlsx` | A stored worksheet cell. Select `sheets` by exact name. `Ports!B2` identifies a cell. Formula, cached value, type, merged range and supplied links remain separate metadata. Missing cells generate no record. Blank, error and uncached formula states are explicit. |
@@ -92,13 +92,50 @@ availability or supply an empty array to declare absence.
 }
 ```
 
+## Pinned JSON Lines windows
+
+For a large release, select one inclusive range of physical lines per
+approved site in the seed's artifact table. This example selects the
+middle window of the [12,000-line fixture](../native/tests/fixtures/resilience.json).
+Set the site's `max_items_per_run` to at least 4,000 for this selection.
+
+```toml
+format = "jsonl"
+retain_original = true
+deliver_original = true
+first_line = 4001
+last_line = 8000
+source_sha256 = "9c704e680ce73678d19ea45fbd6d7a822cf3cdea07615a313ba97eb0146ecb62"
+max_objects = 4000
+```
+
+Use one-based lines in the expanded input. Blank lines count toward the
+window. Pin the **entire original**, including compression if present.
+Both line bounds and the pin are required together. Keep the span within
+`max_objects` and `max_items_per_run`. Keep all other byte, item, proof and
+disclosure limits in force. Give each new selection its own admission key.
+A truncated window or changed pin refuses completion. Treat committed
+batches as evidence of the rows already acquired.
+
+Private single-file JSONL imports save the byte offset, line, count and
+key history in the same transaction as each completed batch of up to 64 rows.
+On recovery the reader rechecks the full input, expands gzip again, verifies
+the checkpoint and skips parsing the committed prefix. An unpinned source
+change restarts the scan under the new source digest. The live watch retains
+its separate version history. Multi-file exports and CSV restart at their
+existing boundaries.
+
 ## Storage and recovery
 
 For local imports set `GHIMERA_ARTIFACT_ROOT` to an absolute operator-owned
 directory. Supply a `local_sha256` table mapping every input basename to its
 lowercase digest. The URL remains the source identity. Local mode reads
 regular files directly under this directory and refuses symlinks. A missing
-pin has no network fallback. A local range verifies the complete file first.
+pin has no network fallback. A range session verifies the complete local
+file before serving its first range. Repeated slices reuse that pinned file during this acquisition.
+Remote media ranges for the same resource require a consistent strong
+ETag when reading multiple ranges. A refused or incomplete scan does
+not establish that a missing item was withdrawn.
 
 For large HTTP audio or video add `size`, `sha256` and optionally `chunk_bytes`
 (256 bytes to 8 MiB, default 1 MiB). Provision an absolute private directory
@@ -109,8 +146,11 @@ the exact interval and total, and a consistent strong ETag. Each completed
 chunk is synced before recording progress. The file becomes addressable by
 digest only after full SHA-256 verification. A changed validator or failed
 digest invalidates the partial download. Retain the store in backups and
-restore it before verification. Never delete an object referenced by
-retained evidence.
+restore it before verification. Recovery checks the saved prefix before
+appending. A crash around publication can repeat the final chunk while the
+verified prefix remains available. A published object can share an inode
+with a transfer in progress. Never edit or remove either name by hand.
+See [verified reclamation](RESILIENCE.md#capacity-and-reclamation).
 
 The delivered raw object for this route is a small `ghimera.original/1`
 JSON reference. Its hash identifies the reference. The embedded `sha256`
@@ -128,7 +168,8 @@ request and room for the reference. Include at least one direct research
 page beyond the delegated request limit. Local reads consume no HTTP units.
 
 Inspect `GET /v1/collections/ID/runs/RUN` for the receipt, site counts
-(`artifact_objects`, `artifact_bytes`, `artifact_records`, `artifact_resumed`),
+(`artifact_objects`, `artifact_bytes`, `artifact_records`, `artifact_resumed`,
+`artifact_resumed_rows`, `artifact_import_changed`),
 refusals and delivery status. Use `GET /v1/delegations/RUN` for the independent
 grant, return hash, omissions and usage. A completed scan alone cannot
 prove delivery or complete coverage. For example, `tracks_incomplete` calls

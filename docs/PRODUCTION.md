@@ -152,6 +152,12 @@ filesystem at admission. It cannot reserve future writes or space on another vol
 
 ### Offline audit and backup
 
+For a service with private originals, research archives or multiple stores
+use [bundle maintenance](RESILIENCE.md#backup-and-restore). It requires a
+fenced current installation for restoration. The following single-tree
+procedure remains available for standalone collector state. It cannot
+verify archives and evidence held in other trees.
+
 Drain first. Check active work, outstanding delivery reservations and held
 operations. Stop **all** writers, including standalone helpers or delivery
 commands. The collector lease excludes the native collector. It cannot
@@ -232,9 +238,9 @@ checks require Linux with bubblewrap, user namespaces and `/usr/bin/python3`
 Budget RAM and swap accordingly. The burst runs at least 60,000 missions and
 the mixed workload runs for one hour by default. Exercise one independently
 with `scripts/stress-native.sh STAGE burst` or `scripts/stress-native.sh STAGE mixed`.
-Use `GHIMERA_ENDURANCE_SECONDS` for shorter local checks. For longer hardware
-exercises, place `TMPDIR` on a **dedicated** test volume with ample inodes
-and run `python scripts/endurance.py STAGE/bin/ghimera-native --mixed --seconds 86400 --restart 300`.
+Use `GHIMERA_ENDURANCE_SECONDS` for shorter local checks. For physical
+hardware qualification use the [continuous mixed workload](RESILIENCE.md#continuous-qualification)
+with `TMPDIR` on a **dedicated** test volume with ample inodes.
 Size it from measured growth with headroom for evidence and journals.
 Check `df -i` as well as `df -h`. Exhausting a shared temporary filesystem
 can affect unrelated services.
@@ -252,4 +258,5 @@ queue age, restart counts and delivery backlog. Exercise bounded filesystem
 space, unclean power loss, recovery and restore under isolated synthetic load.
 Require passing checks, no unexplained growth, no lost or repeated receipts,
 stable throughput and acceptable storage wear before approving a target.
-The current measurements are in [the qualification report](MILESTONE-5.md).
+See the [deployment baseline](MILESTONE-5.md) and
+[Milestone 12 measurements](MILESTONE-12.md).

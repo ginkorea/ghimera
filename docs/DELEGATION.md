@@ -77,14 +77,18 @@ byte allowance and requires the store for offline replay.
   The service caps pending delegations at 256 and retains its existing
   worker limits and reserved capacity. Size research job retention and
   command input for the expected load. A held transfer occupies capacity.
-  At admission the service checks retained research jobs plus pending
-  delegated acquisitions against `research.max_jobs`. A full or draining
-  service returns HTTP 409 with `research_capacity` before a new delegated
-  provider call. Direct work arriving after admission can still fill the
-  last place. The existing handoff then remains held for reconciliation.
-  Completed jobs also occupy retention slots. Waiting for a drain alone
-  does not free them. Inspect `/health` and size the retention allowance
-  before planned bursts. See the [measured queue](MILESTONE-11.md#capacity).
+  The controller reserves one research slot before starting each
+  new delegated acquisition. Direct submissions honor these reservations.
+  A full or draining service refuses a new delegated start with HTTP 409
+  and `research_capacity` before provider spend. A staged return cannot
+  launch research until its digest matches the committed acceptance. A
+  modified request stays held. Revocation or expiry before acceptance
+  prevents the launch. Use the original admission key for recovery.
+- Completed jobs occupy slots until explicitly retired. Inspect
+  `GET /v1/operations` on the private socket and `GET /health` on the
+  research listener. Use [reviewed retirement](RESILIENCE.md#research-capacity)
+  to release a slot while preserving the result, journal, delivery proof
+  and key. Budget disk for the whole retained history.
 - The proof limit is 256 records per return. The maximum raw allowance
   is 16 MiB. Per-response allowance is at most the raw allowance divided
   by approved attempts, rounded down. Allow room for the largest page

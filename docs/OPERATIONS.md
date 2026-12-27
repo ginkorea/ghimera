@@ -652,7 +652,9 @@ header values, paths, selectors and failure details.
 
 ## Maintain history
 
-See [offline audit, backups and recovery](PRODUCTION.md#offline-audit-and-backup).
+For research job slots, uncertain deliveries, multi-store verification
+and recovery, use the [resilience runbook](RESILIENCE.md). For a standalone
+collector see [offline audit, backups and recovery](PRODUCTION.md#offline-audit-and-backup).
 
 Keep the SQLite database and its journal, private profile snapshots, research
 directory, delivery spool and evidence stores together. Back up a quiescent

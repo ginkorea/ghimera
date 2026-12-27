@@ -504,11 +504,22 @@ ghimera-native delivery create --config delivery.toml    # once: make the queue 
 ghimera-native delivery run --config delivery.toml       # until SIGTERM; one status line every status_seconds
 ghimera-native delivery enqueue --config delivery.toml RESULT.json
 ghimera-native delivery status --config delivery.toml [ID]
+ghimera-native delivery reconcile ID --config delivery.toml
 ```
 
 `run`, `serve` and `api` take `--delivery-queue delivery.toml` in place of `--out` or `--s3-bucket`. Each file
 they would have written becomes one `ghimera.feed-object/1` entry, which the Python version does not know. On the
 receiving side `delivery unpack --config FILE --out DIR` writes the files out again under their own names.
+
+The native `reconcile` command reads the existing receiver receipt and
+checks its identity and payload before acknowledging an expired attempt.
+It never sends a new payload. See [uncertain outcomes](RESILIENCE.md#uncertain-outcomes).
+
+The collector socket also exposes
+`POST /v1/operations/research/retire`. Supply `{"run_id":"ID"}` to preview.
+Add `"apply":true` to release a settled slot. Only verified completed jobs
+with acknowledged handoffs are eligible. The [capacity guide](RESILIENCE.md#research-capacity)
+lists retained data, status codes and inspection routes.
 
 ## One-time watch requests
 

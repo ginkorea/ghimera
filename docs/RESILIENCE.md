@@ -1,0 +1,233 @@
+# Operate under load and recover without replaying work
+
+Use the service account, a private control socket and reviewed settings.
+Keep automatic triggers and delegated acquisition off until independently
+approved. Keep live watches, private missions and research in their own
+namespaces. Preserve admission keys through retries, upgrades and restores.
+
+## Research capacity
+
+```sh
+bin=/opt/ghimera/current/bin/ghimera-native
+socket=/run/ghimera/collector.sock
+"$bin" profiles api "$socket" /v1/operations | jq '{scheduler, research}'
+```
+
+Inspect `research` there or the authenticated `GET /health` research
+endpoint. Use `GET /runs/ID` to inspect one result even after retirement.
+
+| Reading | Decision |
+|---|---|
+| `active_capacity`, `active`, `tasks` | Size workers for CPU, memory, the service scheduler and provider limits. A queued job can use a slot without a running worker. |
+| `capacity`, `occupied`, `available` | `research.max_jobs` limits retained jobs plus reserved returns. Include completed jobs, holds and expected simultaneous admissions. New direct work cannot steal a reserved slot. |
+| `pending_returns`, `awaiting_settlement` | The first includes reserved and staged returns. The second counts staged manifests awaiting a verified controller decision. These already count in `occupied`. |
+| `states.completed`, `retired` | A completed job occupies a slot. Retirement preserves the archive and releases the slot. Retired archives still use disk. |
+| `oldest_wait_seconds`, `admission` | Inspect queued age and the current blocker. A drain rejects new work. An uncertain manifest write can require restoring storage and restarting before admission. |
+
+To turn over 20 retained slots with one worker, allow the 20 jobs to
+finish, confirm delivery and retire them. Waiting for workers to go idle
+alone leaves those slots occupied. A full queue refuses new admissions.
+Inspect the same key again after releasing capacity.
+
+```sh
+action=/v1/operations/research/retire
+preview=$(jq -nc --arg id "$run" '{run_id:$id}')
+"$bin" profiles api "$socket" "$action" "$preview"
+# After reviewing the run and its acknowledgments
+"$bin" profiles api "$socket" "$action" "$(printf '%s' "$preview" | jq -c '.apply=true')"
+```
+
+A successful preview gives `retain_evidence_release_slot` and the result
+size. Apply rechecks settlement and the manifest, then renames it within
+the research directory and syncs the directory. Repeating a completed action
+returns `retired:true` and `applied:false`. Keep the request, profile, journal,
+result and delivery records. Keep `.prepared`, `.refused` and `.retired`
+files under service control. A staged job cannot launch until the committed
+return matches. Inspect HTTP 409 for pending or unsettled jobs, HTTP 503 for
+archive or storage trouble. Recheck capacity and the original run ID after
+an interrupted operation.
+
+## Uncertain outcomes
+
+1. Stop further sends if the receiver outcome is unknown. Preserve the
+   original key, payload, attempt history and current authority. Inspect
+   `/v1/operations/ID`, `/v1/delegations/RUN` or the delivery queue as applicable.
+2. For a local or HTTP delivery queue, check the destination and wait for
+   any active sender lease to expire. Use the same queue and destination.
+   The native command looks up an existing receipt without sending a payload.
+
+   ```sh
+   "$bin" delivery status "$id" --config "$config"
+   "$bin" delivery reconcile "$id" --config "$config"
+   "$bin" delivery status "$id" --config "$config"
+   ```
+
+3. Reconciliation accepts a matching receipt even when attempts are exhausted.
+   A conflicting or absent receipt, active lease, changed attempt or unreachable
+   receiver leaves the delivery unsettled. Keep it fenced if confirmation is
+   unavailable. Never create a new key to work around a hold. Use the collector
+   `retry_delivery` action for pending local batches after restoring the
+   destination. This replays the saved outbox without reacquiring the source.
+4. For a metered operation follow the [delegation procedure](DELEGATION.md#preview-launch-and-follow).
+   Compare with the provider ledger and retain the debit on uncertainty.
+   Recheck authorization, expiry, request digest and remaining budget before
+   resuming. For a damaged or changed request, preserve both versions and
+   recover the reviewed bytes from a verified copy. Never edit a digest.
+
+## Backup and restore
+
+A recovery bundle has a strict layout. Place all directories below one
+private root or use private mounts that preserve this layout. Keep the root
+and each top-level store owned by the service account and mode 0700. Use
+regular owned files, private subdirectories and no symlinks, sockets or
+other special files. Keep logs, audit reports, keys, tokens and the backup
+destination outside the tree. The following directories must exist even
+when unused, except for the last two.
+
+| Directory | Contents |
+|---|---|
+| `state/` | `watch-state.sqlite3`, SQLite sidecars, mission outputs, checkpoints, counters, trigger ledger, delivery reservations, local outbox, catalog and pinned profiles. |
+| `out/` | Standing feed, batches and raw evidence. If output is under `state/out` keep that tree in place and include an empty `out/`. |
+| `originals/` | Private `GHIMERA_ARTIFACT_STORE`, including transfer prefixes. |
+| `research/` | Research service manifests, requests, frozen profiles, results and proofs. |
+| `runs/` | Research journals and checkpoints. |
+| `authority/` | Current nonsecret grants, revisions and revocations. Include `bindings.json` using `chimera.command-credentials/1` with credential names for recipes that use bindings. Keep values in the separate credential store. |
+| `delivery/` and `corpus/` | Optional colocated stores. Their bytes are covered by the digest. Check remote effects and application-specific invariants independently. |
+
+Before backup, drain and stop all writers, including the delivery process,
+research and external tools. Preserve every needed external store. Verify
+the authority tree actually contains current decisions. The tool checks
+that it is nonempty and validates credential bindings. Only the operator
+can establish that the decisions are current. The collector lease and
+research directory lock cannot exclude arbitrary writers.
+
+```sh
+umask 077
+root=/var/lib/ghimera-installation
+snap=/backup/ghimera/point-001
+report=/backup/ghimera/report-001
+"$bin" maintenance bundle audit "$root" > "$report.audit"
+"$bin" maintenance bundle backup "$root" "$snap"
+"$bin" maintenance bundle backup "$root" "$snap" --apply > "$report.backup"
+digest=$(jq -er '.sha256' "$report.backup")
+"$bin" maintenance bundle verify "$snap" "$digest"
+```
+
+Keep the digest independently in a trusted location. Check the audit counts
+against your expected stores, including `pending_deliveries`, `external_batches`,
+`checked_batches`, `checked_raw_links`, `original_references`,
+`checked_research_archives` and `partial_transfers`. Local directory receipts
+must map to `out`, `state/out` or `state/missions/ID`. Verify external receipts
+at their destinations. An existing authorization or a complete digest alone
+cannot prove the absence of a later side effect.
+
+Use a separate, new destination on a filesystem with atomic no-replace
+directory rename. Keep the original writer fenced. Fetch the trusted snapshot
+digest again and use the **current installation** as a witness.
+
+```sh
+dest=/var/lib/ghimera-rehearsal
+"$bin" maintenance bundle restore "$snap" "$dest" "$digest" --current "$root" \
+    > "$report.review"
+jq '.review.checks, .current_matches, .refusal' "$report.review"
+```
+
+Stop if the current tree differs, the witness is missing or any authority,
+admission, debit, receipt or later outcome is unresolved. A diverged tree
+gives `current_state_diverged` and no review digest. Do not use a second
+copy of the backup as the witness. Preserve the newer state, reconcile
+external outcomes and obtain a fresh verified snapshot. There is no
+automatic merge or unattended disaster recovery after loss of the witness.
+
+After independent reconciliation and confirmation of all review checks,
+apply exactly the previewed request. The review binds the destination,
+snapshot digest and witness path. The copy is verified before publication.
+
+```sh
+review=$(jq -er '.review_digest' "$report.review")
+"$bin" maintenance bundle restore "$snap" "$dest" "$digest" \
+  --current "$root" --reconciled "$review" --apply
+"$bin" maintenance bundle audit "$dest"
+GHIMERA_ARTIFACT_STORE="$dest/originals" "$bin" research \
+  --bindings "$dest/authority/bindings.json" \
+  --check "$dest/research/$run.output" --with-records --journal-directory "$dest/runs"
+```
+
+Omit `--bindings` only for a recipe that has none. The offline check uses
+absolute paths and needs no provider access. Stored references retain their
+original paths. For a live cutover mount the verified trees at the reviewed
+paths, validate permissions and settings again, and keep exactly one writer.
+Use the [upgrade procedure](PRODUCTION.md#upgrade-and-roll-back). Older
+builds that do not understand pending returns, retired manifests or newer
+checkpoints must stay off the current state. Revert only to a compatible,
+verified recovery point after accounting for later approvals and effects.
+
+## Capacity and reclamation
+
+Check free bytes and inodes on each volume. Reserve space separately for
+the WAL, worker temporaries, partial downloads, feed output and the complete
+staged backup. The scheduler floor on the state volume cannot reserve space
+on other volumes. On storage pressure stop new admissions, restore capacity,
+check the last good backup, audit offline, restart and inspect held jobs and
+outboxes before retrying. Never truncate SQLite sidecars or delete private
+originals, checkpoints, unknown staging files or admission records to make space.
+
+```sh
+"$bin" maintenance bundle audit "$root" "$report.audit" > "$report.later"
+jq '{store_bytes,available_bytes,bytes_per_second,estimated_seconds_to_full}' "$report.later"
+"$bin" maintenance bundle reclaim "$root" > "$report.reclaim"
+jq '{retained_partial_files,redundant_partial_files,reclaimable_logical_bytes}' "$report.reclaim"
+```
+
+Forecasts use logical growth between samples on the same root. They ignore
+other writers, compression and future rate changes. A flat or shrinking
+sample has no predicted exhaustion time. Reclaim considers only redundant
+partial files with an identical verified published object. It protects
+checkpointed transfers, checks locks, retains shared objects and excludes
+hard links from its space estimate. With all writers still stopped, after
+reviewing the preview, apply against its exact tree digest.
+
+```sh
+reviewed=$(jq -er '.sha256' "$report.reclaim")
+"$bin" maintenance bundle reclaim "$root" "$reviewed" --apply
+"$bin" maintenance bundle audit "$root"
+```
+
+Rerun the preview after interruption or any tree change. Use
+[receipt compaction](OPERATIONS.md#maintain-history) for old standing history
+and verified backups for archival. Neither action expires deduplication or
+approval history. Budget long-term storage for retained evidence.
+
+## Continuous qualification
+
+Use only the synthetic development environment. Prepare a staged native
+package and isolate the test volume from live data. Use a short absolute
+scratch path with enough free space and inodes. Run a complete trial on each
+physical target with a stable executable and fixture checkout. Keep the raw
+log, package, trusted digests and a hardware record together.
+
+```sh
+export TMPDIR=/mnt/test/gh
+binary=/opt/test-stage/bin/ghimera-native
+python scripts/sustained.py "$binary" --seconds 86400 --restart 900 --with-faults \
+  > "$TMPDIR/mixed.jsonl"
+python scripts/sustained_report.py "$TMPDIR/mixed.jsonl" --binary "$binary" \
+  --physical --require-24h > "$TMPDIR/mixed-report.json"
+```
+
+A live report without `--require-24h` can show partial progress. Use
+`--physical` only when the machine is known to be physical. The verifier
+checks the binary, inputs, timing, counters, fault cycles, freshness and
+final evidence counts. It rejects joined logs and never adds time across
+runs. The 24-hour threshold excludes the final offline audit. Fault
+installations run separately on the same host so the timed watch continues
+through saturation, provider failure and recovery drills. The continuous
+service itself alternates live resource limits, graceful restarts and
+forced termination.
+
+For a supplemental process-tree measurement on Linux, use
+`python scripts/profile_sustained.py "$binary" NEW_LOG --seconds 3600`.
+This samples worker and controller memory and descriptors. Its CPU total also
+includes the fixture driver. CPU affinity on a server does not qualify a Pi.
+Use the [full workflow](PRODUCTION.md#qualification) for the regression,
+installation, upgrade, failure injection and sanitizer gates.
