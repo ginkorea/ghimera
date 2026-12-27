@@ -14,7 +14,10 @@ struct Refusal : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
-void require(bool ok, const char* code);
+inline void require(bool ok, const char* code) {
+    if (!ok) throw Refusal(code);
+}
+
 bool digest(const std::string&);
 bool identifier(const std::string&);
 bool relative_key(const std::string&);

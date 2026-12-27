@@ -11,10 +11,6 @@ namespace ghn::publication {
 using ai::fields;
 using json::Value;
 
-void require(bool ok, const char* code) {
-    if (!ok) throw Refusal(code);
-}
-
 bool digest(const std::string& text) {
     return text.size() == 64 && text.find_first_not_of("0123456789abcdef") == std::string::npos;
 }
