@@ -94,6 +94,9 @@ def inputs(baseline):
             affinity=len(os.sched_getaffinity(0)),
             memory_bytes=os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE"),
         ),
+        strace_sha256=digest(Path(os.environ["GHIMERA_QUALIFICATION_STRACE"]))
+        if os.getenv("GHIMERA_QUALIFICATION_STRACE")
+        else None,
         clang_checks=os.getenv("GHIMERA_CLANG_CHECKS") == "1",
     )
 
@@ -223,6 +226,76 @@ def history(log):
         "missing research relationships",
     )
     return dict(rows=counts, research_edges=edges, partition_readback=partitions)
+
+
+def relocated_history(log, traced):
+    plan = json.loads((FIXTURES / "resilience-relocation.json").read_bytes())
+    inventory, originals, captures = {}, set(), set()
+    totals = Counter()
+    for row in rows(log):
+        if "restored" not in row:
+            continue
+        kind = row["kind"]
+        require(kind not in inventory and kind in plan["sources"], "unexpected history restore")
+        expected = plan["sources"][kind]
+        item = row["restored"]
+        keys = item["originals"]
+        records = item["captures"]
+        require(
+            all(item[key] == expected[key] for key in ("rows", "archives", "direct", "joins"))
+            and item["raw_links"] == item["rows"] * len(plan["modes"])
+            and item["pending"] == plan["pending_deliveries"]
+            and item["rejected"] == item["joins"]
+            and item["empty"] == (plan["empty_limited_hls_return"] if kind == "hls" else 0)
+            and item["network_syscalls"] == (plan["offline_requests"] if traced else None)
+            and len(keys) == len(set(keys)) == expected["digests"]
+            and all(re.fullmatch("[0-9a-f]{64}", value) for value in keys + records),
+            "incomplete or inconsistent offline replay",
+        )
+        if kind in {"warc", "cdx", "cdxj"}:
+            require(
+                len(records) == len(set(records)) == item["rows"]
+                and (not captures or captures == set(records)),
+                "historical captures disagree",
+            )
+            captures.update(records)
+        else:
+            require(not records, "unexpected archive captures")
+        originals.update(keys)
+        counts = {
+            k: item[k]
+            for k in (
+                "rows",
+                "raw_links",
+                "archives",
+                "direct",
+                "joins",
+                "rejected",
+                "empty",
+                "pending",
+            )
+        }
+        inventory[kind] = dict(counts, digests=len(keys))
+        totals.update(counts)
+    occurrences = len(captures) + sum(
+        counts["rows"] for kind, counts in inventory.items() if kind not in {"warc", "cdx", "cdxj"}
+    )
+    require(
+        inventory.keys() == plan["sources"].keys()
+        and len(originals) == plan["unique_original_sha256"]
+        and totals["raw_links"] == plan["required_raw_links"]
+        and totals["rows"] == plan["rows_per_mode"]
+        and occurrences == plan["distinct_occurrences_per_mode"]
+        and totals["archives"] == plan["sealed_journals"],
+        "incomplete cross-mode relocation",
+    )
+    return dict(
+        sources=inventory,
+        original_digests=len(originals),
+        distinct_occurrences_per_mode=occurrences,
+        totals=totals,
+        network_syscalls=0 if traced else None,
+    )
 
 
 def stress(path, seconds=300, mixed=False):
@@ -728,6 +801,11 @@ def summarize(work, sustained, physical):
         for path in sorted(work.iterdir())
         if path.is_file() and path.suffix in (".log", ".jsonl") and path.name != "sustained.jsonl"
     }
+    tests = coverage(work)
+    if "native/tests/fixtures/resilience-relocation.json" in run["fixtures"]:
+        tests["relocated_history"] = relocated_history(
+            work / "history-exhaustive.log", bool(run["strace_sha256"])
+        )
     return dict(
         schema="ghimera.qualification/1",
         run=run,
@@ -737,7 +815,7 @@ def summarize(work, sustained, physical):
         binary_sha256=digest(binary),
         tests=suites(work, run["clang_checks"]),
         installation=installed,
-        coverage=coverage(work),
+        coverage=tests,
         scheduled=scheduled(work / "scheduled.jsonl", binary),
         arrivals=arrivals(
             work / "arrivals.jsonl", run["previous_sha256"]["ghimera-native"], digest(binary)

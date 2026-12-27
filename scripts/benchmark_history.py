@@ -17,6 +17,7 @@ from artifact_samples import sha  # isort: skip
 from control_artifacts import configure, idle, launch, publish, site
 from control_delegation import approve, read_items, research_fixture, returned
 from control_fixtures import request
+from relocated_history import relocate_history
 from resilience_samples import EXPECTED, caption, history, playlist, release
 from test_service_command import toml
 
@@ -344,7 +345,17 @@ def check_previous_index(f, kind):
     assert not read_items(f.root / "out") and not read_items(f.root / "state/missions")
 
 
-def trial(binary, kind, previous, forward, with_research, *, index_control=False):
+def trial(
+    binary,
+    kind,
+    previous,
+    forward,
+    with_research,
+    *,
+    index_control=False,
+    relocate=False,
+    tracer=None,
+):
     name, files, expected = inputs(kind, forward)
     with (
         research_fixture(binary) as (f, server, base),
@@ -408,6 +419,10 @@ def trial(binary, kind, previous, forward, with_research, *, index_control=False
                     duplicates=0,
                 )
                 print(json.dumps(completed), flush=True)
+        if relocate:
+            server.shutdown()
+            proof = relocate_history(f, kind, tracer)
+            print(json.dumps(dict(summary, restored=proof)), flush=True)
 
 
 if __name__ == "__main__":
@@ -418,14 +433,32 @@ if __name__ == "__main__":
     parser.add_argument("--forward", action="store_true")
     parser.add_argument("--research", action="store_true")
     parser.add_argument(
+        "--relocate", action="store_true", help="restore and replay offline with bubblewrap"
+    )
+    parser.add_argument(
+        "--strace", type=Path, help="require zero network syscalls in isolated verification"
+    )
+    parser.add_argument(
         "--index-baseline", type=Path, help="measure the Milestone 11 forward revisit refusal"
     )
     args = parser.parse_args()
     if not __debug__:
         parser.error("qualification requires assertions")
+    if args.strace and not args.relocate:
+        parser.error("use --strace with --relocate")
+    if args.relocate and (not args.research or not args.forward or args.previous):
+        parser.error("use --relocate with --forward --research on the staged candidate")
     if args.index_baseline and (not args.research or not args.forward or args.previous):
         parser.error("use --index-baseline with --forward --research on the candidate")
     for kind in args.kinds or ("warc", "cdx", "cdxj", "hls", "export", "vtt"):
         if args.index_baseline and kind in ("cdx", "cdxj"):
             trial(str(args.index_baseline.resolve()), kind, True, True, True, index_control=True)
-        trial(str(args.binary.resolve()), kind, args.previous, args.forward, args.research)
+        trial(
+            str(args.binary.resolve()),
+            kind,
+            args.previous,
+            args.forward,
+            args.research,
+            relocate=args.relocate,
+            tracer=args.strace,
+        )

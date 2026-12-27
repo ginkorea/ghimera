@@ -4,10 +4,12 @@ import hashlib
 import json
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 
-def verify_offline(binary, current, archive, digest, run_id, alternate=None):
+@contextmanager
+def isolated(binary, current, archive, *, alternate=None, tracer=None):
     """Expose only a fenced witness during restore, then remove it for replay."""
     if alternate:
         target, emulator, sysroot = (x.resolve(strict=True) for x in alternate)
@@ -44,6 +46,19 @@ def verify_offline(binary, current, archive, digest, run_id, alternate=None):
         command = ["/stage/bin/ghimera-native"]
 
     with tempfile.TemporaryDirectory(dir=current.parent) as scratch:
+        if tracer:
+            assert not alternate
+            mounts.extend(["--ro-bind", tracer.resolve(strict=True), "/trace"])
+            command = [
+                "/trace",
+                "-fqq",
+                "-c",
+                "-e",
+                "trace=%network",
+                "-o",
+                "/vault/network.stats",
+                *command,
+            ]
 
         def execute(*args, witness=False, refuse=False):
             sources = []
@@ -90,9 +105,20 @@ def verify_offline(binary, current, archive, digest, run_id, alternate=None):
                 capture_output=True,
             )
 
-            return checked_output(result, refuse)
+            output = checked_output(result, refuse)
+            if tracer:
+                # strace -c stores only system call totals, never arguments.
+                counts = Path(scratch) / "network.stats"
+                assert not counts.read_bytes(), "offline verification used a network syscall"
+                counts.unlink()
+            return output
 
-        return restore_and_check(execute, Path(scratch), target, digest, run_id, bool(alternate))
+        yield execute, Path(scratch), target
+
+
+def verify_offline(binary, current, archive, digest, run_id, alternate=None):
+    with isolated(binary, current, archive, alternate=alternate) as (execute, scratch, target):
+        return restore_and_check(execute, scratch, target, digest, run_id, bool(alternate))
 
 
 def checked_output(result, refuse):
@@ -108,7 +134,7 @@ def checked_output(result, refuse):
     return result.stdout
 
 
-def restore_and_check(execute, scratch, target, digest, run_id, emulated):
+def restore_snapshot(execute, digest):
     restore = (
         "maintenance",
         "bundle",
@@ -125,11 +151,11 @@ def restore_and_check(execute, scratch, target, digest, run_id, emulated):
         execute(*restore, "--reconciled", preview["review_digest"], "--apply", witness=True)
     )
     assert applied["applied"] and applied["sha256"] == digest
-    audit = json.loads(execute("maintenance", "bundle", "audit", "/vault/copy"))
-    assert audit["checked_research_archives"] == 1 and audit["checked_batches"] == 2
-    assert audit["original_references"] == 2 and audit["private_objects"] == 1
-    assert not audit["pending_deliveries"]
-    replay = (
+    return json.loads(execute("maintenance", "bundle", "audit", "/vault/copy"))
+
+
+def check_command(run_id):
+    return (
         "research",
         "--bindings",
         "/vault/copy/authority/bindings.json",
@@ -139,6 +165,14 @@ def restore_and_check(execute, scratch, target, digest, run_id, emulated):
         "--journal-directory",
         "/vault/copy/runs",
     )
+
+
+def restore_and_check(execute, scratch, target, digest, run_id, emulated):
+    audit = restore_snapshot(execute, digest)
+    assert audit["checked_research_archives"] == 1 and audit["checked_batches"] == 2
+    assert audit["original_references"] == 2 and audit["private_objects"] == 1
+    assert not audit["pending_deliveries"]
+    replay = check_command(run_id)
     execute(*replay)
     (original,) = (scratch / "copy/originals").iterdir()
     with original.open("r+b") as stream:

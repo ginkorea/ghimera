@@ -1,0 +1,153 @@
+"""Read back the exhaustive history fixture using only a relocated installation."""
+
+import gzip
+import json
+from base64 import urlsafe_b64decode
+from pathlib import Path
+
+from artifact_samples import sha
+from control_delegation import read_items
+from control_resilience import fenced, maintenance
+from relocated_bundle import check_command, isolated, restore_snapshot
+
+EXPECTED = json.loads((Path(__file__).parent / "fixtures/resilience-relocation.json").read_bytes())
+
+
+def location(item):
+    artifact = item["provider_record"]["artifact"]
+    # Suffix windows use physical line numbers relative to the pinned part.
+    coordinate = artifact["row"] if "key" in artifact else artifact["locator"]
+    return artifact["source_sha256"], coordinate
+
+
+def deliveries(folder):
+    originals, delivered = {}, {}
+    for item in read_items(folder):
+        key = item["provider_record"]["raw"].pop("key")
+        if key not in originals:
+            originals[key] = sha(gzip.decompress((folder / key).read_bytes()))
+        here = location(item)
+        assert originals[key] == here[0] == item["watch"]["body_sha256"]
+        assert here not in delivered
+        delivered[here] = item
+    return delivered
+
+
+def journals(execute, root):
+    """Verify journal seals, raw bytes and the exact set of delivered versions per study."""
+    research, jobs, manifests = {}, set(), {}
+    edges = empty = 0
+    for run in sorted((root / "research").glob("*.retired")):
+        execute(*check_command(run.stem))
+        result = json.loads((run.with_suffix(".output") / "result.json").read_bytes())
+        evidence = result["harvest"]["delegation"]
+        request = evidence["request"]
+        job = request["collection_id"]
+        assert request["run_id"] == run.stem and job not in jobs
+        jobs.add(job)
+        rows = deliveries(root / "state/missions" / job)
+        assert len(rows) == len(evidence["records"])
+        if not rows:
+            assert evidence["status"] == "partial" and not evidence["usage"]["units"]
+            empty += 1
+        for record in evidence["records"]:
+            item = record["item"]
+            here = location(item)
+            assert item == rows.pop(here) and here not in research
+            research[here] = item
+            if item["title"] == "manifest":
+                digest = here[0]
+                raw = urlsafe_b64decode(evidence["originals"][digest])
+                assert sha(raw) == digest and digest not in manifests
+                manifests[digest] = json.loads(raw)
+        assert not rows
+        assert all(edge["present"] for edge in evidence["relationships"])
+        edges += len(evidence["relationships"])
+    return research, jobs, manifests, edges, empty
+
+
+def member(manifest, proof, digest):
+    if manifest["release"] != proof["release"]:
+        return False
+    return any(
+        part["path"] == proof["part"]
+        and part["format"] == proof["encoding"]
+        and part["sha256"] == digest
+        for part in manifest["parts"]
+    )
+
+
+def compare(monitor, collect, research, manifests):
+    assert monitor.keys() == collect.keys() == research.keys()
+    joins = rejected = 0
+    for here, watch in monitor.items():
+        private, returned = collect[here], research[here]
+        assert watch["text"] == private["text"] == returned["text"]
+        assert private["version"] == returned["version"] == 1
+        proof = watch["provider_record"]["artifact"]
+        assert proof == private["provider_record"]["artifact"]
+        study = returned["provider_record"]["artifact"]
+        if "manifest_sha256" not in proof or "manifest_sha256" in study:
+            assert study == proof
+            continue
+        for key in ("key", "encoding", "row", "source_sha256"):
+            assert study[key] == proof[key]
+        manifest = manifests[proof["manifest_sha256"]]
+        assert member(manifest, proof, here[0])
+        joins += 1
+        # A reused filename and row number cannot establish release membership.
+        (other,) = (m for m in manifests.values() if m["release"] != proof["release"])
+        (wrong,) = (p for p in other["parts"] if p["path"] == proof["part"])
+        assert not member(manifest, proof, wrong["sha256"])
+        rejected += 1
+    return joins, rejected
+
+
+def verify_history(execute, root, digest, kind):
+    spec = EXPECTED["sources"][kind]
+    audit = restore_snapshot(execute, digest)
+    assert audit["checked_research_archives"] == spec["archives"]
+    assert audit["pending_deliveries"] == EXPECTED["pending_deliveries"]
+    assert audit["checked_raw_links"] == spec["rows"] * len(EXPECTED["modes"])
+    research, jobs, manifests, direct, empty = journals(execute, root)
+    assert len(jobs) == spec["archives"] and direct == spec["direct"]
+    assert empty == (EXPECTED["empty_limited_hls_return"] if kind == "hls" else 0)
+    monitor = deliveries(root / "out")
+    collect = {}
+    for folder in (root / "state/missions").iterdir():
+        if folder.name not in jobs:
+            items = deliveries(folder)
+            assert collect.keys().isdisjoint(items)
+            collect.update(items)
+    joins, rejected = compare(monitor, collect, research, manifests)
+    assert joins == rejected == spec["joins"]
+    digests = sorted({key for key, _ in monitor})
+    assert len(monitor) == spec["rows"] and len(digests) == spec["digests"]
+    occurrences = (
+        sorted(item["provider_record"]["artifact"]["record_sha256"] for item in monitor.values())
+        if kind in {"warc", "cdx", "cdxj"}
+        else []
+    )
+    assert len(set(occurrences)) == len(occurrences)
+    return dict(
+        rows=len(monitor),
+        originals=digests,
+        captures=occurrences,
+        raw_links=audit["checked_raw_links"],
+        archives=len(jobs),
+        direct=direct,
+        joins=joins,
+        rejected=rejected,
+        empty=empty,
+        pending=audit["pending_deliveries"],
+    )
+
+
+def relocate_history(f, kind, tracer):
+    snapshot = f.root / "snapshot"
+    with fenced(f) as current:
+        backup = maintenance(f.binary, "bundle", "backup", current, snapshot, "--apply")
+        with isolated(f.binary, current, snapshot, tracer=tracer) as (execute, scratch, _):
+            proof = verify_history(execute, scratch / "copy", backup["sha256"], kind)
+            proof["network_syscalls"] = 0 if tracer else None
+            return proof

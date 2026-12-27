@@ -76,7 +76,11 @@ run_qualification_trial rollover upgrade "$baseline/ghimera-native" --isolated
 scripts/check-retention.sh "$work/one" --short | tee "$work/turnover.jsonl"
 "$python" scripts/benchmark_history.py "$baseline/ghimera-native" --previous | tee "$work/history-previous.log"
 "$python" scripts/benchmark_history.py "$work/one/bin/ghimera-native" | tee "$work/history-current.log"
-"$python" scripts/benchmark_history.py "$work/one/bin/ghimera-native" --forward --research \
+trace=()
+if [[ -n ${GHIMERA_QUALIFICATION_STRACE:-} ]]; then
+    trace=(--strace "$GHIMERA_QUALIFICATION_STRACE")
+fi
+"$python" scripts/benchmark_history.py "$binary" --forward --research --relocate "${trace[@]}" \
     | tee "$work/history-exhaustive.log"
 "$python" scripts/verify_install.py "$work/one" --previous "$baseline/ghimera-native" | tee "$work/upgrade.log"
 "$python" scripts/benchmark.py "$build/ghn_tests" --baseline "$baseline/ghn_tests" > "$work/latency.jsonl"

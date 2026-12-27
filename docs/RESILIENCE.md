@@ -238,6 +238,31 @@ cross-build, static user-mode emulator and runtime tree to repeat verification
 in a second architecture. This measures portability on the test machine.
 Record a separate result for any physical second host.
 
+To exercise the larger historical inventory, use an installed package
+from the same checkout. Set `GHIMERA_QUALIFICATION_STRACE` to the absolute
+path of a compatible `strace` when running `scripts/qualify.sh` to add a
+network system call count. For a standalone run with the count enabled use
+
+```sh
+python scripts/benchmark_history.py STAGE/bin/ghimera-native \
+  --forward --research --relocate --strace "$(command -v strace)"
+```
+
+Each source family uses a separate disposable installation. The provider
+stops before backup. Bubblewrap isolates the network for preview, restore,
+audit and each journal check. The last two steps have no mount of the
+source or backup. The optional trace collects system call totals without
+arguments and requires zero network calls. If tracing is unavailable,
+omit `--strace` and record the count as unmeasured.
+
+Compare all three sets of deliveries by original digest and exact location.
+The same archive capture can occur via WARC, CDX and CDXJ. Count that capture
+once for unique coverage and once on each route for route coverage. Match
+partition windows to their original sealed manifests by digest, format,
+release and path. A part from a different release with the same filename
+must fail that comparison. The [frozen inventory](../native/tests/fixtures/resilience-relocation.json)
+distinguishes native relationship proofs from joins verified across journals.
+
 ## Capacity and reclamation
 
 Check free bytes and inodes on each volume. Reserve space separately for
