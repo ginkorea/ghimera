@@ -68,8 +68,12 @@ run_qualification_trial integrity storage "$build/ghn_fault_cli"
 run_qualification_trial receiver receivers
 run_qualification_trial disclosure disclosure "$baseline/ghimera-native"
 run_qualification_trial rollover upgrade "$baseline/ghimera-native" --isolated
+trace=()
+if [[ -n ${GHIMERA_QUALIFICATION_STRACE:-} ]]; then
+    trace=(--strace "$GHIMERA_QUALIFICATION_STRACE")
+fi
 "$python" scripts/benchmark_delegation.py "$baseline/ghimera-native" "$work/one/bin/ghimera-native" \
-    --count 20 --cycles 3 | tee "$work/research-bursts.jsonl"
+    --count 20 --cycles 3 --relocate "${trace[@]}" | tee "$work/research-bursts.jsonl"
 "$python" scripts/benchmark_artifacts.py "$work/one/bin/ghimera-native" --rows 12000 --interrupt --cursor \
     | tee "$work/large-import.log"
 "$python" scripts/benchmark_artifacts.py "$binary" --compare-recovery "$baseline/ghimera-native" \
@@ -78,10 +82,6 @@ run_qualification_trial rollover upgrade "$baseline/ghimera-native" --isolated
 scripts/check-retention.sh "$work/one" --short | tee "$work/turnover.jsonl"
 "$python" scripts/benchmark_history.py "$baseline/ghimera-native" --previous | tee "$work/history-previous.log"
 "$python" scripts/benchmark_history.py "$work/one/bin/ghimera-native" | tee "$work/history-current.log"
-trace=()
-if [[ -n ${GHIMERA_QUALIFICATION_STRACE:-} ]]; then
-    trace=(--strace "$GHIMERA_QUALIFICATION_STRACE")
-fi
 "$python" scripts/benchmark_history.py "$binary" --forward --research --relocate "${trace[@]}" \
     | tee "$work/history-exhaustive.log"
 "$python" scripts/verify_install.py "$work/one" --previous "$baseline/ghimera-native" | tee "$work/upgrade.log"

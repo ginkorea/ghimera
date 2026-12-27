@@ -460,7 +460,26 @@ def scheduled(path, binary, scenario="short"):
     )
 
 
-def coverage(work):
+def relocated_bursts(cycles, traced):
+    plan = json.loads((FIXTURES / "resilience-burst-restore.json").read_bytes())
+    seen = set()
+    for burst, expected in zip(cycles, plan["relocations"], strict=True):
+        proof = burst["relocated"]
+        digest = proof["snapshot_sha256"]
+        require(
+            re.fullmatch("[0-9a-f]{64}", digest)
+            and digest not in seen
+            and proof["snapshot_bytes"] > 0
+            and proof["counts"] == expected
+            and proof["raw_links"] == expected["private_records"] + expected["watch_versions"]
+            and proof["seconds"] > 0
+            and proof["network_syscalls"] == (plan["network_calls_on_replay"] if traced else None),
+            "incomplete offline verification of retired delegations",
+        )
+        seen.add(digest)
+
+
+def coverage(work, run):
     cycles = rows(work / "research-bursts.jsonl")
     limits = json.loads((FIXTURES / "resilience-delegation.json").read_bytes())
     expected = limits["per_cycle"]
@@ -468,6 +487,8 @@ def coverage(work):
         [r["cycle"] for r in cycles] == list(range(1, limits["cycles"] + 1)),
         "missing capacity cycle",
     )
+    if "native/tests/fixtures/resilience-burst-restore.json" in run["fixtures"]:
+        relocated_bursts(cycles, bool(run["strace_sha256"]))
     for burst in cycles:
         burst.pop("binary")
         require(
@@ -878,7 +899,7 @@ def summarize(work, sustained, physical):
         for path in sorted(work.iterdir())
         if path.is_file() and path.suffix in (".log", ".jsonl") and path.name != "sustained.jsonl"
     }
-    evidence_checks = coverage(work)
+    evidence_checks = coverage(work, run)
     if "native/tests/fixtures/resilience-relocation.json" in run["fixtures"]:
         evidence_checks["relocated_history"] = relocated_history(
             work / "history-exhaustive.log", bool(run["strace_sha256"])

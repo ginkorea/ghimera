@@ -98,6 +98,22 @@ def approve(f, file, catalog):
     request(f.sock, "catalog/activate", {"base": preview["base"], "review": preview["review"]})
 
 
+def verify_returned_records(folder, evidence):
+    delivered = read_items(folder)
+    remaining = [row["item"] for row in evidence["records"]]
+    assert len(delivered) == len(remaining)
+    for item in delivered:
+        key = item["provider_record"]["raw"].pop("key")
+        stored = folder / key
+        assert (
+            hashlib.sha256(gzip.decompress(stored.read_bytes())).hexdigest()
+            == item["watch"]["body_sha256"]
+        )
+        remaining.remove(item)
+    assert not remaining
+    return delivered
+
+
 def returned(f, job):
     route = "delegations/" + job["run_id"]
     result = wait_until(
@@ -123,20 +139,7 @@ def returned(f, job):
     harvest = json.loads(result_file.read_text())["harvest"]
     evidence = harvest["delegation"]
     assert result["return"]["sha256"] == evidence["sha256"] == harvest["goal"]["delegation_sha256"]
-    delivered = [
-        json.loads(line)
-        for path in (f.root / "state/missions" / job["collection_id"]).rglob("*.items.jsonl.gz")
-        for line in gzip.decompress(path.read_bytes()).splitlines()
-    ]
-    assert len(delivered) == len(evidence["records"])
-    for item in delivered:
-        key = item["provider_record"]["raw"].pop("key")
-        stored = f.root / "state/missions" / job["collection_id"] / key
-        assert (
-            hashlib.sha256(gzip.decompress(stored.read_bytes())).hexdigest()
-            == item["watch"]["body_sha256"]
-        )
-        assert any(row["item"] == item for row in evidence["records"])
+    verify_returned_records(f.root / "state/missions" / job["collection_id"], evidence)
     check = [f.binary, "research", "--bindings", str(f.root / "names.json"), "--check"]
     subprocess.run([*check, str(result_file.parent), "--with-records"], check=True)
     tampered = f.root / "invalid.json"

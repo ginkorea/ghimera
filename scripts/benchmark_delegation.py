@@ -45,9 +45,11 @@ def upgrade(baseline, current):
             print(f"watch state and quota verified on pass {index} with {binary}", flush=True)
 
 
-def measure(binary, count, delegated, cycles=1):
+def measure(binary, count, delegated, cycles=1, *, relocate=False, tracer=None):
     with research_fixture(binary, research_jobs=count) as (f, server, base):
         catalog, file, options = setup(f, server, base)
+        if relocate:
+            options = (*options, "--raw-store")
         if cycles > 1:
             with (f.root / "service.settings").open("a") as settings:
                 settings.write(f"\n[jobs]\nmax_jobs={count}\nmax_active_jobs=1\n")
@@ -67,7 +69,7 @@ def measure(binary, count, delegated, cycles=1):
         old = {}
         for cycle in range(cycles):
             monitor = "monitor" if not cycle else f"monitor{cycle}"
-            yield burst(
+            result = burst(
                 f,
                 options,
                 file,
@@ -114,6 +116,12 @@ def measure(binary, count, delegated, cycles=1):
                         ) == 4 * count * (cycle + 1)
                     assert len(read_items(f.root / "out")) == (count + 1) * (cycle + 1)
                     assert len(read_items(f.root / "state/missions")) == 2 * count * (cycle + 1)
+                if relocate:
+                    from relocated_bursts import relocate_burst
+
+                    approval = catalog["delegations"]["notices"]["approval"]
+                    result["relocated"] = relocate_burst(f, old, approval, count, tracer)
+            yield result
 
 
 def burst(
@@ -295,11 +303,30 @@ if __name__ == "__main__":
         "--upgrade", action="store_true", help="check watch upgrade and rollback instead of timing"
     )
     parser.add_argument("--cycles", type=int, default=1)
+    parser.add_argument(
+        "--relocate",
+        action="store_true",
+        help="restore and verify all retired jobs after each cycle",
+    )
+    parser.add_argument(
+        "--strace", type=Path, help="require zero network syscalls on offline replay"
+    )
     args = parser.parse_args()
+    if args.relocate and (args.cycles <= 1 or args.upgrade):
+        parser.error("use --relocate with --cycles greater than one")
+    if args.strace and not args.relocate:
+        parser.error("use --strace with --relocate")
     if not __debug__ or min(args.count, args.cycles) < 1:
         parser.error("enable assertions and supply positive counts")
     if args.cycles > 1:
-        for result in measure(str(args.current.resolve()), args.count, True, args.cycles):
+        for result in measure(
+            str(args.current.resolve()),
+            args.count,
+            True,
+            args.cycles,
+            relocate=args.relocate,
+            tracer=args.strace,
+        ):
             print(json.dumps(result), flush=True)
         raise SystemExit
     if args.upgrade:

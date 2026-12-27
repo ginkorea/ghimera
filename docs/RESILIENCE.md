@@ -392,6 +392,27 @@ Compare logical write characters separately from Linux write accounting
 and device traffic. A successful optimization still requires all approved
 requests and independent checks of the bytes.
 
+## Verify retired research and private missions
+
+Run three bursts using the same 20 research and 20 private mission slots.
+The complete trial repeats every prior admission key, stops writers, takes
+a new backup and restores it in a private namespace after each cycle.
+
+```sh
+python scripts/benchmark_delegation.py PREVIOUS/ghimera-native STAGE/bin/ghimera-native \
+    --count 20 --cycles 3 --relocate --strace "$(command -v strace)"
+```
+
+The [frozen inventory](../native/tests/fixtures/resilience-burst-restore.json)
+requires 20, 40 and 60 archived research jobs after successive bursts.
+The reader must verify each sealed return against the original approval,
+request and mission delivery, including both source bodies. Check 61, 122
+and 183 cumulative raw references and 80, 160 and 240 provider units.
+The isolated reader sees no publisher or original installation. Omit
+`--strace` only when unavailable and report network calls as unmeasured.
+Allow space for all three snapshots. The ordinary single-burst timing
+comparison retains its original destination settings.
+
 ## Research retention trial
 
 Run `python scripts/benchmark_audit.py STAGE/bin/ghimera-native` for a
