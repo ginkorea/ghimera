@@ -157,6 +157,46 @@ TEST(profile_trigger_refusals_and_slot_accounting) {
     CHECK_EQ(f.launches, 2);
 }
 
+TEST(profile_trigger_release_needs_a_matching_forget_receipt) {
+    TriggerFixture f;
+    f.stage(2, 1);
+    f.run(1);
+    const auto event = f.event(2);
+    const auto job = event.str("job_id");
+    const auto kind = "idempotency:action:" + job;
+    f.jobs.clear();
+    auto refused = [&](int version) {
+        f.stage(version, 1000 + version);
+        f.run(1000 + version);
+        CHECK_EQ(f.event(version).str("refusal"), "concurrency_limit");
+        CHECK_EQ(f.launches, 1);
+    };
+    refused(3);  // Missing collection, no proof it was finished.
+    const auto action = fields({{"idempotency_key", "retire"}, {"action", "forget"}});
+    auto receipt = fields({{"state", "forgotten"}, {"id", job}, {"mode", "mission"}, {"profile", "collect"},
+                           {"profile_revision", event.str("profile_revision")}, {"authorization", event.str("authorization")},
+                           {"trigger", fields({{"event_id", event.str("id")}, {"authorization", event.str("authorization")}})}});
+    auto save = [&](const std::string& digest) {
+        f.db.control_set(kind, "retire", json::dump(fields({{"response", receipt}, {"request_sha256", digest}})));
+    };
+    save("mismatch");
+    refused(4);
+    const auto digest = sha256_hex(canonical_bytes(action));
+    receipt.find("trigger")->set("event_id", "unrelated");
+    save(digest);
+    refused(5);
+    receipt.find("trigger")->set("event_id", event.str("id"));
+    save(digest);
+    for (int n = 0; n < 34; ++n) f.db.control_set(kind, "earlier-" + std::to_string(n), "{}");
+    f.stage(6, 1006);
+    f.run(1006);
+    CHECK_EQ(f.event(6).str("state"), "launched");
+    CHECK_EQ(f.launches, 2);
+    f.stage(7, 2000);
+    f.run(2000);
+    CHECK_EQ(f.event(7).str("refusal"), "launch_limit");
+}
+
 TEST(profile_trigger_approvals_cannot_be_inherited_or_applied_retroactively) {
     TriggerFixture f("collect", false);
     f.stage(2, 1);

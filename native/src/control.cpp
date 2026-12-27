@@ -1456,7 +1456,10 @@ Value Control::action(Value collection, const Value& body) {
             put("collections", id, collection);
             return collection;
         } else if (verb == "forget" && (status == "completed" || status == "failed" || status == "cancelled") && collection.str("active_run").empty()) {
-            // The run records go; the evidence files under missions/ stay where they are.
+            const auto watch = collection.str("watch_id", "mission-" + id);
+            if (state.has_pending_watch(collection.str("record_source"), watch))
+                throw BadRequest(409, "delivery_pending");
+            // The run records go. Evidence files and the action receipt survive.
             state.control_clear("runs:" + id);
             state.control_clear("unobserved_captures:" + id);
             for (const auto* kind : {"collections", "mission_requests", "watch_request_specs", "mission-acquisition-checkpoint"}) state.control_erase(kind, id);

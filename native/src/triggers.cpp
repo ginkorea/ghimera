@@ -39,6 +39,37 @@ std::string check(State& state, const Value& rules, const Value& event, double n
     return refusal(state, target, *rule, now);
 }
 
+// Forgetting a finished mission removes the collection and its runs in the
+// same transaction that saves the action response. Old installations have
+// that receipt too. A missing job alone cannot release an approved slot.
+bool forgotten_mission(State& state, const std::string& target, const std::string& job) {
+    const auto origin = state.control_get("trigger-job", job);
+    if (!origin) return false;
+    const auto event = load(state, "trigger-events", *origin);
+    if (event.str("state") != "launched" || event.str("mode") != "mission" || event.str("id") != *origin ||
+        event.str("job_id") != job || event.str("target") != target || event.str("authorization").empty()) return false;
+
+    constexpr int page_size = 32;
+    std::string after;
+    for (;;) {
+        const auto page = state.control_list("idempotency:action:" + job, after, page_size);
+        for (const auto& [key, bytes] : page) {
+            const auto saved = json::parse(bytes);
+            const auto* receipt = saved.find("response");
+            if (!receipt || receipt->str("state") != "forgotten") continue;
+            const auto* trigger = receipt->find("trigger");
+            const auto action = fields({{"action", "forget"}, {"idempotency_key", key}});
+            return saved.str("request_sha256") == sha256_hex(canonical_bytes(action)) &&
+                   receipt->str("id") == job && receipt->str("mode") == "mission" &&
+                   receipt->str("profile") == target && receipt->str("profile_revision") == event.str("profile_revision") &&
+                   receipt->str("authorization") == event.str("authorization") && trigger &&
+                   trigger->str("event_id") == *origin && trigger->str("authorization") == event.str("authorization");
+        }
+        if (page.size() < page_size) return false;
+        after = page.back().first;
+    }
+}
+
 void settle(State& state, const Value& rules, Value event, double now, const Inspect& inspect, const Launch& launch) {
     const auto target = event.str("target"), id = event.str("id"), mode = event.str("mode");
     const auto key = "automatic:" + id;
@@ -53,7 +84,9 @@ void settle(State& state, const Value& rules, Value event, double now, const Ins
     if (const auto* held = usage.find("active"))
         for (const auto& one : held->as_array()) {
             const auto phase = inspect(one.str("mode"), one.str("id"));
-            if (phase != "completed" && phase != "failed" && phase != "cancelled") active.push(one);
+            if (phase == "completed" || phase == "failed" || phase == "cancelled") continue;
+            if (phase.empty() && one.str("mode") == "mission" && forgotten_mission(state, target, one.str("id"))) continue;
+            active.push(one);
         }
     if (!admitted && reason.empty()) {
         const auto& rule = *rules.find(target);
