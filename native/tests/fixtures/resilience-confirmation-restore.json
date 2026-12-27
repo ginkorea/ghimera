@@ -1,0 +1,24 @@
+{
+  "schema": "ghimera.range-confirmation-restore/1",
+  "source": "resilience-confirmation.json",
+  "additional_work": {
+    "independent_installations": 1,
+    "profile": "collect",
+    "ranges": [0, 8388608, 16777216],
+    "versions": [1],
+    "shared_store": true,
+    "published_object_unchanged": true,
+    "first_transfer_pending": true
+  },
+  "during_interruption": {
+    "verified_offset": 8388608,
+    "pending_transfers": 1,
+    "protected_partials": 1,
+    "reclaimable_bytes": 0,
+    "committed_references": 1,
+    "verified_objects": 1
+  },
+  "relocate_before_resume": true,
+  "expected_after_resume": "same observations, charges and permitted retry offsets as resilience-confirmation.json",
+  "offline_replay_requests": 0
+}
