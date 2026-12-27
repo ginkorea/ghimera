@@ -55,7 +55,7 @@ def upgrade(baseline, current):
 
 
 def measure(binary, count, delegated):
-    with research_fixture(binary, research_jobs=count + 1) as (f, server, base):
+    with research_fixture(binary, research_jobs=count) as (f, server, base):
         catalog, file, options = setup(f, server, base)
         rule = catalog["delegations"]["notices"]
         rule.update(max_requests=2, max_units=2)
@@ -87,6 +87,7 @@ def measure(binary, count, delegated):
             calls, chars = write_calls(proc.pid)
             watch = None
             latencies, lag, studies, collections = [], [], [], []
+            submitted = {}
             started = time.perf_counter()
             for index in range(count):
                 response["items"]["posts"][0]["name"] = f"Edition {index}"
@@ -96,6 +97,7 @@ def measure(binary, count, delegated):
                 if delegated:
                     job = launch("study", key, delegation={"binding": "notices"})
                     studies.append(job["run_id"])
+                    submitted[job["run_id"]] = sent
                 else:
                     job = launch("collect", key)
                 collections.append(job["collection_id" if delegated else "id"])
@@ -131,6 +133,19 @@ def measure(binary, count, delegated):
             final_cpu, rss, final_writes = usage(proc.pid)
             last_calls, last_chars = write_calls(proc.pid)
             queue = f.http("GET", "/health")["research"]["states"]["queued"]
+            drain_started = time.perf_counter()
+            if delegated:
+                refusal = request(
+                    f.sock,
+                    "profiles/study/start",
+                    dict(
+                        revision=profiles["study"]["revision"],
+                        idempotency_key="overflow",
+                        delegation=dict(binding="notices"),
+                    ),
+                    409,
+                )
+                assert "research_capacity" in str(refusal), refusal
             with sqlite3.connect(f.root / "state/watch-state.sqlite3") as db:
                 (spent,) = db.execute(
                     "SELECT value FROM native_control WHERE kind='api_quota_units'"
@@ -147,6 +162,17 @@ def measure(binary, count, delegated):
             state_bytes = sum(
                 p.stat().st_size for p in (f.root / "state").rglob("*") if p.is_file()
             )
+            waits = []
+            waiting = set(studies)
+            while waiting:
+                for run in list(waiting):
+                    if f.http("GET", "/runs/" + run)["phase"] != "queued":
+                        waits.append(time.perf_counter() - submitted[run])
+                        waiting.remove(run)
+                if time.perf_counter() - drain_started > 240:
+                    raise TimeoutError("research queue stalled")
+                if waiting:
+                    time.sleep(0.25)
             for run in studies:
                 job = wait_until(
                     lambda run=run: f.http("GET", "/runs/" + run),
@@ -160,6 +186,8 @@ def measure(binary, count, delegated):
                 "startup_ms": round(1000 * startup, 3),
                 "waves": count,
                 "research_queued_after_burst": queue,
+                "max_wait_from_submit_seconds": round(max(waits, default=0), 3),
+                "drain_seconds": round(time.perf_counter() - drain_started, 3) if delegated else 0,
                 "provider_units": int(spent),
                 "records_per_second": round(2 * count / elapsed, 2),
                 "collector_cpu_seconds": round(final_cpu - cpu, 3),

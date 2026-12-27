@@ -959,6 +959,9 @@ Value Control::delegate(const std::string& caller, Value selection, const std::s
             preview.erase("collection_id");
             return preview;
         }
+        // Pending collections also need a retained research slot when their evidence arrives.
+        if (!settings.runs->has_room(state.control_list("delegation-pending", "", 256).size()))
+            throw BadRequest(409, "research_capacity");
         delegation::admit(state, request, key);
     } catch (const SpecError&) { throw BadRequest(409, "delegation_outside_approval"); }
     catch (const std::length_error&) { throw BadRequest(409, "delegation_capacity"); }

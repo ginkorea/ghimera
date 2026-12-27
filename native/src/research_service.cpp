@@ -835,6 +835,11 @@ void RunService::drain(bool enabled) {
     draining_ = enabled;
 }
 
+bool RunService::has_room(size_t pending) const {
+    const Lock lock(mu_);
+    return !closing_ && !draining_ && jobs_.size() + pending < static_cast<size_t>(config_.integer("max_jobs"));
+}
+
 Value RunService::health() const {
     const Lock lock(mu_);
     std::map<std::string, long long> phases, holds;

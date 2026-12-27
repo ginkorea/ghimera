@@ -46,6 +46,7 @@ public:
     Value inspect(const std::string& id) const;
     bool contains_origin(const std::string& id, const std::string& origin) const;
     void drain(bool enabled);
+    bool has_room(size_t pending) const;
     Value health() const;
     Value manifest() const;
     void closing();  // takes no more work; what runs may finish
