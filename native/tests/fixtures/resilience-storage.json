@@ -1,0 +1,19 @@
+{
+  "schema": "ghimera.resilience-storage/1",
+  "live": {
+    "urls": ["https://one.test/plain", "https://one.test/held-one"],
+    "versions": [1, 1],
+    "first_sha256": "be91a51b980d6427b8b58b72510df3e10e99a7dc0f7360d3cffee382e219302c",
+    "delivered_originals": 2,
+    "deliveries_after_recovery": 2
+  },
+  "pending": {"mission_rows_before_failure": 1, "mission_rows_after_recovery": 2, "duplicate_rows": 0},
+  "research": {"active": 1, "retired": 1, "sealed": 2, "replay_requests": 0},
+  "refuse_before_backup": [
+    "missing_raw", "substituted_raw", "broken_raw_link", "missing_outbox_body",
+    "changed_outbox_body", "wrong_attempt_count", "missing_request", "changed_request",
+    "missing_result", "substituted_result", "missing_receipt", "substituted_receipt",
+    "missing_retired_result", "changed_retired_request", "conflicting_manifest"
+  ],
+  "published_invalid_backups": 0
+}
