@@ -60,10 +60,14 @@ def playlist(f, files):
     return site("movie.m3u8", "hls", members=EXPECTED["segments"])
 
 
+POSTER = bytes.fromhex("47494638396101000100800000000000ffffff2c00000000010001000002024401003b")
+
+
 def media(f, files):
     names = ["audio.wav", "video.mp4", "ko.vtt", "en.srt", "transcript.txt"]
     for name in names:
         publish(f, name, files[name])
+    publish(f, "poster.gif", POSTER, "image/gif")
     descriptor = dict(
         id="station",
         title="Port",
@@ -84,7 +88,7 @@ def media(f, files):
         ],
     )
     publish(f, "media.json", json.dumps(descriptor).encode(), "application/json")
-    return site("media.json", "media", members=names)
+    return site("media.json", "media", members=[*names, "poster.gif"])
 
 
 def check(case, rows):
@@ -147,6 +151,22 @@ def check(case, rows):
     return sorted((r["title"], r["text"], r["watch"]["body_sha256"]) for r in rows)
 
 
+def recheck(f, expected):
+    def snapshot(rows):
+        return sorted((r["title"], r["text"], r["watch"]["body_sha256"]) for r in rows)
+
+    key = sha(json.dumps(snapshot(expected)).encode())
+    job = launch(f, "collect", key)
+    assert launch(f, "collect", key)["id"] == job["id"]
+    study = launch(f, "study", key, delegation=dict(binding="notices"))
+    assert launch(f, "study", key, delegation=dict(binding="notices"))["run_id"] == study["run_id"]
+    f.reach(job, "completed")
+    assert snapshot(expected) == snapshot(read_items(f.root / "state/missions" / job["id"]))
+    result, _ = returned(f, study)
+    assert result["status"] == "exhausted" and all(r["present"] for r in result["relationships"])
+    assert snapshot(expected) == snapshot(r["item"] for r in result["records"])
+
+
 def exercise(binary, case):
     with (
         research_fixture(binary) as (f, server, base),
@@ -176,8 +196,8 @@ def exercise(binary, case):
             evidence, _ = returned(f, study)
             assert evidence["status"] == "exhausted", evidence["omissions"]
             assert expected == check(case, [r["item"] for r in evidence["records"]])
-            edges = {sequential:1,export:3,playlist:3,media:5}
-            assert len(evidence["relationships"])==edges.get(case,0)
+            edges = {sequential: 1, export: 3, playlist: 3, media: 5}
+            assert len(evidence["relationships"]) == edges.get(case, 0)
             assert all(edge["present"] for edge in evidence["relationships"])
             assert len(evidence["originals"]) == len({r[-1] for r in expected})
             if case in (presentation, media):
@@ -193,6 +213,56 @@ def exercise(binary, case):
                 assert len(updates) == len(rows) + 1
                 (edit,) = [r for r in updates if r["version"] == 2]
                 assert edit["watch"]["body_sha256"] == EXPECTED["sha256"][new]
+                assert edit["text"] == (
+                    EXPECTED["slide"]["1/8"][1]
+                    if case is presentation
+                    else EXPECTED["tracks"][new][2]
+                )
+                latest = [r for r in rows if r["title"] != edit["title"]] + [edit]
+                recheck(f, latest)
+                if case is media:
+                    descriptor = f.root / "bodies/media.json"
+                    record = json.loads(descriptor.read_bytes())
+                    record["renditions"].append(
+                        dict(id="cover", format="thumbnail", path="poster.gif", sha256=sha(POSTER))
+                    )
+                    descriptor.write_text(json.dumps(record))
+                    f.act(watch, "run_now", key="cover")
+                    idle(f, watch)
+                    after = read_items(f.root / "out")
+                    assert len(after) == len(updates) + 2
+                    added = [
+                        r
+                        for r in after
+                        if r["title"] == "station/cover"
+                        or (r["title"] == "station" and r["version"] == 2)
+                    ]
+                    assert {r["watch"]["body_sha256"] for r in added} == {
+                        sha(POSTER),
+                        sha(descriptor.read_bytes()),
+                    }
+                    recheck(f, [r for r in latest if r["title"] != "station"] + added)
+            if case is export:
+                path = f.root / "bodies/release.json"
+                release = json.loads(path.read_bytes())
+                release["release"] = "R2"
+                release["parts"].reverse()
+                part = f.root / "bodies/ports.csv"
+                part.write_bytes(part.read_bytes().replace(b"East", b"New east"))
+                release["parts"][1]["sha256"] = sha(part.read_bytes())
+                path.write_text(json.dumps(release))
+                f.act(watch, "run_now", key="release")
+                idle(f, watch)
+                revisions = read_items(f.root / "out")
+                latest = [
+                    r for r in revisions if r["provider_record"]["artifact"]["release"] == "R2"
+                ]
+                assert (
+                    len(revisions) == 8
+                    and len(latest) == 4
+                    and any("New east" in r["text"] for r in latest)
+                )
+                recheck(f, latest)
             print(
                 case.__name__,
                 len(rows),

@@ -23,8 +23,9 @@ json::Value validate(const json::Value& raw, const std::string& url, const std::
     const auto kind = m.literal("format", "",
                                 {"warc", "cdx", "cdxj", "csv", "jsonl", "export", "xlsx", "pptx", "html_table", "audio",
                                  "video", "hls", "media", "vtt", "srt", "transcript"});
-    if (!m.boolean("retain_original", false))
-        refuse(where, "approve full original storage and collection delivery with retain_original");
+    if (!m.boolean("retain_original", false)) refuse(where, "approve full original storage with retain_original");
+    if (!m.boolean("deliver_original", false))
+        refuse(where, "approve full collection delivery with deliver_original, including hidden source bytes");
     m.boolean("research_original", false);
     m.integer("max_expanded_bytes", 16777216, 1024, 134217728);
     const auto budget = m.integer("max_bytes", 16777216, 1024, 536870912);

@@ -180,7 +180,7 @@ schedule = "0 7 * * *"
 
 [sites.history]
 hosts = ["example.org"]
-seeds = [{kind="artifact",url="https://example.org/index.cdx",artifact={format="cdx",target="https://example.org/port",members=["history.warc.gz"],retain_original=true}}]
+seeds = [{kind="artifact",url="https://example.org/index.cdx",artifact={format="cdx",target="https://example.org/port",members=["history.warc.gz"],retain_original=true,deliver_original=true}}]
 
 [profiles.archives]
 mode = "standing"

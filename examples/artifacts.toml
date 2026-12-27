@@ -1,0 +1,272 @@
+# Synthetic catalog. All execution and delegation are disabled.
+schema = "ghimera.profiles/1"
+
+[sites.live]
+hosts = ["files.example.test"]
+seeds = [{kind = "item", url = "https://files.example.test/port"}]
+
+[sites.warc]
+hosts = ["files.example.test"]
+max_pages_per_run = 12
+max_items_per_run = 32
+[[sites.warc.seeds]]
+kind = "artifact"
+url = "https://files.example.test/history.warc.gz"
+[sites.warc.seeds.artifact]
+format = "warc"
+retain_original = true
+deliver_original = true
+target = "https://files.example.test/port"
+
+[sites.cdx]
+hosts = ["files.example.test"]
+max_pages_per_run = 12
+max_items_per_run = 32
+[[sites.cdx.seeds]]
+kind = "artifact"
+url = "https://files.example.test/index.cdx"
+[sites.cdx.seeds.artifact]
+format = "cdx"
+retain_original = true
+deliver_original = true
+target = "https://files.example.test/port"
+members = ["history.warc.gz"]
+research_original = true
+
+[sites.cdxj]
+hosts = ["files.example.test"]
+max_pages_per_run = 12
+max_items_per_run = 32
+[[sites.cdxj.seeds]]
+kind = "artifact"
+url = "https://files.example.test/alternate.cdxj"
+[sites.cdxj.seeds.artifact]
+format = "cdxj"
+retain_original = true
+deliver_original = true
+target = "https://files.example.test/port"
+members = ["history.warc.gz"]
+
+[sites.export]
+hosts = ["files.example.test"]
+max_pages_per_run = 12
+max_items_per_run = 32
+[[sites.export.seeds]]
+kind = "artifact"
+url = "https://files.example.test/release.json"
+[sites.export.seeds.artifact]
+format = "export"
+retain_original = true
+deliver_original = true
+members = ["ports.csv", "ports.jsonl.gz"]
+
+[sites.csv]
+hosts = ["files.example.test"]
+max_pages_per_run = 12
+max_items_per_run = 32
+[[sites.csv.seeds]]
+kind = "artifact"
+url = "https://files.example.test/ports.csv"
+[sites.csv.seeds.artifact]
+format = "csv"
+retain_original = true
+deliver_original = true
+
+[sites.jsonl]
+hosts = ["files.example.test"]
+max_pages_per_run = 12
+max_items_per_run = 32
+[[sites.jsonl.seeds]]
+kind = "artifact"
+url = "https://files.example.test/ports.jsonl.gz"
+[sites.jsonl.seeds.artifact]
+format = "jsonl"
+retain_original = true
+deliver_original = true
+
+[sites.xlsx]
+hosts = ["files.example.test"]
+max_pages_per_run = 12
+max_items_per_run = 32
+[[sites.xlsx.seeds]]
+kind = "artifact"
+url = "https://files.example.test/sheet.xlsx"
+[sites.xlsx.seeds.artifact]
+format = "xlsx"
+retain_original = true
+deliver_original = true
+sheets = ["Ports"]
+
+[sites.pptx]
+hosts = ["files.example.test"]
+max_pages_per_run = 12
+max_items_per_run = 32
+[[sites.pptx.seeds]]
+kind = "artifact"
+url = "https://files.example.test/talk.pptx"
+[sites.pptx.seeds.artifact]
+format = "pptx"
+retain_original = true
+deliver_original = true
+
+[sites.html_table]
+hosts = ["files.example.test"]
+max_pages_per_run = 12
+max_items_per_run = 32
+[[sites.html_table.seeds]]
+kind = "artifact"
+url = "https://files.example.test/table.html"
+[sites.html_table.seeds.artifact]
+format = "html_table"
+retain_original = true
+deliver_original = true
+
+[sites.media]
+hosts = ["files.example.test"]
+max_pages_per_run = 12
+max_items_per_run = 32
+[[sites.media.seeds]]
+kind = "artifact"
+url = "https://files.example.test/media.json"
+[sites.media.seeds.artifact]
+format = "media"
+retain_original = true
+deliver_original = true
+members = ["audio.wav", "video.mp4", "ko.vtt", "en.srt", "transcript.txt"]
+
+[sites.hls]
+hosts = ["files.example.test"]
+max_pages_per_run = 12
+max_items_per_run = 32
+[[sites.hls.seeds]]
+kind = "artifact"
+url = "https://files.example.test/movie.m3u8"
+[sites.hls.seeds.artifact]
+format = "hls"
+retain_original = true
+deliver_original = true
+members = ["init.mp4", "part0.m4s", "part1.m4s"]
+
+[sites.audio]
+hosts = ["files.example.test"]
+max_pages_per_run = 12
+max_items_per_run = 32
+[[sites.audio.seeds]]
+kind = "artifact"
+url = "https://files.example.test/audio.wav"
+[sites.audio.seeds.artifact]
+format = "audio"
+retain_original = true
+deliver_original = true
+
+[sites.video]
+hosts = ["files.example.test"]
+max_pages_per_run = 12
+max_items_per_run = 32
+[[sites.video.seeds]]
+kind = "artifact"
+url = "https://files.example.test/video.mp4"
+[sites.video.seeds.artifact]
+format = "video"
+retain_original = true
+deliver_original = true
+
+[sites.vtt]
+hosts = ["files.example.test"]
+max_pages_per_run = 12
+max_items_per_run = 32
+[[sites.vtt.seeds]]
+kind = "artifact"
+url = "https://files.example.test/ko.vtt"
+[sites.vtt.seeds.artifact]
+format = "vtt"
+retain_original = true
+deliver_original = true
+language = "ko"
+
+[sites.srt]
+hosts = ["files.example.test"]
+max_pages_per_run = 12
+max_items_per_run = 32
+[[sites.srt.seeds]]
+kind = "artifact"
+url = "https://files.example.test/en.srt"
+[sites.srt.seeds.artifact]
+format = "srt"
+retain_original = true
+deliver_original = true
+language = "en"
+
+[sites.transcript]
+hosts = ["files.example.test"]
+max_pages_per_run = 12
+max_items_per_run = 32
+[[sites.transcript.seeds]]
+kind = "artifact"
+url = "https://files.example.test/transcript.txt"
+[sites.transcript.seeds.artifact]
+format = "transcript"
+retain_original = true
+deliver_original = true
+language = "en"
+
+[sites.download]
+hosts = ["files.example.test"]
+max_pages_per_run = 12
+max_items_per_run = 32
+[[sites.download.seeds]]
+kind = "artifact"
+url = "https://files.example.test/video.mp4"
+[sites.download.seeds.artifact]
+format = "video"
+retain_original = true
+deliver_original = true
+size = 1262
+chunk_bytes = 512
+sha256 = "077dcf7fb2a2380734741b2a3cf1c00ed155072c5cebab5ec44b17aed023cb0e"
+
+[profiles.monitor]
+enabled = false
+mode = "standing"
+record_source = "web_news"
+schedule = "0 2 * * *"
+sites = ["cdx"]
+
+[profiles.collect]
+enabled = false
+mode = "mission"
+record_source = "web_news"
+sites = ["cdx"]
+limits = {max_requests = 12, max_seconds = 60}
+
+[profiles.study]
+enabled = false
+mode = "research"
+record_source = "web_news"
+sites = ["live"]
+intent = "Recover historical editions of the port notice."
+languages = ["en"]
+limits = {max_questions = 2, max_queries_per_round = 2, max_pages_per_round = 13}
+
+[delegations.history]
+enabled = false
+approval = ""
+caller = "study"
+template = "collect"
+clock = "captured"
+from = 1577836800
+until = 1609459200
+expires_at = 1893456000
+max_requests = 12
+max_units = 12
+max_bytes = 1048576
+max_records = 32
+max_seconds = 60
+max_concurrent = 1
+
+[profiles.files]
+enabled = false
+mode = "mission"
+record_source = "web_news"
+sites = ["warc", "cdxj", "export", "csv", "jsonl", "xlsx", "pptx", "html_table", "media", "hls", "audio", "video", "vtt", "srt", "transcript", "download"]
+limits = {max_requests = 192, max_seconds = 3600}

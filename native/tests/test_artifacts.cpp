@@ -34,6 +34,7 @@ url="https://files.example.test/input"
 kind="artifact"
 [sites.seeds.artifact]
 retain_original=true
+deliver_original=true
 )" + config);
         return run(spec);
     }

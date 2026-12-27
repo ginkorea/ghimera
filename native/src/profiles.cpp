@@ -191,7 +191,13 @@ Value Plan::summary() const {
         auto route = fields({{"readers", readers}, {"abilities", abilities}});
         if (mode != "research") {
             for (const auto& seed : site.seeds)
-                if (seed.kind == "artifact") route.set("artifact", seed.artifact);
+                if (seed.kind == "artifact") {
+                    route.set("artifact", seed.artifact);
+                    const bool reference = seed.artifact.has("size");
+                    route.set("original_store", reference ? "GHIMERA_ARTIFACT_STORE" : "raw_store");
+                    route.set("delivery", reference ? "verified_reference" : "full_original");
+                    route.set("projection", "selected_locations");
+                }
             route.set("max_pages_per_run", site.max_pages_per_run);
             route.set("max_items_per_run", site.max_items_per_run);
         }

@@ -38,22 +38,36 @@ class Publisher(Models):
 def run(binary):
     with research_fixture(binary) as (f, server, base):
         server.RequestHandlerClass = Publisher
-        data = server.video = samples()["video.mp4"]
+        # A valid ISO BMFF free-space box makes the original larger than both
+        # the normal response ceiling and the research command envelope.
+        chunk = 8 * 1024 * 1024
+        free = chunk * 2
+        data = server.video = (
+            samples()["video.mp4"] + free.to_bytes(4, "big") + b"free" + bytes(free - 8)
+        )
         server.calls = []
         server.change = False
         server.entered, server.go = threading.Event(), threading.Event()
         store = f.root / "originals"
         store.mkdir(mode=0o700)
-        source = site("film.mp4", "video", size=len(data), sha256=sha(data), chunk_bytes=512)
+        source = site(
+            "film.mp4",
+            "video",
+            size=len(data),
+            sha256=sha(data),
+            chunk_bytes=chunk,
+            max_bytes=3 * chunk,
+        )
         source["hosts"] = ["localhost.localdomain"]
         source["seeds"][0]["url"] = base.replace("127.0.0.1", "localhost.localdomain") + "/film.mp4"
         catalog, file, options = configure(f, server, base, source)
+        catalog["delegations"]["notices"].update(max_requests=3, max_units=3, max_bytes=3 * chunk)
         for profile in ("monitor", "collect"):
             catalog["profiles"][profile]["options"] = dict(
                 pace=dict(min_delay_seconds=1, max_delay_seconds=1)
             )
         file.write_text(json.dumps(catalog))
-        expected = list(range(0, len(data), 512))
+        expected = list(range(0, len(data), chunk))
         with patch.dict(os.environ, GHIMERA_ARTIFACT_STORE=str(store)):
             with f.running(*options, replay=False, kill=True) as proc:
                 approve(f, file, catalog)
@@ -70,10 +84,16 @@ def run(binary):
                 if len(read_items(f.root / "out")) != 1:
                     f.act(watch, "run_now", key="resume")
                     idle(f, watch)
-                assert server.calls == [0, 512, *expected[1:]], server.calls
+                assert server.calls == [0, chunk, *expected[1:]], server.calls
                 original = store / sha(data)
                 assert original.read_bytes() == data
                 assert len(read_items(f.root / "out")) == 1
+                store.chmod(0o755)
+                attempts = len(server.calls)
+                f.act(watch, "run_now", key="unavailable")
+                idle(f, watch)
+                assert len(server.calls) == attempts and original.read_bytes() == data
+                store.chmod(0o700)
                 server.change = True
                 f.act(watch, "run_now", key="change")
                 idle(f, watch)
@@ -91,6 +111,8 @@ def run(binary):
                 assert evidence["usage"]["bytes"] > len(data)
                 assert evidence["usage"]["requests"] == len(expected)
                 assert len(evidence["records"]) == 1
+                assert len(json.dumps(evidence)) < 50000
+                assert list(store.iterdir()) == [original]
             calls = len(server.calls)
             replay(f, study["run_id"])
             original.write_bytes(bytes(len(data)))

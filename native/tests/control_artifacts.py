@@ -33,7 +33,9 @@ def publish(f, name, body, kind="application/octet-stream", status=200, **header
 
 
 def site(name, kind, **more):
-    policy = dict(format=kind, retain_original=True, research_original=True, **more)
+    policy = dict(
+        format=kind, retain_original=True, deliver_original=True, research_original=True, **more
+    )
     return dict(
         hosts=["example.org"],
         max_pages_per_run=12,

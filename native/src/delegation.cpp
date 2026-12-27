@@ -70,7 +70,8 @@ Value validate(const profiles::Catalog& catalog, const std::string& name, const 
     out.set("operation", "read");
     if (artifact) out.set("artifact", seed.artifact);
     out.set("research_fields", json::Array{"title", "text", "language", "version_locator"});
-    out.set("archive", "records_and_original_responses");
+    out.set("archive", artifact && seed.artifact.has("size") ? "records_and_verified_reference"
+                                                             : "records_and_original_responses");
     out.set("site", site.site_id);
     out.set("site_sha256", target.sites.str(site.site_id));
     out.set("spec_sha256", spec.digest);

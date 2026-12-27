@@ -32,6 +32,7 @@ void local_read(File& f, const Value& pins, std::optional<Range> range, long lon
     auto root = std::getenv("GHIMERA_ARTIFACT_ROOT");
     ensure(root && *root == '/' && safe_name(name) && pins.has(name), "artifact_local_refused");
     Handle dir(open(root, O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_RDONLY));
+    if (dir.fd < 0) throw Failure{"artifact_local_refused"};
     Handle fd(openat(dir.fd, name.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
     struct stat st{};
     ensure(fd.fd >= 0 && fstat(fd.fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size <= cap, "artifact_local_refused");
@@ -59,14 +60,14 @@ int store() {
     if (!path || *path != '/') return -1;
     Handle dir(open(path, O_RDONLY | O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC));
     struct stat st{};
-    if (fstat(dir.fd, &st) || st.st_uid != geteuid() || (st.st_mode & 077)) return -1;
+    if (dir.fd < 0 || fstat(dir.fd, &st) || st.st_uid != geteuid() || (st.st_mode & 077)) return -1;
     int fd = dir.fd;
     dir.fd = -1;
     return fd;
 }
 bool regular(int fd, long long size) {
     struct stat st{};
-    return fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid() && !(st.st_mode & 077) &&
+    return fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid() && !(st.st_mode & 077) &&
            st.st_size == size;
 }
 }  // namespace
@@ -74,6 +75,7 @@ bool verify_reference(const Value& a) {
     const auto key = a.str("sha256");
     if (key.size() != 64 || !safe_name(key) || a.integer("size") <= 0) return false;
     Handle dir(store());
+    if (dir.fd < 0) return false;
     Handle input(openat(dir.fd, key.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
     if (!regular(input.fd, a.integer("size"))) return false;
     try {
@@ -92,6 +94,7 @@ void download(Session& s) {
     const auto id = sha256_hex(s.visit.spec.watch_id + "\n" + s.seed.url + "\n" + digest);
     const auto name = ".partial-" + id;
     Handle dir(store());
+    if (dir.fd < 0) throw Failure{"artifact_storage_unavailable"};
     Handle fd(openat(dir.fd, name.c_str(), O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_CREAT, 0600));
     struct stat st{};
     ensure(fd.fd >= 0 && !flock(fd.fd, LOCK_EX | LOCK_NB) && !fstat(fd.fd, &st) && regular(fd.fd, st.st_size),
@@ -118,6 +121,11 @@ void download(Session& s) {
     auto file = fd.stream("r+b");
     ensure(!ftruncate(fileno(file.get()), offset) && !fseeko(file.get(), offset, SEEK_SET),
            "artifact_storage_unavailable");
+    auto discard = [&](const char* reason) {
+        state.control_erase("artifact-download", id);
+        ensure(!unlinkat(dir.fd, name.c_str(), 0) && !fsync(dir.fd), "artifact_storage_unavailable");
+        throw Failure{reason};
+    };
     File piece;
     while (offset < size) {
         piece = s.fetch("", Range{offset, std::min(size - offset, chunk)});
@@ -126,8 +134,7 @@ void download(Session& s) {
         if (etag.size() < 2 || etag.size() > 1024 || etag.front() != '"' || etag.back() != '"' ||
             (!validator.empty() && etag != validator) ||
             !r.header("content-range").ends_with("/" + std::to_string(size))) {
-            state.control_erase("artifact-download", id);
-            throw Failure{"artifact_version_changed"};
+            discard("artifact_version_changed");
         }
         validator = etag;
         ensure(fwrite(r.body.data(), 1, r.body.size(), file.get()) == r.body.size() && !fflush(file.get()) &&
@@ -140,8 +147,9 @@ void download(Session& s) {
             state.control_set("artifact-download", id, json::dump(checkpoint));
         }
     }
+    ensure(!fseeko(file.get(), 0, SEEK_SET), "artifact_storage_unavailable");
+    if (sha256_file(file.get(), size) != digest) discard("artifact_digest_mismatch");
     state.control_erase("artifact-download", id);
-    ensure(!fseeko(file.get(), 0, SEEK_SET) && sha256_file(file.get(), size) == digest, "artifact_digest_mismatch");
     // Never overwrite a previously published object. Concurrent publishers must agree byte for byte.
     if (linkat(dir.fd, name.c_str(), dir.fd, digest.c_str(), 0))
         ensure(errno == EEXIST && verify_reference(a), "artifact_storage_conflict");
