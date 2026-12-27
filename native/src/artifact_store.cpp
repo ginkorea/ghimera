@@ -1,6 +1,7 @@
 #include "artifact_reader.hpp"
 #include "util.hpp"
 #include "state.hpp"
+#include "transfer_prefix.hpp"
 #include <sys/file.h>
 #include <algorithm>
 #include "url.hpp"
@@ -114,11 +115,27 @@ void download(Session& s) {
     auto offset = checkpoint.integer("offset");
     auto validator = checkpoint.str("etag");
     if (offset < 0 || offset >= size || offset > st.st_size || validator.empty()) offset = 0;
-    if (!offset)
-        validator.clear();
-    else
-        s.visit.count("artifact_resumed");
     auto file = fd.stream("r+b");
+    std::string prefix;
+    if (offset && checkpoint.has("prefix")) {
+        if (checkpoint.integer("chunk") != chunk || offset % chunk)
+            offset = 0;
+        else {
+            prefix = transfer_prefix(file.get(), offset, chunk);
+            if (prefix != checkpoint.str("prefix")) offset = 0;
+        }
+    }
+    if (!offset) {
+        validator.clear();
+        prefix.clear();
+        if (checkpoint.has("offset")) {
+            state.control_erase("artifact-download", id);
+            s.visit.count("artifact_checkpoint_discarded");
+        }
+    } else {
+        if (prefix.empty() && offset % chunk == 0) prefix = transfer_prefix(file.get(), offset, chunk);
+        s.visit.count("artifact_resumed");
+    }
     ensure(!ftruncate(fileno(file.get()), offset) && !fseeko(file.get(), offset, SEEK_SET),
            "artifact_storage_unavailable");
     auto discard = [&](const char* reason) {
@@ -146,6 +163,11 @@ void download(Session& s) {
         }
         offset += r.body.size();
         if (offset < size) {
+            if (offset % chunk == 0) {
+                prefix = extend_prefix(prefix, r.body);
+                checkpoint.set("prefix", prefix);
+                checkpoint.set("chunk", chunk);
+            }
             checkpoint.set("etag", validator);
             checkpoint.set("offset", offset);
             state.control_set("artifact-download", id, json::dump(checkpoint));

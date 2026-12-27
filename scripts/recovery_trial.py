@@ -67,6 +67,16 @@ def verify_restore(f, study, evidence):
         assert r.returncode == 0, r.stderr
         return json.loads(r.stdout)
 
+    published = root / "originals" / film["sha256"]
+    extra = root / "originals" / (".partial-" + "a" * 64)
+    extra.hardlink_to(published)
+    review = maintenance("reclaim", root)
+    assert review["redundant_partial_files"] == 1 and not review["applied"] and extra.exists()
+    assert review["reclaimable_logical_bytes"] == 0
+    maintenance("reclaim", root, "bad", "--apply", refused=True)
+    assert maintenance("reclaim", root, review["sha256"], "--apply")["applied"]
+    assert not extra.exists() and sha(published.read_bytes()) == film["sha256"]
+    assert maintenance("reclaim", root)["redundant_partial_files"] == 0
     audit = maintenance("backup", root, snapshot, "--apply")
     assert audit["original_references"] >= 2 and audit["private_objects"] == 1, audit
     digest = audit["sha256"]

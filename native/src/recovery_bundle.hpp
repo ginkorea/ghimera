@@ -2,6 +2,7 @@
 #include "json.hpp"
 #include <filesystem>
 #include <map>
+#include <set>
 
 namespace ghn::ops {
 class Bundle {
@@ -14,10 +15,13 @@ public:
     void file(const std::filesystem::path&, const std::string& digest, long long size, int fd);
     void verify_required(const Bundle&) const;
     void report(json::Value&) const;
+    void reclaim(json::Value&, bool apply) const;
 
 private:
     std::filesystem::path root_;
     std::map<std::string, long long> expected_, objects_, sizes_;
+    std::map<std::string, std::pair<std::string, long long>> transfers_;
+    std::set<std::string> protected_;
     long long records_ = 0, partials_ = 0;
 };
 }  // namespace ghn::ops
