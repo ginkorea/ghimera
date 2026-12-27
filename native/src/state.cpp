@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <memory>
 #include <set>
 #include <stdexcept>
@@ -232,6 +233,21 @@ int State::initial_page_bytes() {
     throw DatabaseError("GHIMERA_STATE_PAGE_BYTES must be 512, 1024, 2048 or 4096");
 }
 
+// SQLite's default escalating pauses can skip every gap between short
+// controller and publisher commits. Compete for the first few gaps and
+// back off on genuinely long transactions, keeping the five-second limit.
+static int retry_writer(void*, int tries) noexcept {
+    using Clock = std::chrono::steady_clock;
+    static thread_local Clock::time_point deadline;
+    const auto now = Clock::now();
+    if (!tries) deadline = now + std::chrono::seconds(5);
+    if (now >= deadline) return 0;
+    const auto remaining = std::chrono::duration_cast<std::chrono::microseconds>(deadline - now);
+    const auto delay = tries < 24 ? 150 : tries < 96 ? 500 : tries < 192 ? 1000 : 5000;
+    ::usleep(static_cast<useconds_t>(std::min<long long>(remaining.count(), delay)));
+    return 1;
+}
+
 State::State(const std::string& directory, bool create, bool read_only) {
     prepare_directory(directory, create);
     std::string path = directory + "/watch-state.sqlite3";
@@ -245,7 +261,8 @@ State::State(const std::string& directory, bool create, bool read_only) {
     std::unique_ptr<sqlite3, decltype(&sqlite3_close)> initializing(db_, sqlite3_close);
     if (opened != SQLITE_OK)
         throw std::runtime_error("cannot open watch state " + path);
-    sqlite3_busy_timeout(db_, 5000);
+    if (sqlite3_busy_handler(db_, retry_writer, nullptr) != SQLITE_OK)
+        throw DatabaseError("cannot configure collector storage contention limits");
     outbox::install(db_);
     if (!read_only) {
         if (fresh) ::chmod(path.c_str(), 0600);
