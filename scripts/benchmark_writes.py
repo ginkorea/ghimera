@@ -149,6 +149,7 @@ def measure(binary, cycles, tracer, slow_reader=False, monitor=False):
                 begin = time.time()
                 peak = 0
                 durations = []
+                groups = {}
                 t0 = time.monotonic()
                 with contextlib.ExitStack() as stack:
                     if slow_reader:
@@ -168,7 +169,7 @@ def measure(binary, cycles, tracer, slow_reader=False, monitor=False):
                         durations.append(wave(f, i)[1])
                         if monitor:
                             for _ in f.names:
-                                f.http("GET", "/v1/operations")
+                                groups = f.http("GET", "/v1/operations").get("group_commits", {})
                         settled()
                         peak = max(peak, wal.stat().st_size)
                 elapsed = time.monotonic() - t0
@@ -213,6 +214,7 @@ def measure(binary, cycles, tracer, slow_reader=False, monitor=False):
                 drain={k: final[k] - v for k, v in after.items()},
                 total=final,
                 cycle_seconds=durations,
+                grouped=groups,
             )
             if tracer:
                 output["trace"] = parse(Path(work), begin, end)

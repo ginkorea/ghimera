@@ -75,13 +75,14 @@ def measure(binary, workers, count, monitor, limits=False, idle=0):
             before, _, written = usage(proc.pid)
             calls, chars = write_calls(proc.pid)
             start = time.perf_counter()
+            groups = {}
             latencies = []
             jobs = []
             for i in range(count):
                 submitted = time.perf_counter()
                 jobs.append(admit(i))
                 if monitor:
-                    f.http("GET", "/v1/operations")
+                    groups = f.http("GET", "/v1/operations").get("group_commits", {})
                 latencies.append(1000 * (time.perf_counter() - submitted))
             while True:
                 states = f.http("GET", "/health")["states"]
@@ -120,6 +121,7 @@ def measure(binary, workers, count, monitor, limits=False, idle=0):
                 concurrency=workers,
                 monitor=monitor,
                 limits=limits,
+                grouped=groups,
                 missions=count,
                 requests=requests,
                 fixture_page_bytes=page_bytes,

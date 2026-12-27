@@ -1940,6 +1940,9 @@ Value Control::operations(const Request& req, const std::vector<std::string>& pa
             {"metrics", metrics()}, {"missions", health()}, {"catalog", catalog_request(req, "")},
             {"limits", ai::fields({{"max_queued", settings.max_queued}, {"max_active_collections", settings.max_active_collections},
                 {"max_active_per_profile", settings.max_active_per_profile}, {"max_active_per_source", settings.max_active_per_source}})}});
+        const auto groups = state.commit_stats();
+        report.set("group_commits", ai::fields({{"waiting", groups.waiting}, {"writes", groups.writes}, {"commits", groups.commits},
+            {"max_group", groups.max_group}, {"longest_us", groups.longest_us}}));
         const auto log = state.journal();
         report.set("journal", ai::fields({{"bytes", log.bytes}, {"pressure_bytes", log.pressure_bytes}, {"held", log.held}}));
         if (settings.resources) report.set("scheduler", settings.resources->status());
@@ -2140,7 +2143,7 @@ void Control::run(Value collection, Value record, std::optional<Work>& slot) {
     if (watch_request_max_items > 0 && !collection.has("deadline"))
         collection.set("deadline", time_field(record, "started_at") + time_field(collection, "deadline_seconds"));
     if (mission && !delivery_only && collection.str("state") == "queued") collection.set("state", "running");
-    state.transaction([&] {
+    state.grouped_write([&] {
         put("runs:" + id, run_id, record);
         put("collections", id, collection);
     });

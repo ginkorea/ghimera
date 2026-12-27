@@ -32,7 +32,7 @@ find_package(Threads REQUIRED)
 
 add_library(ghn_core STATIC
   src/json.cpp src/names.cpp src/util.cpp src/rx.cpp src/url.cpp src/schedule.cpp src/spec.cpp src/dates.cpp
-  src/html.cpp src/publisher.cpp src/publisher_state.cpp src/sitemap.cpp src/index.cpp src/records.cpp src/api.cpp src/api_page.cpp src/bluesky.cpp src/bluesky_state.cpp src/youtube.cpp src/youtube_import.cpp src/telegram.cpp src/naver.cpp src/naver_comments.cpp src/naver_import.cpp src/first_alert.cpp src/first_alert_state.cpp src/state.cpp src/policy.cpp src/fetch.cpp src/pace.cpp src/forum.cpp src/forum_growth.cpp src/item.cpp
+  src/html.cpp src/publisher.cpp src/publisher_state.cpp src/sitemap.cpp src/index.cpp src/records.cpp src/api.cpp src/api_page.cpp src/bluesky.cpp src/bluesky_state.cpp src/youtube.cpp src/youtube_import.cpp src/telegram.cpp src/naver.cpp src/naver_comments.cpp src/naver_import.cpp src/first_alert.cpp src/first_alert_state.cpp src/state.cpp src/commit_group.cpp src/policy.cpp src/fetch.cpp src/pace.cpp src/forum.cpp src/forum_growth.cpp src/item.cpp
   src/sink.cpp src/media.cpp src/movement.cpp src/pageviews.cpp src/ranking.cpp src/sse.cpp src/runner.cpp src/runner_discovery.cpp src/reader.cpp src/picture_ability.cpp src/page_revisits.cpp
   src/reader_policy.cpp src/forum_reader.cpp src/item_evidence.cpp
   src/alerts_reader.cpp src/naver_reader.cpp src/messages_reader.cpp src/ranking_reader.cpp src/channel_reader.cpp src/stream_reader.cpp src/video_reader.cpp
@@ -107,6 +107,8 @@ include(CTest)
 if(BUILD_TESTING)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   # The installed binary contains no injection hooks.
+  add_executable(ghn_commit_trial EXCLUDE_FROM_ALL tests/commit_trial.cpp)
+  target_link_libraries(ghn_commit_trial PRIVATE ghn_core)
   add_executable(ghn_write_profile EXCLUDE_FROM_ALL src/main.cpp tests/write_profile.cpp)
   target_link_libraries(ghn_write_profile PRIVATE ghn_core)
   target_link_options(ghn_write_profile PRIVATE "LINKER:--wrap=sqlite3_exec,--wrap=sqlite3_step")

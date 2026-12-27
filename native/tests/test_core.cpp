@@ -4,7 +4,10 @@
 #include <sqlite3.h>
 #include <sys/stat.h>
 
+#include <array>
+#include <chrono>
 #include <cstdlib>
+#include <thread>
 #include <filesystem>
 #include <stdexcept>
 
@@ -85,6 +88,82 @@ TEST(state_schema_updates_are_atomic_and_preserve_existing_page_size) {
     CHECK_EQ(execute("PRAGMA page_size"),std::string("4096"));
     CHECK_EQ(execute("PRAGMA integrity_check"),std::string("ok"));
     CHECK_EQ(State(dir).control_get("example","id").value(),std::string("two"));
+}
+
+TEST(state_group_commits_are_bounded_and_isolate_local_refusals) {
+    const auto dir = temp_dir();
+    State state(dir);
+    State observer(dir, false, true);
+    std::array<int, 17> results{};
+    std::vector<std::jthread> writers;
+    state.transaction([&] {
+        for (size_t i = 0; i < results.size(); ++i) {
+            writers.emplace_back([&, i] {
+                auto id = std::to_string(i);
+                try {
+                    state.grouped_write([&] {
+                        state.control_set("batch", id, "ready");
+                        if (i % 5 == 1) throw std::invalid_argument("local refusal");
+                        state.grouped_write([&] { state.control_set("paired", id, "both"); });
+                    });
+                    if (observer.control_get("batch", id) == "ready" &&
+                        observer.control_get("paired", id) == "both") results[i] = 1;
+                } catch (const std::invalid_argument&) {
+                    if (!observer.control_get("batch", id) && !observer.control_get("paired", id)) results[i] = -1;
+                }
+            });
+        }
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (state.commit_stats().waiting < 17 && std::chrono::steady_clock::now() < until)
+            std::this_thread::yield();
+        CHECK_EQ(state.commit_stats().waiting, 17);
+        CHECK(!observer.control_get("batch", "0"));
+    });
+    writers.clear();
+    for (size_t i = 0; i < results.size(); ++i) CHECK_EQ(results[i], i % 5 == 1 ? -1 : 1);
+    const auto stats = state.commit_stats();
+    CHECK_EQ(stats.waiting, 0);
+    CHECK_EQ(stats.writes, 13);
+    CHECK_EQ(stats.max_group, 8);
+    CHECK(stats.commits == 2 || stats.commits == 3);
+    state.transaction([&] {
+        state.grouped_write([&] { state.control_set("batch", "nested", "new"); });
+    }, false);
+    CHECK(!observer.control_get("batch", "nested"));
+}
+
+TEST(state_group_rollback_rejects_every_submitter) {
+    const auto dir = temp_dir();
+    State state(dir);
+    sqlite3* db = nullptr;
+    CHECK_EQ(sqlite3_open((dir + "/watch-state.sqlite3").c_str(), &db), SQLITE_OK);
+    CHECK_EQ(sqlite3_exec(db,
+        "CREATE TRIGGER interrupt BEFORE INSERT ON native_control WHEN NEW.id='2'"
+        " BEGIN SELECT RAISE(ROLLBACK, 'synthetic outer rollback'); END;", nullptr, nullptr, nullptr), SQLITE_OK);
+    CHECK_EQ(sqlite3_close(db), SQLITE_OK);
+    std::array<int, 4> refused{};
+    std::vector<std::jthread> writers;
+    state.transaction([&] {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        for (int i = 0; i < 4; ++i) {
+            writers.emplace_back([&, i] {
+                try {
+                    state.grouped_write([&] { state.control_set("items", std::to_string(i), "pending"); });
+                } catch (const std::exception&) { refused[i] = 1; }
+            });
+            while (state.commit_stats().waiting < i + 1 && std::chrono::steady_clock::now() < until)
+                std::this_thread::yield();
+            CHECK_EQ(state.commit_stats().waiting, i + 1);
+        }
+    });
+    writers.clear();
+    for (int i = 0; i < 4; ++i) {
+        CHECK_EQ(refused[i], 1);
+        CHECK(!state.control_get("items", std::to_string(i)));
+    }
+    CHECK_EQ(state.commit_stats().commits, 0);
+    state.grouped_write([&] { state.control_set("items", "retry", "ok"); });
+    CHECK_EQ(state.control_get("items", "retry").value(), std::string("ok"));
 }
 
 TEST(a_corrupt_state_database_refuses_during_initialization) {

@@ -526,7 +526,7 @@ json::Value FeedSink::drain_queue(const std::string& source, double now, bool co
         batch_owner_ = batch_run;
     }
     pending.resize(totals.size());
-    if (!retry) state_.transaction([&] {
+    if (!retry) state_.grouped_write([&] {
         for (size_t i = 0; i < totals.size(); ++i)
             state_.prepare_delivery(pending[i].id, pending[i].count, attempt_at);
     });
@@ -592,7 +592,7 @@ json::Value FeedSink::drain_queue(const std::string& source, double now, bool co
         throw SinkRefused("outbox_validation_changed", "pending batch no longer validates");
     receipt.set("duplicates", duplicates);
     if (!config_.receipt_site_id.empty()) receipt.set("site_id", config_.receipt_site_id);
-    state_.transaction([&] {
+    state_.grouped_write([&] {
         if (grant) {
             try {
                 auto id = publication::Ledger(state_).enqueue(std::move(*grant), *config_.publication);

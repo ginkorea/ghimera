@@ -3,6 +3,8 @@
 // native core adds: conversations and their posts, daily caps, and the per-host robots record.
 #pragma once
 
+#include <condition_variable>
+#include <deque>
 #include <span>
 #include "revisit.hpp"
 #include <functional>
@@ -24,6 +26,10 @@ enum class PendingCollections { none, standing, missions, all };
 namespace publication { class Ledger; }
 struct IndexWindow;
 namespace json { class Value; }
+
+struct CommitStats {
+    long long waiting = 0, writes = 0, commits = 0, max_group = 0, longest_us = 0;
+};
 
 struct JournalUsage {
     static constexpr long long pressure_bytes = 8LL << 20;
@@ -274,6 +280,10 @@ public:
     void finish_youtube_video(const std::string& scope, const std::string& video, bool enriched);
 
     void transaction(const std::function<void()>& operation, bool commit = true);
+    // Only for local updates safe to run on a peer thread. No callbacks to
+    // external systems, thread-local state, or locks held by another submitter.
+    void grouped_write(const std::function<void()>& operation);
+    CommitStats commit_stats();
     void stage_delivery(const std::string& destination, const std::string& source,
                         const std::string& items, long long count, const std::string& raw_sha,
                         const std::string& raw_type, const std::string& raw_body, bool private_mission = false,
@@ -324,6 +334,11 @@ private:
     std::string wal_path_;
     bool pinned_ = false;
     double next_request_cleanup_ = 0;
+    struct Write;
+    std::mutex writers_mu_;
+    std::condition_variable writers_ready_;
+    std::deque<Write*> writers_;
+    CommitStats commits_;
 };
 
 }  // namespace ghn

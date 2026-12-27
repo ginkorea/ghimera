@@ -1400,8 +1400,11 @@ void State::transaction(const std::function<void()>& operation, bool commit) {
             if (!commit) exec("ROLLBACK TO ghn_nested");
             exec("RELEASE ghn_nested");
         } catch (...) {
-            if (!sqlite3_get_autocommit(db_))
-                sqlite3_exec(db_, "ROLLBACK TO ghn_nested; RELEASE ghn_nested", nullptr, nullptr, nullptr);
+            if (!sqlite3_get_autocommit(db_) &&
+                sqlite3_exec(db_, "ROLLBACK TO ghn_nested; RELEASE ghn_nested", nullptr, nullptr, nullptr) != SQLITE_OK) {
+                sqlite3_exec(db_, "ROLLBACK", nullptr, nullptr, nullptr);
+                throw DatabaseError("state savepoint rollback failed");
+            }
             throw;
         }
         return;
