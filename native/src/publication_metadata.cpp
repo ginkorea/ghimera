@@ -79,6 +79,20 @@ void project_metadata(Manifest& m, const Member& input, const Locate& locate, bo
     if (!create_exclusive(path, gzip)) require(bounded_read(path, gzip.size()) == gzip, "metadata_conflict");
 }
 
+void verify_metadata_source(const Manifest& m, const Locate& locate) {
+    const auto& body = m.objects.front();
+    Member batch{"items", body.name, m.source_batch_sha256, 0, {}, 0};
+    const auto source = locate(batch);
+    refuse_symlinks(source);
+    const auto bytes = std::filesystem::file_size(source);
+    require(bytes > 0 && bytes <= max_manifest, "batch_limit");
+    batch.bytes = static_cast<long long>(bytes);
+    auto rebuilt = m;
+    rebuilt.objects.clear();
+    project_metadata(rebuilt, batch, locate, false);
+    require(rebuilt.id() == m.id(), "projection_changed");
+}
+
 Counts verify_metadata(const Manifest& m, const Locate& locate) {
     const auto& body = m.objects.front();
     Versions seen;

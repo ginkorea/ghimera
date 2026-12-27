@@ -3,8 +3,10 @@
 import argparse
 import json
 import os
+import sqlite3
 
 import test_watch_command as watches
+from control_resilience import fenced, maintenance, refused
 from portable_trial import deliver, enable, policy, watch_grant, write_policy
 from portable_upgrade import cut
 
@@ -36,6 +38,39 @@ def setup(b):
     return data, args, stream, export, b.root / "out" / obj["name"], stream / obj["key"]
 
 
+def check_archive(binary, b, removed):
+    with fenced(b) as root:
+
+        def audited():
+            proof = maintenance(binary, "bundle", "audit", root)
+            checked = proof["publication"]
+            assert checked["checked_local"] == checked["deliveries"] == checked["verified"] == 1
+            assert checked["removed"] == int(removed) and checked["projections"] == 1
+            return proof
+
+        audited()
+        database = root / "state/watch-state.sqlite3"
+        with sqlite3.connect(database) as db:
+            saved = db.execute("SELECT digest FROM publication_manifest").fetchone()[0]
+            db.execute("UPDATE publication_manifest SET digest = ?", ("0" * 64,))
+        db.close()
+        refused(binary, "audit", root)
+        with sqlite3.connect(database) as db:
+            db.execute("UPDATE publication_manifest SET digest = ?", (saved,))
+        db.close()
+        if not removed:
+            (projection,) = (root / "out/.ghimera-metadata").iterdir()
+            raw = projection.read_bytes()
+            projection.write_bytes(b"x" * len(raw))
+            refused(binary, "audit", root)
+            projection.write_bytes(raw)
+        snapshot = b.root / ("saved-after" if removed else "saved-before")
+        result = maintenance(binary, "bundle", "backup", root, snapshot, "--apply")
+        assert result["sha256"] == audited()["sha256"]
+        proof = maintenance(binary, "bundle", "verify", snapshot, result["sha256"])
+        assert proof["checked_research_archives"] == 0
+
+
 def trial(binary, injected=None, point=None):
     watches.BINARY = binary
     with watches.bench() as b:
@@ -49,6 +84,7 @@ def trial(binary, injected=None, point=None):
         if point:
             cut(injected, point, *apply)
         else:
+            check_archive(binary, b, False)
             for file in (remote, original, export):
                 saved = file.read_bytes()
                 file.write_bytes(b"x" * len(saved))
@@ -77,6 +113,8 @@ def trial(binary, injected=None, point=None):
         assert (
             not export.exists() and original.read_bytes() == source and remote.read_bytes() == copy
         )
+        if not point:
+            check_archive(binary, b, True)
         (drain,) = b.call("publish", "run", args[2])
         assert not drain["verified"] and not drain["unresolved"]
         b.call("publish", "reconcile", args[2], plan["entries"][0]["delivery_id"])

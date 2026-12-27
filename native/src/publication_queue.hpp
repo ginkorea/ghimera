@@ -34,6 +34,7 @@ public:
     void install(const Policy&);
     void check(const Policy&) const;
     bool installed() const;
+    void audit(const std::filesystem::path& root, bool bundled, json::Value& report) const;
     bool legacy_watch() const;
     std::map<std::string, long long> pending_runs() const;
     Backlog pending() const;

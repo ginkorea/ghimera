@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from control_delegation import api_pages, approve, returned, setup
 from control_fixtures import request, wait_until
+from control_resilience import fenced, maintenance, refused
 from portable_trial import digest, grant, objects, policy, write_policy
 from test_service_command import TOKEN, research_fixture
 
@@ -168,6 +169,15 @@ def research(binary, root):
             assert request(f.sock, start, submission, 202)["run_id"] == run
             assert not publish(binary, "run", config)["verified"]
             assert not projection.exists()
+        with fenced(f) as installation:
+            proof = maintenance(binary, "bundle", "audit", installation)
+            assert proof["publication"]["verified"] == proof["publication"]["removed"] == 1
+            assert proof["checked_research_archives"] == 1
+            pin = installation / "research" / (run + ".publication")
+            saved = pin.read_bytes()
+            pin.write_bytes(b"0" * len(saved))
+            refused(binary, "audit", installation)
+            pin.write_bytes(saved)
         private = str(f.root).encode()
 
     stream = root / "portable/v1/research1/results"

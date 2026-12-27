@@ -13,6 +13,7 @@
 #include "delegated_jobs.hpp"
 #include "operations.hpp"
 #include "private_store.hpp"
+#include "publication_queue.hpp"
 #include "recovery_bundle.hpp"
 #include "record_json.hpp"
 #include "repack.hpp"
@@ -189,6 +190,8 @@ void check_db(const fs::path& root, Value& report, Bundle* bundle = nullptr) {
             bundle->item(json::parse(row));
         });
     }
+    State snapshot(root, false, true);
+    publication::Ledger(snapshot).audit(root, bundle != nullptr, report);
     report.set("checked_receipts", packed);
     report.set("database", "ok");
 }

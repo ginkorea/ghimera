@@ -300,11 +300,11 @@ void Policy::check_storage() const {
     require(!::access(state.c_str(), W_OK) && !::access(out.c_str(), W_OK), "read_only_volume");
 }
 
-void Policy::check_research() const {
+void Policy::check_research(bool read_only) const {
     require(!research.empty(), "missing_research_store");
     private_root(research);
     require(read_private_file(research / identity_file, 1024) == read_private_file(state / identity_file, 1024) &&
-                !::access(research.c_str(), W_OK),
+                (read_only || !::access(research.c_str(), W_OK)),
             "research_volume_mismatch");
 }
 
@@ -355,7 +355,7 @@ Locate Policy::local(const Manifest& m) const {
     }
     if (m.mode == "research") {
         require(!research.empty() && identifier(m.subject), "invalid_research");
-        check_research();
+        check_research(true);
         directory = research;
     }
     return [directory, store = originals](const Member& member) {

@@ -39,19 +39,10 @@ Candidate check(const Policy& policy, const Ticket& ticket, const Copy& copy) {
     require(m.sequence == copy.sequence && ticket.id == copy.delivery && copy.sha256 == body.sha256 && !copy.shared,
             "copy_changed");
     if (body.role == "metadata") {
-        Member batch{"items", body.name, m.source_batch_sha256, 0, {}, 0};
-        const auto source = locate(batch);
-        refuse_symlinks(source);
-        const auto bytes = fs::file_size(source);
-        require(bytes > 0 && bytes <= max_manifest, "batch_limit");
-        batch.bytes = static_cast<long long>(bytes);
-        auto rebuilt = m;
-        rebuilt.objects.clear();
-        project_metadata(rebuilt, batch, locate, false);
-        require(rebuilt.id() == ticket.id, "projection_changed");
+        verify_metadata_source(m, locate);
     } else {
         require(body.role == "result" && m.mode == "research", "original_required");
-        verify_retired(policy, m);
+        verify_study_source(policy, m, true);
     }
     Candidate result{locate(body), sha256_hex(ticket.wire)};
     refuse_symlinks(result.path);

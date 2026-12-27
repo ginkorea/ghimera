@@ -188,15 +188,21 @@ Counts verify_research(const Manifest& m, const Locate& locate) {
     return inspect(m, json::parse(text), locate);
 }
 
-void verify_retired(const Policy& policy, const Manifest& m) {
-    policy.check_research();
+void verify_study_source(const Policy& policy, const Manifest& m, bool retiring) {
+    policy.check_research(!retiring);
     const auto& id = m.subject;
     const auto& member = m.objects.front();
     const auto root = policy.research;
     require(identifier(id) && member.name == id + ".evidence.json.gz", "invalid_research");
-    const auto job = record::parse("CollectionJob", read_private_file(root / (id + ".retired"), max_line));
+    const auto archived = root / (id + ".retired");
+    const auto live = root / (id + ".json");
+    const bool retired = fs::is_regular_file(fs::symlink_status(archived));
+    require(!retiring || retired, "awaiting_retirement");
+    require(!retired || !fs::exists(fs::symlink_status(live)), "conflicting_jobs");
+    const auto job = record::parse("CollectionJob", read_private_file(retired ? archived : live, max_line));
     const auto request = record::parse("ResearchRequest", read_private_file(root / (id + ".request"), max_line));
-    require(job.str("run_id") == id && job.str("phase") == "completed" &&
+    require(job.str("run_id") == id &&
+                (job.str("phase") == "completed" || (!retired && job.str("phase") == "handoff_pending")) &&
                 read_private_file(root / (id + ".publication"), 64) == admission(job, request, m),
             "research_admission_conflict");
     const auto sealed = research::read_archive(root / (id + ".output"), max_line);
@@ -205,11 +211,14 @@ void verify_retired(const Policy& policy, const Manifest& m) {
     require(record::digest(config) == job.str("recipe_sha256"), "research_revision_mismatch");
     const bool profile = fs::is_regular_file(fs::symlink_status(root / (id + ".profile")));
     require(revision(job, request, profile) == m.revision, "research_revision_mismatch");
-    try {
-        research::check_retained(id, request, sealed.result, part(config, "journal").str("directory"),
-                                 policy.originals);
-    } catch (const std::exception&) {
-        throw Refusal("check_bindings_and_journal");
+    // A complete bundle audit checks its relocated journal in Bundle::verify_research.
+    if (retiring) {
+        try {
+            research::check_retained(id, request, sealed.result, part(config, "journal").str("directory"),
+                                     policy.originals);
+        } catch (const std::exception&) {
+            throw Refusal("check_bindings_and_journal");
+        }
     }
     const auto raw = record::text(project(job, request, sealed.result, profile));
     require(sha256_hex(raw) == member.original_sha256 && sha256_hex(gzip_deterministic(raw)) == member.sha256,
