@@ -8,7 +8,7 @@ git diff --check "${1:-HEAD}" --
 modules=(
     scripts/qualify_guest.py scripts/verify_native_image.py native/tests/guest_{trial,quota}.py
     scripts/{capabilities,evidence_pressure,inode_pressure,qualification_report,recovery_trial,verify_install}.py
-    scripts/{sustained,sustained_report,profile_sustained,profile_target,check_sustained_report}.py
+    scripts/{sustained,verify_sustained_inventory,sustained_report,profile_sustained,profile_target,check_sustained_report}.py
     scripts/benchmark_{arrivals,artifacts,audit,confirmation,contention,delegation,handoff,health,history,interleaved,metadata,retained,scheduled,service,turnover,windows,writes}.py
     scripts/handoff_{receiver,watch}.py native/tests/portable_*.py
     src/ghimera/{continuation,journal,retained,result_archive}.py tests/test_retained.py
