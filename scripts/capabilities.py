@@ -42,6 +42,7 @@ def check_boundaries():
         "resources": forbidden,
         "operations": forbidden,
         "maintenance": forbidden,
+        "recovery_bundle": forbidden | {"research_service", "artifact_reader", "runner_pages"},
         "coverage": forbidden,
         "api_page": forbidden,
         "artifact_policy": forbidden,
@@ -93,6 +94,7 @@ def check_boundaries():
         "extraction_review",
         "coverage",
         "run_reports",
+        "recovery_bundle",
     ):
         source = ROOT / "native/src" / f"{name}.cpp"
         if literal.search(source.read_text()):
