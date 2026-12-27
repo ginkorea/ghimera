@@ -33,10 +33,16 @@ cmake --build "$build" --target ghn_fault_cli --parallel "${CMAKE_BUILD_PARALLEL
 "$python" native/tests/control_resilience.py "$work/one/bin/ghimera-native" "$build/ghn_fault_cli" \
     | tee "$work/boundaries.log"
 "$python" native/tests/control_receivers.py "$work/one/bin/ghimera-native" | tee "$work/receiver.log"
+"$python" native/tests/control_disclosure.py "$work/one/bin/ghimera-native" "$baseline/ghimera-native" \
+    | tee "$work/disclosure.log"
 "$python" scripts/benchmark_delegation.py "$baseline/ghimera-native" "$work/one/bin/ghimera-native" \
     --count 20 --cycles 3 | tee "$work/research-bursts.jsonl"
 "$python" scripts/benchmark_artifacts.py "$work/one/bin/ghimera-native" --rows 12000 --interrupt --cursor \
     | tee "$work/large-import.log"
+"$python" scripts/benchmark_history.py "$baseline/ghimera-native" --previous | tee "$work/history-previous.log"
+"$python" scripts/benchmark_history.py "$work/one/bin/ghimera-native" | tee "$work/history-current.log"
+"$python" scripts/benchmark_history.py "$work/one/bin/ghimera-native" --forward --research \
+    | tee "$work/history-exhaustive.log"
 "$python" scripts/verify_install.py "$work/one" --previous "$baseline/ghimera-native" | tee "$work/upgrade.log"
 "$python" scripts/benchmark.py "$build/ghn_tests" --baseline "$baseline/ghn_tests" > "$work/latency.jsonl"
 "$python" scripts/benchmark_service.py "$baseline/ghimera-native" "$work/one/bin/ghimera-native" \
