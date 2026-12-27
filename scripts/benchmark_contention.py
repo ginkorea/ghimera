@@ -9,7 +9,16 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from benchmark_arrivals import PLAN, drive, replay, verify
+from benchmark_arrivals import (
+    PLAN,
+    SOURCES,
+    check_page,
+    drive,
+    published_pages,
+    replay,
+    site_urls,
+    verify,
+)
 from control_delegation import read_items
 from control_resilience import fenced, maintenance
 from endurance import check_research
@@ -127,16 +136,22 @@ def trial(binary, plan):
         assert set(metrics["site_counts"]) == set(PLAN["synthetic_sites"])
         metrics["period_counts"] = period_counts(plan, keys)
         metrics["replay"] = replay(f, keys, "--parallel-standing")
-        proof = verify(binary, f.root / "state", committed)
+        proof = verify(binary, f.root / "state", committed, edits=plan["edits"])
         rows = read_items(f.root / "out")
         assert len(rows) == WATCH["initial_items"] + plan["edits"]
-        edited = sorted(
-            (r["version"], r["title"]) for r in rows if r["title"].startswith("Shared edition ")
-        )
-        assert edited == [
-            (i + WATCH["first_changed_version"], f"Shared edition {i + 1}")
-            for i in range(plan["edits"])
-        ]
+        pages = published_pages(plan["edits"])
+        observed = Counter()
+        for row in rows:
+            edition = check_page(pages, row)
+            observed[row["url"], row["version"]] += 1
+            expected = WATCH["first_changed_version"] + edition - 1 if edition else 1
+            assert row["version"] == expected
+        expected_items = Counter((url, 1) for url in site_urls(SPEC["shared_recipe"]))
+        changed = SOURCES["changed"]
+        for i in range(plan["edits"]):
+            version = WATCH["first_changed_version"] + i
+            expected_items[changed["url"], version] = changed["required_per_edit"]["standing"]
+        assert observed == expected_items
         server.shutdown()
         with fenced(f) as root:
             checked = maintenance(binary, "bundle", "audit", root)

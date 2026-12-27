@@ -503,8 +503,11 @@ Each edit must settle during the offer window, within three polls.
 Every site must have at least one admitted and verified job from each
 minute. Inspect `period_counts`, the client misses and service refusals
 alongside throughput. They distinguish backpressure from lost work.
-The trial repeats every admitted key after restart, reads both originals
-per mission, then audits raw links and sealed research archives offline.
+The trial repeats every admitted key after restart. It opens both originals
+per mission and verifies the published bytes, title, text and hashes
+against the [frozen pages](../native/tests/fixtures/resilience-arrival-evidence.json).
+Each edition must appear in the watch and at least one private mission.
+The final offline audit checks raw links and sealed research archives.
 
 ## Measure a single host under steady demand
 

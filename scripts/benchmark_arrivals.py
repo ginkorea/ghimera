@@ -1,6 +1,8 @@
 """Fixed-rate synthetic admissions with independent receipt checking and slot release."""
 
 import argparse
+import gzip
+import hashlib
 import json
 import os
 import subprocess
@@ -22,6 +24,43 @@ from test_service_command import fixture
 PLAN = json.loads((ROOT / "native/tests/fixtures/resilience-arrivals.json").read_bytes())
 POLICY = PLAN["admission"]
 EXPECTED = PLAN["expected_per_admission"]
+SOURCES = json.loads((ROOT / "native/tests/fixtures/resilience-arrival-evidence.json").read_bytes())
+
+
+def site_urls(site):
+    return {f"https://{site}.test/{path.format(site=site)}" for path in EXPECTED["paths"]}
+
+
+def published_pages(edits):
+    pages = {}
+
+    def add(url, template, **values):
+        title = template["title"].format(**values)
+        body = template["html"].format(**values).encode()
+        pages[url, title] = (
+            template["text"].format(**values),
+            body,
+            hashlib.sha256(body).hexdigest(),
+            values.get("edition"),
+        )
+
+    for site in PLAN["synthetic_sites"]:
+        for path in EXPECTED["paths"]:
+            page = path.format(site=site)
+            add(f"https://{site}.test/{page}", SOURCES["initial"], site=site, page=page)
+    for edition in range(1, edits + 1):
+        add(SOURCES["changed"]["url"], SOURCES["changed"], edition=edition)
+    return pages
+
+
+def check_page(pages, row, directory=None):
+    text, body, sha, edition = pages[row["url"], row["title"]]
+    assert row["text"] == text and row["watch"]["body_sha256"] == sha
+    if directory is not None:
+        source = row["provider_record"]["raw"]
+        assert source["sha256"] == sha and source["bytes"] == len(body)
+        assert gzip.decompress((directory / source["key"]).read_bytes()) == body
+    return edition
 
 
 def admit(sock, config, number):
@@ -66,19 +105,37 @@ def settle(sock, job, scheduled):
     )
 
 
-def verify(binary, state, accepted):
+def verify(binary, state, accepted, *, edits=0):
+    pages = published_pages(edits)
+    changes = Counter()
     assert accepted and {p.name for p in (state / "missions").iterdir()} == accepted.keys()
     for job, site in accepted.items():
-        rows = read_items(state / "missions" / job)
-        urls = {f"https://{site}.test/{path.format(site=site)}" for path in EXPECTED["paths"]}
+        directory = state / "missions" / job
+        rows = read_items(directory)
+        urls = site_urls(site)
         assert len(rows) == len(urls) and {r["url"] for r in rows} == urls
-        assert {r["version"] for r in rows} == {EXPECTED["version"]}
+        assert (
+            {r["version"] for r in rows}
+            == {EXPECTED["version"]}
+            == {SOURCES["independent_version"]}
+        )
+        for row in rows:
+            if edition := check_page(pages, row, directory):
+                changes[edition] += 1
     audit = json.loads(subprocess.check_output([binary, "maintenance", "audit", state]))
     assert (
         audit["database"] == "ok" and audit["pending_deliveries"] == EXPECTED["pending_after_drain"]
     )
     assert audit["checked_originals"] == len(accepted) * len(EXPECTED["paths"])
-    return dict(records=audit["checked_originals"], state_bytes=audit["bytes"])
+    deliveries = [changes[n] for n in range(1, edits + 1)]
+    minimum = SOURCES["changed"]["required_per_edit"]["bounded_minimum"]
+    assert all(n >= minimum for n in deliveries)
+    return dict(
+        records=audit["checked_originals"],
+        state_bytes=audit["bytes"],
+        byte_matches=len(accepted) * len(EXPECTED["paths"]),
+        deliveries_per_edit=deliveries,
+    )
 
 
 def replay(f, keys, *service_options):

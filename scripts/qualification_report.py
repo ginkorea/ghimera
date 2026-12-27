@@ -395,7 +395,7 @@ def check_demand(plan, offer, row):
     )
 
 
-def arrivals(path, previous, current, profile="short", pairs=1):
+def arrivals(path, previous, current, profile="short", pairs=1, *, readback=True):
     plan = json.loads((FIXTURES / "resilience-arrivals.json").read_bytes())
     offer = plan["offers"][profile]
     records = rows(path)
@@ -410,6 +410,11 @@ def arrivals(path, previous, current, profile="short", pairs=1):
         require(key in expected and row["profile"] == profile, "unexpected offered load")
         expected.remove(key)
         check_demand(plan, offer, row)
+        if readback:
+            require(
+                row["byte_matches"] == row["records"] and row["deliveries_per_edit"] == [],
+                "mismatched fixed-rate originals",
+            )
         check_arrival_replay(plan, offer, row)
     require(not expected, "missing offered-load trial")
     return records
@@ -421,6 +426,8 @@ def contention(path, binary, scenario="short"):
     load = fixture[scenario]
     watch = fixture["watch"]
     period = fixture["period_seconds"]
+    evidence = json.loads((FIXTURES / "resilience-arrival-evidence.json").read_bytes())
+    minimum = evidence["changed"]["required_per_edit"]["bounded_minimum"]
     row = single(path)
     check_demand(plan, load, row)
     check_arrival_replay(plan, {"replay": fixture["replay_every_admitted_key"]}, row)
@@ -439,6 +446,14 @@ def contention(path, binary, scenario="short"):
         and row["pending_deliveries"] == fixture["max_pending_after_drain"]
         and row["replay"]["new_requests"] == fixture["replayed_requests"],
         "mixed pressure delivery or replay mismatch",
+    )
+    changed = row["deliveries_per_edit"]
+    require(
+        row["byte_matches"] == row["records"]
+        and len(changed) == load["edits"]
+        and all(n >= minimum for n in changed)
+        and sum(changed) <= row["site_counts"][fixture["shared_recipe"]],
+        "edited original missing or delivered to another site",
     )
     windows = row["period_counts"]
     require(
@@ -971,7 +986,7 @@ def summarize(work, sustained, physical):
             work / "history-exhaustive.log", bool(run["strace_sha256"])
         )
     if "native/tests/fixtures/resilience-contention.json" in run["fixtures"]:
-        require(controls["pressure_rejected"] >= 13, "missing pressure log controls")
+        require(controls["pressure_rejected"] >= 15, "missing pressure log controls")
         evidence_checks["mixed_pressure"] = contention(work / "contention.jsonl", binary)
     return dict(
         schema="ghimera.qualification/1",
@@ -985,7 +1000,10 @@ def summarize(work, sustained, physical):
         coverage=evidence_checks,
         scheduled=scheduled(work / "scheduled.jsonl", binary),
         arrivals=arrivals(
-            work / "arrivals.jsonl", run["previous_sha256"]["ghimera-native"], digest(binary)
+            work / "arrivals.jsonl",
+            run["previous_sha256"]["ghimera-native"],
+            digest(binary),
+            readback="native/tests/fixtures/resilience-arrival-evidence.json" in run["fixtures"],
         ),
         recovery=recovery_checks,
         performance=timings(work, binary),
