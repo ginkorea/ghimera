@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ghimera:publication-config:1",
+  "title": "Ghimera private publication settings",
+  "description": "Run publish review for filesystem, scope, grant overlap and destination identity checks.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "producer", "state", "out", "destinations", "grants"],
+  "properties": {
+    "schema": {"const": "ghimera.publication-config/1"},
+    "producer": {"$ref": "#/$defs/id"},
+    "state": {"$ref": "#/$defs/directory"},
+    "out": {"$ref": "#/$defs/directory"},
+    "research": {"$ref": "#/$defs/directory"},
+    "originals": {"$ref": "#/$defs/directory"},
+    "max_pending": {"type": "integer", "minimum": 1, "maximum": 100000, "default": 256},
+    "max_bytes": {"type": "integer", "minimum": 1, "maximum": 17592186044416, "default": 1073741824},
+    "retry_seconds": {"type": "integer", "minimum": 1, "maximum": 86400, "default": 30},
+    "poll_seconds": {"type": "integer", "minimum": 1, "maximum": 3600, "default": 5},
+    "directory_workers": {"type": "integer", "minimum": 1, "maximum": 4, "default": 1},
+    "retention": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "min_age_seconds": {"type": "integer", "minimum": 0, "maximum": 315576000, "default": 604800},
+        "max_entries": {"type": "integer", "minimum": 1, "maximum": 512, "default": 64},
+        "max_bytes": {"type": "integer", "minimum": 1, "maximum": 1099511627776, "default": 67108864}
+      }
+    },
+    "destinations": {"type": "array", "minItems": 1, "maxItems": 128, "items": {"$ref": "#/$defs/destination"}},
+    "grants": {"type": "array", "maxItems": 1024, "items": {"$ref": "#/$defs/grant"}}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"grants": {"contains": {"properties": {"mode": {"const": "research"}}}}}},
+      "then": {"required": ["research"]}
+    },
+    {
+      "if": {"properties": {"destinations": {"contains": {"required": ["bucket"]}}}},
+      "then": {"properties": {"directory_workers": {"const": 1}}}
+    }
+  ],
+  "$defs": {
+    "id": {"type": "string", "pattern": "^(?!.*\\.\\.)[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"},
+    "directory": {"type": "string", "pattern": "^/[^\\u0000]+$"},
+    "destination": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "prefix": {"type": "string", "maxLength": 500, "pattern": "^(?!.*\\.\\.)(?:(?!\\./)[A-Za-z0-9._~-]{1,255}/)*$"},
+        "directory": {"$ref": "#/$defs/directory"},
+        "bucket": {"type": "string", "pattern": "^(?!.*\\.\\.)[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"},
+        "region": {"type": "string", "pattern": "^[a-z0-9-]{1,64}$"},
+        "endpoint": {"type": "string", "pattern": "^(?:(?:https://[A-Za-z0-9.-]+|http://127\\.0\\.0\\.1)(?::[0-9]{1,5})?)?$"}
+      },
+      "oneOf": [
+        {"required": ["directory"], "not": {"anyOf": [{"required": ["bucket"]}, {"required": ["region"]}, {"required": ["endpoint"]}]}},
+        {"required": ["bucket", "region"], "not": {"required": ["directory"]}}
+      ]
+    },
+    "grant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "mode", "source", "destination", "revision", "expires_at", "originals"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "mode": {"enum": ["standing", "request", "mission", "research"]},
+        "source": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,40}$"},
+        "subject": {"$ref": "#/$defs/id"},
+        "destination": {"$ref": "#/$defs/id"},
+        "revision": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "expires_at": {"type": "string", "format": "date-time"},
+        "originals": {"enum": ["required", "available", "digest", "metadata"]},
+        "media": {"type": "boolean", "default": false},
+        "protected_data": {"type": "boolean", "default": false}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"mode": {"enum": ["standing", "request"]}}},
+          "then": {"required": ["subject"]}
+        },
+        {
+          "if": {"properties": {"mode": {"const": "request"}}},
+          "then": {"properties": {"subject": {"pattern": "^req-.+"}}}
+        },
+        {
+          "if": {"properties": {"mode": {"const": "research"}}},
+          "then": {
+            "required": ["protected_data"],
+            "properties": {"source": {"const": "research"}, "originals": {"const": "required"}, "protected_data": {"const": true}}
+          }
+        },
+        {
+          "if": {"properties": {"originals": {"const": "metadata"}}},
+          "then": {"properties": {"protected_data": {"const": false}, "media": {"const": false}}}
+        }
+      ]
+    }
+  }
+}

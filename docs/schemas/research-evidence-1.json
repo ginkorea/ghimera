@@ -1,0 +1,1411 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ghimera:research-evidence:1",
+  "title": "Research evidence, retained sources and delegated acquisition",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "run_id",
+    "profile",
+    "recipe_sha256",
+    "policy_sha256",
+    "request_sha256",
+    "seal",
+    "goal",
+    "documents",
+    "questions",
+    "assessments",
+    "claims",
+    "status",
+    "stop_reason",
+    "sha256"
+  ],
+  "properties": {
+    "schema": {"const": "ghimera.research-evidence/1"},
+    "run_id": {"type": "string", "pattern": "^(?!.*\\.\\.)[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"},
+    "profile": {"type": "boolean"},
+    "recipe_sha256": {"$ref": "#/$defs/SHA256"},
+    "policy_sha256": {"$ref": "#/$defs/SHA256"},
+    "request_sha256": {"$ref": "#/$defs/SHA256"},
+    "seal": {"$ref": "#/$defs/ArchiveReceipt"},
+    "goal": {"$ref": "#/$defs/Goal"},
+    "documents": {"type": "array", "items": {"$ref": "#/$defs/Document"}},
+    "questions": {"type": "array", "items": {"$ref": "#/$defs/Question"}},
+    "assessments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["round", "coverage"],
+        "properties": {"round": {"type": "integer", "minimum": 1}, "coverage": {"type": "array", "items": {"$ref": "#/$defs/Coverage"}}}
+      }
+    },
+    "claims": {"type": "array", "items": {"$ref": "#/$defs/Claim"}},
+    "status": {"enum": ["answered", "partial", "failed"]},
+    "stop_reason": {"enum": ["answered", "rounds_exhausted", "saturated", "failed"]},
+    "sha256": {"$ref": "#/$defs/SHA256"},
+    "retained_sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["document", "origin"],
+        "properties": {"document": {"$ref": "#/$defs/Document"}, "origin": {"$ref": "#/$defs/GraphRetainedOrigin"}}
+      }
+    },
+    "delegation": {"$ref": "#/$defs/Delegation"}
+  },
+  "if": {"properties": {"status": {"const": "answered"}}},
+  "then": {"properties": {"stop_reason": {"const": "answered"}, "claims": {"minItems": 1}}},
+  "else": {"properties": {"claims": {"maxItems": 0}}},
+  "$defs": {
+    "SHA256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "Base64url": {"type": "string", "pattern": "^[a-zA-Z0-9_-]*={0,2}$"},
+    "Delegation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "request",
+        "request_sha256",
+        "records",
+        "relationships",
+        "omissions",
+        "collection_run",
+        "originals",
+        "usage",
+        "receipt_sha256",
+        "status",
+        "unknown_total",
+        "sha256"
+      ],
+      "properties": {
+        "schema": {"const": "ghimera.delegated-evidence/1"},
+        "request": {
+          "type": "object",
+          "required": [
+            "schema",
+            "caller",
+            "template",
+            "binding",
+            "operation",
+            "clock",
+            "archive",
+            "site",
+            "route",
+            "run_id",
+            "collection_id",
+            "approval",
+            "site_sha256",
+            "spec_sha256",
+            "caller_revision",
+            "template_revision",
+            "question_sha256",
+            "deployment",
+            "research_sha256",
+            "expires_at",
+            "from",
+            "until",
+            "max_requests",
+            "max_seconds",
+            "max_records",
+            "max_bytes",
+            "max_concurrent",
+            "max_units",
+            "admitted_at",
+            "deadline",
+            "handoff_bytes",
+            "unit_cost",
+            "languages",
+            "research_fields",
+            "grant"
+          ],
+          "properties": {
+            "schema": {"const": "ghimera.delegation/1"},
+            "caller": {"type": "string", "minLength": 1},
+            "template": {"type": "string", "minLength": 1},
+            "binding": {"type": "string", "minLength": 1},
+            "operation": {"type": "string", "minLength": 1},
+            "clock": {"type": "string", "minLength": 1},
+            "archive": {"type": "string", "minLength": 1},
+            "site": {"type": "string", "minLength": 1},
+            "route": {"type": "string", "minLength": 1},
+            "run_id": {"type": "string", "minLength": 1},
+            "collection_id": {"type": "string", "minLength": 1},
+            "approval": {"$ref": "#/$defs/SHA256"},
+            "site_sha256": {"$ref": "#/$defs/SHA256"},
+            "spec_sha256": {"$ref": "#/$defs/SHA256"},
+            "caller_revision": {"$ref": "#/$defs/SHA256"},
+            "template_revision": {"$ref": "#/$defs/SHA256"},
+            "question_sha256": {"$ref": "#/$defs/SHA256"},
+            "deployment": {"$ref": "#/$defs/SHA256"},
+            "research_sha256": {"$ref": "#/$defs/SHA256"},
+            "expires_at": {"type": "integer", "minimum": 1},
+            "from": {"type": "integer", "minimum": 1},
+            "until": {"type": "integer", "minimum": 1},
+            "max_requests": {"type": "integer", "minimum": 1},
+            "max_seconds": {"type": "integer", "minimum": 1},
+            "max_records": {"type": "integer", "minimum": 1},
+            "max_bytes": {"type": "integer", "minimum": 1},
+            "max_concurrent": {"type": "integer", "minimum": 1},
+            "max_units": {"type": "integer", "minimum": 1},
+            "admitted_at": {"type": "integer", "minimum": 1},
+            "deadline": {"type": "integer", "minimum": 1},
+            "handoff_bytes": {"type": "integer", "minimum": 1},
+            "unit_cost": {"type": "integer", "minimum": 0},
+            "languages": {"type": "array", "items": {"type": "string"}},
+            "research_fields": {"type": "array", "items": {"type": "string"}},
+            "grant": {"type": "object"},
+            "artifact": {"type": "object"},
+            "lookback_seconds": {"type": "integer", "minimum": 1}
+          }
+        },
+        "request_sha256": {"$ref": "#/$defs/SHA256"},
+        "records": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["source_id", "item", "observed", "request_sha256", "record_sha256", "batch_sha256", "citation_sha256"],
+            "properties": {
+              "source_id": {"type": "string", "minLength": 1},
+              "item": {"type": "object"},
+              "observed": {"type": "integer", "minimum": 0},
+              "request_sha256": {"$ref": "#/$defs/SHA256"},
+              "record_sha256": {"$ref": "#/$defs/SHA256"},
+              "batch_sha256": {"$ref": "#/$defs/SHA256"},
+              "citation_sha256": {"$ref": "#/$defs/SHA256"}
+            }
+          }
+        },
+        "relationships": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["from", "relation", "target_sha256", "present"],
+            "properties": {
+              "from": {"$ref": "#/$defs/SHA256"},
+              "relation": {"type": "string", "minLength": 1},
+              "target_sha256": {"$ref": "#/$defs/SHA256"},
+              "present": {"type": "boolean"}
+            }
+          }
+        },
+        "omissions": {"type": "array", "items": {"type": "string"}},
+        "collection_run": {"type": "string", "minLength": 1},
+        "originals": {"type": "object", "propertyNames": {"$ref": "#/$defs/SHA256"}, "additionalProperties": {"$ref": "#/$defs/Base64url"}},
+        "usage": {
+          "type": "object",
+          "properties": {
+            "requests": {"type": "integer", "minimum": 0},
+            "units": {"type": "integer", "minimum": 0},
+            "remaining_requests": {"type": "integer", "minimum": 0},
+            "remaining_units": {"type": "integer", "minimum": 0},
+            "remaining_records": {"type": "integer", "minimum": 0},
+            "remaining_bytes": {"type": "integer", "minimum": 0},
+            "outside_window": {"type": "integer", "minimum": 0},
+            "bytes": {"type": "integer", "minimum": 0},
+            "encoded_budget_used": {"type": "integer", "minimum": 0},
+            "records": {"type": "integer", "minimum": 0}
+          }
+        },
+        "receipt_sha256": {"$ref": "#/$defs/SHA256"},
+        "status": {"enum": ["exhausted", "partial"]},
+        "unknown_total": {"type": "boolean"},
+        "sha256": {"$ref": "#/$defs/SHA256"}
+      }
+    },
+    "Document": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "sha256", "raw", "extracted", "verdict"],
+      "properties": {
+        "url": {"type": "string", "minLength": 1},
+        "sha256": {"$ref": "#/$defs/SHA256"},
+        "raw": {"$ref": "#/$defs/Base64url"},
+        "extracted": {"$ref": "#/$defs/Extracted"},
+        "verdict": {"$ref": "#/$defs/DocumentReading"},
+        "transport": {"anyOf": [{"$ref": "#/$defs/TransportEvidence"}, {"type": "null"}]},
+        "rendered": {"anyOf": [{"$ref": "#/$defs/RenderResult"}, {"type": "null"}]},
+        "source_session": {"type": "null"},
+        "source_refresh": {"type": "null"},
+        "challenge_use": {"type": "null"},
+        "local_input": {"type": "null"},
+        "human_browser": {"type": "null"},
+        "images": {"type": "array", "items": {"$ref": "#/$defs/ImageEvidence"}},
+        "duplicate_urls": {"type": "array", "items": {"type": "string"}},
+        "occurrences": {"type": "array", "items": {"$ref": "#/$defs/DuplicateOccurrence"}}
+      }
+    },
+    "Extracted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "text", "language"],
+      "properties": {
+        "title": {"type": "string", "minLength": 1},
+        "text": {"type": "string", "minLength": 1},
+        "language": {"type": "string", "minLength": 1},
+        "links": {"type": "array", "items": {"$ref": "#/$defs/LinkCandidate"}},
+        "byline": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "date": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "canonical_url": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "extraction": {"anyOf": [{"$ref": "#/$defs/ExtractionEvidence"}, {"type": "null"}]},
+        "document_parse": {"anyOf": [{"$ref": "#/$defs/DocumentParseEvidence"}, {"type": "null"}]},
+        "document_layout": {"anyOf": [{"$ref": "#/$defs/DocumentLayout"}, {"type": "null"}]},
+        "pdf_transcription": {"anyOf": [{"$ref": "#/$defs/PdfTranscriptionEvidence"}, {"type": "null"}]},
+        "source_feed": {"anyOf": [{"$ref": "#/$defs/SourceFeedEvidence"}, {"type": "null"}]},
+        "references": {"type": "array", "items": {"$ref": "#/$defs/DocumentReference"}},
+        "native_rows": {"type": "array", "items": {"$ref": "#/$defs/NativeRow"}},
+        "media_positions": {"type": "array", "items": {"$ref": "#/$defs/MediaPosition"}},
+        "comments": {"type": "array", "items": {"$ref": "#/$defs/InlineComment"}}
+      }
+    },
+    "LinkCandidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url"],
+      "properties": {"url": {"type": "string", "minLength": 1}, "anchor": {"type": "string"}, "score": {"type": "number", "minimum": 0, "maximum": 1}}
+    },
+    "ExtractionEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "source_sha256",
+        "source_url",
+        "text_sha256",
+        "config_digest",
+        "parser_revision",
+        "encoding",
+        "decode_replacements",
+        "selection",
+        "profile_id",
+        "locators",
+        "missing_fields",
+        "declared_language",
+        "language_confidence",
+        "language_margin",
+        "language_sample_chars",
+        "language_hint_disagrees",
+        "raw_markdown_sha256",
+        "omitted_links"
+      ],
+      "properties": {
+        "schema": {"enum": ["chimera.extraction-evidence/1"]},
+        "source_sha256": {"$ref": "#/$defs/SHA256"},
+        "source_url": {"type": "string"},
+        "text_sha256": {"$ref": "#/$defs/SHA256"},
+        "config_digest": {"$ref": "#/$defs/SHA256"},
+        "parser_revision": {"type": "string"},
+        "encoding": {"type": "string"},
+        "decode_replacements": {"type": "integer", "minimum": 0},
+        "selection": {"enum": ["profile", "relocated", "generic"]},
+        "profile_id": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "locators": {"type": "array", "items": {"$ref": "#/$defs/LocatorEvent"}},
+        "missing_fields": {"type": "array", "items": {"type": "string"}},
+        "declared_language": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "language_confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "language_margin": {"type": "number", "minimum": 0, "maximum": 1},
+        "language_sample_chars": {"type": "integer", "minimum": 0},
+        "language_hint_disagrees": {"type": "boolean"},
+        "raw_markdown_sha256": {"$ref": "#/$defs/SHA256"},
+        "omitted_links": {"type": "integer", "minimum": 0},
+        "rendered_sha256": {"anyOf": [{"$ref": "#/$defs/SHA256"}, {"type": "null"}]},
+        "locator_health": {"anyOf": [{"$ref": "#/$defs/LocatorHealth"}, {"type": "null"}]},
+        "attempts": {"type": "array", "items": {"$ref": "#/$defs/HtmlExtractionAttempt"}},
+        "omitted_text_chars": {"type": "integer", "minimum": 0},
+        "omitted_bytes": {"type": "integer", "minimum": 0},
+        "tier": {"anyOf": [{"enum": ["fallback_plain"]}, {"type": "null"}]},
+        "fallback_attempts": {"type": "array", "items": {"$ref": "#/$defs/HtmlExtractionAttempt"}},
+        "fallback_refusal": {
+          "anyOf": [
+            {
+              "enum": [
+                "robots_disallowed",
+                "challenge_not_solved",
+                "login_wall",
+                "paywall",
+                "out_of_scope",
+                "bound_exceeded",
+                "content_type_unwanted",
+                "locator_drift",
+                "extraction_failed",
+                "model_unavailable",
+                "no_crawl_egress",
+                "adapter_contract",
+                "fetch_failed",
+                "graph_contract",
+                "graph_sink_failed",
+                "ledger_sink_failed",
+                "tor_required",
+                "tor_unavailable",
+                "invalid_onion_address",
+                "research_contract",
+                "unsupported_answer",
+                "search_unavailable",
+                "source_session_unavailable",
+                "local_input_failed",
+                "semantic_extraction_failed"
+              ]
+            },
+            {"type": "null"}
+          ]
+        },
+        "fallback_detail": {"anyOf": [{"type": "string"}, {"type": "null"}]}
+      }
+    },
+    "LocatorEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["field", "status", "selector"],
+      "properties": {
+        "field": {"enum": ["body", "title", "byline", "date"]},
+        "status": {"enum": ["direct", "relocated", "missing"]},
+        "selector": {"type": "string"}
+      }
+    },
+    "LocatorHealth": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "host",
+        "profile_id",
+        "profile_digest",
+        "policy_digest",
+        "consecutive_misses",
+        "completed_observations",
+        "miss_limit",
+        "generic_only"
+      ],
+      "properties": {
+        "schema": {"enum": ["chimera.locator-health/1"]},
+        "host": {"type": "string"},
+        "profile_id": {"type": "string"},
+        "profile_digest": {"$ref": "#/$defs/SHA256"},
+        "policy_digest": {"$ref": "#/$defs/SHA256"},
+        "consecutive_misses": {"type": "integer", "minimum": 0},
+        "completed_observations": {"type": "integer", "minimum": 0},
+        "miss_limit": {"type": "integer", "exclusiveMinimum": 0},
+        "generic_only": {"type": "boolean"},
+        "last_source_sha256": {"anyOf": [{"$ref": "#/$defs/SHA256"}, {"type": "null"}]}
+      }
+    },
+    "HtmlExtractionAttempt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "sequence",
+        "phase",
+        "generic_only",
+        "source_url",
+        "source_sha256",
+        "rendered_sha256",
+        "config_digest",
+        "parser_revision",
+        "outcome",
+        "refusal",
+        "response_sha256",
+        "latency_seconds"
+      ],
+      "properties": {
+        "schema": {"enum": ["chimera.html-extraction-attempt/1"]},
+        "sequence": {"type": "integer", "minimum": 0, "maximum": 1},
+        "phase": {"enum": ["initial", "generic_retry"]},
+        "generic_only": {"type": "boolean"},
+        "source_url": {"type": "string", "minLength": 1},
+        "source_sha256": {"$ref": "#/$defs/SHA256"},
+        "rendered_sha256": {"anyOf": [{"$ref": "#/$defs/SHA256"}, {"type": "null"}]},
+        "config_digest": {"$ref": "#/$defs/SHA256"},
+        "parser_revision": {"type": "string", "minLength": 1},
+        "outcome": {"enum": ["success", "refused", "invalid_response", "cancelled"]},
+        "refusal": {
+          "anyOf": [
+            {
+              "enum": [
+                "robots_disallowed",
+                "challenge_not_solved",
+                "login_wall",
+                "paywall",
+                "out_of_scope",
+                "bound_exceeded",
+                "content_type_unwanted",
+                "locator_drift",
+                "extraction_failed",
+                "model_unavailable",
+                "no_crawl_egress",
+                "adapter_contract",
+                "fetch_failed",
+                "graph_contract",
+                "graph_sink_failed",
+                "ledger_sink_failed",
+                "tor_required",
+                "tor_unavailable",
+                "invalid_onion_address",
+                "research_contract",
+                "unsupported_answer",
+                "search_unavailable",
+                "source_session_unavailable",
+                "local_input_failed",
+                "semantic_extraction_failed"
+              ]
+            },
+            {"type": "null"}
+          ]
+        },
+        "response_sha256": {"anyOf": [{"$ref": "#/$defs/SHA256"}, {"type": "null"}]},
+        "latency_seconds": {"type": "number", "minimum": 0},
+        "locators": {"type": "array", "items": {"$ref": "#/$defs/LocatorEvent"}}
+      }
+    },
+    "DocumentParseEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "source_sha256",
+        "source_url",
+        "text_sha256",
+        "layout_sha256",
+        "config_digest",
+        "parser_revision",
+        "pipeline",
+        "title_source",
+        "page_count",
+        "table_count",
+        "artifact_manifest_digest",
+        "language_confidence",
+        "language_margin",
+        "language_sample_chars",
+        "omitted_links"
+      ],
+      "properties": {
+        "schema": {"enum": ["chimera.document-parse/1", "chimera.document-parse/2"]},
+        "media": {"anyOf": [{"$ref": "#/$defs/DocumentMediaEvidence"}, {"type": "null"}]},
+        "source_sha256": {"$ref": "#/$defs/SHA256"},
+        "source_url": {"type": "string"},
+        "text_sha256": {"$ref": "#/$defs/SHA256"},
+        "layout_sha256": {"$ref": "#/$defs/SHA256"},
+        "config_digest": {"$ref": "#/$defs/SHA256"},
+        "parser_revision": {"type": "string"},
+        "pipeline": {"enum": ["docx", "native", "standard"]},
+        "title_source": {"enum": ["heading", "first_text"]},
+        "page_count": {"type": "integer", "minimum": 0},
+        "table_count": {"type": "integer", "minimum": 0},
+        "artifact_manifest_digest": {"anyOf": [{"$ref": "#/$defs/SHA256"}, {"type": "null"}]},
+        "language_confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "language_margin": {"type": "number", "minimum": 0, "maximum": 1},
+        "language_sample_chars": {"type": "integer", "minimum": 0},
+        "omitted_links": {"type": "integer", "minimum": 0}
+      }
+    },
+    "DocumentMediaEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "declared_content_type", "resolved_content_type", "method", "source_sha256", "config_digest"],
+      "properties": {
+        "schema": {"enum": ["ghimera.document-media-evidence/1"]},
+        "declared_content_type": {"type": "string", "minLength": 1},
+        "resolved_content_type": {"enum": ["application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"]},
+        "method": {"enum": ["declared", "pdf_header_at_start"]},
+        "source_sha256": {"$ref": "#/$defs/SHA256"},
+        "config_digest": {"$ref": "#/$defs/SHA256"}
+      }
+    },
+    "DocumentLayout": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "docling_json", "sha256"],
+      "properties": {"schema": {"enum": ["chimera.document-layout/1"]}, "docling_json": {"type": "string"}, "sha256": {"$ref": "#/$defs/SHA256"}}
+    },
+    "PdfTranscriptionEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "source_url", "source_sha256", "config", "pages", "native_reading", "native_refusal"],
+      "properties": {
+        "schema": {"enum": ["ghimera.pdf-transcription-evidence/1"]},
+        "source_url": {"type": "string", "minLength": 1},
+        "source_sha256": {"$ref": "#/$defs/SHA256"},
+        "config": {"$ref": "#/$defs/PdfTranscriptionConfig"},
+        "pages": {"type": "array", "items": {"$ref": "#/$defs/ReviewedPageTranscription"}, "minItems": 1},
+        "native_reading": {"anyOf": [{"$ref": "#/$defs/Extracted"}, {"type": "null"}]},
+        "native_refusal": {"anyOf": [{"enum": ["extraction_failed"]}, {"type": "null"}]}
+      }
+    },
+    "PdfTranscriptionConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "pages", "mode", "language_hint", "max_document_text_chars"],
+      "properties": {
+        "schema": {"enum": ["ghimera.pdf-transcription/1"]},
+        "pages": {"$ref": "#/$defs/PageTranscriptionConfig"},
+        "mode": {"enum": ["always", "native_refused"]},
+        "language_hint": {"type": "string", "minLength": 1},
+        "max_document_text_chars": {"type": "integer", "exclusiveMinimum": 0}
+      }
+    },
+    "PageTranscriptionConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "renderer",
+        "transcriber",
+        "reviewer",
+        "languages",
+        "max_lines",
+        "max_text_chars",
+        "max_uncertain_regions",
+        "max_concurrent_pages"
+      ],
+      "properties": {
+        "schema": {"enum": ["ghimera.page-transcription/1"]},
+        "renderer": {"$ref": "#/$defs/PageRenderConfig"},
+        "transcriber": {"$ref": "#/$defs/ModelServiceConfig"},
+        "reviewer": {"$ref": "#/$defs/ModelServiceConfig"},
+        "languages": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+        "max_lines": {"type": "integer", "exclusiveMinimum": 0},
+        "max_text_chars": {"type": "integer", "exclusiveMinimum": 0},
+        "max_uncertain_regions": {"type": "integer", "exclusiveMinimum": 0},
+        "max_concurrent_pages": {"type": "integer", "exclusiveMinimum": 0}
+      }
+    },
+    "PageRenderConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "worker_python",
+        "work_directory",
+        "renderer_package_version",
+        "image_package_version",
+        "scale",
+        "max_input_bytes",
+        "max_pages",
+        "max_pixels_per_page",
+        "max_image_bytes",
+        "max_total_image_bytes",
+        "max_workers",
+        "timeout_seconds",
+        "cleanup_timeout_seconds",
+        "max_output_bytes",
+        "max_diagnostic_bytes"
+      ],
+      "properties": {
+        "schema": {"enum": ["ghimera.page-render/1"]},
+        "worker_python": {"type": "string"},
+        "work_directory": {"type": "string"},
+        "renderer_package_version": {"type": "string", "minLength": 1},
+        "image_package_version": {"type": "string", "minLength": 1},
+        "scale": {"type": "number", "exclusiveMinimum": 0},
+        "max_input_bytes": {"type": "integer", "exclusiveMinimum": 0},
+        "max_pages": {"type": "integer", "exclusiveMinimum": 0},
+        "max_pixels_per_page": {"type": "integer", "exclusiveMinimum": 0},
+        "max_image_bytes": {"type": "integer", "exclusiveMinimum": 0},
+        "max_total_image_bytes": {"type": "integer", "exclusiveMinimum": 0},
+        "max_workers": {"type": "integer", "exclusiveMinimum": 0},
+        "timeout_seconds": {"type": "number", "exclusiveMinimum": 0},
+        "cleanup_timeout_seconds": {"type": "number", "exclusiveMinimum": 0},
+        "max_output_bytes": {"type": "integer", "exclusiveMinimum": 0},
+        "max_diagnostic_bytes": {"type": "integer", "exclusiveMinimum": 0}
+      }
+    },
+    "ModelServiceConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "endpoint",
+        "approved_addresses",
+        "allow_plaintext",
+        "allow_plaintext_credentials",
+        "authorization",
+        "model_id",
+        "revision",
+        "served_model",
+        "timeout_seconds",
+        "max_request_bytes",
+        "max_response_bytes",
+        "max_header_bytes",
+        "require_usage",
+        "max_input_chars",
+        "schema",
+        "max_output_tokens",
+        "temperature",
+        "top_p",
+        "response_format",
+        "context"
+      ],
+      "properties": {
+        "endpoint": {"type": "string", "minLength": 1},
+        "approved_addresses": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1},
+        "allow_plaintext": {"type": "boolean"},
+        "allow_plaintext_credentials": {"type": "boolean"},
+        "authorization": {"enum": ["none", "bearer"]},
+        "model_id": {"type": "string", "minLength": 1},
+        "revision": {"type": "string", "minLength": 1},
+        "served_model": {"type": "string", "minLength": 1},
+        "timeout_seconds": {"type": "number", "exclusiveMinimum": 0},
+        "max_request_bytes": {"type": "integer", "exclusiveMinimum": 0},
+        "max_response_bytes": {"type": "integer", "exclusiveMinimum": 0},
+        "max_header_bytes": {"type": "integer", "exclusiveMinimum": 0},
+        "require_usage": {"type": "boolean"},
+        "max_input_chars": {"type": "integer", "exclusiveMinimum": 0},
+        "gateway": {"anyOf": [{"$ref": "#/$defs/SelfHostedGatewayConfig"}, {"type": "null"}]},
+        "schema": {"enum": ["chimera.model-service/1", "chimera.model-service/2", "chimera.model-service/3"]},
+        "max_output_tokens": {"type": "integer", "exclusiveMinimum": 0},
+        "temperature": {"type": "number", "minimum": 0, "maximum": 2},
+        "top_p": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+        "response_format": {"enum": ["json_object", "json_schema"]},
+        "citation_format": {"enum": ["full", "template_ids"]},
+        "generation": {"anyOf": [{"$ref": "#/$defs/LocalGenerationConfig"}, {"type": "null"}]},
+        "context": {"$ref": "#/$defs/EvidenceContextConfig"}
+      }
+    },
+    "SelfHostedGatewayConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "origin"],
+      "properties": {
+        "schema": {"enum": ["ghimera.self-hosted-gateway/1"]},
+        "origin": {"type": "string", "minLength": 1},
+        "address_scope": {"enum": ["global", "global_or_shared"]}
+      }
+    },
+    "LocalGenerationConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema"],
+      "properties": {
+        "schema": {"enum": ["ghimera.local-generation/1"]},
+        "reasoning_effort": {"anyOf": [{"enum": ["low", "medium", "high"]}, {"type": "null"}]},
+        "enable_thinking": {"anyOf": [{"type": "boolean"}, {"type": "null"}]}
+      }
+    },
+    "EvidenceContextConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "max_documents", "max_chars", "window_chars", "max_windows_per_document", "overlap_chars"],
+      "properties": {
+        "schema": {"enum": ["chimera.evidence-context/1"]},
+        "max_documents": {"type": "integer", "exclusiveMinimum": 0},
+        "max_chars": {"type": "integer", "exclusiveMinimum": 0},
+        "window_chars": {"type": "integer", "exclusiveMinimum": 0},
+        "max_windows_per_document": {"type": "integer", "exclusiveMinimum": 0},
+        "overlap_chars": {"type": "integer", "minimum": 0}
+      }
+    },
+    "ReviewedPageTranscription": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "page", "config", "policy_sha256", "language_hint", "proposal", "review", "calls"],
+      "properties": {
+        "schema": {"enum": ["ghimera.reviewed-page-transcription/1"]},
+        "page": {"$ref": "#/$defs/RenderedPdfPage"},
+        "config": {"$ref": "#/$defs/PageTranscriptionConfig"},
+        "policy_sha256": {"$ref": "#/$defs/SHA256"},
+        "language_hint": {"type": "string", "minLength": 1},
+        "proposal": {"$ref": "#/$defs/PageTranscriptionProposal"},
+        "review": {"$ref": "#/$defs/PageTranscriptionReview"},
+        "calls": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "prefixItems": [{"$ref": "#/$defs/PageTranscriptionCall"}, {"$ref": "#/$defs/PageTranscriptionCall"}]
+        }
+      }
+    },
+    "RenderedPdfPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "source_sha256", "policy_sha256", "page_index", "page_count", "width", "height", "scale", "image_sha256", "png"],
+      "properties": {
+        "schema": {"enum": ["ghimera.rendered-pdf-page/1"]},
+        "source_sha256": {"$ref": "#/$defs/SHA256"},
+        "policy_sha256": {"$ref": "#/$defs/SHA256"},
+        "page_index": {"type": "integer", "minimum": 0},
+        "page_count": {"type": "integer", "exclusiveMinimum": 0},
+        "width": {"type": "integer", "exclusiveMinimum": 0},
+        "height": {"type": "integer", "exclusiveMinimum": 0},
+        "scale": {"type": "number", "exclusiveMinimum": 0},
+        "image_sha256": {"$ref": "#/$defs/SHA256"},
+        "png": {"$ref": "#/$defs/Base64url"}
+      }
+    },
+    "PageTranscriptionProposal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["image_sha256", "lines", "uncertain_regions"],
+      "properties": {
+        "image_sha256": {"$ref": "#/$defs/SHA256"},
+        "lines": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "uncertain_regions": {"type": "array", "items": {"$ref": "#/$defs/UncertainPageRegion"}}
+      }
+    },
+    "UncertainPageRegion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["region", "reason"],
+      "properties": {"region": {"$ref": "#/$defs/ImageRegion"}, "reason": {"type": "string", "minLength": 1}}
+    },
+    "ImageRegion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["left", "top", "right", "bottom"],
+      "properties": {
+        "left": {"type": "number", "minimum": 0, "maximum": 1},
+        "top": {"type": "number", "minimum": 0, "maximum": 1},
+        "right": {"type": "number", "minimum": 0, "maximum": 1},
+        "bottom": {"type": "number", "minimum": 0, "maximum": 1}
+      }
+    },
+    "PageTranscriptionReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["image_sha256", "proposal_sha256", "accepted_line_indices", "uncertain_line_indices", "omitted_regions"],
+      "properties": {
+        "image_sha256": {"$ref": "#/$defs/SHA256"},
+        "proposal_sha256": {"$ref": "#/$defs/SHA256"},
+        "accepted_line_indices": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+        "uncertain_line_indices": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+        "omitted_regions": {"type": "array", "items": {"$ref": "#/$defs/UncertainPageRegion"}}
+      }
+    },
+    "PageTranscriptionCall": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "service", "image_sha256", "request_sha256", "response_sha256", "response_bytes", "usage", "outcome", "finish_reason"],
+      "properties": {
+        "role": {"enum": ["transcription", "review"]},
+        "service": {"$ref": "#/$defs/ModelServiceConfig"},
+        "image_sha256": {"$ref": "#/$defs/SHA256"},
+        "request_sha256": {"$ref": "#/$defs/SHA256"},
+        "response_sha256": {"anyOf": [{"$ref": "#/$defs/SHA256"}, {"type": "null"}]},
+        "response_bytes": {"type": "integer", "minimum": 0},
+        "usage": {"anyOf": [{"$ref": "#/$defs/TokenUsage"}, {"type": "null"}]},
+        "outcome": {"enum": ["success", "refused", "cancelled"]},
+        "finish_reason": {"anyOf": [{"type": "string"}, {"type": "null"}]}
+      }
+    },
+    "TokenUsage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["prompt_tokens", "completion_tokens", "total_tokens"],
+      "properties": {
+        "prompt_tokens": {"type": "integer", "minimum": 0},
+        "completion_tokens": {"type": "integer", "minimum": 0},
+        "total_tokens": {"type": "integer", "minimum": 0}
+      }
+    },
+    "SourceFeedEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "policy", "source_url", "source_sha256", "content_type", "format", "title", "declared_language", "entries"],
+      "properties": {
+        "schema": {"enum": ["ghimera.source-feed-evidence/1"]},
+        "parser_revision": {"enum": ["source-feed-parser/1"]},
+        "policy": {"$ref": "#/$defs/SourceFeedConfig"},
+        "source_url": {"type": "string", "minLength": 1},
+        "source_sha256": {"$ref": "#/$defs/SHA256"},
+        "content_type": {"type": "string"},
+        "format": {"enum": ["rss", "atom", "sitemap", "json_feed", "json_api"]},
+        "title": {"type": "string"},
+        "declared_language": {"type": "string"},
+        "entries": {"type": "array", "items": {"$ref": "#/$defs/SourceFeedEntry"}}
+      }
+    },
+    "SourceFeedConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "formats",
+        "content_types",
+        "include_attachments",
+        "worker_python",
+        "work_directory",
+        "max_workers",
+        "timeout_seconds",
+        "cleanup_timeout_seconds",
+        "max_input_bytes",
+        "max_output_bytes",
+        "max_diagnostic_bytes",
+        "max_entries",
+        "max_xml_nodes",
+        "max_xml_depth",
+        "max_text_chars",
+        "max_field_chars",
+        "max_links"
+      ],
+      "properties": {
+        "schema": {"enum": ["ghimera.source-feeds/1"]},
+        "formats": {"type": "array", "items": {"enum": ["rss", "atom", "sitemap", "json_feed", "json_api"]}, "minItems": 1},
+        "content_types": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+        "include_attachments": {"type": "boolean"},
+        "worker_python": {"type": "string"},
+        "work_directory": {"type": "string"},
+        "max_workers": {"type": "integer", "exclusiveMinimum": 0},
+        "timeout_seconds": {"type": "number", "exclusiveMinimum": 0},
+        "cleanup_timeout_seconds": {"type": "number", "exclusiveMinimum": 0},
+        "max_input_bytes": {"type": "integer", "exclusiveMinimum": 0},
+        "max_output_bytes": {"type": "integer", "exclusiveMinimum": 0},
+        "max_diagnostic_bytes": {"type": "integer", "exclusiveMinimum": 0},
+        "max_entries": {"type": "integer", "exclusiveMinimum": 0},
+        "max_xml_nodes": {"type": "integer", "exclusiveMinimum": 0},
+        "max_xml_depth": {"type": "integer", "exclusiveMinimum": 0},
+        "max_text_chars": {"type": "integer", "exclusiveMinimum": 0},
+        "max_field_chars": {"type": "integer", "exclusiveMinimum": 0},
+        "max_links": {"type": "integer", "exclusiveMinimum": 0},
+        "site_api": {"anyOf": [{"$ref": "#/$defs/SiteApiConfig"}, {"type": "null"}]}
+      }
+    },
+    "SiteApiConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "source_origins", "title", "language", "mappings", "max_json_nodes", "max_json_depth"],
+      "properties": {
+        "schema": {"enum": ["ghimera.site-api/1"]},
+        "source_origins": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+        "title": {"type": "string", "minLength": 1},
+        "language": {"type": "string"},
+        "mappings": {"type": "array", "items": {"$ref": "#/$defs/SiteApiMapping"}, "minItems": 1},
+        "max_json_nodes": {"type": "integer", "exclusiveMinimum": 0},
+        "max_json_depth": {"type": "integer", "exclusiveMinimum": 0}
+      }
+    },
+    "SiteApiMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["relation", "entries_path", "url_path"],
+      "properties": {
+        "relation": {"enum": ["result", "references", "cited_by", "pagination"]},
+        "entries_path": {"type": "array", "items": {"type": "string"}},
+        "url_path": {"type": "array", "items": {"type": "string"}},
+        "title_path": {"anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}]},
+        "content_path": {"anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}]},
+        "date_path": {"anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}]},
+        "id_path": {"anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}]},
+        "url_template": {"anyOf": [{"type": "string"}, {"type": "null"}]}
+      }
+    },
+    "SourceFeedEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "base_url", "observed_url", "title", "content", "declared_date", "declared_id"],
+      "properties": {
+        "role": {"enum": ["document", "feed"]},
+        "base_url": {"type": "string"},
+        "observed_url": {"type": "string"},
+        "title": {"type": "string"},
+        "content": {"type": "string"},
+        "declared_date": {"type": "string"},
+        "declared_id": {"type": "string"},
+        "api_relation": {"anyOf": [{"enum": ["result", "references", "cited_by", "pagination"]}, {"type": "null"}]},
+        "api_locator": {"anyOf": [{"type": "string"}, {"type": "null"}]}
+      }
+    },
+    "DocumentReference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "target_url", "anchor", "kind"],
+      "properties": {
+        "schema": {"enum": ["chimera.document-reference/1"]},
+        "target_url": {"type": "string", "minLength": 1},
+        "anchor": {"type": "string"},
+        "kind": {"enum": ["native_url", "docling_hyperlink"]},
+        "span": {"anyOf": [{"$ref": "#/$defs/ReferenceSpan"}, {"type": "null"}]},
+        "layout_index": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "observed_url": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "base_url": {"type": "string"}
+      }
+    },
+    "ReferenceSpan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "end", "quote"],
+      "properties": {"start": {"type": "integer", "minimum": 0}, "end": {"type": "integer", "minimum": 0}, "quote": {"type": "string", "minLength": 1}}
+    },
+    "NativeRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "text", "source_sha256"],
+      "properties": {
+        "id": {"type": "string"},
+        "text": {"type": "string"},
+        "source_sha256": {"type": "string"},
+        "parents": {"type": "array", "items": {"type": "string"}},
+        "url": {"type": "string"}
+      }
+    },
+    "MediaPosition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "kind", "source_sha256", "ordinal"],
+      "properties": {
+        "url": {"type": "string"},
+        "kind": {"type": "string"},
+        "source_sha256": {"type": "string"},
+        "ordinal": {"type": "integer"},
+        "parent": {"type": "string"}
+      }
+    },
+    "InlineComment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["item_id", "text", "source_sha256"],
+      "properties": {"item_id": {"type": "string"}, "text": {"type": "string"}, "source_sha256": {"type": "string"}, "parent_id": {"type": "string"}}
+    },
+    "DocumentReading": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["decision", "kind", "publisher", "language", "reason"],
+      "properties": {
+        "model_call": {"type": "null"},
+        "decision": {"enum": ["accept", "reject", "hold"]},
+        "kind": {"type": "string", "minLength": 1},
+        "publisher": {"type": "string", "minLength": 1},
+        "language": {"type": "string", "minLength": 1},
+        "reason": {"type": "string", "minLength": 1},
+        "date": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "relevance": {"anyOf": [{"enum": ["direct", "supporting", "background", "unrelated", "unjudged"]}, {"type": "null"}]},
+        "subject": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "informs": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "contribution": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "follow": {"type": "array", "items": {"$ref": "#/$defs/ReadingLead"}},
+        "names": {"type": "array", "items": {"$ref": "#/$defs/ReadingName"}}
+      }
+    },
+    "ReadingLead": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "value"],
+      "properties": {
+        "kind": {"enum": ["query", "link"]},
+        "value": {"type": "string", "minLength": 1},
+        "why": {"anyOf": [{"type": "string"}, {"type": "null"}]}
+      }
+    },
+    "ReadingName": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "text"],
+      "properties": {"kind": {"type": "string", "minLength": 1}, "text": {"type": "string", "minLength": 1}}
+    },
+    "TransportEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "mode", "network_class", "connector_revision", "target_dns"],
+      "properties": {
+        "schema": {"enum": ["chimera.transport-evidence/1"]},
+        "mode": {"enum": ["direct", "tor"]},
+        "network_class": {"enum": ["open_web", "onion"]},
+        "connector_revision": {"type": "string"},
+        "target_dns": {"enum": ["local_pinned", "tor_remote_pinned", "onion_no_dns"]},
+        "proxy_endpoint": {"type": "null"}
+      }
+    },
+    "RenderResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "source_url",
+        "source_sha256",
+        "html",
+        "html_sha256",
+        "config_digest",
+        "browser_sha256",
+        "driver_revision",
+        "network_isolation",
+        "parent_network_namespace",
+        "worker_network_namespace",
+        "resources"
+      ],
+      "properties": {
+        "schema": {"enum": ["chimera.browser-render/1"]},
+        "source_url": {"type": "string", "minLength": 1},
+        "source_sha256": {"$ref": "#/$defs/SHA256"},
+        "html": {"$ref": "#/$defs/Base64url"},
+        "html_sha256": {"$ref": "#/$defs/SHA256"},
+        "config_digest": {"$ref": "#/$defs/SHA256"},
+        "browser_sha256": {"$ref": "#/$defs/SHA256"},
+        "driver_revision": {"enum": ["patchright@1.63.0", "ghimera-devtools/1"]},
+        "network_isolation": {"enum": ["linux_network_namespace"]},
+        "parent_network_namespace": {"type": "string", "pattern": "^net:\\[\\d+\\]$"},
+        "worker_network_namespace": {"type": "string", "pattern": "^net:\\[\\d+\\]$"},
+        "resources": {"type": "array", "items": {"$ref": "#/$defs/RenderResource"}}
+      }
+    },
+    "RenderResource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "method", "resource_type"],
+      "properties": {
+        "url": {"type": "string", "minLength": 1},
+        "method": {"type": "string", "minLength": 1},
+        "resource_type": {"type": "string", "minLength": 1},
+        "final_url": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "status": {"anyOf": [{"type": "integer", "minimum": 100, "maximum": 399}, {"type": "null"}]},
+        "content_type": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "body": {"$ref": "#/$defs/Base64url"},
+        "source_sha256": {"anyOf": [{"$ref": "#/$defs/SHA256"}, {"type": "null"}]},
+        "transport": {"anyOf": [{"$ref": "#/$defs/TransportEvidence"}, {"type": "null"}]},
+        "headers": {
+          "type": "array",
+          "items": {"type": "array", "minItems": 2, "maxItems": 2, "prefixItems": [{"type": "string"}, {"type": "string"}]}
+        },
+        "refusal": {
+          "anyOf": [
+            {
+              "enum": [
+                "robots_disallowed",
+                "challenge_not_solved",
+                "login_wall",
+                "paywall",
+                "out_of_scope",
+                "bound_exceeded",
+                "content_type_unwanted",
+                "locator_drift",
+                "extraction_failed",
+                "model_unavailable",
+                "no_crawl_egress",
+                "adapter_contract",
+                "fetch_failed",
+                "graph_contract",
+                "graph_sink_failed",
+                "ledger_sink_failed",
+                "tor_required",
+                "tor_unavailable",
+                "invalid_onion_address",
+                "research_contract",
+                "unsupported_answer",
+                "search_unavailable",
+                "source_session_unavailable",
+                "local_input_failed",
+                "semantic_extraction_failed"
+              ]
+            },
+            {"type": "null"}
+          ]
+        },
+        "redirected_from": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "source_session": {"type": "null"}
+      }
+    },
+    "ImageEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "candidate", "final_url", "sha256", "raw", "ocr", "config_sha256", "relevance_reason"],
+      "properties": {
+        "schema": {"enum": ["ghimera.image-evidence/1"]},
+        "candidate": {"$ref": "#/$defs/ImageCandidate"},
+        "final_url": {"type": "string"},
+        "sha256": {"$ref": "#/$defs/SHA256"},
+        "raw": {"$ref": "#/$defs/Base64url"},
+        "ocr": {"$ref": "#/$defs/OcrResult"},
+        "config_sha256": {"$ref": "#/$defs/SHA256"},
+        "interpretation": {"anyOf": [{"$ref": "#/$defs/VisualInterpretation"}, {"type": "null"}]},
+        "relevance_reason": {"type": "string"}
+      }
+    },
+    "ImageCandidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "parent_url", "parent_sha256", "element_index", "caption", "attributes", "declared_width", "declared_height"],
+      "properties": {
+        "url": {"type": "string"},
+        "parent_url": {"type": "string"},
+        "parent_sha256": {"$ref": "#/$defs/SHA256"},
+        "element_index": {"type": "integer", "minimum": 0},
+        "caption": {"type": "string"},
+        "attributes": {"type": "string"},
+        "declared_width": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "declared_height": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "responsive": {"anyOf": [{"$ref": "#/$defs/ResponsiveSelection"}, {"type": "null"}]},
+        "pdf_crop": {"anyOf": [{"$ref": "#/$defs/PdfFigureAnchor"}, {"type": "null"}]}
+      }
+    },
+    "ResponsiveSelection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "policy_sha256",
+        "markup_sha256",
+        "markup_encoding",
+        "attribute",
+        "attribute_sha256",
+        "source_token",
+        "width",
+        "density",
+        "picture_source_index",
+        "media",
+        "sizes",
+        "declared_type",
+        "variants_seen",
+        "omissions"
+      ],
+      "properties": {
+        "schema": {"enum": ["ghimera.responsive-selection/1"]},
+        "policy_sha256": {"$ref": "#/$defs/SHA256"},
+        "markup_sha256": {"$ref": "#/$defs/SHA256"},
+        "markup_encoding": {"type": "string", "pattern": "^[A-Za-z0-9._-]+$"},
+        "attribute": {"enum": ["src", "data-src", "srcset", "data-srcset"]},
+        "attribute_sha256": {"$ref": "#/$defs/SHA256"},
+        "source_token": {"type": "string", "minLength": 1},
+        "width": {"anyOf": [{"type": "integer", "exclusiveMinimum": 0}, {"type": "null"}]},
+        "density": {"anyOf": [{"type": "number", "exclusiveMinimum": 0}, {"type": "null"}]},
+        "picture_source_index": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "media": {"type": "string"},
+        "sizes": {"type": "string"},
+        "declared_type": {"type": "string"},
+        "variants_seen": {"type": "integer", "exclusiveMinimum": 0},
+        "omissions": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "PdfFigureAnchor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "source_sha256",
+        "layout_sha256",
+        "page_index",
+        "region",
+        "page_image_sha256",
+        "render_policy_sha256",
+        "crop_policy_sha256"
+      ],
+      "properties": {
+        "schema": {"enum": ["ghimera.pdf-figure-anchor/1"]},
+        "source_sha256": {"$ref": "#/$defs/SHA256"},
+        "layout_sha256": {"$ref": "#/$defs/SHA256"},
+        "page_index": {"type": "integer", "minimum": 0},
+        "region": {"$ref": "#/$defs/ImageRegion"},
+        "page_image_sha256": {"$ref": "#/$defs/SHA256"},
+        "render_policy_sha256": {"$ref": "#/$defs/SHA256"},
+        "crop_policy_sha256": {"$ref": "#/$defs/SHA256"}
+      }
+    },
+    "OcrResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["image_sha256", "width", "height", "media_type", "spans", "engine_revision", "language_pack_sha256"],
+      "properties": {
+        "image_sha256": {"$ref": "#/$defs/SHA256"},
+        "width": {"type": "integer", "exclusiveMinimum": 0},
+        "height": {"type": "integer", "exclusiveMinimum": 0},
+        "media_type": {"enum": ["image/png", "image/jpeg", "image/webp"]},
+        "spans": {"type": "array", "items": {"$ref": "#/$defs/OcrSpan"}},
+        "engine_revision": {"type": "string"},
+        "language_pack_sha256": {"type": "object", "additionalProperties": {"$ref": "#/$defs/SHA256"}}
+      }
+    },
+    "OcrSpan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text", "confidence", "region"],
+      "properties": {
+        "text": {"type": "string", "minLength": 1},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 100},
+        "region": {"$ref": "#/$defs/ImageRegion"}
+      }
+    },
+    "VisualInterpretation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "image_sha256",
+        "relevant",
+        "claims",
+        "model_id",
+        "model_revision",
+        "reviewer_model_id",
+        "reviewer_model_revision",
+        "request_sha256",
+        "response_sha256",
+        "review_request_sha256",
+        "review_response_sha256"
+      ],
+      "properties": {
+        "schema": {"enum": ["ghimera.visual-interpretation/1"]},
+        "image_sha256": {"$ref": "#/$defs/SHA256"},
+        "relevant": {"type": "boolean"},
+        "claims": {"type": "array", "items": {"$ref": "#/$defs/VisualClaim"}},
+        "model_id": {"type": "string"},
+        "model_revision": {"type": "string"},
+        "reviewer_model_id": {"type": "string"},
+        "reviewer_model_revision": {"type": "string"},
+        "request_sha256": {"$ref": "#/$defs/SHA256"},
+        "response_sha256": {"$ref": "#/$defs/SHA256"},
+        "review_request_sha256": {"$ref": "#/$defs/SHA256"},
+        "review_response_sha256": {"$ref": "#/$defs/SHA256"}
+      }
+    },
+    "VisualClaim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text", "regions"],
+      "properties": {"text": {"type": "string", "minLength": 1}, "regions": {"type": "array", "items": {"$ref": "#/$defs/ImageRegion"}, "minItems": 1}}
+    },
+    "DuplicateOccurrence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "sha256", "raw", "extracted", "verdict", "dedup"],
+      "properties": {
+        "url": {"type": "string", "minLength": 1},
+        "sha256": {"$ref": "#/$defs/SHA256"},
+        "raw": {"$ref": "#/$defs/Base64url"},
+        "extracted": {"$ref": "#/$defs/Extracted"},
+        "verdict": {"$ref": "#/$defs/DocumentReading"},
+        "transport": {"anyOf": [{"$ref": "#/$defs/TransportEvidence"}, {"type": "null"}]},
+        "rendered": {"anyOf": [{"$ref": "#/$defs/RenderResult"}, {"type": "null"}]},
+        "source_session": {"type": "null"},
+        "source_refresh": {"type": "null"},
+        "challenge_use": {"type": "null"},
+        "local_input": {"type": "null"},
+        "human_browser": {"type": "null"},
+        "images": {"type": "array", "items": {"$ref": "#/$defs/ImageEvidence"}},
+        "dedup": {"$ref": "#/$defs/DedupEvidence"}
+      }
+    },
+    "DedupEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "reason", "representative_sha256", "current", "hamming_distance", "config_digest"],
+      "properties": {
+        "schema": {"enum": ["chimera.dedup-evidence/1"]},
+        "reason": {"enum": ["content_sha256", "normalized_text", "simhash"]},
+        "representative_sha256": {"$ref": "#/$defs/SHA256"},
+        "current": {"$ref": "#/$defs/ContentFingerprint"},
+        "hamming_distance": {"type": "integer", "minimum": 0, "maximum": 64},
+        "config_digest": {"$ref": "#/$defs/SHA256"}
+      }
+    },
+    "ContentFingerprint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "revision",
+        "source_sha256",
+        "normalized_text_sha256",
+        "simhash",
+        "normalized_chars",
+        "language",
+        "canonical_url",
+        "config_digest"
+      ],
+      "properties": {
+        "schema": {"enum": ["chimera.content-fingerprint/1"]},
+        "revision": {"enum": ["unicode-char-simhash64@1"]},
+        "source_sha256": {"$ref": "#/$defs/SHA256"},
+        "normalized_text_sha256": {"$ref": "#/$defs/SHA256"},
+        "simhash": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+        "normalized_chars": {"type": "integer", "minimum": 0},
+        "omitted_chars": {"type": "integer", "minimum": 0},
+        "language": {"type": "string"},
+        "canonical_url": {"type": "string"},
+        "config_digest": {"$ref": "#/$defs/SHA256"}
+      }
+    },
+    "GraphRetainedOrigin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "document_sha256", "corpus_id", "config_sha256", "generation", "bundle_sha256", "query_sha256", "encoding_call_sha256"],
+      "properties": {
+        "schema": {"enum": ["ghimera.graph-retained-origin/1"]},
+        "document_sha256": {"$ref": "#/$defs/SHA256"},
+        "corpus_id": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+        "config_sha256": {"$ref": "#/$defs/SHA256"},
+        "generation": {"type": "integer", "minimum": 0},
+        "bundle_sha256": {"$ref": "#/$defs/SHA256"},
+        "query_sha256": {"$ref": "#/$defs/SHA256"},
+        "encoding_call_sha256": {"$ref": "#/$defs/SHA256"},
+        "source_mode": {"enum": ["retained_snapshot"]},
+        "source_age": {"enum": ["unknown"]}
+      }
+    },
+    "Claim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text", "question_ids", "citations"],
+      "properties": {
+        "text": {"type": "string", "minLength": 1},
+        "question_ids": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"}, "minItems": 1},
+        "citations": {"type": "array", "items": {"$ref": "#/$defs/Citation"}, "minItems": 1}
+      }
+    },
+    "Citation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["document_id", "source_url", "document_sha256", "text_sha256", "start", "end", "quote"],
+      "properties": {
+        "document_id": {"type": "string", "pattern": "^doc:[0-9a-f]{64}$"},
+        "source_url": {"type": "string", "minLength": 1},
+        "document_sha256": {"$ref": "#/$defs/SHA256"},
+        "text_sha256": {"$ref": "#/$defs/SHA256"},
+        "start": {"type": "integer", "minimum": 0},
+        "end": {"type": "integer", "exclusiveMinimum": 0},
+        "quote": {"type": "string", "minLength": 1},
+        "basis": {"enum": ["native", "reviewed_pdf_transcription", "image_ocr", "reviewed_visual_claim"]},
+        "page_indices": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+        "visual_anchor": {"anyOf": [{"$ref": "#/$defs/GraphVisualAnchor"}, {"type": "null"}]}
+      }
+    },
+    "GraphVisualAnchor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reading_sha256", "image_sha256", "span_index", "regions"],
+      "properties": {
+        "reading_sha256": {"$ref": "#/$defs/SHA256"},
+        "image_sha256": {"$ref": "#/$defs/SHA256"},
+        "span_index": {"type": "integer", "minimum": 0},
+        "regions": {"type": "array", "items": {"$ref": "#/$defs/ImageRegion"}, "minItems": 1}
+      }
+    },
+    "Coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["question_id", "status", "reason"],
+      "properties": {
+        "question_id": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"},
+        "status": {"enum": ["answered", "unresolved", "contradicted"]},
+        "reason": {"type": "string", "minLength": 1},
+        "citations": {"type": "array", "items": {"$ref": "#/$defs/Citation"}}
+      }
+    },
+    "Question": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "text"],
+      "properties": {"id": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]*$"}, "text": {"type": "string", "minLength": 1}}
+    },
+    "Goal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text"],
+      "properties": {
+        "text": {"type": "string", "minLength": 1},
+        "seeds": {"type": "array", "items": {"type": "string"}},
+        "delegation_sha256": {"type": "string"}
+      }
+    },
+    "ArchiveReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "run_id", "result_sha256", "result_bytes", "status", "documents"],
+      "properties": {
+        "schema": {"enum": ["chimera.research-archive/1"]},
+        "run_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"},
+        "result_sha256": {"$ref": "#/$defs/SHA256"},
+        "result_bytes": {"type": "integer", "exclusiveMinimum": 0},
+        "status": {"enum": ["answered", "partial", "failed"]},
+        "documents": {"type": "integer", "minimum": 0}
+      }
+    }
+  }
+}

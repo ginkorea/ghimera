@@ -6,6 +6,10 @@ listener, model bindings and service directory. Use [the operations guide](OPERA
 for admission, site review, profile activation, recovery and receipt inspection.
 Keep triggers off unless each template and scope has independent authorization.
 
+For multiple independent collectors, follow the [native publisher setup](PUBLICATION.md).
+The [public wire format](PORTABLE-EVIDENCE.md) includes offline verification,
+incremental consumption and sample deliveries.
+
 ## Build and stage
 
 Use the [development packages](FINISHING.md) for the target Linux distribution.

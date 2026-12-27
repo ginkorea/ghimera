@@ -1,5 +1,8 @@
 # `ghimera.external-item/2`: the one collector format
 
+For independent off-host delivery, use the [portable evidence contract](PORTABLE-EVIDENCE.md)
+and its [row schema](schemas/publication-rows-1.json). The original feed layout remains available.
+
 The native collector writes one `ghimera.external-item/2` JSON line per item. The legacy
 Python watch can continue writing `ghimera.watch-item/1` during a migration. Compare item IDs
 when checking parity between the two formats.

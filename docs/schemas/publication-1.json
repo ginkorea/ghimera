@@ -1,0 +1,150 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:ghimera:publication:1",
+  "title": "Ghimera publication owner and completion records",
+  "oneOf": [{"$ref": "#/$defs/producer"}, {"$ref": "#/$defs/manifest"}],
+  "$defs": {
+    "id": {"type": "string", "pattern": "^(?!.*\\.\\.)[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "producer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "producer", "installation_sha256", "destination"],
+      "properties": {
+        "schema": {"const": "ghimera.producer/1"},
+        "producer": {"$ref": "#/$defs/id"},
+        "installation_sha256": {"$ref": "#/$defs/sha256"},
+        "destination": {"$ref": "#/$defs/id"}
+      }
+    },
+    "manifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "producer",
+        "installation_sha256",
+        "destination",
+        "mode",
+        "source",
+        "subject",
+        "revision",
+        "approval",
+        "format",
+        "records",
+        "objects",
+        "delivery_id",
+        "sequence"
+      ],
+      "properties": {
+        "schema": {"const": "ghimera.publication/1"},
+        "producer": {"$ref": "#/$defs/id"},
+        "installation_sha256": {"$ref": "#/$defs/sha256"},
+        "destination": {"$ref": "#/$defs/id"},
+        "mode": {"enum": ["standing", "request", "mission", "research"]},
+        "source": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,40}$"},
+        "subject": {"$ref": "#/$defs/id"},
+        "revision": {"$ref": "#/$defs/sha256"},
+        "approval": {"$ref": "#/$defs/approval"},
+        "format": {"type": "string", "minLength": 1},
+        "records": {"type": "integer", "minimum": 1, "maximum": 100000},
+        "objects": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16384,
+          "prefixItems": [{"$ref": "#/$defs/member"}],
+          "items": {"allOf": [{"$ref": "#/$defs/member"}, {"properties": {"role": {"enum": ["bindings", "raw", "original", "media"]}}}]}
+        },
+        "delivery_id": {"$ref": "#/$defs/sha256"},
+        "sequence": {"type": "integer", "minimum": 1, "maximum": 9223372036854776000},
+        "previous_manifest_sha256": {"$ref": "#/$defs/sha256"},
+        "source_batch_sha256": {"$ref": "#/$defs/sha256"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"sequence": {"const": 1}}},
+          "then": {"not": {"required": ["previous_manifest_sha256"]}},
+          "else": {"required": ["previous_manifest_sha256"]}
+        },
+        {"if": {"properties": {"mode": {"const": "request"}}}, "then": {"properties": {"subject": {"pattern": "^req-.+"}}}},
+        {
+          "if": {"properties": {"mode": {"const": "research"}}},
+          "then": {
+            "properties": {
+              "source": {"const": "research"},
+              "records": {"const": 1},
+              "format": {"const": "ghimera.research-evidence/1"},
+              "objects": {
+                "prefixItems": [{"properties": {"role": {"const": "result"}}}],
+                "maxItems": 2,
+                "items": {"properties": {"role": {"const": "original"}}}
+              },
+              "approval": {"properties": {"protected_data": {"const": true}, "originals": {"const": "required"}}}
+            },
+            "not": {"required": ["source_batch_sha256"]}
+          },
+          "else": {
+            "if": {"properties": {"approval": {"properties": {"originals": {"const": "metadata"}}}}},
+            "then": {
+              "required": ["source_batch_sha256"],
+              "properties": {
+                "format": {"const": "ghimera.publication-metadata/1"},
+                "objects": {"prefixItems": [{"properties": {"role": {"const": "metadata"}}}], "maxItems": 1},
+                "approval": {"properties": {"media": {"const": false}, "protected_data": {"const": false}}}
+              }
+            },
+            "else": {
+              "properties": {
+                "format": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,40}\\.external-item/2$"},
+                "objects": {"prefixItems": [{"properties": {"role": {"const": "items"}}}]}
+              },
+              "not": {"required": ["source_batch_sha256"]}
+            }
+          }
+        },
+        {
+          "if": {"properties": {"approval": {"properties": {"originals": {"const": "digest"}}}}},
+          "then": {"properties": {"objects": {"items": {"properties": {"role": {"enum": ["items", "bindings", "media"]}}}}}}
+        },
+        {
+          "if": {"properties": {"approval": {"properties": {"media": {"const": false}}}}},
+          "then": {"properties": {"objects": {"items": {"properties": {"role": {"enum": ["items", "metadata", "result", "raw", "original"]}}}}}}
+        }
+      ]
+    },
+    "approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "sha256", "expires_at", "originals", "media", "protected_data"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "expires_at": {"type": "string", "format": "date-time"},
+        "originals": {"enum": ["required", "available", "digest", "metadata"]},
+        "media": {"type": "boolean"},
+        "protected_data": {"type": "boolean"}
+      }
+    },
+    "member": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "name", "key", "sha256", "bytes"],
+      "properties": {
+        "role": {"enum": ["items", "metadata", "result", "bindings", "raw", "original", "media"]},
+        "name": {
+          "type": "string",
+          "maxLength": 1024,
+          "pattern": "^(?!.*\\.\\.)(?!\\.(/|$))(?!.*\\/\\.(?:/|$))[A-Za-z0-9._~-]{1,255}(?:/[A-Za-z0-9._~-]{1,255})*$"
+        },
+        "key": {"type": "string", "pattern": "^objects/[0-9a-f]{2}/[0-9a-f]{64}$"},
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "bytes": {"type": "integer", "minimum": 0, "maximum": 1099511627776},
+        "original_sha256": {"$ref": "#/$defs/sha256"},
+        "original_bytes": {"type": "integer", "minimum": 0, "maximum": 2147483648}
+      },
+      "if": {"properties": {"role": {"enum": ["raw", "result"]}}},
+      "then": {"required": ["original_sha256", "original_bytes"]},
+      "else": {"not": {"anyOf": [{"required": ["original_bytes"]}, {"required": ["original_sha256"]}]}}
+    }
+  }
+}

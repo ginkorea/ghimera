@@ -3,6 +3,7 @@
 import contextlib
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -75,7 +76,7 @@ def initial_page_size(binary):
         assert len(b.delivered()) == 1
 
 
-def watch_and_mission(binary):
+def watch_and_mission(binary, sample=None):
     requires_native_helper(binary)
     initial_page_size(binary)
     watches.BINARY = binary
@@ -170,6 +171,8 @@ def watch_and_mission(binary):
                 value for key, value in objects(stream, m).items() if "/raw/" in key
             ]
         assert len(published["standing"]) == 1 and published["standing"] == published["mission"]
+        if sample:
+            shutil.copytree(target / "portable/v1/primary", sample / "primary")
 
 
 if __name__ == "__main__":

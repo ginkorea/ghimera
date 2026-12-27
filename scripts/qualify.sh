@@ -40,8 +40,11 @@ bwrap --unshare-all --die-with-parent --new-session --clearenv \
         test "$entries" -eq 0
     ' | tee "$work/scratch.log"
 grep -qx '1 tests, 0 failures' "$work/scratch.log"
-sed "s|/opt/ghimera/current|$work/one|" native/deploy/ghimera.service > "$work/ghimera.service"
-systemd-analyze verify "$work/ghimera.service"
+for unit in "$work"/one/deploy/*.service; do
+    sed "s|/opt/ghimera/current|$work/one|" "$unit" > "$work/$(basename "$unit")"
+done
+systemd-analyze verify "$work"/*.service
+"$python" native/tests/portable_examples.py "$work/one/bin/ghimera-native" --schemas | tee "$work/portable-examples.log"
 "$python" scripts/verify_install.py "$work/one" | tee "$work/fresh.log"
 scripts/check-storage-pressure.sh "$work/one" | tee "$work/storage.log"
 scripts/check-recovery.sh "$work/one" | tee "$work/recovery.log"

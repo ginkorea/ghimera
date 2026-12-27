@@ -8,6 +8,7 @@ import json
 import shutil
 import subprocess
 import tempfile
+from datetime import UTC
 from pathlib import Path
 
 import test_watch_command as watches
@@ -251,7 +252,8 @@ def shared(binary, sample=None):
             and unrelated.read_text() == SHARED["unrelated"]["bytes"]
         )
         if sample:
-            shutil.copytree(streams / "a", Path(sample) / "a")
+            for producer in SHARED["producers"]:
+                shutil.copytree(streams / producer, Path(sample) / producer)
         return info
 
 
@@ -351,7 +353,7 @@ def pressure():
             old.rename(path)
 
 
-def metadata_only():
+def metadata_only(sample=None):
     with watches.bench() as b:
         d = b.root / "decisions.toml"
         d.write_text(d.read_text().replace('"obey"', '"api_terms"').replace('["*"]', '["discord"]'))
@@ -382,7 +384,7 @@ require = ["title", "text"]
             b,
             policy(
                 b.root,
-                "primary",
+                "timeline",
                 [dict(id="news", directory=str(target))],
                 [dict(watch_grant(b, recipe), originals="metadata")],
             ),
@@ -416,7 +418,7 @@ require = ["title", "text"]
             assert r["feed"]["written"] == 1
         (drained,) = b.call("publish", "run", c)
         assert drained["verified"] == 3
-        stream = target / "portable/v1/primary/news"
+        stream = target / "portable/v1/timeline/news"
         (offline,) = b.call("publish", "verify", stream)
         assert offline["records"] == 3 and offline["originals"] == offline["media"] == 0
         records = []
@@ -448,6 +450,8 @@ require = ["title", "text"]
             records.append((row["version"], row["change"]))
         assert records == [(1, "new"), (2, "changed"), (3, "withdrawn")]
         assert len(list((stream / "objects").rglob("?" * 64))) == 3
+        if sample:
+            shutil.copytree(stream, Path(sample) / "timeline/news")
         # A self-consistent transfer can still violate its schema.
         row["text"] = "private"
         damaged = gzip.compress((json.dumps(row) + "\n").encode())
@@ -471,7 +475,112 @@ require = ["title", "text"]
         assert failure["reason"] == "metadata_scope", failure
 
 
-def request_scope():
+def media(sample=None):
+    from base64 import b64decode
+    from datetime import datetime, timedelta
+
+    with watches.bench() as b:
+        spec = b.watch(
+            "photographs",
+            source="web_news",
+            schema=2,
+            extra="""
+abilities = ["pictures"]
+[sites.media]
+capture = true
+kinds = ["image"]
+[sites.extraction]
+body = ["article"]
+min_body_chars = 1
+""",
+        )
+        photo = b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        )
+        b.page(
+            "https://one.test/a",
+            "<h1>East</h1><article>Harbour report."
+            '<img src="/first.png"><img src="/second.png"></article>',
+        )
+        for name in ("first", "second"):
+            url = "https://one.test/" + name + ".png"
+            b.page(url, "", "image/png")
+            (b.root / "bodies" / b.pages[url]["body"]).write_bytes(photo)
+        target = b.root / "target"
+        target.mkdir(mode=0o700)
+        config = enable(
+            b,
+            policy(
+                b.root,
+                "photographer",
+                [dict(id="news", directory=str(target))],
+                [watch_grant(b, spec, media=True)],
+            ),
+        )
+        admissions = b.root / "media.json"
+        args = (
+            *b.options(),
+            "--raw-store",
+            "--publication",
+            config,
+            "--media-admissions",
+            admissions,
+        )
+
+        def allow(entries):
+            write_policy(
+                admissions,
+                dict(
+                    schema="ghimera.media-admissions/1",
+                    entries=entries,
+                    expires_at=(datetime.now(UTC) + timedelta(minutes=10)).isoformat(),
+                ),
+            )
+
+        allow([])
+        (before,) = b.call("run", *args, "--run-id", "waiting", spec)
+        (pending,) = before["media_pending"]
+        allow(
+            [
+                dict(
+                    source=pending["source"],
+                    item_id=pending["item_id"],
+                    content_sha256=pending["content_sha256"],
+                    decision="allow",
+                )
+            ]
+        )
+        (after,) = b.call("run", *args, "--run-id", "ready", spec)
+        assert before["feed"]["written"] == after["feed"]["written"] == 1
+        (sent,) = b.call("publish", "run", config)
+        assert sent["verified"] == 2
+        stream = target / "portable/v1/photographer/news"
+        (report,) = b.call("publish", "verify", stream)
+        assert report["bindings"] == report["records"] == 2 and report["media"] == 1
+        marker = sorted((stream / "complete").glob("*.json"))[-1]
+        last = json.loads(marker.read_bytes())
+        decoded = objects(stream, last)
+        (image,) = [part for part in last["objects"] if part["role"] == "media"]
+        assert decoded[image["name"]] == photo
+        (rows,) = [data.splitlines() for name, data in decoded.items() if name.endswith(".jsonl")]
+        bindings = list(map(json.loads, rows))
+        assert len(bindings) == 2 and len({r["ordinal"] for r in bindings}) == 2
+        assert {r["sha256"] for r in bindings} == {digest(photo)}
+        assert {r["vendor_url"] for r in bindings} == {
+            "https://one.test/first.png",
+            "https://one.test/second.png",
+        }
+        if sample:
+            shutil.copytree(stream, Path(sample) / "photographer/news")
+        blob = stream / image["key"]
+        blob.write_bytes(photo[::-1])
+        (refused,) = b.call("publish", "verify", stream, code=1)
+        assert refused["reason"] == "object_mismatch"
+        blob.write_bytes(photo)
+        b.call("publish", "verify", stream)
+
+
+def request_scope(sample=None):
     with watches.bench() as b:
         target = b.root / "receiver"
         target.mkdir(mode=0o700)
@@ -488,7 +597,7 @@ def request_scope():
             b,
             policy(
                 b.root,
-                "primary",
+                "requests",
                 [dict(id=name, directory=str(target)) for name in ("news", "responses")],
                 [watch_grant(b, recipe), grant(scope, "responses")],
             ),
@@ -509,11 +618,13 @@ def request_scope():
         assert bad["what"] == "missing_request_binding", bad
         (report,) = b.call("publish", "run", config)
         assert report["verified"] == 1
-        stream = target / "portable/v1/primary"
+        stream = target / "portable/v1/requests"
         assert not (stream / "news").exists()
         manifest = json.loads(next((stream / "responses/complete").glob("*.json")).read_bytes())
         assert all(manifest[key] == value for key, value in scope.items())
         b.call("publish", "verify", stream / "responses")
+        if sample:
+            shutil.copytree(stream, Path(sample) / "requests")
 
 
 if __name__ == "__main__":
@@ -525,6 +636,7 @@ if __name__ == "__main__":
     print(json.dumps(shared(args.binary, args.sample)))
     pressure()
     parallel()
-    request_scope()
-    metadata_only()
+    request_scope(args.sample)
+    metadata_only(args.sample)
+    media(args.sample)
     print("OK native publication, overlap, replay, pressure, volumes and request binding")

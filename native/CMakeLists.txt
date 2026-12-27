@@ -165,6 +165,8 @@ if(Python3_Interpreter_FOUND)
     $<TARGET_FILE:ghimera-native>)
   add_test(NAME ghn_service_command COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_service_command.py
     $<TARGET_FILE:ghimera-native>)
+  add_test(NAME ghn_portable_examples COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/portable_examples.py
+    $<TARGET_FILE:ghimera-native>)
   add_test(NAME ghn_portable_recovery COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/portable_recovery.py
     $<TARGET_FILE:ghimera-native>)
   add_test(NAME ghn_portable_compaction COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/portable_compaction.py

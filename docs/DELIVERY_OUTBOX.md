@@ -6,6 +6,11 @@ operation-level crash frontier nor deployment of a remote publication service.
 The outbox preserves completed results between collection and destination
 availability; it does not acquire source entitlement or certify model accuracy.
 
+For the independently supervised native publisher across watches, missions
+and research, see [publication](PUBLICATION.md) and the
+[portable evidence contract](PORTABLE-EVIDENCE.md). Existing deployments
+can keep using the result outbox described here.
+
 ## Ownership and composition
 
 `DeliveryOutboxConfig` (`ghimera.delivery-outbox/1`) owns an explicit private
