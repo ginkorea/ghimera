@@ -146,6 +146,8 @@ Map headers(std::string_view& source) {
 }
 struct Capture {
     std::string id, target, time, payload, ref, mime;
+    const Capture* original = nullptr;
+    int depth = 0;
     Value info = Value::object();
 };
 Capture decode(std::string_view& input) {
@@ -158,6 +160,7 @@ Capture decode(std::string_view& input) {
     ensure(input.starts_with("\r\n\r\n"), "archive_truncated");
     input.remove_prefix(4);
     check_digest(meta["warc-block-digest"], std::string(block));
+    ensure(!meta.contains("warc-truncated"), "archive_truncated");
     auto type = field(meta, "warc-type");
     if (type != "response" && type != "resource" && type != "revisit") return {};
     Capture c;
@@ -186,10 +189,46 @@ struct Walker {
     Session& s;
     std::map<std::string, Capture> seen;
     long long count = 0;
+    void publish(const File& f, Capture c, const Index* index) {
+        if (!c.ref.empty()) {
+            auto previous = seen.find(c.ref);
+            ensure(c.id != c.ref && previous != seen.end(), "archive_unresolved_revisit");
+            const auto& parent = previous->second;
+            c.depth = 1 + parent.depth;
+            ensure(c.depth <= 16, "archive_revisit_depth");
+            c.original = parent.original ? parent.original : &parent;
+            c.mime = c.original->mime;
+            c.info.set("refers_to", c.ref);
+            c.info.set("ref_source_sha256", parent.info.str("source_sha256"));
+        }
+        const auto& payload = c.original ? c.original->payload : c.payload;
+        check_digest(c.info.str("published_digest"), payload);
+        if (index) check_digest(index->digest, payload);
+        c.info.set("source_sha256", f.raw.sha256);
+        c.info.set("payload_sha256", sha256_hex(payload));
+        c.info.set("record_id", c.id);
+        c.info.set("target", c.target);
+        c.info.set("captured_at", c.time);
+        c.info.set("mime", c.mime);
+        if (auto old = seen.find(c.id); old != seen.end()) {
+            ensure(old->second.info.str("record_sha256") == c.info.str("record_sha256"), "archive_identity_conflict");
+            return;
+        }
+        std::string text;
+        if (c.mime.starts_with("text/") || c.mime.starts_with("application/json")) {
+            if (c.mime.starts_with("text/html"))
+                text = extract_item(payload, c.mime, c.target, "", "", s.visit.site.extraction).body;
+            else
+                text = utf8_sanitize(payload);
+        }
+        s.emit(f, c.id, std::move(text), c.info);
+        seen.emplace(c.id, std::move(c));
+    }
     void ingest(const File& f, const Index* index = nullptr, const std::string& key = {},
                 const std::string& line = {}) {
         std::string_view data = f.raw.body;
         long long records = 0;
+        std::vector<Capture> pending;
         while (!data.empty()) {
             s.progress();
             const auto member = f.raw.body.size() - data.size();
@@ -206,6 +245,7 @@ struct Walker {
                 s.progress();
                 ensure(++count <= s.settings.integer("max_objects"), "artifact_object_limit");
                 const auto offset = original_size - body.size();
+                auto before = body;
                 auto c = decode(body);
                 ++records;
                 if (index)
@@ -228,39 +268,24 @@ struct Walker {
                     c.info.set("member", static_cast<long long>(member));
                     c.info.set("record_offset", static_cast<long long>(offset));
                 }
-                if (!c.ref.empty()) {
-                    auto previous = seen.find(c.ref);
-                    ensure(previous != seen.end() && c.id != c.ref, "archive_unresolved_revisit");
-                    c.info.set("refers_to", c.ref);
-                    c.info.set("ref_source_sha256", previous->second.info.str("source_sha256"));
-                    c.payload = previous->second.payload;
-                    c.mime = previous->second.mime;
-                }
-                check_digest(c.info.str("published_digest"), c.payload);
-                if (index) check_digest(index->digest, c.payload);
-                c.info.set("source_sha256", f.raw.sha256);
-                c.info.set("payload_sha256", sha256_hex(c.payload));
-                c.info.set("record_id", c.id);
-                c.info.set("target", c.target);
-                c.info.set("captured_at", c.time);
-                c.info.set("mime", c.mime);
-                if (auto old = seen.find(c.id); old != seen.end()) {
-                    ensure(old->second.payload == c.payload && old->second.time == c.time, "archive_identity_conflict");
-                    continue;
-                }
-                std::string text;
-                if (c.mime.starts_with("text/") || c.mime.starts_with("application/json")) {
-                    text = utf8_sanitize(c.payload);
-                    if (c.mime.starts_with("text/html")) {
-                        auto read = extract_item(c.payload, c.mime, c.target, "", "", s.visit.site.extraction);
-                        text = read.body;
-                    }
-                }
-                s.emit(f, c.id, std::move(text), c.info);
-                seen.emplace(c.id, std::move(c));
+                c.info.set("record_sha256", sha256_hex(std::string(before.substr(0, before.size() - body.size()))));
+                if (!index && !c.ref.empty() && !seen.contains(c.ref))
+                    pending.push_back(std::move(c));
+                else
+                    publish(f, std::move(c), index);
             }
             if (!gzip) data = body;
         }
+        for (int pass = 0; !pending.empty() && pass < 16; ++pass) {
+            const auto old = pending.size();
+            std::erase_if(pending, [&](Capture& c) {
+                if (!seen.contains(c.ref)) return false;
+                publish(f, std::move(c), nullptr);
+                return true;
+            });
+            if (pending.size() == old) break;
+        }
+        ensure(pending.empty(), "archive_unresolved_revisit");
         ensure(records > 0, "archive_empty_record");
     }
 };

@@ -1,0 +1,136 @@
+#include "runner_fixture.hpp"
+#include "testing.hpp"
+#include "profiles.hpp"
+using namespace ghn;
+namespace {
+const std::string url = "https://files.example.test/input";
+const std::string target = "https://files.example.test/port";
+struct Files : runner_fixture::Harness {
+    Files() {
+        decisions.load_toml(R"(
+schema="ghimera.decisions/1"
+[[decision]]
+id="files"
+sources=["web_news"]
+hosts=["files.example.test"]
+decision="collect"
+robots="api_terms"
+)");
+    }
+    RunResult read(const std::string& config, const std::string& data) {
+        net.page(url, data, "application/octet-stream");
+        auto spec = load_spec_toml(R"(
+schema="ghimera.watch/2"
+watch_id="files"
+title="Files"
+record_source="web_news"
+schedule="0 * * * *"
+[[sites]]
+site_id="files"
+hosts=["files.example.test"]
+max_pages_per_run=32
+[[sites.seeds]]
+url="https://files.example.test/input"
+kind="artifact"
+[sites.seeds.artifact]
+retain_original=true
+)" + config);
+        return run(spec);
+    }
+};
+bool refused(const RunResult& result, const std::string& reason) {
+    for (auto& r : result.receipt.find("refusals")->as_array())
+        if (r.str("reason") == reason) return true;
+    return false;
+}
+std::string record(int id, int ref = 0) {
+    std::string body = ref ? "" : "Harbour";
+    std::string link = ref ? "WARC-Refers-To: <" + std::to_string(ref) + ">\r\n" : "";
+    return "WARC/1.1\r\nWARC-Date: 2020-01-01T00:00:00Z\r\nWARC-Record-ID: <" + std::to_string(id) +
+           ">\r\nWARC-Target-URI: " + target + "\r\nWARC-Type: " + (ref ? "revisit" : "resource") + "\r\n" + link +
+           "Content-Type: text/plain\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body +
+           "\r\n\r\n";
+}
+const std::string archive = "format='warc'\ntarget='" + target + "'";
+}  // namespace
+TEST(artifact_revisits_resolve_forward_and_retain_distinct_observations) {
+    Files f;
+    auto body = record(3, 2) + record(2, 1) + record(1);
+    auto r = f.read(archive, body);
+    CHECK_EQ(r.items.size(), 3U);
+    for (auto& item : r.items)
+        CHECK_EQ(item.str("text"), "Harbour");
+    CHECK_EQ(f.read(archive, body + record(4, 3)).items.size(), 1U);
+    CHECK(refused(f.read(archive, record(5, 6) + record(6, 5)), "archive_unresolved_revisit"));
+    CHECK(refused(f.read(archive, record(9, 8)), "archive_unresolved_revisit"));
+    CHECK(refused(f.read(archive, record(1) + "WARC/1.1"), "archive_incomplete_header"));
+    for (int n = 5; n <= 20; ++n)
+        body += record(n, n == 5 ? 3 : n - 1);
+    CHECK(refused(f.read(archive, body), "archive_revisit_depth"));
+}
+TEST(artifact_index_checks_identity_range_digest_and_grant) {
+    Files f;
+    auto cfg = "format='cdx'\ntarget='" + target + "'\nmembers=['file.warc']";
+    auto body = record(1);
+    auto size = std::to_string(body.size());
+    auto line = " CDX b a k S V g\n20200101000000 " + target + " ";
+    auto row = line + "- " + size + " 0 file.warc\n";
+    auto path = "https://files.example.test/file.warc";
+    f.net.page(path, body, "application/octet-stream");
+    CHECK(refused(f.read(cfg, row), "artifact_range_mismatch"));
+    auto& response = f.net.pages[path];
+    response.status = 206;
+    response.headers["content-range"] = "bytes 0-" + std::to_string(body.size() - 1) + "/" + size;
+    CHECK(
+        refused(f.read(cfg, line + sha256_hex("different") + " " + size + " 0 file.warc"), "archive_digest_mismatch"));
+    auto changed = row;
+    changed.replace(changed.find("2020"), 4, "2021");
+    CHECK(refused(f.read(cfg, changed), "archive_index_mismatch"));
+    CHECK(refused(f.read(cfg, line + "- " + size + " 0 unapproved.warc"), "artifact_member_refused"));
+    CHECK_EQ(f.net.count("https://files.example.test/unapproved.warc"), 0);
+    CHECK_EQ(f.read(cfg, row).items.size(), 1U);
+}
+TEST(artifact_release_conflicts_checksums_and_stable_keys) {
+    Files f;
+    auto config = "format='export'\nmembers=['rows.csv']";
+    std::string body = "id,value\nA,x\nA,x\n";
+    auto manifest =
+        R"({"release":"a","parts":[{"path":"rows.csv","format":"csv","sha256":")" + sha256_hex(body) + R"("}]})";
+    auto path = "https://files.example.test/rows.csv";
+    f.net.page(path, body, "text/csv");
+    CHECK_EQ(f.read(config, manifest).items.size(), 2U);
+    CHECK(refused(f.read(config, manifest + " "), "export_release_changed"));
+    f.net.page(path, body + "B,y\n", "text/csv");
+    CHECK(refused(f.read(config, manifest), "export_checksum_mismatch"));
+    CHECK_EQ(f.read("format='csv'", body).items.size(), 1U);
+    CHECK_EQ(f.read("format='csv'", body + "B,y\n").items.size(), 1U);
+    CHECK(refused(f.read("format='csv'", body + "A,z\n"), "export_conflicting_key"));
+    CHECK_EQ(f.read("format='jsonl'", "{\"id\":\"X\",\"data\":[1,2]}\n").items.size(), 1U);
+}
+TEST(artifact_incomplete_or_encrypted_media_never_claim_recovery) {
+    Files f;
+    auto cfg = "format='hls'\nmembers=['a.m4s']";
+    CHECK(refused(f.read(cfg, "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128\n"), "media_encrypted"));
+    auto missing = f.read(cfg, "#EXTM3U\n#EXTINF:2,\na.m4s\n#EXT-X-ENDLIST\n");
+    CHECK(missing.items.empty());
+    CHECK(refused(missing, "artifact_unavailable"));
+    CHECK(refused(f.read("format='srt'", "1\n00:00:10,000 --> 00:00:00,001\nA\n"), "track_invalid_interval"));
+    auto descriptor = "format='media'\nmembers=['a.vtt']";
+    auto r = f.read(descriptor,
+                    R"({"id":"port","renditions":[],"tracks":[{"id":"caption","path":"a.vtt","format":"vtt"}]})");
+    CHECK(refused(r, "artifact_unavailable"));
+    for (auto [list, status] : {std::pair{",\"tracks\":[]", "absent"}, std::pair{"", "unknown"}}) {
+        auto out = f.read(descriptor, std::string(R"({"id":"port","renditions":[])") + list + "}");
+        CHECK_EQ(out.items.size(), 1U);
+        if (!out.items.empty()) CHECK_EQ(out.items[0].find("provider_record")->find("artifact")->str("tracks"), status);
+    }
+}
+TEST(artifact_policy_rejects_unapproved_transfers_before_reading) {
+    Files f;
+    CHECK_THROWS(f.read("format='media'\nmembers=['../bad']", ""));
+    CHECK_THROWS(f.read("format='xlsx'\ninclude_notes=true", ""));
+    CHECK_THROWS(f.read("format='video'\nsha256='wrong'\nsize=100", ""));
+    CHECK(f.net.calls.empty());
+    CHECK(refused(f.read("format='xlsx'", "PK"), "document_unsafe_container"));
+    CHECK(refused(f.read("format='jsonl'\nmax_bytes=1024", std::string(2000, 'x')), "artifact_byte_limit"));
+}

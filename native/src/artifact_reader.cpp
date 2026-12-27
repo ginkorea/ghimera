@@ -9,16 +9,19 @@
 namespace ghn::artifacts {
 Session::Session(Visit& v, const Seed& s)
     : visit(v), seed(s), settings(s.artifact), expanded(settings.integer("max_expanded_bytes")),
+      dedicated(v.spec.watch_id.starts_with("mission-") &&
+                v.state.control_get("delegation-owner", v.spec.watch_id).has_value()),
       left(settings.integer("max_bytes")) {}
 
 void Session::progress() {
     ensure(!visit.stopped(), "artifact_stopped");
     ensure(emitted < visit.site.max_items_per_run, "artifact_item_limit");
-    ensure(!visit.state.control_get("delegation-full", visit.spec.watch_id), "record_limit");
+    if (dedicated) ensure(!visit.state.control_get("delegation-full", visit.spec.watch_id), "record_limit");
 }
 File Session::fetch(const std::string& name, std::optional<Range> range) {
     progress();
-    ensure(++requests <= visit.site.max_pages_per_run, "artifact_request_limit");
+    ensure(++requests <= settings.integer("max_objects"), "artifact_object_limit");
+    ensure(requests <= visit.site.max_pages_per_run, "artifact_request_limit");
     if (!name.empty()) {
         const auto& approved = settings.find("members")->as_array();
         ensure(safe_name(name) &&
@@ -67,6 +70,7 @@ File Session::fetch(const std::string& name, std::optional<Range> range) {
 
 void Session::emit(const File& file, std::string locator, std::string text, Value info, std::string stable) {
     progress();
+    ensure(emitted < settings.integer("max_objects"), "artifact_object_limit");
     ensure(!locator.empty() && locator.size() <= 2048 && utf8_sanitize(text) == text, "artifact_invalid_projection");
     info.set("input", settings.has("local_sha256") ? "local" : "http");
     info.set("format", settings.str("format"));
@@ -79,7 +83,18 @@ void Session::emit(const File& file, std::string locator, std::string text, Valu
     event.title = locator;
     event.body = std::move(text);
     event.provider = Value::object();
-    event.revision = sha256_hex(canonical_bytes(info));
+    // Appending to a container must not republish an unchanged capture or row.
+    if (info.has("record_sha256"))
+        event.revision = info.str("record_sha256");
+    else if (info.has("row") && info.has("key"))
+        event.revision = sha256_hex(json::dump(json::Array{info.str("release"), info.str("key")}));
+    else if (info.has("descriptor_sha256") || info.has("playlist_sha256")) {
+        auto revision = info;
+        revision.erase("descriptor_sha256");
+        revision.erase("playlist_sha256");
+        event.revision = sha256_hex(canonical_bytes(revision));
+    } else
+        event.revision = sha256_hex(canonical_bytes(info));
     event.provider.set("artifact", std::move(info));
     if (auto meta = event.provider.find("artifact")) event.language = meta->str("language");
     event.defer_validators = true;

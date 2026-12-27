@@ -46,10 +46,26 @@ std::string publisher_key(const Value& item) {
 Value relationships(const Value& rows) {
     auto links = Value::array();
     std::set<std::string> available;
-    for (const auto& row : rows.as_array())
-        available.insert(publisher_key(part(row, "item")));
     for (const auto& row : rows.as_array()) {
         const auto& item = part(row, "item");
+        available.insert(publisher_key(item));
+        available.insert(part(item, "watch").str("body_sha256"));
+        if (auto provider = item.find("provider_record"); provider && provider->has("artifact"))
+            available.insert(part(*provider, "artifact").str("record_id"));
+    }
+    for (const auto& row : rows.as_array()) {
+        const auto& item = part(row, "item");
+        if (auto provider = item.find("provider_record"); provider && provider->has("artifact")) {
+            const auto& info = part(*provider, "artifact");
+            for (auto edge : {"refers_to", "manifest_sha256", "descriptor_sha256", "playlist_sha256"}) {
+                auto target = info.str(edge);
+                if (target.empty()) continue;
+                links.push(fields({{"from", row.str("record_sha256")},
+                                   {"relation", edge},
+                                   {"target_sha256", sha256_hex(target)},
+                                   {"present", available.contains(target)}}));
+            }
+        }
         if (const auto* thread = item.find("thread")) {
             for (auto edge : {"parent_id", "root_id", "quoted_id", "reposted_id"}) {
                 const auto target = thread->str(edge);
@@ -208,7 +224,8 @@ Value assemble(State& state, const Value& request, const Value& receipt) {
         for (const auto& refusal : refused->as_array())
             gaps.push(refusal.str("reason"));
     for (const auto& relation : links.as_array())
-        if (relation.str("relation") == "parent_id" && !part(relation, "present").as_bool())
+        if ((relation.str("relation") == "parent_id" || request.has("artifact")) &&
+            !part(relation, "present").as_bool())
             gaps.push("parent_unavailable");
     bool terminal = false;
     if (auto* sites = receipt.find("sites"); sites && sites->is_object())
@@ -324,6 +341,8 @@ Pages verify(const Value& evidence, const std::string& run, const Value& questio
             auto digest = watch.str("body_sha256");
             require(info.str("locator") == item.str("title") && info.str("format") == a->str("format") &&
                     info.str("source_sha256") == digest);
+            if (a->has("target"))
+                require(info.str("target") == a->str("target") && info.str("record_id") == item.str("title"));
             if (a->has("sha256")) {
                 auto ref = json::parse(record::unpack(originals.str(digest)));
                 require(ref.str("schema") == "ghimera.original/1" && ref.str("sha256") == a->str("sha256") &&

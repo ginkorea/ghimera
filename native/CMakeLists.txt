@@ -103,7 +103,7 @@ install(TARGETS ghimera-native RUNTIME DESTINATION bin)
 
 include(CTest)
 if(BUILD_TESTING)
-add_executable(ghn_tests tests/test_main.cpp tests/test_core.cpp tests/test_profiles.cpp tests/test_names.cpp tests/test_runner.cpp tests/test_forum.cpp
+add_executable(ghn_tests tests/test_main.cpp tests/test_core.cpp tests/test_profiles.cpp tests/test_artifacts.cpp tests/test_names.cpp tests/test_runner.cpp tests/test_forum.cpp
   tests/test_sink.cpp tests/test_media.cpp tests/test_stream.cpp tests/test_reach.cpp tests/test_search.cpp tests/test_watch.cpp tests/test_golive.cpp tests/test_language.cpp tests/test_pages.cpp tests/test_fetching.cpp tests/test_read.cpp tests/test_store.cpp tests/test_records.cpp
   tests/test_delivery.cpp tests/test_service.cpp tests/test_graph.cpp
   tests/test_ai.cpp tests/test_collect.cpp tests/test_research.cpp tests/test_research_command.cpp tests/test_research_service.cpp tests/test_question.cpp tests/test_browser.cpp tests/test_browser_real.cpp tests/test_documents.cpp tests/test_vision.cpp tests/test_page_models.cpp tests/test_sources.cpp)

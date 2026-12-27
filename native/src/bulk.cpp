@@ -2,6 +2,7 @@
 #include "csv_rows.hpp"
 #include "record_json.hpp"
 #include "util.hpp"
+#include "state.hpp"
 #include <map>
 
 namespace ghn::artifacts {
@@ -92,6 +93,12 @@ void bulk(Session& session) {
                    part.str("sha256").size() == 64,
                "export_invalid_part");
     }
+    auto& state = session.visit.state;
+    const auto key = sha256_hex(session.visit.spec.watch_id + "\n" + session.seed.url + "\n" + release.version);
+    if (auto pinned = state.control_get("artifact-release", key))
+        ensure(*pinned == release.manifest, "export_release_changed");
+    else
+        state.control_set("artifact-release", key, release.manifest);
     session.emit(file, "manifest", release.version,
                  fields({{"release", release.version}, {"parts", static_cast<long long>(parts->size())}}),
                  "manifest:" + release.version);

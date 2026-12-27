@@ -36,6 +36,7 @@ public:
     void progress();
 
 private:
+    bool dedicated;
     int emitted = 0, requests = 0;
     long long left;
     std::set<std::string> saved;

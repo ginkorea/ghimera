@@ -176,6 +176,9 @@ def exercise(binary, case):
             evidence, _ = returned(f, study)
             assert evidence["status"] == "exhausted", evidence["omissions"]
             assert expected == check(case, [r["item"] for r in evidence["records"]])
+            edges = {sequential:1,export:3,playlist:3,media:5}
+            assert len(evidence["relationships"])==edges.get(case,0)
+            assert all(edge["present"] for edge in evidence["relationships"])
             assert len(evidence["originals"]) == len({r[-1] for r in expected})
             if case in (presentation, media):
                 original, new = (
