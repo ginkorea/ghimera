@@ -23,8 +23,9 @@ bool odd_path(const std::string& name) {
     return std::find(parts.begin(), parts.end(), "..") != parts.end();
 }
 
-// Checks every entry of the archive and returns its XML.
-Files open_archive(const std::string& bytes, const ArchiveLimits& limits) {
+}  // namespace
+
+Files read_package(const std::string& bytes, const ArchiveLimits& limits) {
     ZipBytes input{bytes};
     const auto archive = open_zip(input);
     ZipInfo info{};
@@ -40,12 +41,12 @@ Files open_archive(const std::string& bytes, const ArchiveLimits& limits) {
             throw DocumentError("the Word file's archive is damaged");
         std::string name(entry.size_filename, '\0');
         unzGetCurrentFileInfo64(archive.get(), &entry, name.data(), name.size(), nullptr, 0, nullptr, 0);
+        if (entry.uncompressed_size > static_cast<ZPOS64_T>(limits.expanded_bytes) - total)
+            throw DocumentError("the archive unpacks to more than max_expanded_bytes");
         total += entry.uncompressed_size;
         if (odd_path(name) || !names.insert(name).second) throw DocumentError("the Word file names a file inside it in an unsafe way");
         if (entry.flag & 1) throw DocumentError("the Word file is encrypted");
         if (((entry.external_fa >> 16) & 0170000) == 0120000) throw DocumentError("the Word file holds a link");
-        if (entry.uncompressed_size > static_cast<ZPOS64_T>(limits.expanded_bytes) || total > static_cast<unsigned long long>(limits.expanded_bytes))
-            throw DocumentError("the Word file unpacks to more than max_expanded_bytes");
         if (static_cast<double>(entry.uncompressed_size) > static_cast<double>(std::max<ZPOS64_T>(1, entry.compressed_size)) * limits.compression_ratio)
             throw DocumentError("the Word file is packed tighter than max_compression_ratio");
         if (!ends_with(name, ".xml") && !ends_with(name, ".rels")) continue;
@@ -64,10 +65,10 @@ Files open_archive(const std::string& bytes, const ArchiveLimits& limits) {
             throw DocumentError("the Word file's XML declares a DTD or an entity, or is not UTF-8");
         files.emplace(name, std::move(data));
     }
-    if (!names.contains("[Content_Types].xml") || !files.contains("word/document.xml")) throw DocumentError("the file is no Word document: it has no word/document.xml");
     return files;
 }
 
+namespace {
 using Xml = std::unique_ptr<xmlDoc, decltype(&xmlFreeDoc)>;
 
 Xml parse(const Files& files, const std::string& name) {
@@ -504,7 +505,9 @@ private:
 }  // namespace
 
 Tree read_docx(const std::string& bytes, const ArchiveLimits& limits) {
-    const auto files = open_archive(bytes, limits);
+    const auto files = read_package(bytes, limits);
+    if (!files.contains("[Content_Types].xml") || !files.contains("word/document.xml"))
+        throw DocumentError("the file is no Word document: it has no word/document.xml");
     return Reader(files).read();
 }
 

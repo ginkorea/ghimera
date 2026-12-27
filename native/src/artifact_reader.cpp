@@ -108,8 +108,10 @@ void Reader::read(Visit& visit, const Seed& seed) {
     try {
         if (session.settings.has("target"))
             archive(session);
-        else
+        else if (session.settings.has("key"))
             bulk(session);
+        else
+            structured(session);
         visit.count("artifact_complete");
     } catch (const Failure& f) {
         visit.refuse(seed.url, f.reason);

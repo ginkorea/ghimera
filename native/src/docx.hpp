@@ -1,6 +1,7 @@
 // Word (.docx) files as a document tree: headings, paragraphs, lists, tables, links, notes and pictures.
 #pragma once
 #include <string>
+#include <map>
 
 #include "doc_tree.hpp"
 
@@ -10,6 +11,9 @@ struct ArchiveLimits {
     long long entries = 2000, expanded_bytes = 64 << 20;
     double compression_ratio = 1000;
 };
+
+// Shared OOXML container validation. Returns only inert XML and relationship parts.
+std::map<std::string, std::string> read_package(const std::string& bytes, const ArchiveLimits& limits);
 
 inline constexpr const char* kDocxType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 

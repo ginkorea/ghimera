@@ -39,6 +39,21 @@ def export(f, files):
     return site("release.json", "export", members=names)
 
 
+def spreadsheet(f, files):
+    publish(f, "sheet.xlsx", files["sheet.xlsx"])
+    return site("sheet.xlsx", "xlsx", sheets=["Ports"])
+
+
+def presentation(f, files):
+    publish(f, "talk.pptx", files["talk.pptx"])
+    return site("talk.pptx", "pptx")
+
+
+def table(f, files):
+    publish(f, "table.html", files["table.html"], "text/html")
+    return site("table.html", "html_table")
+
+
 def check(case, rows):
     by_id = {(r["item_id"], r["version"]) for r in rows}
     assert len(rows) == len(by_id)
@@ -56,6 +71,20 @@ def check(case, rows):
         assert sorted(a["captured_at"] for a in info) == times
         assert {r["text"] for r in rows} == {OLD}
         assert all(a["payload_sha256"] == EXPECTED["historical"]["payload_sha256"] for a in info)
+    if case in (table, spreadsheet, presentation):
+        values = {r["title"]: r["text"] for r in rows}
+        if case is spreadsheet:
+            assert values == EXPECTED["cells"], values
+            by_key = {a["locator"]: a for a in info}
+            assert by_key["Ports!B2"]["formula"] == EXPECTED["formula"]
+            assert by_key["Ports!B2"]["cached"] == "6"
+            assert by_key["Ports!D2"]["value_state"] == "blank"
+            assert by_key["Ports!A1"]["merged"] == EXPECTED["merged"]
+        elif case is presentation:
+            assert values == {"1/8": EXPECTED["slide"]["1/8"][0]}
+        else:
+            assert values == EXPECTED["table"], values
+            assert any(a["header"] and a["rowspan"] == 2 for a in info)
     if case is export:
         assert len(info) == 4
         assert sorted(a["key"] for a in info if "key" in a) == EXPECTED["bulk"]["rows"]
@@ -108,6 +137,6 @@ def exercise(binary, case):
 
 
 if __name__ == "__main__":
-    for test in (indexed, sequential, export):
+    for test in (indexed, sequential, export, spreadsheet, presentation, table):
         if len(sys.argv) == 2 or test.__name__ in sys.argv[2:]:
             exercise(sys.argv[1], test)

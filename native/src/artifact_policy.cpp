@@ -20,7 +20,8 @@ json::Value validate(const json::Value& raw, const std::string& url, const std::
     const auto u = url_split(url);
     if (!is_authored_http_url(url) || u.has_query || u.has_fragment || !safe_name(u.path.substr(u.path.rfind('/') + 1)))
         refuse(where, "use a fixed public file URL without query, fragment or credentials");
-    const auto kind = m.literal("format", "", {"warc", "cdx", "cdxj", "csv", "jsonl", "export"});
+    const auto kind =
+        m.literal("format", "", {"warc", "cdx", "cdxj", "csv", "jsonl", "export", "xlsx", "pptx", "html_table"});
     if (!m.boolean("retain_original", false))
         refuse(where, "approve full original storage and collection delivery with retain_original");
     m.boolean("research_original", false);
@@ -40,6 +41,14 @@ json::Value validate(const json::Value& raw, const std::string& url, const std::
     if (kind == "csv" || kind == "jsonl" || kind == "export") {
         if (m.str("key", "id").empty()) refuse(where, "name a stable row key");
         if (kind == "export" && names.empty()) refuse(where, "approve manifest parts in members");
+    }
+    if (kind == "xlsx") {
+        m.strs("sheets");
+        m.boolean("include_hidden", false);
+    }
+    if (kind == "pptx") {
+        m.boolean("include_hidden", false);
+        m.boolean("include_notes", false);
     }
     if (auto files = m.get("local_sha256")) {
         if (!files->is_object() || files->size() > 4097 || !files->has(u.path.substr(u.path.rfind('/') + 1)))
