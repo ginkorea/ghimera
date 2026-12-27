@@ -1,0 +1,24 @@
+{
+  "schema": "ghimera.recovery-trial/1",
+  "baseline": "resilience-burst-restore.json",
+  "newer_than_snapshot": [
+    "authority_revocation", "provider_debit", "accepted_delivery", "mission_admission"
+  ],
+  "invalid_proof": [
+    "unsealed", "missing", "substituted", "unexpected_member", "wrong_current_digest",
+    "symlink", "revoked", "prior_destination", "unrelated_source"
+  ],
+  "terminations": [
+    "intent", "writer_fence", "seal", "release", "claim", "publication", "confirmation"
+  ],
+  "expected": {
+    "minted_installations_per_witness": 1,
+    "later_debits_on_replay": 0,
+    "later_deliveries_on_replay": 0,
+    "reactivated_fenced_writers": 0,
+    "stale_restores": 0,
+    "unreviewed_restores": 0,
+    "dangling_grants_accepted": 0,
+    "changed_authority_accepted": 0
+  }
+}
