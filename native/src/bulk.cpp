@@ -4,6 +4,7 @@
 #include "util.hpp"
 #include "state.hpp"
 #include <map>
+#include <limits>
 #include <utility>
 
 namespace ghn::artifacts {
@@ -149,17 +150,24 @@ struct Release {
                     },
                     true);
             } else {
-                while (!input.empty()) {
+                const auto first = s.settings.integer("first_line", 1);
+                const auto last = s.settings.integer("last_line", std::numeric_limits<long long>::max());
+                while (!input.empty() && line < last) {
                     auto n = input.find('\n');
                     auto record = input.substr(0, n);
                     input.remove_prefix(n == input.npos ? input.size() : n + 1);
                     ++line;
+                    if (line < first) {
+                        if (line % 4096 == 0) s.progress();
+                        continue;
+                    }
                     ensure(record.size() <= 262144, "export_row_limit");
                     if (record.find_first_not_of("\r \t") == record.npos) continue;
                     auto row = parse_json(record);
                     ensure(row.is_object(), "export_row_invalid");
                     read(std::move(row));
                 }
+                if (s.settings.has("last_line")) ensure(line == last, "export_window_incomplete");
             }
         } catch (const Failure&) {
             // The failing row may already have advanced the parser. Leave
@@ -175,6 +183,8 @@ struct Release {
 void bulk(Session& session) {
     auto file = session.fetch();
     const auto format = session.settings.str("format");
+    if (session.settings.has("source_sha256"))
+        ensure(file.raw.sha256 == session.settings.str("source_sha256"), "export_checksum_mismatch");
     Release release{session, {}, {}, {}};
     if (format != "export") return release.rows(file, "file", format);
     ensure(file.raw.body.size() <= 1048576, "export_manifest_limit");

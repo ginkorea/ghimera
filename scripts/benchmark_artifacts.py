@@ -83,16 +83,37 @@ def scheduled_watch(f, options, path, page, source, same_host):
 
 
 def exercise(binary, rows, interrupt, workers, scheduled=None):
+    if rows <= 5000:
+        return window(binary, 0, rows, rows, interrupt, workers, scheduled)
+    parts = []
+    for start in range(0, rows, 4000):
+        parts.extend(
+            window(binary, start, min(4000, rows - start), rows, interrupt, workers, scheduled)
+        )
+    assert len(parts) == rows and len({item[0] for item in parts}) == rows
+    return sorted(parts)
+
+
+def window(binary, start, rows, total, interrupt, workers, scheduled):
     data = b"".join(
-        json.dumps({"id": str(i), "value": f"Port {i}"}).encode() + b"\n" for i in range(rows)
+        json.dumps({"id": str(i), "value": f"Port {i}"}).encode() + b"\n" for i in range(total)
     )
     source = packed(data)
+    digest = sha(source)
+    inventory = Path(__file__).resolve().parents[1] / "native/tests/fixtures/resilience.json"
+    for expected in json.loads(inventory.read_bytes())["imports"]:
+        if expected["rows"] == total:
+            assert digest == expected["sha256"], digest
     with research_fixture(binary) as (f, server, base):
         if workers > 1:
             settings = f.root / "service.settings"
             with settings.open("a") as out:
                 print("[jobs]", f"max_active_jobs = {workers}", sep="\n", file=out)
         history = site("ports.jsonl.gz", "jsonl", max_objects=rows)
+        if rows < total:
+            history["seeds"][0]["artifact"].update(
+                first_line=start + 1, last_line=start + rows, source_sha256=digest
+            )
         host = "example.org" if scheduled == "shared" else "archive.example.test"
         origin = "https://" + host + "/"
         history.update(max_items_per_run=rows, hosts=[host])
@@ -196,6 +217,7 @@ def exercise(binary, rows, interrupt, workers, scheduled=None):
                         dict(
                             startup_ms=1000 * startup,
                             rows=rows,
+                            first_line=start + 1,
                             workers=workers,
                             wire=len(source),
                             expanded=len(data),
@@ -215,8 +237,12 @@ def exercise(binary, rows, interrupt, workers, scheduled=None):
             received = read_items(mission)
             assert len(received) == rows, len(received)
             assert {int(r["provider_record"]["artifact"]["key"]) for r in received} == set(
-                range(rows)
+                range(start, start + rows)
             )
+            for item in received:
+                meta = item["provider_record"]["artifact"]
+                assert int(meta["key"]) + 1 == meta["row"] and item["version"] == 1
+                assert json.loads(item["text"])["value"] == "Port " + meta["key"]
             assert {r["watch"]["body_sha256"] for r in received} == {sha(source)}
             return sorted((r["title"], r["text"], r["version"]) for r in received)
 

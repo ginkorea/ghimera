@@ -138,6 +138,18 @@ TEST(artifact_release_conflicts_checksums_and_stable_keys) {
     CHECK(refused(f.read("format='csv'", body + "A,z\n"), "export_conflicting_key"));
     CHECK_EQ(f.read("format='jsonl'", "{\"id\":\"X\",\"data\":[1,2]}\n").items.size(), 1U);
 }
+TEST(artifact_windows_use_physical_lines_and_pin_the_whole_file) {
+    Files f;
+    std::string body = "{\"id\":1}\n\n{\"id\":3}\n{\"id\":4}\n";
+    auto cfg = "format='jsonl'\nsource_sha256='" + sha256_hex(body) + "'\nfirst_line=2\nlast_line=3";
+    CHECK_THROWS(f.read("format='jsonl'\nfirst_line=3\nlast_line=4", body));
+    CHECK_THROWS(f.read(cfg + "\nmax_objects=1", body));
+    CHECK(refused(f.read(cfg, body + " "), "export_checksum_mismatch"));
+    auto r = f.read(cfg, body);
+    CHECK_EQ(r.items.size(), 1U);
+    if (!r.items.empty()) CHECK_EQ(r.items[0].str("title"), "file#3");
+    CHECK(refused(f.read(cfg + "0", body), "export_window_incomplete"));
+}
 TEST(artifact_incomplete_or_encrypted_media_never_claim_recovery) {
     Files f;
     auto cfg = "format='hls'\nmembers=['a.m4s']";

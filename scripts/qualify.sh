@@ -28,6 +28,11 @@ sed "s|/opt/ghimera/current|$work/one|" native/deploy/ghimera.service > "$work/g
 systemd-analyze verify "$work/ghimera.service"
 "$python" scripts/verify_install.py "$work/one" | tee "$work/fresh.log"
 scripts/check-storage-pressure.sh "$work/one" | tee "$work/storage.log"
+scripts/check-recovery.sh "$work/one" | tee "$work/recovery.log"
+"$python" scripts/benchmark_delegation.py "$baseline/ghimera-native" "$work/one/bin/ghimera-native" \
+    --count 20 --cycles 3 | tee "$work/research-bursts.jsonl"
+"$python" scripts/benchmark_artifacts.py "$work/one/bin/ghimera-native" --rows 12000 --interrupt --cursor \
+    | tee "$work/large-import.log"
 "$python" scripts/verify_install.py "$work/one" --previous "$baseline/ghimera-native" | tee "$work/upgrade.log"
 "$python" scripts/benchmark.py "$build/ghn_tests" --baseline "$baseline/ghn_tests" > "$work/latency.jsonl"
 "$python" scripts/benchmark_service.py "$baseline/ghimera-native" "$work/one/bin/ghimera-native" \
@@ -56,5 +61,8 @@ grep -E '^[0-9]+ tests, 0 failures$' "$work/sanitizers.log"
 "$python" scripts/capabilities.py --test-log "$work/sanitizers.log" > "$work/sanitized.json"
 if [[ ${GHIMERA_CLANG_CHECKS:-0} == 1 ]]; then
     scripts/check-native-analysis.sh "$work/tsan" | tee "$work/analysis.log"
+fi
+if [[ ${GHIMERA_PHYSICAL_ENDURANCE:-0} == 1 ]]; then
+    "$python" scripts/sustained.py "$work/one/bin/ghimera-native" --with-faults | tee "$work/sustained.jsonl"
 fi
 echo "All local checks passed for $(cat "$work/commit") on $(cat "$work/platform")" | tee "$work/result"

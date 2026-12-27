@@ -44,6 +44,15 @@ json::Value validate(const json::Value& raw, const std::string& url, const std::
         if (m.str("key", "id").empty()) refuse(where, "name a stable row key");
         if (kind == "export" && names.empty()) refuse(where, "approve manifest parts in members");
     }
+    if (kind == "jsonl" && (raw.has("first_line") || raw.has("last_line") || raw.has("source_sha256"))) {
+        if (!raw.has("first_line") || !raw.has("last_line"))
+            refuse(where, "set first_line and last_line together for a pinned JSONL window");
+        auto first = m.integer("first_line", 0, 1, 100000000);
+        m.integer("last_line", 0, first, 100000000);
+        const auto hash = m.str("source_sha256", "", true);
+        if (hash.size() != 64 || hash.find_first_not_of("0123456789abcdef") != std::string::npos)
+            refuse(where, "pin the complete original file with source_sha256");
+    }
     if (kind == "media" || kind == "hls" || kind == "audio" || kind == "video" || kind == "vtt" || kind == "srt" ||
         kind == "transcript") {
         if ((kind == "media" || kind == "hls") && names.empty())
@@ -89,6 +98,10 @@ void check_transfer(const json::Value& a, long long requests, long long bytes, c
                       "the reference");
 }
 void check_site(const Spec& spec, const Site& site, const Seed& seed) {
+    if (seed.artifact.has("first_line") &&
+        seed.artifact.integer("last_line") - seed.artifact.integer("first_line") + 1 >
+            std::min<long long>(site.max_items_per_run, seed.artifact.integer("max_objects")))
+        refuse("site.artifact", "select a line window within both max_objects and max_items_per_run");
     if (seed.artifact.has("size") &&
         std::min(seed.artifact.integer("chunk_bytes"), seed.artifact.integer("size")) > spec.max_body_bytes)
         refuse("site.artifact", "chunk exceeds the response limit");

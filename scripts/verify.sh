@@ -26,7 +26,7 @@ for example in application public-pages delegation artifacts; do
 done
 case "$mode" in
     fast)
-        for group in artifact_ delegation_ application_api depth_ layout_repair reader_matrix research_site_pacing try_discovery harbour_originals coverage_ shared_research_readers profile_catalog profile_trigger profile_research one_page_collector page_navigation ability_plans comments mapped_row revisit mixed_index kept_pages; do
+        for group in delivery_reconciliation artifact_ delegation_ application_api depth_ layout_repair reader_matrix research_site_pacing try_discovery harbour_originals coverage_ shared_research_readers profile_catalog profile_trigger profile_research one_page_collector page_navigation ability_plans comments mapped_row revisit mixed_index kept_pages; do
             "$build/ghn_tests" "$group" 2>&1 | tee "$build/$group.log"
             grep -Eq '^[1-9][0-9]* tests, 0 failures' "$build/$group.log"
         done ;;
@@ -42,7 +42,7 @@ case "$mode" in
         for case in artifacts originals artifact_failures ranges; do
             "$python" "native/tests/control_$case.py" "$build/ghimera-native"
         done
-        "$python" scripts/benchmark_artifacts.py "$build/ghimera-native" --interrupt
+        "$python" scripts/benchmark_artifacts.py "$build/ghimera-native" --interrupt --cursor
         inventory=(--test-log "$build/Testing/Temporary/LastTest.log")
         if grep -qx 'GHN_TOKENIZERS:BOOL=ON' "$build/CMakeCache.txt"; then inventory+=(--tokenizers); fi
         if grep -qx 'GHN_ONNX:BOOL=ON' "$build/CMakeCache.txt"; then inventory+=(--onnx); fi
