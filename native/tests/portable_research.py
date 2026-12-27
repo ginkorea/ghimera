@@ -7,6 +7,8 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
+import tomllib
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,7 +16,7 @@ from control_delegation import api_pages, approve, returned, setup
 from control_fixtures import request, wait_until
 from control_resilience import fenced, maintenance, refused
 from portable_trial import digest, grant, objects, policy, write_policy
-from test_service_command import TOKEN, research_fixture
+from test_service_command import TOKEN, research_fixture, toml
 
 
 @contextlib.contextmanager
@@ -48,7 +50,7 @@ def native_service(f, options):
         )
         assert line, (f.root / "errors").read_text()
         health = json.loads(line.splitlines()[0])
-        assert health["schema"] == "ghimera.collection-health/1", health
+        assert health.get("schema") == "ghimera.collection-health/1", health
         f.port = health["address"][1]
         yield process
         process.terminate()
@@ -206,6 +208,90 @@ def research(binary, root):
     return report
 
 
+def capacity(binary, scoped):
+    with research_fixture(binary) as (f, server, base):
+        catalog, file, options = setup(f, server, base)
+        recipe_path = f.root / "research.recipe"
+        config = tomllib.loads(recipe_path.read_text())
+        for role in ("planner", "analyst", "reviewer", "judge"):
+            config["models"][role]["timeout_seconds"] = 15.0
+        recipe_path.write_text("".join(f"{k} = {toml(v)}\n" for k, v in config.items()))
+        del catalog["delegations"]
+        catalog["profiles"] = {"study": catalog["profiles"]["study"]}
+        catalog["sites"] = {"direct": catalog["sites"]["direct"]}
+        file.write_text(json.dumps(catalog))
+        settings = f.root / "service.settings"
+        settings.write_text(
+            settings.read_text().replace("[resources]", "[resources]\nmax_per_host=1")
+        )
+        decisions = f.root / "decisions.toml"
+        decisions.write_text(
+            decisions.read_text().replace(
+                'hosts = ["one.test"', 'hosts = ["localhost.localdomain", "one.test"'
+            )
+        )
+        for name in ("one", "two"):
+            recipe = (
+                (f.root / (name + ".toml"))
+                .read_text()
+                .replace("render_html = true", "render_html = false")
+            )
+            if name == "one":
+                recipe = recipe.replace(
+                    'hosts = ["one.test"]', 'hosts = ["one.test", "localhost.localdomain"]'
+                )
+            (file.parent.parent / (name + ".toml")).write_text(recipe)
+        with native_service(f, options):
+            server.hold = threading.Event()
+            try:
+                if scoped:
+                    plan = request(f.sock, "profiles/study")
+                    study = request(
+                        f.sock,
+                        "profiles/study/start",
+                        dict(revision=plan["revision"], idempotency_key="one"),
+                        202,
+                    )
+                else:
+                    study = f.http(
+                        "POST", "/runs", dict(intent="What happened?", languages=["en"]), status=202
+                    )
+                assert server.waiting.wait(8)
+                shared = f.mission("one")
+                disjoint = f.mission("two")
+                assert (
+                    request(f.sock, "operations/" + shared["id"])["waiting_for"] == "host_capacity"
+                )
+                if scoped:
+                    wait_until(
+                        lambda: request(f.sock, "collections/" + disjoint["id"]),
+                        lambda j: j["state"] == "completed",
+                        timeout=4,
+                    )
+                    assert (
+                        request(f.sock, "operations/" + shared["id"])["waiting_for"]
+                        == "host_capacity"
+                    )
+                else:
+                    assert (
+                        request(f.sock, "operations/" + disjoint["id"])["waiting_for"]
+                        == "host_capacity"
+                    )
+            finally:
+                server.hold.set()
+                server.hold = None
+            for job in (shared, disjoint):
+                f.reach(job, "completed")
+            wait_until(
+                lambda: f.http("GET", "/runs/" + study["run_id"]),
+                lambda r: r["phase"] == "completed",
+                timeout=30,
+            )
+        server.shutdown()
+
+
 if __name__ == "__main__":
+    for scoped in (False, True):
+        capacity(sys.argv[1], scoped)
     with tempfile.TemporaryDirectory() as root:
         print(json.dumps(research(sys.argv[1], Path(root))))

@@ -63,6 +63,7 @@ public:
 private:
     struct Job {
         Value record;  // a ghimera.collection-job
+        std::set<std::string> hosts;  // scheduling only, derived from the verified recipe
         bool active = false, cancelled = false;
     };
     ApiReply route(const std::string& method, const std::vector<std::string>& parts, const std::string& body);

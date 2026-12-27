@@ -43,6 +43,14 @@ namespace {
 
 using Lock = std::unique_lock<std::recursive_mutex>;
 
+std::set<std::string> scheduled_hosts(const Recipe& recipe) {
+    const auto& policy = recipe.research();
+    std::set<std::string> hosts;
+    if (policy.str("source_policy") == "configured_only")
+        for (const auto& host : policy.find("allowed_hosts")->as_array()) hosts.insert(host.as_string());
+    return hosts;  // open discovery reserves capacity on every host
+}
+
 const std::vector<std::string> kPhases{"queued", "running", "paused", "handoff_pending", "held", "completed", "failed", "cancelled"};
 const std::vector<std::string> kHolds{"policy_changed", "recipe_changed", "not_admissible", "attempts_exhausted", "manual_required", "recovery_failed"};
 
@@ -246,17 +254,21 @@ void RunService::open_jobs() {
     std::vector<std::string> ids;
     for (const auto& [id, _] : jobs_) ids.push_back(id);
     for (const auto& id : ids) {
-        if (staged_returns_.contains(id)) continue;
-        const auto job = at(id).record;
+        auto& held = at(id);
+        const auto job = held.record;
         const auto phase = job.str("phase");
         const bool ended = phase == "completed" || phase == "cancelled" || phase == "failed", old = job.str("schema") == "ghimera.collection-job/1";
         const char* other = nullptr;
         if (job.str("policy_sha256") == policy_) {
             if (job.str("recipe_sha256") != recipe_sha256_) other = "recipe_changed";
+            else if (resources_ && !ended) held.hosts = scheduled_hosts(*recipe_);
         } else {
-            try { (void)effective(job); }
-            catch (const std::exception&) { other = "policy_changed"; }
+            try {
+                const auto plan = effective(job);
+                if (resources_ && !ended) held.hosts = scheduled_hosts(plan);
+            } catch (const std::exception&) { other = "policy_changed"; }
         }
+        if (staged_returns_.contains(id)) continue;
         if (other) {
             // The Python service refuses to start here. This one also runs the standing watches, so it holds the job.
             if (!old) change(id, ended ? phase : "held", {{"failure", *job.find("failure")}, {"recovery_hold", other}});
@@ -336,15 +348,8 @@ void RunService::work() {
             auto selected = waiting_.begin();
             if (resources_) {
                 for (; selected != waiting_.end(); ++selected) {
-                    const auto& job = at(*selected).record;
-                    Demand demand{"research", source_, job.str("recipe_sha256"), {}};
-                    // The installed recipe bounds all derived recipes. Open discovery
-                    // must be charged against every host.
-                    const auto& policy = recipe_->research();
-                    if (policy.str("source_policy") == "configured_only")
-                        for (const auto& host : policy.find("allowed_hosts")->as_array())
-                            demand.hosts.insert(host.as_string());
-                    permit = resources_->acquire(std::move(demand));
+                    const auto& job = at(*selected);
+                    permit = resources_->acquire({"research", source_, job.record.str("recipe_sha256"), job.hosts});
                     if (permit) break;
                 }
                 if (!permit) {
@@ -708,6 +713,7 @@ Value RunService::enqueue(const Value& request, const Recipe& recipe, const std:
     if (delegated) staged_returns_.insert(run_id);
     auto& held = jobs_[run_id];
     try {
+        if (resources_) held.hosts = scheduled_hosts(recipe);
         save(held, job);
     } catch (...) {
         jobs_.erase(run_id);
