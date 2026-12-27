@@ -1,9 +1,11 @@
 """Compare independent native service installations in the isolated recovery mount."""
 
 # ruff: noqa: E402
+import contextlib
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -12,11 +14,13 @@ from unittest.mock import patch
 
 tests = Path(__file__).resolve().parents[1] / "native/tests"
 sys.path.insert(0, str(tests))
+sys.path.insert(0, str(Path(__file__).parent))
 from artifact_samples import packed, samples, sha
 from control_artifacts import configure, idle, launch, live_page, site
 from control_delegation import approve, read_items, research_fixture, returned
-from control_fixtures import request
+from control_fixtures import request, wait_until
 from test_service_command import Models
+from verify_install import fill
 
 spec = json.loads((tests / "fixtures/resilience.json").read_text())
 film = spec["film"]
@@ -235,6 +239,69 @@ def run(binary, pressure):
             return versions, sorted((r["title"], r["text"], r["version"]) for r in private)
 
 
+def full_database(binary):
+    with research_fixture(binary) as (f, server, _):
+        f.free("one")
+        with f.running():
+            first = f.mission("one", "prior")
+            f.reach(first, "completed")
+            f.items(first)
+            state = f.root / "state/watch-state.sqlite3"
+            with contextlib.closing(sqlite3.connect(state)) as db:
+                assert db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
+            with fill(Path("/tmp"), 268435456):
+                response = f.http(
+                    "POST",
+                    "/v1/configurations",
+                    dict(
+                        id="pressure", mode="mission", recipe="one", max_requests=40, max_seconds=60
+                    ),
+                    status=503,
+                )
+                assert response["error"] == "storage_unavailable", response
+            assert f.mission("one", "prior") == first
+            f.items(first)
+            next_job = f.mission("one", "after")
+            f.reach(next_job, "completed")
+            f.items(next_job)
+        with f.running():
+            assert f.mission("one", "after") == next_job
+            server.hold = threading.Event()
+            job = f.http(
+                "POST", "/runs", dict(intent="What happened?", languages=["en"]), status=202
+            )
+            assert server.waiting.wait(15)
+            with fill(Path("/tmp"), 268435456):
+                server.hold.set()
+                wait_until(
+                    lambda: f.http("GET", "/health")["research"],
+                    lambda s: s["storage_hold"],
+                    timeout=20,
+                )
+                f.http("POST", "/runs", dict(intent="What happened?", languages=["en"]), status=503)
+            assert (
+                f.http("GET", "/health")["research"]["admission"] == "restore_storage_then_restart"
+            )
+            assert f.mission("one", "prior") == first
+        with f.running():
+            held = wait_until(
+                lambda: f.http("GET", "/runs/" + job["run_id"]),
+                lambda row: row["phase"] in ("completed", "failed", "held"),
+                timeout=30,
+            )
+            print(held["phase"], held.get("recovery_hold"), held.get("failure"), flush=True)
+            assert held["phase"] == "held", held["phase"]
+            assert not f.http("GET", "/health")["research"]["storage_hold"]
+            f.items(first)
+            f.items(next_job)
+        print(
+            "Full WAL and research volume recovered without losing admitted identities", flush=True
+        )
+
+
 if __name__ == "__main__":
+    full_database(sys.argv[1])
+    if "--db-only" in sys.argv:
+        raise SystemExit
     assert run(sys.argv[1], False) == run(sys.argv[1], True)
     print("Recovered exact mixed inventory after ENOSPC, SIGKILL and relocation")

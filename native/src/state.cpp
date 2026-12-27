@@ -11,6 +11,7 @@
 #include <stdexcept>
 
 #include "index.hpp"
+#include "private_store.hpp"
 #include "util.hpp"
 
 namespace ghn {
@@ -160,11 +161,22 @@ CREATE TABLE IF NOT EXISTS native_daily (
     PRIMARY KEY (source, collector, day));
 )SQL";
 
+void check_pressure(int code) {
+    switch (code & 0xff) {
+        case SQLITE_FULL: throw DatabaseError("collector storage full");
+        case SQLITE_LOCKED:
+        case SQLITE_BUSY: throw DatabaseError("collector storage busy");
+        case SQLITE_IOERR: throw DatabaseError("collector storage unavailable");
+    }
+}
+
 class Stmt {
 public:
     Stmt(sqlite3* db, const char* sql) {
-        if (sqlite3_prepare_v2(db, sql, -1, &s_, nullptr) != SQLITE_OK)
+        if (const auto code = sqlite3_prepare_v2(db, sql, -1, &s_, nullptr); code != SQLITE_OK) {
+            check_pressure(code);
             throw std::runtime_error(std::string("state: ") + sqlite3_errmsg(db));
+        }
     }
     ~Stmt() { sqlite3_finalize(s_); }
     Stmt& text(int i, const std::string& v) { sqlite3_bind_text(s_, i, v.c_str(), static_cast<int>(v.size()), SQLITE_TRANSIENT); return *this; }
@@ -183,6 +195,7 @@ public:
         int rc = sqlite3_step(s_);
         if (rc == SQLITE_ROW) return true;
         if (rc == SQLITE_DONE) return false;
+        check_pressure(rc);
         throw std::runtime_error(std::string("state: ") + sqlite3_errmsg(sqlite3_db_handle(s_)));
     }
     std::string col_text(int i) {
@@ -248,9 +261,10 @@ State::~State() {
 
 void State::exec(const char* sql) {
     char* err = nullptr;
-    if (sqlite3_exec(db_, sql, nullptr, nullptr, &err) != SQLITE_OK) {
+    if (const auto code = sqlite3_exec(db_, sql, nullptr, nullptr, &err); code != SQLITE_OK) {
         std::string msg = err ? err : "error";
         sqlite3_free(err);
+        check_pressure(code);
         throw std::runtime_error("state: " + msg);
     }
 }

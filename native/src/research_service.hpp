@@ -113,6 +113,7 @@ private:
     std::deque<std::string> waiting_;
     std::set<std::string> reservations_;
     long long retired_ = 0;
+    bool storage_hold_ = false;
     bool draining_ = false, closing_ = false, cut_off_ = false;
     std::vector<std::thread> workers_;
 };

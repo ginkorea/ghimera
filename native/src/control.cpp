@@ -2585,6 +2585,7 @@ void serve_control(State& state, const std::string& socket_path, const std::stri
     const auto answer = [&](const std::function<Request()>& read) -> std::pair<int, Value> {
         try { return control.dispatch(read()); }
         catch (const BadRequest& e) { return {e.status, error(e.what())}; }
+        catch (const DatabaseError&) { return {503, error("storage_unavailable")}; }
         catch (const std::exception&) {
             // Errors may contain private site selectors, source URLs, or session details.
             return {500, error("internal_error")};

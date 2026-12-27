@@ -9,4 +9,4 @@ exec bwrap --unshare-all --die-with-parent --new-session --clearenv \
     --ro-bind "$PWD/native/tests" /native/tests --ro-bind "$PWD/examples" /examples \
     --ro-bind "$PWD/scripts" /scripts --ro-bind /etc/hosts /etc/hosts \
     --size 268435456 --tmpfs /tmp --chdir /tmp --setenv PATH /usr/bin \
-    /usr/bin/python3 -IB /scripts/recovery_trial.py /stage/bin/ghimera-native
+    /usr/bin/python3 -IB /scripts/recovery_trial.py /stage/bin/ghimera-native "${@:2}"

@@ -44,6 +44,10 @@ using Lock = std::unique_lock<std::recursive_mutex>;
 const std::vector<std::string> kPhases{"queued", "running", "paused", "handoff_pending", "held", "completed", "failed", "cancelled"};
 const std::vector<std::string> kHolds{"policy_changed", "recipe_changed", "not_admissible", "attempts_exhausted", "manual_required", "recovery_failed"};
 
+struct ManifestFailure : DatabaseError {
+    ManifestFailure() : DatabaseError("research manifest unavailable") {}
+};
+
 struct Conflict : std::invalid_argument {  // not now, or not for this job
     using std::invalid_argument::invalid_argument;
 };
@@ -259,10 +263,18 @@ RunService::Job& RunService::at(const std::string& run_id) {
 }
 
 void RunService::save(Job& job, Value next) {
+    if (storage_hold_) throw ManifestFailure();
     next = record::read("CollectionJob", next);
     const auto text = record::text(next);
     if (static_cast<long long>(text.size()) > config_.integer("max_manifest_bytes")) throw std::invalid_argument("the job's record is over research.max_manifest_bytes");
-    write_file_atomic(directory_ + "/" + next.str("run_id") + ".json", text, 0600);
+    try {
+        write_file_atomic(directory_ + "/" + next.str("run_id") + ".json", text, 0600);
+    } catch (const std::runtime_error&) {
+        // Rename may already have succeeded. Only a restart can establish
+        // which manifest is durable. Do not publish a conflicting failure.
+        storage_hold_ = true;
+        throw ManifestFailure();
+    }
     job.record = std::move(next);
     changed_.notify_all();
 }
@@ -298,7 +310,7 @@ void RunService::work() {
         Permit permit;
         {
             Lock lock(mu_);
-            changed_.wait(lock, [&] { return closing_ || !waiting_.empty(); });
+            changed_.wait(lock, [&] { return closing_ || (!storage_hold_ && !waiting_.empty()); });
             if (closing_) return;  // what waits stays queued for the next start
             auto selected = waiting_.begin();
             if (resources_) {
@@ -323,7 +335,12 @@ void RunService::work() {
             waiting_.erase(selected);
             // A resume that observes "paused" must also see the worker released.
             // rounds and hand_over drop this lock during external work.
-            run(next, lock);
+            try {
+                run(next, lock);
+            } catch (const ManifestFailure&) {
+                if (!lock) lock.lock();
+                storage_hold_ = true;
+            }
             at(next).active = false;
             changed_.notify_all();
         }
@@ -338,6 +355,8 @@ void RunService::run(const std::string& run_id, Lock& lock) {
         if (given(job, "archive")) return hand_over(run_id, lock);
         if (phase != "recovering") change(run_id, "running");
         rounds(run_id, lock);
+    } catch (const ManifestFailure&) {
+        throw;
     } catch (const Interrupted&) {
         if (!lock) lock.lock();
         if (at(run_id).cancelled) return;
@@ -411,6 +430,8 @@ void RunService::hand_over(const std::string& run_id, Lock& lock) {
         change(run_id, "handoff_pending", {{"handoff_attempts", tried + 1}});
         try {
             return hand_over_once(run_id, lock);
+        } catch (const ManifestFailure&) {
+            throw;
         } catch (const std::exception&) {
             if (!lock) lock.lock();
             if (at(run_id).cancelled) return;
@@ -635,6 +656,7 @@ Value RunService::enqueue(const Value& request, const Recipe& recipe, const std:
         need(pressure.empty(), pressure);
     }
     need(!draining_, "the service is draining");
+    if (storage_hold_) throw ManifestFailure();
     const auto occupied = jobs_.size() + reservations_.size() - reservations_.count(run_id);
     need(occupied < static_cast<size_t>(config_.integer("max_jobs")), "research.max_jobs jobs are kept or reserved already");
     static const std::map<std::string, const char*> forms{{"", "1"}, {"1", "2"}, {"3", "2"}, {"2", "3"}, {"4", "5"}, {"5", "6"}, {"6", "7"}, {"7", "8"}};
@@ -815,6 +837,7 @@ ApiReply RunService::route(const std::string& method, const std::vector<std::str
         return {200, json::dump(out)};
     }
     if (!post) return trouble(404, "unknown_route");
+    if (storage_hold_) throw ManifestFailure();
     if (what == "recover") {
         Value selector;
         if (!body.empty()) {
@@ -848,7 +871,7 @@ void RunService::drain(bool enabled) {
 
 bool RunService::reserve_return(const std::string& id) {
     const Lock lock(mu_);
-    if (closing_ || draining_ || jobs_.size() + reservations_.size() >= static_cast<size_t>(config_.integer("max_jobs")))
+    if (storage_hold_ || closing_ || draining_ || jobs_.size() + reservations_.size() >= static_cast<size_t>(config_.integer("max_jobs")))
         return false;
     return reservations_.insert(id).second;
 }
@@ -931,7 +954,8 @@ Value RunService::health() const {
         if (when && when->is_number()) oldest = std::max(oldest, now - when->as_number());
     }
     out.set("oldest_wait_seconds", oldest);
-    out.set("admission", closing_ ? "stopping" : draining_ ? "draining" : free ? "available" : "research_capacity");
+    out.set("storage_hold", storage_hold_);
+    out.set("admission", storage_hold_ ? "restore_storage_then_restart" : closing_ ? "stopping" : draining_ ? "draining" : free ? "available" : "research_capacity");
     if (given(config_, "recovery")) out.set("adoption_attempts", attempts), out.set("recovery_holds", held);
     return out;
 }
