@@ -6,11 +6,13 @@ namespace ghn::publication {
 
 // The local feed receipt supplies the batch and published binding keys. Read the
 // item stream to recover its exact closure before admitting it for export.
-void inventory(Manifest&, const json::Value& key, const Locate&);
+void inventory(Manifest&, const json::Value& key, const Locate&, bool stage = true);
+void project_metadata(Manifest&, const Member& input, const Locate&, bool stage);
 
 struct Counts {
     long long records = 0, originals = 0, media = 0, bindings = 0, citations = 0, relationships = 0;
 };
+Counts verify_metadata(const Manifest&, const Locate&);
 Counts verify_research(const Manifest&, const Locate&);
 Counts verify(const Manifest&, const Locate&);
 void check_disclosure(const json::Value&);

@@ -101,10 +101,12 @@ Manifest read_grant(const Policy& p, const Value& raw) {
     m.revision = g.str("revision", "", true);
     m.approval.id = g.str("id", "", true);
     m.approval.expires_at = g.str("expires_at", "", true);
-    m.approval.originals = g.literal("originals", "", {"required", "available", "digest"}, true);
+    m.approval.originals = g.literal("originals", "", {"required", "available", "digest", "metadata"}, true);
     m.approval.media = g.boolean("media", false);
     m.approval.protected_data = g.boolean("protected_data", false);
     g.finish();
+    if (m.approval.originals == "metadata")
+        require(!m.approval.media && !m.approval.protected_data, "invalid_metadata_grant");
     static const Regex source(R"(\A[a-z][a-z0-9_]{0,40}\z)");
     require(p.destinations.contains(m.destination) && source.search(m.source) && identifier(m.approval.id) &&
                 digest(m.revision) && parse_instant(m.approval.expires_at),
@@ -343,6 +345,10 @@ Locate Policy::local(const Manifest& m) const {
     }
     return [directory, store = originals](const Member& member) {
         require(relative_key(member.name), "invalid_member");
+        if (member.role == "metadata") {
+            require(digest(member.sha256), "invalid_metadata");
+            return directory / ".ghimera-metadata" / (member.sha256 + ".jsonl.gz");
+        }
         if (member.role == "original") {
             require(!store.empty() && digest(member.sha256), "missing_original_store");
             return store / member.sha256;

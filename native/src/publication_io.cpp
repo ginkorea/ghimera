@@ -116,8 +116,9 @@ void read_rows(const fs::path& path, const Member& primary, const Row& visit) {
             chunk.remove_prefix(pos + 1);
         }
     };
-    auto hash = primary.role == "items" ? read_gzip(path, primary.bytes, max_expanded, lines)
-                                        : read_member(path, primary.bytes, lines);
+    auto hash = (primary.role == "items" || primary.role == "metadata")
+                    ? read_gzip(path, primary.bytes, max_expanded, lines)
+                    : read_member(path, primary.bytes, lines);
     require(line.empty() && hash == primary.sha256, "batch_mismatch");
 }
 }  // namespace ghn::publication

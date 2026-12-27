@@ -103,9 +103,14 @@ struct Inventory {
                 }
                 if (m.mode == "standing" || m.mode == "request") {
                     const auto& batch = m.objects.front();
-                    require(portable.size() < 1000000 &&
-                                portable.emplace(batch.name, std::pair{batch.sha256, verified}).second,
-                            "conflicting_publication");
+                    require(
+                        portable.size() < 1000000 &&
+                            portable
+                                .emplace(batch.name,
+                                         std::pair{m.source_batch_sha256.empty() ? batch.sha256 : m.source_batch_sha256,
+                                                   verified})
+                                .second,
+                        "conflicting_publication");
                 }
             },
             source);
@@ -201,7 +206,7 @@ struct Inventory {
                         "legacy_grant_review");
                 auto key =
                     fields({{"key", name}, {"items", items}, {"bytes", member.bytes}, {"sha256", member.sha256}});
-                inventory(*m, key, policy->local(*m));
+                inventory(*m, key, policy->local(*m), false);
                 plan.push_back({member, std::move(m)});
             }
             ++report.unshipped;
@@ -355,6 +360,13 @@ Value transfer(const Policy& p, const std::string& source, const std::string& re
     report.set("applied", false);
     if (review.empty()) return report;
     require(applicable && seal == review, "transfer_review_required");
+    for (const auto& change : scan.plan) {
+        if (!change.adoption || change.adoption->approval.originals != "metadata") continue;
+        auto projected = *change.adoption;
+        projected.objects.clear();
+        project_metadata(projected, change.batch, p.local(projected), true);
+        require(projected.id() == change.adoption->id(), "changed_batch");
+    }
     state.transaction([&] {
         for (auto& change : scan.plan)
             if (change.adoption) ledger.enqueue(*change.adoption, p);

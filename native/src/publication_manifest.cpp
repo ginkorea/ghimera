@@ -70,12 +70,20 @@ Value content(const Manifest& m) {
                 source_name.search(m.source) && identifier(m.subject) && digest(m.revision),
             "invalid_scope");
     require(identifier(grant.id) && digest(grant.sha256) && parse_instant(grant.expires_at) &&
-                (grant.originals == "required" || grant.originals == "available" || grant.originals == "digest"),
+                (grant.originals == "required" || grant.originals == "available" || grant.originals == "digest" ||
+                 grant.originals == "metadata"),
             "invalid_approval");
     const auto result = m.mode == "research";
-    require(result ? m.format == "ghimera.research-evidence/1" && grant.protected_data && grant.originals == "required"
-                   : item_format.search(m.format).has_value(),
-            "unsupported_payload");
+    const auto metadata = grant.originals == "metadata";
+    if (metadata) {
+        require(!result && !grant.media && !grant.protected_data && m.format == "ghimera.publication-metadata/1" &&
+                    digest(m.source_batch_sha256) && m.objects.size() == 1,
+                "invalid_metadata_grant");
+    } else
+        require(m.source_batch_sha256.empty() && (result ? m.format == "ghimera.research-evidence/1" &&
+                                                               grant.protected_data && grant.originals == "required"
+                                                         : item_format.search(m.format).has_value()),
+                "unsupported_payload");
     require(m.records > 0 && m.records <= (result ? 1 : 100000) && !m.objects.empty() && m.objects.size() <= 16384,
             "invalid_inventory");
     auto objects = Value::array();
@@ -83,7 +91,7 @@ Value content(const Manifest& m) {
     for (const auto& part : m.objects) {
         const auto& role = part.role;
         if (objects.size() == 0) {
-            require(role == (result ? "result" : "items"), "missing_payload");
+            require(role == (result ? "result" : metadata ? "metadata" : "items"), "missing_payload");
         } else if (role == "raw" || role == "original") {
             require(grant.originals != "digest", "original_disclosure_denied");
         } else if (role == "media" || role == "bindings") {
@@ -115,17 +123,19 @@ Value content(const Manifest& m) {
                             {"originals", grant.originals},
                             {"media", grant.media},
                             {"protected_data", grant.protected_data}});
-    return fields({{"schema", "ghimera.publication/1"},
-                   {"producer", m.producer},
-                   {"destination", m.destination},
-                   {"mode", m.mode},
-                   {"source", m.source},
-                   {"subject", m.subject},
-                   {"revision", m.revision},
-                   {"approval", std::move(approval)},
-                   {"format", m.format},
-                   {"records", m.records},
-                   {"objects", std::move(objects)}});
+    auto body = fields({{"schema", "ghimera.publication/1"},
+                        {"producer", m.producer},
+                        {"destination", m.destination},
+                        {"mode", m.mode},
+                        {"source", m.source},
+                        {"subject", m.subject},
+                        {"revision", m.revision},
+                        {"approval", std::move(approval)},
+                        {"format", m.format},
+                        {"records", m.records},
+                        {"objects", std::move(objects)}});
+    if (metadata) body.set("source_batch_sha256", m.source_batch_sha256);
+    return body;
 }
 }  // namespace
 
@@ -170,6 +180,7 @@ Manifest Manifest::parse(const std::string& bytes) {
                   required(grant, "media").as_bool(),
                   required(grant, "protected_data").as_bool()};
     m.format = body.str("format");
+    m.source_batch_sha256 = body.str("source_batch_sha256");
     m.records = body.integer("records");
     m.sequence = body.integer("sequence");
     for (const auto& o : required(body, "objects").as_array()) {

@@ -49,6 +49,8 @@ def grant(scope, destination, **options):
 
 def watch_grant(b, path, dest="news", **options):
     (row,) = b.call("check", path)
+    (scope,) = b.call("publish", "watch", path)
+    assert scope["revision"] == row["sha256"] and scope["subject"] == row["watch_id"]
     return grant(
         dict(
             mode="standing",
@@ -301,6 +303,125 @@ def pressure():
             old.rename(path)
 
 
+def metadata_only():
+    with watches.bench() as b:
+        d = b.root / "decisions.toml"
+        d.write_text(d.read_text().replace('"obey"', '"api_terms"').replace('["*"]', '["discord"]'))
+        recipe = b.watch("notice", source="discord", schema=2)
+        recipe.write_text(
+            recipe.read_text().split("seeds =")[0]
+            + """terms_decision="fixture"
+discord_public_paths = ["/public"]
+item_kind = "channel_message"
+[[sites.seeds]]
+kind = "api"
+url = "https://one.test/public/messages"
+[sites.seeds.api]
+[sites.seeds.records]
+path = "messages"
+id = "{id}"
+title = "{title}"
+body = "{text}"
+url = "https://one.test/public/message/{id}"
+published = "published"
+    withdrawal_field = "state.deleted"
+require = ["title", "text"]
+"""
+        )
+        target = b.root / "recipient"
+        target.mkdir(mode=0o700)
+        c = enable(
+            b,
+            policy(
+                b.root,
+                "primary",
+                [dict(id="news", directory=str(target))],
+                [dict(watch_grant(b, recipe), originals="metadata")],
+            ),
+        )
+        for i, t in enumerate(("X", "Y", "")):
+            item = (
+                dict(
+                    id="public-id",
+                    text=t + " content text",
+                    title="unshared",
+                    published="2026-01-02T01:00:00Z",
+                )
+                if t
+                else dict(id="public-id", published="2026-01-02T01:00:00Z", state={"deleted": True})
+            )
+            b.page(
+                "https://one.test/public/messages",
+                json.dumps({"messages": [item]}),
+                "application/json",
+            )
+            (r,) = b.call(
+                "run",
+                *b.options(),
+                "--raw-store",
+                "--run-id",
+                "round" + str(i),
+                "--publication",
+                c,
+                recipe,
+            )
+            assert r["feed"]["written"] == 1
+        (drained,) = b.call("publish", "run", c)
+        assert drained["verified"] == 3
+        stream = target / "portable/v1/primary/news"
+        (offline,) = b.call("publish", "verify", stream)
+        assert offline["records"] == 3 and offline["originals"] == offline["media"] == 0
+        records = []
+        for path in sorted((stream / "complete").glob("*.json")):
+            m = json.loads(path.read_text())
+            assert m["format"] == "ghimera.publication-metadata/1"
+            assert m["approval"]["originals"] == "metadata"
+            (member,) = m["objects"]
+            assert member["role"] == "metadata"
+            assert (
+                digest((b.root / "out" / member["name"]).read_bytes()) == m["source_batch_sha256"]
+            )
+            (payload,) = objects(stream, m).values()
+            row = json.loads(gzip.decompress(payload))
+            assert set(row) == {
+                "schema",
+                "record_source",
+                "watch_id",
+                "spec_sha256",
+                "run_id",
+                "site_id",
+                "item_id",
+                "version",
+                "change",
+                "fetched_at",
+                "published_at",
+                "terms_decision_id",
+            }
+            records.append((row["version"], row["change"]))
+        assert records == [(1, "new"), (2, "changed"), (3, "withdrawn")]
+        assert len(list((stream / "objects").rglob("?" * 64))) == 3
+        # A self-consistent transfer can still violate its schema.
+        row["text"] = "private"
+        damaged = gzip.compress((json.dumps(row) + "\n").encode())
+        sha = digest(damaged)
+        key = f"objects/{sha[:2]}/{sha}"
+        (stream / key).parent.mkdir(exist_ok=True)
+        (stream / key).write_bytes(damaged)
+        member.update(bytes=len(damaged), sha256=sha, key=key)
+        m.pop("delivery_id")
+        seq = m.pop("sequence")
+
+        def wire(data):
+            return json.dumps(
+                data, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+            ).encode()
+
+        m.update(sequence=seq, delivery_id=digest(wire(m)))
+        path.write_bytes(wire(m) + b"\n")
+        (failure,) = b.call("publish", "verify", stream, code=1)
+        assert failure["reason"] == "metadata_scope", failure
+
+
 def request_scope():
     with watches.bench() as b:
         target = b.root / "receiver"
@@ -355,4 +476,5 @@ if __name__ == "__main__":
     print(json.dumps(shared(args.binary, args.sample)))
     pressure()
     request_scope()
+    metadata_only()
     print("OK native publication, overlap, replay, pressure, volumes and request binding")

@@ -47,6 +47,8 @@ struct Manifest {
     std::string mode, source, subject, revision;
     Approval approval;
     std::string format;
+    // For a metadata projection, the local feed is distinct from the transmitted object.
+    std::string source_batch_sha256;
     long long records = 0;
     std::vector<Member> objects;
 

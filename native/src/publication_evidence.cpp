@@ -183,12 +183,14 @@ struct Feed {
 };
 }  // namespace
 
-void inventory(Manifest& m, const Value& key, const Locate& locate) {
+void inventory(Manifest& m, const Value& key, const Locate& locate, bool stage) {
     require(m.objects.empty() && key.is_object(), "invalid_batch");
     if (m.format.empty()) m.format = item_schema();
     m.records = key.integer("items");
     require(m.records > 0 && m.records <= 100000, "record_count");
-    m.objects.push_back({"items", key.str("key"), key.str("sha256"), key.integer("bytes", -1), {}, 0});
+    Member input{"items", key.str("key"), key.str("sha256"), key.integer("bytes", -1), {}, 0};
+    if (m.approval.originals == "metadata") return project_metadata(m, input, locate, stage);
+    m.objects.push_back(std::move(input));
     if (const auto* parts = key.find("media_manifests")) {
         for (const auto& part : parts->as_array()) {
             Member member{"bindings", part.str("key"), part.str("sha256"), 0, {}, 0};
@@ -208,6 +210,7 @@ void inventory(Manifest& m, const Value& key, const Locate& locate) {
 Counts verify(const Manifest& m, const Locate& locate) {
     m.id();
     if (m.mode == "research") return verify_research(m, locate);
+    if (m.approval.originals == "metadata") return verify_metadata(m, locate);
     Members expected;
     for (const auto& part : m.objects)
         if (part.role != "items" && part.role != "bindings") expected.emplace(part.name, part);
