@@ -11,6 +11,7 @@
 #include <set>
 
 #include "model_log.hpp"
+#include "retained.hpp"
 #include "record_shapes.hpp"
 #include "run_vectors.hpp"
 #include "rx.hpp"
@@ -234,42 +235,43 @@ JournalReport read_journal(const JournalPolicy& policy, const std::string& run_i
         check_private_directory(policy.directory);
         check_private_directory(path);
         JournalReport report;
-        const auto header = read_private_file(path + "/header.json", policy.max_record_bytes);
+        const auto header = retained::read(path + "/header.json", policy.max_record_bytes);
         report.header = record::parse("JournalHeader", header);
         report.header_sha256 = sha256_hex(header);
         must(record::canonical(report.header) == header, "the header was not written by a collector");
         must(report.header.str("run_id") == run_id, "the header names another run");
         must(record::same(report.header.find("config")->find("journal"), &policy.record), "the run was logged under another [journal] policy");
-        const auto data = read_private_file(path + "/ledger.jsonl", policy.max_journal_bytes);
-        report.bytes = static_cast<long long>(data.size());
         report.last_entry_sha256 = report.header_sha256;
-        for (size_t at = 0; at < data.size();) {
-            const auto end = data.find('\n', at);
-            must((end == std::string::npos ? data.size() : end + 1) - at <= static_cast<size_t>(policy.max_record_bytes), "a line is over max_record_bytes");
-            if (end == std::string::npos) {
-                report.incomplete_tail = true;
-                break;
+        std::string line;
+        retained::scan(retained::required(path + "/ledger.jsonl"), policy.max_journal_bytes, [&](std::string_view data) {
+            report.bytes += static_cast<long long>(data.size());
+            while (!data.empty()) {
+                const auto end = data.find('\n');
+                const auto count = end == data.npos ? data.size() : end + 1;
+                must(line.size() + count <= static_cast<size_t>(policy.max_record_bytes), "a line is over max_record_bytes");
+                line.append(data.substr(0, end));
+                data.remove_prefix(count);
+                if (end == data.npos) break;
+                const auto entry = record::parse("JournalEntry", line);
+                const auto& row = *entry.find("row");
+                must(record::canonical(entry) == line, "a line was not written by a collector");
+                must(static_cast<long long>(report.entries.size()) < policy.max_records, "the log has more lines than max_records");
+                must(entry.str("previous_sha256") == report.last_entry_sha256 &&
+                     row.integer("sequence") == static_cast<int64_t>(report.entries.size()), "a line does not follow from the one before it");
+                check_row(row);
+                report.entries.push_back(row);
+                report.last_entry_sha256 = sha256_hex(line);
+                line.clear();
             }
-            const auto line = data.substr(at, end - at);
-            const auto entry = record::parse("JournalEntry", line);
-            const auto& row = *entry.find("row");
-            must(record::canonical(entry) == line, "a line was not written by a collector");
-            must(static_cast<long long>(report.entries.size()) < policy.max_records, "the log has more lines than max_records");
-            must(entry.str("previous_sha256") == report.last_entry_sha256 && row.integer("sequence") == static_cast<int64_t>(report.entries.size()),
-                 "a line does not follow from the one before it");
-            check_row(row);
-            report.entries.push_back(row);
-            report.last_entry_sha256 = sha256_hex(line);
-            at = end + 1;
-        }
+        });
+        report.incomplete_tail = !line.empty();
         const auto rows = report.rows();
         const auto& config = *report.header.find("config");
         check_model_rows(config, rows, report.header);
         ai::check_encoding_rows(config, rows, &report.header);
         check_query_rows(config, rows);
-        struct stat info;
-        if (::lstat((path + "/summary.json").c_str(), &info) == 0) {
-            const auto summary = read_private_file(path + "/summary.json", policy.max_summary_bytes);
+        if (retained::locate(path + "/summary.json")) {
+            const auto summary = retained::read(path + "/summary.json", policy.max_summary_bytes);
             report.summary = record::parse("JournalSummary", summary);
             must(record::canonical(report.summary) == summary, "the summary was not written by a collector");
             check_summary(report, rows);

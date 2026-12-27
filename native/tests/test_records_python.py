@@ -6,6 +6,7 @@ Needs the Python package with its test extras. Without them it says so and passe
 """
 
 import asyncio
+import gzip
 import hashlib
 import json
 import os
@@ -386,6 +387,19 @@ def native_research_is_read(root: Path) -> None:
         receipt, result = asyncio.run(ResearchResultArchive.acknowledged_research(
             folder / "out", reservation=reservation, config=config, request=request, max_bytes=50000000, max_reservation_bytes=10000))
         assert result.status == "answered" and receipt.documents == 3
+        journal_dir = folder / "runs" / "r1"
+        for path in [*(journal_dir / f for f in ("header.json", "ledger.jsonl", "summary.json",
+                                                  "checkpoint.json", "research-control.json")), folder / "out/result.json"]:
+            wrapped = path.with_name(path.name + ".gz")
+            wrapped.write_bytes(gzip.compress(path.read_bytes(), mtime=0))
+            wrapped.chmod(0o600)
+            path.unlink()
+        assert read_journal(config.journal, "r1") == report
+        assert CheckpointStore(config, "r1").read(hashlib.sha256(saved).hexdigest()) == kept
+        assert asyncio.run(ResearchResultArchive.acknowledged_research(
+            folder / "out", reservation=reservation, config=config, request=request,
+            max_bytes=50000000, max_reservation_bytes=10000)) == (receipt, result)
+        assert ask("research", "--check", str(folder / "out"), "--with-records")[0] == 0
 
 
 def kept_versions_are_shared(root: Path) -> None:

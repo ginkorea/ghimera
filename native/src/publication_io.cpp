@@ -4,7 +4,7 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include <zlib.h>
+#include "gzip_stream.hpp"
 
 #include "private_store.hpp"
 
@@ -67,36 +67,14 @@ std::string read_member(const fs::path& path, long long size, const Block& visit
 }
 
 std::string read_gzip(const fs::path& path, long long size, long long expanded_limit, const Block& visit) {
-    z_stream stream{};
-    require(inflateInit2(&stream, MAX_WBITS + 16) == Z_OK, "decoder_unavailable");
-    struct End {
-        z_stream* stream;
-        ~End() { inflateEnd(stream); }
-    } end{&stream};
-    std::array<char, 65536> data;
-    bool done = false;
-    auto hash = read_member(path, size, [&](std::string_view chunk) {
-        require(!done, "unexpected_gzip_tail");
-        stream.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(chunk.data()));
-        stream.avail_in = chunk.size();
-        while (stream.avail_in) {
-            stream.next_out = reinterpret_cast<Bytef*>(data.data());
-            stream.avail_out = data.size();
-            const auto rc = inflate(&stream, Z_NO_FLUSH);
-            require(rc == Z_OK || rc == Z_STREAM_END, "invalid_gzip");
-            const auto n = data.size() - stream.avail_out;
-            expanded_limit -= static_cast<long long>(n);
-            require(expanded_limit >= 0, "expanded_limit");
-            if (n) visit({data.data(), n});
-            if (rc == Z_STREAM_END) {
-                require(!stream.avail_in, "unexpected_gzip_tail");
-                done = true;
-                break;
-            }
-        }
-    });
-    require(done, "incomplete_gzip");
-    return hash;
+    try {
+        GzipReader stream(expanded_limit);
+        auto hash = read_member(path, size, [&](auto chunk) { stream.accept(chunk, visit); });
+        stream.finish();
+        return hash;
+    } catch (const GzipError& e) {
+        throw Refusal(e.what());
+    }
 }
 
 void read_rows(const fs::path& path, const Member& primary, const Row& visit) {

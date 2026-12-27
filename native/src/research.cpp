@@ -1,5 +1,6 @@
 #include "delegated_evidence.hpp"
 #include "research.hpp"
+#include "retained.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -1269,8 +1270,8 @@ private:
 std::optional<Saved> saved_at(const Recipe& recipe, const std::string& run_id, const std::string& name, long long most) {
     if (!valid_run_id(run_id)) throw JournalError("this is no name of a run: " + run_id);
     const auto path = recipe.journal->directory + "/" + run_id + "/" + name;
-    if (!std::filesystem::exists(path)) return std::nullopt;
-    const auto data = read_private_file(path, most);
+    if (!retained::locate(path)) return std::nullopt;
+    const auto data = retained::read(path, most);
     static const std::map<std::string, std::string> shapes{
         {"ghimera.research-checkpoint/1", "ResearchCheckpoint"}, {"ghimera.research-control-snapshot/1", "ResearchControlSnapshot"},
         {"ghimera.research-control-snapshot/2", "ResearchQueryControlSnapshot"}, {"ghimera.source-completion-control/1", "SourceCompletionSnapshot"}};

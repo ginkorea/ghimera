@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ghimera import retained as retained_files
 from ghimera.identifiers import RUN_ID_SCHEMA_PATTERN, valid_run_id
 from ghimera.research_types import ResearchResult
 
@@ -180,6 +181,9 @@ class ResearchResultArchive:
 
     def _read(self, name: str, max_bytes: int) -> bytes:
         self.check()
+        if name == "result.json":
+            name = retained_files.select(name, directory=self._fd)
+        compressed = name == "result.json.gz"
         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=self._fd)
         with os.fdopen(fd, "rb") as stream:
             info = os.fstat(stream.fileno())
@@ -188,10 +192,10 @@ class ResearchResultArchive:
                 or info.st_uid != os.getuid()
                 or info.st_mode & 0o077
                 or info.st_nlink != 1
-                or info.st_size > max_bytes
+                or info.st_size > retained_files.storage_limit(max_bytes, compressed)
             ):
                 raise ValueError("archive file is not bounded owner-private evidence")
-            data = stream.read(max_bytes + 1)
+            data = b"".join(retained_files.chunks(stream, max_bytes, gzip=compressed))
         if len(data) > max_bytes:
             raise ValueError("archive file exceeds its read allowance")
         return data
@@ -224,7 +228,7 @@ class ResearchResultArchive:
             fcntl.flock(archive._fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             if set(os.listdir(archive._fd)) != {
                 "reservation.json",
-                "result.json",
+                retained_files.select("result.json", directory=archive._fd),
                 "receipt.json",
             }:
                 raise ValueError("acknowledgement requires exactly the original sealed output")
@@ -345,7 +349,7 @@ class ResearchResultArchive:
         archive = cls(path, "read-only")
         try:
             receipt = ArchiveReceipt.model_validate_json(archive._read("receipt.json", max_bytes))
-            data = archive._read("result.json", max_bytes)
+            data = archive._read("result.json", min(receipt.result_bytes, max_bytes))
             if (
                 len(data) != receipt.result_bytes
                 or hashlib.sha256(data).hexdigest() != receipt.result_sha256

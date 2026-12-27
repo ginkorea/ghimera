@@ -14,10 +14,12 @@ import stat
 import sys
 import tempfile
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 
 from pydantic import ValidationError
 
+from ghimera import retained as retained_files
 from ghimera.config import GhimeraConfig
 from ghimera.identifiers import valid_run_id
 from ghimera.journal_config import JournalConfig
@@ -97,7 +99,23 @@ def _checked_file(path: Path, flags: int, limit: int) -> int:
     return fd
 
 
+def _retained_chunks(path: Path, limit: int) -> Iterator[bytes]:
+    observed = Path(retained_files.select(path))
+    gzip = observed.suffix == ".gz"
+    size = retained_files.storage_limit(limit, gzip)
+    with os.fdopen(_checked_file(observed, os.O_RDONLY | os.O_NONBLOCK, size), "rb") as stream:
+        yield from retained_files.chunks(stream, limit, gzip=gzip)
+
+
 def _read_file(path: Path, limit: int) -> bytes:
+    if path.name in {
+        "checkpoint.json",
+        "header.json",
+        "summary.json",
+        "research-control.json",
+        "source-control.json",
+    }:
+        return b"".join(_retained_chunks(path, limit))
     with os.fdopen(_checked_file(path, os.O_RDONLY, limit), "rb") as stream:
         data = stream.read(limit + 1)
     if len(data) > limit:
@@ -376,25 +394,23 @@ def read_journal(policy: JournalConfig, run_id: str) -> JournalReport:
         rows: list[LedgerRow] = []
         total = 0
         incomplete = False
-        with os.fdopen(
-            _checked_file(path / "ledger.jsonl", os.O_RDONLY, policy.max_journal_bytes), "rb"
-        ) as stream:
-            while data := stream.readline(policy.max_record_bytes + 1):
-                total += len(data)
-                if len(data) > policy.max_record_bytes or total > policy.max_journal_bytes:
-                    raise _refuse()
-                if not data.endswith(b"\n"):
-                    incomplete = True
-                    break
-                entry = JournalEntry.model_validate_json(data)
-                if (
-                    len(rows) >= policy.max_records
-                    or entry.previous_sha256 != previous
-                    or entry.row.sequence != len(rows)
-                ):
-                    raise _refuse()
-                rows.append(entry.row)
-                previous = digest(entry)
+        parts = _retained_chunks(path / "ledger.jsonl", policy.max_journal_bytes)
+        for data in retained_files.lines(parts, policy.max_record_bytes):
+            total += len(data)
+            if len(data) > policy.max_record_bytes or total > policy.max_journal_bytes:
+                raise _refuse()
+            if not data.endswith(b"\n"):
+                incomplete = True
+                break
+            entry = JournalEntry.model_validate_json(data)
+            if (
+                len(rows) >= policy.max_records
+                or entry.previous_sha256 != previous
+                or entry.row.sequence != len(rows)
+            ):
+                raise _refuse()
+            rows.append(entry.row)
+            previous = digest(entry)
         summary = None
         inputs = tuple(row for row in rows if row.event == "local_input")
         input_policy = header.config.local_inputs
@@ -424,7 +440,7 @@ def read_journal(policy: JournalConfig, run_id: str) -> JournalReport:
 
         encoding_spend = validate_run_encoding_rows(header.config, tuple(rows), header=header)
         summary_path = path / "summary.json"
-        if summary_path.exists() or summary_path.is_symlink():
+        if Path(retained_files.select(summary_path)).exists():
             summary = JournalSummary.model_validate_json(
                 _read_file(summary_path, policy.max_summary_bytes)
             )

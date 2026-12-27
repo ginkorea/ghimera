@@ -5,6 +5,7 @@
 #include "record_json.hpp"
 #include "record_shapes.hpp"
 #include "research_check.hpp"
+#include "retained.hpp"
 #include "result_archive.hpp"
 #include "state.hpp"
 #include "transfer_prefix.hpp"
@@ -124,7 +125,7 @@ bool Bundle::verify_research(const fs::path& path) const {
         const auto journal = root_ / "runs" / id;
         check_private_directory(journal);
         const auto size = check.integer("size_bytes");
-        const auto bytes = read_private_file(journal / "checkpoint.json", size);
+        const auto bytes = retained::read(journal / "checkpoint.json", size);
         if (check.str("run_id") != id || static_cast<long long>(bytes.size()) != size ||
             sha256_hex(bytes) != check.str("sha256"))
             throw std::runtime_error("changed research checkpoint");

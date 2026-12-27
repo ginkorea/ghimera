@@ -20,6 +20,7 @@
 #include "policy.hpp"
 #include "record_shapes.hpp"
 #include "records_command.hpp"
+#include "retained.hpp"
 #include "run_journal.hpp"
 #include "run_log.hpp"
 #include "run_vectors.hpp"
@@ -108,6 +109,26 @@ ModelCall plan(const std::string& request = "request") { return {"plan", model_i
 }  // namespace
 
 // ── the log ──
+
+TEST(retained_records_require_one_bounded_member_and_exact_framing) {
+    const auto base = temp_dir() + "/result.json";
+    const auto compressed = base + ".gz";
+    const auto text = std::string(2 * 65536, 'a');
+    const auto bytes = gzip_deterministic(text);
+    CHECK_THROWS(retained::read(base, text.size()));
+    write_file_atomic(compressed, bytes);
+    CHECK_EQ(retained::read(base, text.size()), text);
+    CHECK_THROWS(retained::read(base, text.size() - 1));
+    write_file_atomic(base, text);
+    CHECK_THROWS(retained::read(base, text.size()));
+    CHECK(std::filesystem::remove(base));
+    auto damaged = bytes;
+    damaged[damaged.size() - 5] ^= 1;
+    for (const auto& invalid : {bytes.substr(0, bytes.size() - 1), damaged, bytes + "!", bytes + gzip_deterministic("")}) {
+        write_file_atomic(compressed, invalid);
+        CHECK_THROWS(retained::read(base, text.size()));
+    }
+}
 
 TEST(a_run_log_is_chained_sealed_and_checked) {
     Journal j;

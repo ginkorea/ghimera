@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <vector>
 
+#include "retained.hpp"
 #include "record_json.hpp"
 #include "record_shapes.hpp"
 #include "research_recipe.hpp"
@@ -112,7 +113,9 @@ Sealed read_archive(const std::string& path, long long most_bytes) {
     bound(most_bytes);
     check_private_directory(path);
     Sealed out{read_file_of(path, "receipt.json", "ArchiveReceipt", most_bytes), {}};
-    const auto data = read_private_file(path + "/result.json", most_bytes);
+    const auto declared = out.receipt.integer("result_bytes");
+    if (declared <= 0 || declared > most_bytes) throw std::invalid_argument("archive result exceeds its read allowance");
+    const auto data = retained::read(path + "/result.json", declared);
     if (static_cast<long long>(data.size()) != out.receipt.integer("result_bytes") || sha256_hex(data) != out.receipt.str("result_sha256"))
         throw std::invalid_argument(path + ": the result is not the one its receipt names");
     out.result = record::parse("ResearchResult", data);
@@ -129,7 +132,8 @@ Sealed read_archive(const std::string& path, long long most_bytes) {
 
 Sealed finished_output(const std::string& path, const Value& reservation, long long most_bytes, long long most_reservation_bytes) {
     bound(most_reservation_bytes);
-    if (files_in(path) != std::vector<std::string>{"receipt.json", "reservation.json", "result.json"} ||
+    const auto result = retained::required(path + "/result.json").filename().string();
+    if (files_in(path) != std::vector<std::string>{"receipt.json", "reservation.json", result} ||
         !(read_file_of(path, "reservation.json", "ArchiveReservation", most_reservation_bytes) == record::read("ArchiveReservation", reservation)))
         throw std::invalid_argument(path + " is not the finished output of this run, question and recipe");
     return read_archive(path, most_bytes);
