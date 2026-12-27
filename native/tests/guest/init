@@ -60,6 +60,15 @@ case "$mode" in
     python3 -uB /scripts/benchmark_history.py "$binary" --forward --research ;;
   relocation|transferred)
     python3 -uB /native/tests/guest_trial.py "$mode" ;;
+  quota_evidence)
+    mount -t tmpfs -o size=256M,mode=1777 tmpfs /tmp
+    mkdir -p /quota/out /quota/originals /tmp/site/out
+    chmod 700 /quota /quota/out /quota/originals /tmp/site
+    chown ghimera:ghimera /quota /quota/out /quota/originals /tmp/site
+    mount -o bind /quota/out /tmp/site/out
+    setquota -u ghimera 0 24576 0 0 /
+    export TMPDIR=/tmp
+    setuidgid ghimera /usr/bin/python3 -uB /native/tests/guest_trial.py quota_evidence ;;
   quota)
     mkdir -m 700 /quota
     chown ghimera:ghimera /quota

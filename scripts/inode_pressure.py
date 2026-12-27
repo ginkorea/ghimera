@@ -65,7 +65,7 @@ def exhausted(directory, plan):
             path.unlink()
 
 
-def interrupt(f):
+def recover_delivery(f, pressure):
     output = f.root / "out"
     source = f.root / "bodies/one-plain"
     second = b"<article><h1>one updated</h1><p>Evidence, second edition.</p></article>"
@@ -93,7 +93,7 @@ def interrupt(f):
         prior = read_items(output)
         assert len(prior) == LIVE["delivered_originals"] and not pending(f)
         source.write_bytes(second)
-        with exhausted(output, SPEC["delivery"]) as free:
+        with pressure as free:
             f.act(watch, "run_now", key="change")
             idle(f, watch)
             feed = receipt(f, watch)["feed"]
@@ -206,6 +206,6 @@ if __name__ == "__main__":
     root.chmod(0o700)
     item = Fixture(sys.argv[1], root)
     item.settings('[recovery]\non_restart = "continue"\nmax_attempts = 2\n')
-    delivered = interrupt(item)
+    delivered = recover_delivery(item, exhausted(root / "out", SPEC["delivery"]))
     snapshot = backups(item, copies)
     print(json.dumps({**delivered, **snapshot}))

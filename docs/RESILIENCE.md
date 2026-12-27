@@ -289,6 +289,14 @@ check the last good backup, audit offline, restart and inspect held jobs and
 outboxes before retrying. Never truncate SQLite sidecars or delete private
 originals, checkpoints, unknown staging files or admission records to make space.
 
+For `artifact_storage_quota`, check the service account's quota even if
+the volume has free blocks. Restore headroom on the original store and
+retry the existing operation with its approved input. Expect a new request
+for the first uncommitted range. Include that retry in the provider budget.
+A published original can also serve as a read-only comparison for another
+job. Two directory entries may refer to the same blocks, so logical bytes
+alone can overstate the space that removing a name would release.
+
 ```sh
 "$bin" maintenance bundle audit "$root" "$report.audit" > "$report.later"
 jq '{store_bytes,available_bytes,bytes_per_second,estimated_seconds_to_full}' "$report.later"
@@ -541,6 +549,12 @@ sealed offline replay after transfer, and the historical inventory
 in all three modes. The test boot uses a minimal target with SELinux
 disabled in the guest. It supplies its own synthetic users and no approved
 hosts to the systemd unit.
+
+The ext4 trial imposes a 24 MiB hard limit with spare filesystem blocks.
+It tests delivery under quota and interrupts a range transfer after the
+first committed 8 MiB. On restart the watch must finish, an independently
+approved study must confirm all three ranges under the same quota, and an
+offline audit must find two references, one original and no pending delivery.
 
 `--scheduled` adds roughly three hours for 181 scheduled changes, both
 triggers and 12 blocked imports. Use the same option for readback.

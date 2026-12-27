@@ -148,8 +148,14 @@ digest only after full SHA-256 verification. A changed validator or failed
 digest invalidates the partial download. Retain the store in backups and
 restore it before verification. Recovery checks the saved prefix before
 appending. A crash around publication can repeat the final chunk while the
-verified prefix remains available. A published object can share an inode
-with a transfer in progress. Never edit or remove either name by hand.
+verified prefix remains available.
+
+An independent job with the same approved digest and size can verify
+each incoming range against the existing file through a locked hard
+link. Its checkpoint, authority, network requests and charges remain
+independent. No job can overwrite the published bytes. If the object is in
+use or the store cannot create the link, allow for an independent temporary
+copy. Never edit or remove either name by hand.
 See [verified reclamation](RESILIENCE.md#capacity-and-reclamation).
 
 The delivered raw object for this route is a small `ghimera.original/1`

@@ -338,6 +338,10 @@ if __name__ == "__main__":
         result = relocation()
     elif mode == "transferred":
         result = transferred()
+    elif mode == "quota_evidence":
+        import guest_quota
+
+        result = guest_quota.run(BINARY, exhaust_blocks)
     elif mode == "quota":
         result = quota()
     elif mode in {"cut", "resume"}:

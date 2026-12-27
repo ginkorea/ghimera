@@ -120,5 +120,6 @@ sha256sum revision transfer.log guest.ext4 packages.sha256 packages/lib/modules/
     root/opt/ghimera/current/bin/ghimera-native root/opt/ghimera/current/deploy/ghimera.service \
     root/native/tests/fixtures/resilience-guest.json root/transfer/review.json tools/usr/bin/qemu-system-x86_64 \
     tools/usr/share/seabios/bios-256k.bin root/native/tests/fixtures/resilience-guest-transfer.json \
+    root/native/tests/fixtures/resilience-guest-quota.json root/native/tests/guest_quota.py \
     "${proofs[@]}" >SHA256SUMS
 echo "Boot with python3 scripts/qualify_guest.py $work"

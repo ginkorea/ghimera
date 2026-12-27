@@ -135,6 +135,43 @@ def transfer_readback(log, result):
     return dict(result, coverage=guest, producer_log_sha256=digest(source))
 
 
+def verify_quota_evidence(result):
+    fixtures = Path("root/native/tests/fixtures")
+    plan = json.loads((fixtures / "resilience-guest-quota.json").read_bytes())
+    outputs = json.loads((fixtures / plan["delivery"]).read_bytes())
+    watch = outputs["watch"]
+    reading = result["delivery"]
+    require(
+        result["errno"] == plan["expected_error"]
+        and result["hard_limit_kib"] == plan["hard_limit_kib"]
+        and reading["delivery_free_bytes"] >= plan["minimum_free_bytes"]
+        and reading["watch"] == watch["deliveries"]
+        and reading["versions"] == watch["versions"]
+        and reading["replay_candidates"] == watch["source_requests_after_kill"]
+        and reading["independent"] == outputs["independent"]["deliveries"]
+        and reading["pending"] == outputs["pending_after_recovery"],
+        "incomplete recovery of a quota-limited delivery",
+    )
+    control = plan["acquisition"]
+    transfer = result["transfer"]
+    require(
+        transfer["free_bytes"] >= plan["minimum_free_bytes"]
+        and transfer["reason"] == control["refusal"]
+        and transfer["committed"] == control["offset_after_failure"]
+        and transfer["committed"]
+        <= transfer["partial_bytes"]
+        <= control["available_after_reservation"]
+        and transfer["offsets"] == control["standing_ranges"] + control["research_ranges"]
+        and transfer["units"] == control["research_units"]
+        and transfer["objects"] == control["files"]
+        and transfer["partials"] == control["expired_prefixes_after_recovery"]
+        and transfer["references"] == control["checked_references"]
+        and transfer["pending"] == control["pending_deliveries"]
+        and transfer["studies"] == control["sealed_studies"],
+        "quota-limited transfer lost its prefix, original or independent study",
+    )
+
+
 def verify(log, mode, binary):
     text = log.read_text()
     require(
@@ -212,6 +249,8 @@ def verify(log, mode, binary):
         require(result["mode"] == mode, "wrong guest verification")
     if mode == "transferred":
         return transfer_readback(log, result)
+    if mode == "quota_evidence":
+        verify_quota_evidence(result)
     return result
 
 
@@ -227,6 +266,8 @@ def qualify(directory, readback, include_schedule):
     modes = list(MODES)
     if Path("root/native/tests/fixtures/resilience-guest-transfer.json").exists():
         modes.append("inodes")
+    if Path("root/native/tests/guest_quota.py").is_file():
+        modes.append("quota_evidence")
     if Path("history-export.log").is_file():
         modes.append("transferred")
     if include_schedule:
