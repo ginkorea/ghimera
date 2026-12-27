@@ -34,6 +34,7 @@ std::string_view boundary(sqlite3_stmt* stmt) {
     if (!expanded) return {};
     std::string_view query(expanded);
     std::string_view kind;
+    if (query.find("'artifact-import:") != query.npos && query.find("'cursor'") != query.npos) kind = "import";
     if (query.find("'artifact-download'") != query.npos) kind = "checkpoint";
     if (query.find("'api_quota_units'") != query.npos) kind = "debit";
     if (query.find("'idempotency:") != query.npos && query.find("'fault-key'") != query.npos) kind = "admit";
