@@ -1,0 +1,24 @@
+{
+  "schema": "ghimera.arrival-evidence/1",
+  "sources": "resilience-arrivals.json",
+  "changes": "resilience-contention.json",
+  "initial": {
+    "title": "{site} {page}",
+    "text": "{site} {page}\nEvidence.",
+    "html": "<article><h1>{site} {page}</h1><p>Evidence.</p></article>"
+  },
+  "changed": {
+    "url": "https://one.test/plain",
+    "title": "Shared edition {edition}",
+    "text": "Shared edition {edition}\nEvidence {edition}.",
+    "html": "<article><h1>Shared edition {edition}</h1><p>Evidence {edition}.</p></article>",
+    "required_per_edit": {"standing": 1, "bounded_minimum": 1}
+  },
+  "independent_version": 1,
+  "each_private_delivery": {
+    "byte_identical_to_published_page": true,
+    "matching_hashes": ["provider_record.raw.sha256", "watch.body_sha256"],
+    "matching_length": "provider_record.raw.bytes",
+    "title_and_text_from_same_original": true
+  }
+}
