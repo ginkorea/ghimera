@@ -1,4 +1,5 @@
 #include "delegation.hpp"
+#include "artifact_policy.hpp"
 
 #include "record_json.hpp"
 #include "strict.hpp"
@@ -58,10 +59,11 @@ Value validate(const profiles::Catalog& catalog, const std::string& name, const 
                   std::min(target.limits.integer("max_requests"), caller.limits.integer("max_pages_per_round") - 1));
     m.integer("max_seconds", 0, 1, target.limits.integer("max_seconds"));
     m.integer("max_records", 0, 1, 256);
-    m.integer("max_bytes", 0, requests, 16777216);
+    auto bytes = m.integer("max_bytes", 0, requests, artifact && seed.artifact.has("size") ? 536871168 : 16777216);
     m.integer("max_concurrent", 1, 1, 32);
     const auto units = seed.api ? seed.api->request_units : 1;
-    m.integer("max_units", 0, units, requests * units);
+    auto maximum = m.integer("max_units", 0, units, requests * units);
+    if (artifact) artifacts::check_transfer(seed.artifact, maximum / units, bytes, m.where());
     m.finish();
     auto out = m.out();
     out.set("binding", name);
@@ -134,6 +136,8 @@ Request resolve(const Value& bindings, const std::string& caller, const Value& s
     p.set("max_requests", std::min(p.integer("max_requests"), p.integer("max_units") / p.integer("unit_cost")));
     if (!p.integer("max_requests") || p.integer("max_bytes") < p.integer("max_requests"))
         refuse(m.where(), "insufficient budget for provider attempt");
+    if (auto a = p.find("artifact"))
+        artifacts::check_transfer(*a, p.integer("max_requests"), p.integer("max_bytes"), m.where());
     m.finish();
     p.set("schema", "ghimera.delegation/1");
     p.set("admitted_at", now);

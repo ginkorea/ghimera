@@ -27,7 +27,7 @@ json::Value validate(const json::Value& raw, const std::string& url, const std::
         refuse(where, "approve full original storage and collection delivery with retain_original");
     m.boolean("research_original", false);
     m.integer("max_expanded_bytes", 16777216, 1024, 134217728);
-    m.integer("max_bytes", 16777216, 1024, 536870912);
+    const auto budget = m.integer("max_bytes", 16777216, 1024, 536870912);
     m.integer("max_objects", 4096, 1, 100000);
     const auto names = m.strs("members");
     if (names.size() > 4096) refuse(where, "too many approved members");
@@ -51,6 +51,14 @@ json::Value validate(const json::Value& raw, const std::string& url, const std::
         if (kind == "media") m.integer("max_renditions", 8, 1, 256);
         if (kind == "srt" || kind == "vtt" || kind == "transcript") m.str("language", "und");
     }
+    if ((kind == "audio" || kind == "video") && m.get("sha256")) {
+        const auto digest = m.str("sha256", "");
+        if (digest.size() != 64 || digest.find_first_not_of("0123456789abcdef") != std::string::npos ||
+            raw.has("local_sha256"))
+            refuse(where, "remote ranges require an exact lowercase SHA-256 and no local input");
+        m.integer("size", 0, 1, budget);
+        m.integer("chunk_bytes", 1048576, 256, 8388608);
+    }
     if (kind == "xlsx") {
         m.strs("sheets");
         m.boolean("include_hidden", false);
@@ -71,7 +79,18 @@ json::Value validate(const json::Value& raw, const std::string& url, const std::
     m.finish();
     return m.out();
 }
+void check_transfer(const json::Value& a, long long requests, long long bytes, const std::string& where) {
+    if (!a.has("sha256")) return;
+    const auto chunk = a.integer("chunk_bytes"), size = a.integer("size");
+    if (!chunk || !requests || (size + chunk - 1) / chunk > requests || std::min(chunk, size) > bytes / requests ||
+        size + 256 > bytes)
+        refuse(where, "allow enough requests for all ranges, a per-request byte share for one chunk and 256 bytes for "
+                      "the reference");
+}
 void check_site(const Spec& spec, const Site& site, const Seed& seed) {
+    if (seed.artifact.has("size") &&
+        std::min(seed.artifact.integer("chunk_bytes"), seed.artifact.integer("size")) > spec.max_body_bytes)
+        refuse("site.artifact", "chunk exceeds the response limit");
     if (spec.publisher_articles || spec.rules().public_paths_only || site.seeds.size() != 1 ||
         !site.allows(url_host(seed.url)) || site.render_html || site.grounding || site.thread ||
         site.attended_browser || site.references || !site.read_linked.empty() || !site.follow.empty() ||

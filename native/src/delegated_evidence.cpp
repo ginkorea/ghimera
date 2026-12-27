@@ -4,6 +4,7 @@
 #include <set>
 
 #include "coverage.hpp"
+#include "artifact_policy.hpp"
 #include "dates.hpp"
 #include "record_json.hpp"
 #include "record_shapes.hpp"
@@ -158,10 +159,12 @@ bool stage(State& state, const Value& request, const Value& item, const RawBody&
         return omit("handoff_limit");
     if (fresh) {
         require(sha256_hex(raw.body) == digest);
-        if (static_cast<long long>(raw.body.size()) > counters.integer("remaining_bytes")) return omit("byte_limit");
+        const auto retained = static_cast<long long>(raw.body.size()) +
+                              (request.has("artifact") ? part(request, "artifact").integer("size") : 0);
+        if (retained > counters.integer("remaining_bytes")) return omit("byte_limit");
         state.control_set("delegation-originals:" + id, digest, record::pack(raw.body));
         state.control_set("delegation-digests:" + id, digest, std::to_string(raw.body.size()));
-        add(counters, "bytes", raw.body.size());
+        add(counters, "bytes", retained);
     }
     add(counters, "encoded_budget_used", charge);
     state.control_set("delegation-items:" + id, key, text);
@@ -293,6 +296,10 @@ Pages verify(const Value& evidence, const std::string& run, const Value& questio
         require(sha256_hex(raw) == digest);
         bytes += raw.size();
     }
+    if (auto a = p.find("artifact"); a && a->has("sha256") && !rows.empty()) {
+        require(rows.size() == 1 && originals.size() == 1 && artifacts::verify_reference(*a));
+        bytes += a->integer("size");
+    }
     require(bytes == counters.integer("bytes"));
     Pages pages;
     std::set<std::string> identities, used;
@@ -312,6 +319,18 @@ Pages verify(const Value& evidence, const std::string& run, const Value& questio
                 watch.str("spec_sha256") == p.str("spec_sha256"));
         require(originals.has(watch.str("body_sha256")) &&
                 Request{p}.includes(source_time(item, p), row.integer("observed")));
+        if (auto a = p.find("artifact")) {
+            const auto& info = part(part(item, "provider_record"), "artifact");
+            auto digest = watch.str("body_sha256");
+            require(info.str("locator") == item.str("title") && info.str("format") == a->str("format") &&
+                    info.str("source_sha256") == digest);
+            if (a->has("sha256")) {
+                auto ref = json::parse(record::unpack(originals.str(digest)));
+                require(ref.str("schema") == "ghimera.original/1" && ref.str("sha256") == a->str("sha256") &&
+                        ref.integer("size") == a->integer("size") && info.str("sha256") == a->str("sha256") &&
+                        info.integer("size") == a->integer("size"));
+            }
+        }
         used.insert(watch.str("body_sha256"));
         row.set("record_sha256", record);
         pages.push_back(page(row));

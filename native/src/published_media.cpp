@@ -264,6 +264,7 @@ void descriptor(Session& s, const File& source) {
 }
 }  // namespace
 void media(Session& s) {
+    if (s.settings.has("sha256")) return download(s);
     auto file = s.fetch();
     auto fmt = s.settings.str("format");
     auto info = fields({{"encoding", fmt}, {"language", s.settings.str("language")}});

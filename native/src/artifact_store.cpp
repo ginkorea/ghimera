@@ -1,5 +1,8 @@
 #include "artifact_reader.hpp"
 #include "util.hpp"
+#include "state.hpp"
+#include <sys/file.h>
+#include <algorithm>
 #include "url.hpp"
 
 #include <fcntl.h>
@@ -48,5 +51,109 @@ void local_read(File& f, const Value& pins, std::optional<Range> range, long lon
     r.bytes = bytes.size();
     r.headers["content-type"] = "application/octet-stream";
     r.body = std::move(bytes);
+}
+
+namespace {
+int store() {
+    auto path = std::getenv("GHIMERA_ARTIFACT_STORE");
+    if (!path || *path != '/') return -1;
+    Handle dir(open(path, O_RDONLY | O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC));
+    struct stat st{};
+    if (fstat(dir.fd, &st) || st.st_uid != geteuid() || (st.st_mode & 077)) return -1;
+    int fd = dir.fd;
+    dir.fd = -1;
+    return fd;
+}
+bool regular(int fd, long long size) {
+    struct stat st{};
+    return fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid() && !(st.st_mode & 077) &&
+           st.st_size == size;
+}
+}  // namespace
+bool verify_reference(const Value& a) {
+    const auto key = a.str("sha256");
+    if (key.size() != 64 || !safe_name(key) || a.integer("size") <= 0) return false;
+    Handle dir(store());
+    Handle input(openat(dir.fd, key.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+    if (!regular(input.fd, a.integer("size"))) return false;
+    try {
+        return sha256_file(input.stream("rb").get(), a.integer("size")) == key;
+    } catch (const std::runtime_error&) {
+        return false;
+    } catch (const Failure&) {
+        return false;
+    }
+}
+void download(Session& s) {
+    const auto& a = s.settings;
+    const auto size = a.integer("size"), chunk = a.integer("chunk_bytes");
+    const auto digest = a.str("sha256");
+    auto& state = s.visit.state;
+    const auto id = sha256_hex(s.visit.spec.watch_id + "\n" + s.seed.url + "\n" + digest);
+    const auto name = ".partial-" + id;
+    Handle dir(store());
+    Handle fd(openat(dir.fd, name.c_str(), O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_CREAT, 0600));
+    struct stat st{};
+    ensure(fd.fd >= 0 && !flock(fd.fd, LOCK_EX | LOCK_NB) && !fstat(fd.fd, &st) && regular(fd.fd, st.st_size),
+           "artifact_storage_unavailable");
+    if (st.st_nlink != 1) {
+        // A crash can leave both names after publication. Never truncate the published inode.
+        struct stat published{};
+        ensure(st.st_nlink == 2 && !fstatat(dir.fd, digest.c_str(), &published, AT_SYMLINK_NOFOLLOW) &&
+                   st.st_ino == published.st_ino && st.st_dev == published.st_dev && !unlinkat(dir.fd, name.c_str(), 0),
+               "artifact_storage_conflict");
+        close(fd.fd);
+        fd.fd = openat(dir.fd, name.c_str(), O_RDWR | O_EXCL | O_CREAT | O_CLOEXEC, 0600);
+        ensure(fd.fd >= 0 && !flock(fd.fd, LOCK_EX | LOCK_NB), "artifact_storage_unavailable");
+        st.st_size = 0;
+    }
+    auto checkpoint = parse_json(state.control_get("artifact-download", id).value_or("{}"));
+    auto offset = checkpoint.integer("offset");
+    auto validator = checkpoint.str("etag");
+    if (offset < 0 || offset >= size || offset > st.st_size || validator.empty()) offset = 0;
+    if (!offset)
+        validator.clear();
+    else
+        s.visit.count("artifact_resumed");
+    auto file = fd.stream("r+b");
+    ensure(!ftruncate(fileno(file.get()), offset) && !fseeko(file.get(), offset, SEEK_SET),
+           "artifact_storage_unavailable");
+    File piece;
+    while (offset < size) {
+        piece = s.fetch("", Range{offset, std::min(size - offset, chunk)});
+        auto& r = piece.got.response;
+        const auto etag = r.header("etag");
+        if (etag.size() < 2 || etag.size() > 1024 || etag.front() != '"' || etag.back() != '"' ||
+            (!validator.empty() && etag != validator) ||
+            !r.header("content-range").ends_with("/" + std::to_string(size))) {
+            state.control_erase("artifact-download", id);
+            throw Failure{"artifact_version_changed"};
+        }
+        validator = etag;
+        ensure(fwrite(r.body.data(), 1, r.body.size(), file.get()) == r.body.size() && !fflush(file.get()) &&
+                   !fsync(fileno(file.get())),
+               "artifact_storage_unavailable");
+        offset += r.body.size();
+        if (offset < size) {
+            checkpoint.set("etag", validator);
+            checkpoint.set("offset", offset);
+            state.control_set("artifact-download", id, json::dump(checkpoint));
+        }
+    }
+    state.control_erase("artifact-download", id);
+    ensure(!fseeko(file.get(), 0, SEEK_SET) && sha256_file(file.get(), size) == digest, "artifact_digest_mismatch");
+    // Never overwrite a previously published object. Concurrent publishers must agree byte for byte.
+    if (linkat(dir.fd, name.c_str(), dir.fd, digest.c_str(), 0))
+        ensure(errno == EEXIST && verify_reference(a), "artifact_storage_conflict");
+    ensure(!unlinkat(dir.fd, name.c_str(), 0) && !fsync(dir.fd), "artifact_storage_unavailable");
+    Value info = Value::object();
+    info.set("schema", "ghimera.original/1");
+    info.set("sha256", digest);
+    info.set("size", size);
+    info.set("content_type", piece.got.response.content_type());
+    auto text = canonical_bytes(info);
+    piece.raw = {sha256_hex(text), "application/json", text, s.visit.spec.record_source};
+    piece.got.response.body = text;
+    s.emit(piece, a.str("format"), "", std::move(info));
 }
 }  // namespace ghn::artifacts
