@@ -5,7 +5,15 @@ cd "$(dirname "$0")/.."
 python=${GHIMERA_GATE_PYTHON:-$PWD/.venv/bin/python}
 formatter=${CLANG_FORMAT:-clang-format}
 git diff --check "${1:-HEAD}" --
-modules=(scripts/{evidence_pressure,recovery_trial,sustained,sustained_report,profile_sustained,check_sustained_report,benchmark_audit,benchmark_history}.py scripts/capabilities.py scripts/benchmark_service.py scripts/benchmark_delegation.py scripts/benchmark_artifacts.py native/tests/{artifact,resilience}_samples.py native/tests/relocated_bundle.py native/tests/control_{capacity,disclosure,receivers,resilience,storage,transfers,upgrade,versions,fixtures,discovery,depth,application,delegation,artifacts,originals,ranges,artifact_failures}.py)
+modules=(
+    scripts/{capabilities,evidence_pressure,recovery_trial}.py
+    scripts/{sustained,sustained_report,profile_sustained,profile_target,check_sustained_report}.py
+    scripts/benchmark_{artifacts,audit,delegation,history,service}.py
+    native/tests/{artifact,resilience}_samples.py native/tests/relocated_bundle.py
+    native/tests/control_{capacity,disclosure,receivers,resilience,storage,transfers,upgrade,versions}.py
+    native/tests/control_{fixtures,discovery,depth,application,delegation}.py
+    native/tests/control_{artifacts,originals,ranges,artifact_failures}.py
+)
 "$python" -m ruff check "${modules[@]}"
 "$python" -m ruff format --check "${modules[@]}"
 "$python" -m ruff check --select F,I native/tests/test_{control,service_command,golive_api,watch_command}.py

@@ -246,5 +246,11 @@ For a supplemental process-tree measurement on Linux, use
 `python scripts/profile_sustained.py "$binary" NEW_LOG --seconds 3600`.
 This samples worker and controller memory and descriptors. Its CPU total also
 includes the fixture driver. CPU affinity on a server does not qualify a Pi.
+For host-wide Linux readings run
+`python scripts/profile_target.py "$TMPDIR" --seconds 86400 > "$TMPDIR/cooling.jsonl"`
+alongside the test in a separate terminal. It reports scratch headroom,
+the hottest exposed CPU sensor, CPU cooling state and maximum frequency
+settings where available. Empty lists or nulls indicate unavailable
+telemetry. Host-wide readings include concurrent work.
 Use the [full workflow](PRODUCTION.md#qualification) for the regression,
 installation, upgrade, failure injection and sanitizer gates.
