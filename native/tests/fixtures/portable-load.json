@@ -1,0 +1,56 @@
+{
+  "schema": "ghimera.portable-load/1",
+  "schedule": "portable.json#overload",
+  "arrivals": "resilience-arrivals.json",
+  "publishers": ["one", "two", "three"],
+  "paths": ["plain", "held-{site}"],
+  "edition": "Offer {number} for {site} {page}",
+  "body": "<article><h1>{title}</h1><p>Evidence.</p></article>",
+  "offer_lifetime_seconds": 0.05,
+  "cutoff": "Client and receiver monotonic clocks. Each URL and published original digest counts once at independent durable verification. Later arrivals count only in final reconciliation.",
+  "watch": {
+    "name": "live",
+    "editions": 10,
+    "interval_seconds": 3,
+    "title": "Live edition {number}",
+    "path": "plain",
+    "schedule": "run_now"
+  },
+  "imports": {"name": "history", "records": 4000, "format": "jsonl", "local": true},
+  "studies": {"count": 1, "local": true, "retire": true},
+  "authorizations": {
+    "destination": "stream",
+    "producer": "fleet",
+    "prefix": "fixed/",
+    "originals": "required",
+    "standing": ["live"],
+    "mission": ["one", "two", "three"],
+    "research": []
+  },
+  "boundary": {
+    "max_per_host": 1,
+    "max_queued": 12,
+    "max_rss_kib": 262144,
+    "max_fds": 128,
+    "min_free_bytes": 16777216,
+    "max_pending": 256,
+    "max_pending_bytes": 134217728,
+    "poll_seconds": 1,
+    "retry_seconds": 1,
+    "max_drain_seconds": 180,
+    "network": "loopback only, fixture source bytes replayed from local files, directory receiver on same type of filesystem in both arms"
+  },
+  "expected": {
+    "records_per_job": 2,
+    "batches_per_job": 1,
+    "batches_per_watch_edit": 1,
+    "published_history": 0,
+    "published_studies": 0,
+    "admitted_unsettled": 0,
+    "changed_ids_on_replay": 0,
+    "new_requests_on_replay": 0,
+    "new_deliveries_on_replay": 0,
+    "duplicate_logical_deliveries": 0,
+    "unapproved": 0
+  }
+}
