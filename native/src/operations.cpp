@@ -90,6 +90,8 @@ Value alerts(const Value& report) {
     auto warn = [&](const char* reason, const char* remedy) {
         out.push(fields({{"reason", reason}, {"remedy", remedy}}));
     };
+    if (const auto* log = report.find("journal"); log && log->find("held") && log->find("held")->as_bool())
+        warn("checkpoint_pressure", "End long state reads and check disk space. Admissions resume after checkpoint.");
     const auto* gate = report.find("scheduler");
     if (gate && gate->str("pressure_reason") == "storage_pressure")
         warn("storage_pressure", "Check available space and the approved disk floor before admitting work");

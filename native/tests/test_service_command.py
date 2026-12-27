@@ -1116,6 +1116,37 @@ def test_research_questions_run_as_processes_of_their_own(binary):
         profile_demo(f, server, base)
 
 
+def test_pinned_reader_defers_new_work_and_allows_replay(binary):
+    with fixture(binary) as f:
+        f.settings()
+        f.free("one")
+        f.free("two")
+        path = f.root / "state/watch-state.sqlite3"
+        with f.running():
+            first = f.mission("one")
+            f.reach(first, "completed")
+            with contextlib.closing(sqlite3.connect(path)) as reader, contextlib.closing(sqlite3.connect(path)) as writer:
+                assert reader.execute("PRAGMA page_size").fetchone() == (512,)
+                reader.executescript("BEGIN; SELECT * FROM requests;")
+                # Commit a burst from an independent connection behind a long-lived reader.
+                writer.executescript("CREATE TABLE burst(payload BLOB); INSERT INTO burst VALUES(zeroblob(8388608));")
+                report = f.http("GET", "/v1/operations")
+                usage = report["journal"]
+                assert usage["bytes"] >= usage["pressure_bytes"] and usage["held"]
+                assert "checkpoint_pressure" in {a["reason"] for a in report["alerts"]}
+                assert f.mission("one") == first
+                assert f.mission("two", status=409) == {"error": "checkpoint_pressure"}
+                assert not (f.root / "began-held-two").exists()
+                reader.rollback()
+                assert not f.http("GET", "/v1/operations")["journal"]["held"]
+                second = f.mission("two")
+                f.reach(second, "completed")
+                assert f.http("GET", "/v1/operations")["journal"]["bytes"] < usage["pressure_bytes"]
+        with f.running():
+            assert f.mission("two") == second
+            assert f.http("GET", "/health")["states"]["completed"] == 2
+
+
 if __name__ == "__main__":
     for name, test in list(globals().items()):
         if name.startswith("test_") and callable(test):

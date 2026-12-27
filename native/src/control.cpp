@@ -492,6 +492,7 @@ private:
     }
     Value delegate(const std::string& caller, Value selection, const std::string& key);
     std::string queue_refusal() {
+        if (state.journal().held) return "checkpoint_pressure";
         if (settings.resources) {
             auto reason = settings.resources->pressure_reason();
             if (!reason.empty()) return reason;
@@ -1863,6 +1864,7 @@ Demand Control::demand(const Value& collection) {
 }
 
 std::string Control::blocked(const Value& collection, bool waiting) {
+    if (state.journal().held) return "checkpoint_pressure";
     if (settings.publication && publication::Ledger(state).pending().full(settings.publication->limits)) {
         const bool request = collection.integer("max_items") > 0;
         const bool watch = collection.str("mode") == "standing";
@@ -1938,6 +1940,8 @@ Value Control::operations(const Request& req, const std::vector<std::string>& pa
             {"metrics", metrics()}, {"missions", health()}, {"catalog", catalog_request(req, "")},
             {"limits", ai::fields({{"max_queued", settings.max_queued}, {"max_active_collections", settings.max_active_collections},
                 {"max_active_per_profile", settings.max_active_per_profile}, {"max_active_per_source", settings.max_active_per_source}})}});
+        const auto log = state.journal();
+        report.set("journal", ai::fields({{"bytes", log.bytes}, {"pressure_bytes", log.pressure_bytes}, {"held", log.held}}));
         if (settings.resources) report.set("scheduler", settings.resources->status());
         if (settings.delivery_status) report.set("delivery_queue", settings.delivery_status());
         if (settings.publication) report.set("publication", publication::Ledger(state).status(settings.publication->limits));
@@ -2345,6 +2349,7 @@ void Control::tick(bool stopping) {
     if (stopping && checkpoint_standing_on_stop) stop_standing.store(true);
     for (auto* slot : slots()) finish(*slot);
     if (stopping) return;
+    if (state.journal().held) return;
     if (pending_delegations && !draining) {
         delegation::advance(state, catalog, bindings(), settings.runs.get(), static_cast<long long>(now_seconds()));
         refresh_returns();

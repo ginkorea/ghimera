@@ -25,6 +25,12 @@ namespace publication { class Ledger; }
 struct IndexWindow;
 namespace json { class Value; }
 
+struct JournalUsage {
+    static constexpr long long pressure_bytes = 8LL << 20;
+    long long bytes = 0;
+    bool held = false;
+};
+
 struct WorkloadCounts {
     long long queued = 0, running = 0;
     long long delivery_entries = 0, delivery_items = 0, delivery_reservations = 0;
@@ -100,6 +106,7 @@ public:
     ~State();
     State(const State&) = delete;
     State& operator=(const State&) = delete;
+    JournalUsage journal();
 
     std::optional<SeenItem> item(const std::string& watch_id, const std::string& key);
     bool has_items(const std::string& watch_id);
@@ -314,6 +321,8 @@ private:
     void exec(const char* sql);
     sqlite3* db_ = nullptr;
     std::recursive_mutex mu_;
+    std::string wal_path_;
+    bool pinned_ = false;
 };
 
 }  // namespace ghn

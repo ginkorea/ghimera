@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <memory>
 #include <set>
 #include <stdexcept>
@@ -224,6 +225,7 @@ void State::prepare_directory(const std::string& directory, bool create, const s
 State::State(const std::string& directory, bool create, bool read_only) {
     prepare_directory(directory, create);
     std::string path = directory + "/watch-state.sqlite3";
+    wal_path_ = path + "-wal";
     struct stat fst;
     bool fresh = ::lstat(path.c_str(), &fst) != 0;
     if (!fresh && S_ISLNK(fst.st_mode)) throw std::runtime_error("watch state file is a symlink");
@@ -235,10 +237,17 @@ State::State(const std::string& directory, bool create, bool read_only) {
     sqlite3_busy_timeout(db_, 5000);
     if (!read_only) {
         if (fresh) ::chmod(path.c_str(), 0600);
-        // Keep existing file formats intact. Smaller WAL frames reduce writes
-        // for frequent, short control and admission records on new installations.
-        if (fresh) exec("PRAGMA page_size=2048");
+        // Small frames limit amplification on the many short admission and debit records.
+        // Leave existing page sizes intact. Target roughly 2 MiB per passive checkpoint.
+        if (fresh) exec("PRAGMA page_size=512");
         exec("PRAGMA journal_mode=WAL");
+        exec("PRAGMA synchronous=FULL");
+        exec("PRAGMA journal_size_limit=2097152");
+        {
+            Stmt page(db_, "PRAGMA page_size");
+            if (!page.step() || page.col_int(0) < 512) throw DatabaseError("unknown state page size");
+            exec(("PRAGMA wal_autocheckpoint=" + std::to_string((2 << 20) / page.col_int(0))).c_str());
+        }
         // Schema installation and upgrades share one durable commit. An interruption
         // leaves either the previous schema or the complete new one.
         transaction([&] {
@@ -260,6 +269,22 @@ State::State(const std::string& directory, bool create, bool read_only) {
 
 State::~State() {
     if (db_) sqlite3_close(db_);
+}
+
+JournalUsage State::journal() {
+    std::lock_guard<std::recursive_mutex> guard(mu_);
+    struct stat info{};
+    if (::lstat(wal_path_.c_str(), &info) != 0) return {0, errno != ENOENT};
+    if (!S_ISREG(info.st_mode)) return {0, true};
+    if (info.st_size < JournalUsage::pressure_bytes) pinned_ = false;
+    else if (sqlite3_get_autocommit(db_) && !sqlite3_db_readonly(db_, "main")) {
+        // File length includes reusable frames. A reader can pin the end of the
+        // log even when nearly every page has already reached the main file.
+        int frames = -1, copied = -1;
+        const int rc = sqlite3_wal_checkpoint_v2(db_, "main", SQLITE_CHECKPOINT_PASSIVE, &frames, &copied);
+        pinned_ = rc != SQLITE_OK || frames < 0 || copied < frames;
+    }
+    return {info.st_size, pinned_};
 }
 
 void State::exec(const char* sql) {
