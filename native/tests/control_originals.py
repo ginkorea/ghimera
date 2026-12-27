@@ -60,6 +60,28 @@ def playlist(f, files):
     return site("movie.m3u8", "hls", members=EXPECTED["segments"])
 
 
+def ranged_playlist(files):
+    init, first, last = (len(files[name]) for name in EXPECTED["segments"])
+    return (
+        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:1\n"
+        f'#EXT-X-MAP:URI="video.mp4",BYTERANGE="{init}@0"\n'
+        f"#EXTINF:1.0,\n#EXT-X-BYTERANGE:{first}@{init}\nvideo.mp4\n"
+        f"#EXTINF:1.0,\n#EXT-X-BYTERANGE:{last}\nvideo.mp4\n#EXT-X-ENDLIST\n"
+    ).encode()
+
+
+def segments(f, files):
+    names = {"ranged.m3u8": ranged_playlist(files), "video.mp4": files["video.mp4"]}
+    for name, data in names.items():
+        (f.root / name).write_bytes(data)
+    return site(
+        "ranged.m3u8",
+        "hls",
+        members=["video.mp4"],
+        local_sha256={n: sha(b) for n, b in names.items()},
+    )
+
+
 POSTER = bytes.fromhex("47494638396101000100800000000000ffffff2c00000000010001000002024401003b")
 
 
@@ -122,10 +144,20 @@ def check(case, rows):
         else:
             assert values == EXPECTED["table"], values
             assert any(a["header"] and a["rowspan"] == 2 for a in info)
-    if case is playlist:
+    if case in (playlist, segments):
         assert len(rows) == 4
         (manifest,) = [a for a in info if a.get("complete")]
-        assert manifest["source_sha256"] == EXPECTED["sha256"]["movie.m3u8"]
+        if case is playlist:
+            assert manifest["source_sha256"] == EXPECTED["sha256"]["movie.m3u8"]
+        else:
+            files = samples()
+            assert manifest["source_sha256"] == sha(ranged_playlist(files))
+            offset = 0
+            for name in EXPECTED["segments"]:
+                (entry,) = [a for a in info if a["source_sha256"] == EXPECTED["sha256"][name]]
+                assert entry["offset"] == offset and entry["length"] == len(files[name])
+                offset += entry["length"]
+            assert offset == len(files["video.mp4"])
         assert manifest["parts"] == [EXPECTED["sha256"][name] for name in EXPECTED["segments"]]
         assert sorted(a["sequence"] for a in info if "sequence" in a) == [0, 1]
     if case is media:
@@ -196,10 +228,18 @@ def exercise(binary, case):
             evidence, _ = returned(f, study)
             assert evidence["status"] == "exhausted", evidence["omissions"]
             assert expected == check(case, [r["item"] for r in evidence["records"]])
-            edges = {sequential: 1, export: 3, playlist: 3, media: 5}
+            edges = {sequential: 1, export: 3, playlist: 3, segments: 3, media: 5}
             assert len(evidence["relationships"]) == edges.get(case, 0)
             assert all(edge["present"] for edge in evidence["relationships"])
             assert len(evidence["originals"]) == len({r[-1] for r in expected})
+            if case is spreadsheet:
+                narrow = launch(
+                    f, "study", "one-cell", delegation=dict(binding="notices", max_records=1)
+                )
+                partial, _ = returned(f, narrow)
+                assert partial["status"] == "partial" and "record_limit" in partial["omissions"]
+                assert len(partial["records"]) == 1 and partial["usage"]["requests"] == 1
+                assert len(partial["originals"]) == 1
             if case in (presentation, media):
                 original, new = (
                     ("talk.pptx", "updated.pptx")
@@ -274,6 +314,16 @@ def exercise(binary, case):
 
 
 if __name__ == "__main__":
-    for test in (indexed, sequential, export, spreadsheet, presentation, table, playlist, media):
+    for test in (
+        indexed,
+        sequential,
+        export,
+        spreadsheet,
+        presentation,
+        table,
+        playlist,
+        segments,
+        media,
+    ):
         if len(sys.argv) == 2 or test.__name__ in sys.argv[2:]:
             exercise(sys.argv[1], test)

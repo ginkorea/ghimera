@@ -2,9 +2,12 @@
 
 import json
 import os
+import resource
+import signal
 import subprocess
 import sys
 import threading
+from contextlib import contextmanager
 from unittest.mock import patch
 
 from artifact_samples import samples, sha
@@ -12,6 +15,16 @@ from control_artifacts import configure, idle, launch, replay, site
 from control_delegation import approve, read_items, research_fixture, returned
 from control_fixtures import request
 from test_service_command import Models
+
+
+@contextmanager
+def blocked_file_signal():
+    # The child must receive EFBIG during the storage test instead of exiting on SIGXFSZ.
+    before = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGXFSZ})
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, before)
 
 
 class Publisher(Models):
@@ -79,7 +92,7 @@ def run(binary):
                 proc.kill()
                 proc.wait(timeout=5)
                 server.go.set()
-            with f.running(*options, replay=False):
+            with blocked_file_signal(), f.running(*options, replay=False) as service:
                 idle(f, watch)
                 if len(read_items(f.root / "out")) != 1:
                     f.act(watch, "run_now", key="resume")
@@ -94,6 +107,18 @@ def run(binary):
                 idle(f, watch)
                 assert len(server.calls) == attempts and original.read_bytes() == data
                 store.chmod(0o700)
+                limit = resource.RLIMIT_FSIZE
+                before = resource.prlimit(service.pid, limit)
+                try:
+                    resource.prlimit(service.pid, limit, (chunk // 2, before[1]))
+                    f.act(watch, "run_now", key="storage-limit")
+                    idle(f, watch)
+                finally:
+                    resource.prlimit(service.pid, limit, before)
+                route = "collections/" + watch["id"] + "/runs"
+                failed = request(f.sock, route + "/" + request(f.sock, route)["items"][-1]["id"])
+                assert "artifact_storage_unavailable" in str(failed), failed
+                assert len(read_items(f.root / "out")) == 1 and original.read_bytes() == data
                 server.change = True
                 f.act(watch, "run_now", key="change")
                 idle(f, watch)
