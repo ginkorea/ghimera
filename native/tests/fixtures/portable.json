@@ -1,0 +1,61 @@
+{
+  "schema": "ghimera.portable-trial/1",
+  "baseline": {
+    "revision": "fbbbebf",
+    "binary_sha256": "fd73c94ebb1dacd8beef076f8a862f2e160d0a008fd36084688863aaaf6df531",
+    "inventory_sha256": "d94a3f75f77a6430d0678ddc6e4fc13cbccddd7efccab047d055beca630d945d",
+    "controls": ["resilience.json", "resilience-scale.json", "resilience-arrivals.json", "resilience-arrival-evidence.json", "artifacts/inventory.json", "delegation.json"],
+    "seconds": 14400,
+    "restart_seconds": 900,
+    "controller_limits": {"max_rss_kib": 262144, "max_fds": 128, "max_queued": 12, "max_active": 3},
+    "max_polls": 3,
+    "min_edits": 240,
+    "p95_due_lag_ms": 3100,
+    "daily_targets_bytes": {"wchar": 5000000000, "write_bytes": 25000000000},
+    "stretch_bytes": {"wchar": 3000000000, "write_bytes": 10000000000}
+  },
+  "shared": {
+    "producers": {
+      "a": {"article": 1, "versions": ["X", "Y"]},
+      "b": {"article": 1, "versions": ["X", "Z"]},
+      "c": {"article": 2, "versions": ["X"]}
+    },
+    "original": "<h1>Port notice</h1><article>Notice {edition}</article>",
+    "bytes": 47,
+    "sha256": {
+      "X": "b6923cbe79c3e5b791e528833295dbf778ccf95b830ca35af1ab9e4b953b5dfb",
+      "Y": "d9513858f277c6b713d493a323fbb5e167d3380d3141b2f894e9b009e93d3bb4",
+      "Z": "29cfaeb228247e1080caf79edf80173a85ca18bf0b89bb7f00b2039b81b9d0c7"
+    },
+    "counts": {"observations": 5, "publisher_items": 2, "publisher_versions": 4, "source_digests": 3, "deliveries": 5, "original_links": 5},
+    "ordered_with_retry": ["b2", "a2", "b1", "a2", "c1", "a1"],
+    "holdout": {"return_to_original": ["X", "Y", "X"], "versions": [1, 2, 3], "withdrawals": 1},
+    "unrelated": {"key": "other/feed.jsonl", "bytes": "42\n"}
+  },
+  "routes": ["standing", "request", "mission", "research"],
+  "destinations": ["directory", "s3"],
+  "migration": {"native": 3, "python": 1, "volumes": 2, "active_writers_per_source": 1, "active_publishers_per_backlog": 1},
+  "faults": {
+    "replay": ["offline", "payload_only", "lost_manifest_reply", "kill_before_ack", "worker_restart", "collector_restart"],
+    "refuse": ["unapproved", "revoked", "wrong_scope", "expired", "missing_request", "wrong_producer", "wrong_volume", "no_volume", "read_only", "missing_object", "substituted_object", "duplicate_key", "missing_sequence", "invalid_schema", "conflicting_receipt", "restricted_container"],
+    "max_created_per_key": 1,
+    "expected_duplicate_deliveries": 0,
+    "extra_provider_charges": 0,
+    "unauthorized_exports": 0,
+    "untouched_feeds": 1
+  },
+  "backlog": {"deliveries": 2, "bytes": 65536, "overflow": "defer", "replay_requests": 0},
+  "retained_studies": [7200, 72000],
+  "mission_health": [2048, 20480, 72000],
+  "imports": [
+    {"rows": 12000, "bytes": 56932, "expanded": 445780, "sha256": "9c704e680ce73678d19ea45fbd6d7a822cf3cdea07615a313ba97eb0146ecb62"},
+    {"rows": 120000, "bytes": 569331, "expanded": 4697780, "sha256": "ae3960ed56704a1322605795f37658ebdf448151ff67414350fe757d28045eec"}
+  ],
+  "overload": {
+    "repeats": 3, "seconds": 30, "offers_per_second": 60,
+    "sources": 3, "versions_per_offer": 2, "eligible_versions": 3600,
+    "outage_seconds": 5, "slow_receiver_ms": 5, "cpus": 4,
+    "admission_slots": 32, "max_active": 3, "min_progress_each": 1,
+    "after_deadline": "drain every admission and reconcile replays"
+  }
+}
