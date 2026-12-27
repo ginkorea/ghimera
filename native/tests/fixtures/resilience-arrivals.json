@@ -6,7 +6,9 @@
   "retained_jobs": 32,
   "active_per_host": 1,
   "offers": {
-    "short": {"seconds": 3, "per_second": [10, 1000]},
+    "short": {"seconds": 3, "per_second": [10, 1000], "replay": true},
+    "disk_hour": {"seconds": 3600, "per_second": [6], "sample_seconds": 60, "replay": true},
+    "memory_equal": {"seconds": 360, "per_second": [60], "sample_seconds": 6, "replay": true},
     "disk": {"seconds": 60, "per_second": [6, 12, 18, 24, 36, 60]},
     "memory": {"seconds": 60, "per_second": [60, 120, 180, 240, 360, 600]},
     "verification_disk": {"seconds": 180, "per_second": [15, 30]},
@@ -24,6 +26,14 @@
     "version": 1,
     "deliveries_per_url": 1,
     "pending_after_drain": 0
+  },
+  "equal_volume": {"offers": 21600, "per_site": 7200, "eligible_records": 43200},
+  "replay_after_restart": {
+    "admission_keys": "Every admitted key at the original revision",
+    "changed_ids": 0,
+    "new_requests": 0,
+    "retained_slots": 0,
+    "additional_records": 0
   },
   "deliveries_per_refusal": 0,
   "deliveries_per_unsubmitted_offer": 0,
