@@ -1,0 +1,25 @@
+{
+  "schema": "ghimera.guest-resilience/1",
+  "inventory": "resilience.json",
+  "guest": "x86_64",
+  "network": "loopback only",
+  "service": {
+    "uid": 741, "group": 741, "active_limit": 2,
+    "memory_max": 536870912, "tasks_max": 128, "cpu_quota_microseconds": 1500000,
+    "auto_restarts": 1, "granted_hosts": 0, "automatic_jobs": 0,
+    "expected_shutdown_status": 0
+  },
+  "quota": {
+    "filesystem": "ext4", "hard_limit_kib": 8192,
+    "minimum_free_bytes": 67108864, "before": 1, "after": 2,
+    "published_failed_backups": 0, "changed_previous_backups": 0,
+    "expected_error": "EDQUOT", "items_per_job": 2
+  },
+  "power": {
+    "cut": "kill the virtual machine after the first receipt and while the second worker is blocked",
+    "keys": ["settled", "interrupted"],
+    "admissions": 2, "items_per_job": 2, "version": 1,
+    "recovery_attempts": [0, 1], "duplicates": 0, "pending_after_recovery": 0,
+    "expected_sites": ["one", "two"]
+  }
+}
