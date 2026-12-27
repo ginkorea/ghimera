@@ -1,0 +1,31 @@
+{
+  "schema": "ghimera.resilience-pressure/1",
+  "volume_bytes": 268435456,
+  "free_blocks_at_cut": 0,
+  "write_error": "ENOSPC",
+  "termination": "SIGKILL",
+  "edges": ["before", "after"],
+  "events": [
+    "write", "sync", "publish", "reclaim",
+    "admit", "enqueue", "deliver", "ack", "receipt",
+    "debit", "return", "release",
+    "append", "flush", "checkpoint", "original",
+    "import", "retire", "archive", "compact"
+  ],
+  "expected": {
+    "cuts": 40,
+    "recovered": 40,
+    "copies_per_event_edge": 1,
+    "unverified_snapshots": 0,
+    "unexplained_debits": 0,
+    "unsettled_after_debit": 1,
+    "units_after_debit_reconciliation": 3,
+    "units_per_other_delegation": 2,
+    "distinct_mission_records": 2,
+    "duplicate_deliveries": 0
+  },
+  "controls": [
+    "resilience.json", "resilience-rollover.json",
+    "resilience-delegation.json", "resilience-history.json"
+  ]
+}
