@@ -127,7 +127,7 @@ args=()
 if [[ "$1" == "api" || "$1" == "publish" && "$2" != "verify" ]]; then
     args+=(--share-net)
 fi
-names=(GHN_FIXTURE_TOKEN GHN_FIXTURE_MODEL GHIMERA_TEST_API_KEY)
+names=(GHN_FIXTURE_TOKEN GHN_FIXTURE_MODEL GHIMERA_TEST_API_KEY GHIMERA_STATE_PAGE_BYTES)
 names+=(AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN)
 for name in "${names[@]}"; do
     if [[ -v "$name" ]]; then
@@ -207,6 +207,7 @@ def qualify(stage, previous, first, second, full):
             python_libraries=0,
             python_interpreters=0,
             stage_sha256=hashlib.sha256((stage / EXEC).read_bytes()).hexdigest(),
+            previous_sha256=hashlib.sha256((previous / EXEC).read_bytes()).hexdigest(),
             mapped_host_libraries=libs,
             loaded_libraries=len(loaded),
             process_starts=processes,
@@ -227,6 +228,8 @@ if __name__ == "__main__":
     parser.add_argument("--second", type=Path, default=Path("/tmp"))
     parser.add_argument("--install-only", action="store_true")
     args = parser.parse_args()
+    if not __debug__:
+        parser.error("verification requires Python assertions")
     result = qualify(
         args.stage.resolve(),
         args.previous.resolve(),

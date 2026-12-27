@@ -54,6 +54,7 @@ cmake --build "$build" --target ghn_fault_cli --parallel "${CMAKE_BUILD_PARALLEL
 scripts/check-pressure-cuts.sh "$work/one" "$build/ghn_fault_cli" "$baseline/ghimera-native" \
     | tee "$work/pressure-cuts.log"
 binary=$work/one/bin/ghimera-native
+scripts/check-portable.sh "$work" "$build/ghn_fault_cli" "$baseline/ghimera-native"
 run_qualification_trial() {
     local log=$1 script=$2
     shift 2

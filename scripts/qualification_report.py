@@ -11,6 +11,7 @@ from collections import Counter, defaultdict
 from itertools import pairwise
 from pathlib import Path
 
+import qualification_portable
 from benchmark import CASES
 from sustained_report import LIMITS, ROOT, digest, distribution, report, require
 
@@ -72,6 +73,7 @@ def inputs(baseline):
 
     files = [
         *sorted(FIXTURES.glob("resilience*.json")),
+        *sorted(FIXTURES.glob("portable*.json")),
         FIXTURES / "artifacts/inventory.json",
         FIXTURES / "delegation.json",
         FIXTURES / "retention.hosts",
@@ -135,7 +137,7 @@ def passed(log):
     return sum(map(int, matches))
 
 
-def suites(work, clang):
+def suites(work, clang, portable=False):
     native = passed(work / "integration.log")
     sanitized = passed(work / "sanitizers.log")
     require(sanitized == native, "inconsistent sanitizer coverage")
@@ -143,6 +145,7 @@ def suites(work, clang):
     names = re.findall(r"^\d+/\d+ Testing: (\w+)$", integration, re.M)
     require(
         SUITES.issubset(names)
+        and (not portable or qualification_portable.SUITES.issubset(names))
         and len(set(names)) == integration.count("Test Passed.") == len(names)
         and "skipped:" not in integration,
         "missing integration suites",
@@ -1012,6 +1015,9 @@ def summarize(work, sustained, physical):
         if path.is_file() and path.suffix in (".log", ".jsonl") and path.name != "sustained.jsonl"
     }
     evidence_checks = coverage(work, run)
+    portable = "native/tests/fixtures/portable.json" in run["fixtures"]
+    if portable:
+        evidence_checks["portable"] = qualification_portable.qualify(work, binary)
     if "native/tests/fixtures/resilience-relocation.json" in run["fixtures"]:
         evidence_checks["relocated_history"] = relocated_history(
             work / "history-exhaustive.log", bool(run["strace_sha256"])
@@ -1028,7 +1034,7 @@ def summarize(work, sustained, physical):
         log_controls=controls,
         package_sha256=package,
         binary_sha256=digest(binary),
-        tests=suites(work, run["clang_checks"]),
+        tests=suites(work, run["clang_checks"], portable),
         installation=installed,
         coverage=evidence_checks,
         scheduled=scheduled(work / "scheduled.jsonl", binary),

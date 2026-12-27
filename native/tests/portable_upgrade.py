@@ -313,6 +313,8 @@ if __name__ == "__main__":
     parser.add_argument("previous")
     parser.add_argument("fault")
     args = parser.parse_args()
+    if not __debug__:
+        parser.error("verification requires Python assertions")
     private_stall(args.fault)
     for named in (False, True):
         revoke_during_publication(args.current, args.fault, named)
@@ -320,6 +322,4 @@ if __name__ == "__main__":
     for event in CUTS:
         for side in ("before-", "after-"):
             migration(args.current, args.previous, args.fault, side + event)
-    print(
-        "OK old outbox, destination substitution, 18 process cuts, rollback and edit after resume"
-    )
+    print(json.dumps(dict(upgrade_cuts=list(CUTS), rollback=True, revoked_during_staging=2)))
