@@ -1,12 +1,14 @@
 """Time whole-installation checks on the same fenced synthetic evidence."""
 
 import argparse
+import hashlib
 import json
 import resource
+import shutil
 import time
 from pathlib import Path
 
-from benchmark_service import distribution
+from benchmark_service import distribution, usage, write_calls
 
 from control_fixtures import request, wait_until  # isort: skip
 from control_resilience import fenced, maintenance  # isort: skip
@@ -23,28 +25,102 @@ def audit(binary, root):
     return result, 1000 * elapsed, 1000 * cpu
 
 
-def compare(current, previous, studies, pairs):
-    with research_fixture(current, research_jobs=1) as (f, server, _):
-        f.free("one")
-        with f.running("--raw-store"):
-            job = f.mission("one")
-            f.reach(job, "completed")
-            f.items(job)
-            for n in range(studies):
-                run = f.http(
-                    "POST",
-                    "/runs",
-                    dict(intent=f"What happened at port {n}?", languages=["en"]),
-                    status=202,
-                )["run_id"]
-                wait_until(
-                    lambda run=run: f.http("GET", "/runs/" + run),
-                    lambda r: r["phase"] == "completed",
-                    timeout=30,
+def retire(f, number, source):
+    query = dict(intent=f"What happened at port {number}?", languages=["en"])
+    if source:
+        server, base = source
+        server.page = f"<article><h1>Port {number}</h1><p>The harbour reopened today.</p></article>"
+        query["seeds"] = [base.replace("127.0.0.1", "localhost.localdomain") + "/start"]
+    run = f.http(
+        "POST",
+        "/runs",
+        query,
+        status=202,
+    )["run_id"]
+    done = wait_until(
+        lambda: f.http("GET", "/runs/" + run), lambda r: r["phase"] == "completed", timeout=30
+    )
+    # The base audit fixture has an empty search engine. Turnover also
+    # exercises a different source edition in each independent journal.
+    assert done["archive"]["status"] == "partial", done["archive"]
+    assert done["archive"]["documents"] == int(bool(source)), done["archive"]
+    if source:
+        result = f.root / "research" / (run + ".output") / "result.json"
+        (doc,) = json.loads(result.read_bytes())["harvest"]["documents"]
+        assert doc["url"] == query["seeds"][0]
+        assert doc["sha256"] == hashlib.sha256(server.page.encode()).hexdigest()
+    assert request(f.sock, "operations/research/retire", dict(run_id=run, apply=True))["applied"]
+    return run, done["archive"]
+
+
+def populate(f, studies, interval, source):
+    options = []
+    if source:
+        with (f.root / "decisions.toml").open("a") as decisions:
+            decisions.write(
+                '[[decision]]\nid="direct"\nsources=["web_news"]\n'
+                'hosts=["localhost.localdomain"]\ndecision="collect"\nrobots="obey"\n'
+            )
+        server, base = source
+        options = [
+            "--test-server",
+            base.split("//")[1],
+            "--test-server",
+            f"[::1]:{server.server_port}",
+        ]
+    first = None
+    for start in range(0, studies, interval):
+        if shutil.disk_usage(f.root).free < (16 + min(interval, studies - start)) * 1024**2:
+            raise RuntimeError("insufficient scratch space for retained studies")
+        launched = time.monotonic()
+        with f.running("--raw-store", *options) as process:
+            ready = time.monotonic()
+            if first:
+                key, receipt = first
+                assert f.http("GET", "/runs/" + key)["archive"] == receipt
+            else:
+                job = f.mission("one")
+                f.reach(job, "completed")
+                f.items(job)
+            before = f.http("GET", "/health")["research"]
+            assert before["retired"] == start and before["available"] == 1
+            delays = []
+            limit = min(start + interval, studies)
+            for n in range(start, limit):
+                begin = time.monotonic()
+                study = retire(f, n, source)
+                if first is None:
+                    first = study
+                delays.append(1000 * (time.monotonic() - begin))
+            after = f.http("GET", "/health")["research"]
+            assert after["retired"] == limit and after["available"] == 1
+            assert after["pending_returns"] == after["occupied"] == 0
+            cpu, peak, writes = usage(process.pid)
+            _, chars = write_calls(process.pid)
+            if studies > interval:
+                print(
+                    json.dumps(
+                        dict(
+                            retired=limit,
+                            phase_studies=limit - start,
+                            startup_ms=round((ready - launched) * 1000, 3),
+                            study=distribution(delays),
+                            peak_kib=peak,
+                            cpu=cpu,
+                            write_bytes=writes,
+                            write_chars=chars,
+                        )
+                    ),
+                    flush=True,
                 )
-                assert request(f.sock, "operations/research/retire", dict(run_id=run, apply=True))[
-                    "applied"
-                ]
+
+
+def compare(current, previous, studies, pairs, interval, seeded):
+    started = time.monotonic()
+    with research_fixture(current, research_jobs=1) as (f, server, base):
+        f.free("one")
+        populate(f, studies, interval, (server, base) if seeded else None)
+        populate_seconds = time.monotonic() - started
         server.shutdown()
         runs = {"current": current}
         if previous:
@@ -72,6 +148,9 @@ def compare(current, previous, studies, pairs):
             json.dumps(
                 dict(
                     studies=studies,
+                    documents=int(seeded) * studies,
+                    restarts=(studies - 1) // interval,
+                    populate_seconds=round(populate_seconds, 3),
                     bytes=result["bytes"],
                     files=result["files"],
                     pairs=pairs,
@@ -92,8 +171,17 @@ if __name__ == "__main__":
     )
     parser.add_argument("--studies", type=int, default=20)
     parser.add_argument("--pairs", type=int, default=9)
+    parser.add_argument(
+        "--restart-every", type=int, help="restart and verify the first retired run every N studies"
+    )
+    parser.add_argument(
+        "--seeded",
+        action="store_true",
+        help="collect and check a different approved loopback edition in every study",
+    )
     args = parser.parse_args()
-    if not __debug__ or min(args.pairs, args.studies) < 1:
+    interval = args.restart_every if args.restart_every is not None else args.studies
+    if not __debug__ or min(args.pairs, args.studies, interval) < 1:
         parser.error("enable assertions, use positive study and repetition counts")
     previous = str(args.previous_bundle.resolve()) if args.previous_bundle else None
-    compare(str(args.binary.resolve()), previous, args.studies, args.pairs)
+    compare(str(args.binary.resolve()), previous, args.studies, args.pairs, interval, args.seeded)

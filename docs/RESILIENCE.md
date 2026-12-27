@@ -215,6 +215,21 @@ Rerun the preview after interruption or any tree change. Use
 and verified backups for archival. Neither action expires deduplication or
 approval history. Budget long-term storage for retained evidence.
 
+## Research retention trial
+
+Run `python scripts/benchmark_audit.py STAGE/bin/ghimera-native` for a
+20-study offline audit comparison. Its loopback search returns no hits.
+Add `--seeded --studies 7200 --restart-every 120 --pairs 2` to collect one
+distinct approved edition per study. Provide a separate synthetic scratch
+volume with several GiB free. The longer test checks the source digest,
+retirement and availability of the same slot after each study. At each
+restart it looks up the first archived result. It verifies every sealed
+archive with the provider stopped. The synthetic model leaves the question
+unresolved, so the research status is `partial` even after a successful
+one-document acquisition. The reported study latency includes deliberate
+pacing. This trial measures retention and audit cost separately from
+scheduled freshness.
+
 ## Continuous qualification
 
 Use only the synthetic development environment. Prepare a staged native
