@@ -881,8 +881,9 @@ struct Core {
         sc.state_dir = opt.state;
         const bool periodic_spool = opt.local_spool() && opt.parallel_standing_sources && resumable &&
                                     private_collection.empty() && watch_request_max_items == 0;
-        if (periodic_spool || delegation_request) {
-            sc.standing_run_id = run_id;
+        // All controller runs commit the receipt with the outbox acknowledgement.
+        if (resumable) sc.standing_run_id = run_id;
+        if (periodic_spool) {
             sc.shared_standing_queue = !delegation_request && ((opt.parallel_outlet_standing() && spec.record_source == "outlet_fetch") ||
                                        (opt.parallel_ptt_standing && spec.record_source == "ptt"));
         }
@@ -938,6 +939,7 @@ struct Core {
                 const auto id = site.str("site_id");
                 auto shard = sc;
                 shard.outbox_shard = "jetstream:" + id;
+                if (resumable) shard.receipt_site_id = id;
                 shard_sinks.emplace(id, std::make_unique<FeedSink>(std::move(shard), destination, *state, run_decisions));
             }
         } else if (!private_store && spec.record_source == "bluesky") {
@@ -947,7 +949,7 @@ struct Core {
                 auto shard = sc;
                 shard.bluesky_watch = bluesky_state_watch(spec, site);
                 shard.daily_cap = *site.seeds.front().jetstream->daily_cap;
-                if (periodic_spool && spec.jetstream_shards) shard.receipt_site_id = site.site_id;
+                if (resumable && spec.jetstream_shards) shard.receipt_site_id = site.site_id;
                 shard_sinks.emplace(site.site_id, std::make_unique<FeedSink>(std::move(shard), destination, *state, run_decisions));
             }
         }
@@ -1031,10 +1033,9 @@ struct Core {
                 do {
                     auto delivered = writer.drain_one(source, now_seconds());
                     if (delivered.is_null()) break;
-                    // Periodic delivery saves successful batches in the settlement transaction.
-                    if (periodic_spool || delegation_request) continue;
+                    if (resumable) continue;
                     const auto& [watch, run] = writer.batch_owner();
-                    if (resumable || !book->credit(watch, run, delivered)) batch(std::move(delivered));
+                    if (!book->credit(watch, run, delivered)) batch(std::move(delivered));
                 } while (all);
             } catch (const SinkRefused& e) {
                 json::Value failure = json::Value::object();

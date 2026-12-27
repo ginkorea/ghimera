@@ -85,6 +85,25 @@ void check_db(const fs::path& root, Value& report, Bundle* bundle = nullptr) {
     empty("SELECT 1 FROM native_outbox WHERE item_offset < 0 OR item_offset > coalesce(item_total,json_array_length(items)) "
           "OR attempt_count<0 LIMIT 1", "invalid delivery cursor");
     long long packed = 0, verified = 0, external = 0;
+    const auto check_batch = [&](const Value& batch) {
+        const auto store = batch.str("store");
+        auto folder = starts_with(store, "dir:/") ?
+            fs::path(store.substr(4)).lexically_relative(root) : fs::path{};
+        if (bundle && starts_with(store, "dir:/")) {
+            folder = bundle->destination(store.substr(4));
+        }
+        if (folder.empty() || (!bundle && *folder.begin() == "..")) {
+            ++external;
+            return;
+        }
+        if (const auto* keys = batch.find("keys"))
+            for (const auto& item : keys->as_array()) {
+                verify_batch(bundle ? root.parent_path() : root, folder, item);
+                ++verified;
+            }
+    };
+    query("SELECT value FROM native_control WHERE kind GLOB 'standing-delivery-receipts:*'",
+          [&](const auto& row) { check_batch(json::parse(row)); });
     query("SELECT value FROM native_control WHERE kind GLOB 'runs:*'", [&](const auto& row) {
         auto run = json::parse(row);
         if (run.has("receipt_gzip")) {
@@ -95,23 +114,7 @@ void check_db(const fs::path& root, Value& report, Bundle* bundle = nullptr) {
         const auto* feed = receipt ? receipt->find("feed") : nullptr;
         const auto* batches = feed ? feed->find("batches") : nullptr;
         if (!batches || !batches->is_array()) return;
-        for (const auto& batch : batches->as_array()) {
-            const auto store = batch.str("store");
-            auto folder = starts_with(store, "dir:/") ?
-                fs::path(store.substr(4)).lexically_relative(root) : fs::path{};
-            if (bundle && starts_with(store, "dir:/")) {
-                folder = bundle->destination(store.substr(4));
-            }
-            if (folder.empty() || (!bundle && *folder.begin() == "..")) {
-                ++external;
-                continue;
-            }
-            if (const auto* keys = batch.find("keys"))
-                for (const auto& item : keys->as_array()) {
-                    verify_batch(bundle ? root.parent_path() : root, folder, item);
-                    ++verified;
-                }
-        }
+        for (const auto& batch : batches->as_array()) check_batch(batch);
     });
     report.set("checked_batches", verified);
     report.set("external_batches", external);

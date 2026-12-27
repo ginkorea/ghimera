@@ -2264,32 +2264,8 @@ void Control::finish(std::optional<Work>& slot) {
         }
     }
     state.transaction([&] {
-        if (standing || (collection.has("delegation") && !flag(record, "delivery_only"))) {
-            const auto kind = standing_delivery_receipts(id + "-" + run_id);
-            auto batches = Value::array();
-            long long written = 0;
-            std::string after;
-            for (;;) {
-                auto saved = state.control_list(kind, after, 128);
-                for (const auto& [key, bytes] : saved) {
-                    after = key;
-                    auto batch = json::parse(bytes);
-                    written += batch.integer("written");
-                    batches.push(std::move(batch));
-                }
-                if (saved.size() < 128) break;
-            }
-            if (batches.size()) {
-                auto feed = receipt.has("feed") ? *receipt.find("feed") : Value::object();
-                if (const auto* current = feed.find("batches"))
-                    for (const auto& batch : current->as_array()) batches.push(batch);
-                feed.set("written", written + feed.integer("written"));
-                feed.set("batches", std::move(batches));
-                receipt.set("feed", std::move(feed));
-                state.control_clear(kind);
-            }
-            if (saved) state.control_erase(checkpoint_kind, id);
-        }
+        ops::attach_delivery_receipts(state, id + "-" + run_id, receipt);
+        if (saved) state.control_erase(checkpoint_kind, id);
         if (!standing) state.control_erase(mission_checkpoint, id);
         record.set("receipt", std::move(receipt));
         apply_profile(collection);

@@ -4,6 +4,7 @@
 #include <map>
 
 #include "coverage.hpp"
+#include "sink.hpp"
 
 namespace ghn::ops {
 using json::Value;
@@ -24,6 +25,33 @@ void add_report_counts(Value& current, const Value& earlier) {
 }
 
 }  // namespace
+
+void attach_delivery_receipts(State& state, const std::string& run_id, Value& receipt) {
+    const auto kind = standing_delivery_receipts(run_id);
+    auto batches = Value::array();
+    long long written = 0;
+    std::string after;
+    for (;;) {
+        const auto page = state.control_list(kind, after, 128);
+        for (const auto& [key, bytes] : page) {
+            after = key;
+            auto batch = json::parse(bytes);
+            written += batch.integer("written");
+            batches.push(std::move(batch));
+        }
+        if (page.size() < 128) break;
+    }
+    if (!batches.size()) return;
+    auto feed = receipt.has("feed") ? *receipt.find("feed") : Value::object();
+    // Include failures and checkpoints saved by older collectors.
+    if (const auto* current = feed.find("batches"))
+        for (const auto& batch : current->as_array())
+            batches.push(batch);
+    feed.set("written", written + feed.integer("written"));
+    feed.set("batches", std::move(batches));
+    receipt.set("feed", std::move(feed));
+    state.control_clear(kind);
+}
 
 void merge_standing_report(Value& current, const Value& earlier) {
     merge_coverage(current, earlier);
