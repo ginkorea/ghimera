@@ -1,0 +1,23 @@
+{
+  "schema": "ghimera.relocated-research-bursts/1",
+  "inventory": "resilience-delegation.json",
+  "when": "After replaying all previously admitted keys and stopping writers on each cycle",
+  "relocations": [
+    {"studies": 20, "private_records": 40, "watch_versions": 21, "provider_units": 80},
+    {"studies": 40, "private_records": 80, "watch_versions": 42, "provider_units": 160},
+    {"studies": 60, "private_records": 120, "watch_versions": 63, "provider_units": 240}
+  ],
+  "per_study": {
+    "approval": "notices",
+    "published_titles": ["Edition {wave}", "north"],
+    "versions": [1, 1],
+    "requests": 2,
+    "units": 2
+  },
+  "refused_extra_admissions_per_cycle": 1,
+  "pending_delivery_count": 0,
+  "unsettled_returns": 0,
+  "duplicate_research_runs": 0,
+  "network_calls_on_replay": 0,
+  "expected_raw_references": "One per delivered private record and standing observation with --raw-store"
+}
