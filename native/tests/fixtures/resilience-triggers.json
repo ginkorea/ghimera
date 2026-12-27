@@ -1,0 +1,24 @@
+{
+  "schema": "ghimera.resilience-triggers/1",
+  "triggers": ["collect", "investigate"],
+  "active_per_trigger": 1,
+  "launches_per_approval": 2,
+  "cooldown_seconds": 0,
+  "retained_research_slots": 1,
+  "changes": [
+    {"version": 2, "decision": "launched"},
+    {"version": 3, "decision": "launched"},
+    {"version": 4, "decision": "refused", "reason": "launch_limit"}
+  ],
+  "after_each_success": ["forget_settled_mission", "retire_settled_research", "restart"],
+  "missing_or_mismatched_completion": "concurrency_limit",
+  "forget_pending_status": 409,
+  "pending_private_records": 1,
+  "retry_delivery_source_requests": 0,
+  "watch_versions": 4,
+  "mission_records": 2,
+  "research_archives": 2,
+  "observations": 3,
+  "trigger_events": 6,
+  "duplicate_admissions": 0
+}
