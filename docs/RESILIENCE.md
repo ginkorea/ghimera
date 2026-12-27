@@ -368,6 +368,30 @@ can be on different mounts from the collector database and scratch space.
 Use the [inventory](../native/tests/fixtures/resilience-inodes.json) to
 compare the watch, private deliveries and pending counts.
 
+## Confirming an existing original
+
+The interrupted confirmation trial covers both a local restart and a
+verified move. The latter also admits a separate bounded mission in a
+second installation while the first holds the original. All three ranges
+must arrive for that mission. The interrupted watch must keep its verified
+prefix through backup and restore. Provision space for both names in the
+backup and restoration destinations. The byte copy can separate hard links.
+
+```sh
+python native/tests/control_confirmation.py STAGE/bin/ghimera-native
+python scripts/benchmark_confirmation.py STAGE/bin/ghimera-native \
+    PREVIOUS/ghimera-native --pairs 9
+```
+
+Run the benchmark with `TMPDIR` set to a short private path on each test
+volume. It measures the service from independent mission submission to
+completion, after a watch has published the same 16,778,478-byte original.
+It checks the response ranges, versions, original inode and bytes on each
+trial. The process high-water mark includes startup and the initial watch.
+Compare logical write characters separately from Linux write accounting
+and device traffic. A successful optimization still requires all approved
+requests and independent checks of the bytes.
+
 ## Research retention trial
 
 Run `python scripts/benchmark_audit.py STAGE/bin/ghimera-native` for a
