@@ -76,33 +76,39 @@ def receipt(f, watch):
     return request(f.sock, path + "/" + last)["receipt"]
 
 
+def film_source(f, server, base):
+    server.video = (
+        samples()["video.mp4"] + (2 * CHUNK).to_bytes(4, "big") + b"free" + bytes(2 * CHUNK - 8)
+    )
+    assert sha(server.video) == FILM["sha256"]
+    server.calls, server.etag, server.ignore = [], FILM["etag"], False
+    film = site(
+        "film.mp4",
+        "video",
+        sha256=FILM["sha256"],
+        size=len(server.video),
+        chunk_bytes=CHUNK,
+        max_bytes=3 * CHUNK,
+    )
+    film["hosts"] = ["localhost.localdomain"]
+    film["seeds"][0]["url"] = base.replace("127.0.0.1", "localhost.localdomain") + "/film.mp4"
+    catalog, file, options = configure(f, server, base, film)
+    catalog["delegations"]["notices"].update(max_requests=3, max_units=3, max_bytes=3 * CHUNK)
+    catalog["profiles"]["monitor"]["schedule"] = "0 0 29 2 *"
+    for profile in ("monitor", "collect"):
+        catalog["profiles"][profile]["options"] = dict(
+            pace=dict(min_delay_seconds=1, max_delay_seconds=1)
+        )
+    file.write_text(json.dumps(catalog))
+    store = f.root / "originals"
+    store.mkdir(mode=0o700)
+    return catalog, file, options, store
+
+
 def trial(binary, injected, point):
     with research_fixture(injected) as (f, server, base):
         server.RequestHandlerClass = Publisher
-        server.video = (
-            samples()["video.mp4"] + (2 * CHUNK).to_bytes(4, "big") + b"free" + bytes(2 * CHUNK - 8)
-        )
-        assert sha(server.video) == FILM["sha256"]
-        server.calls, server.etag, server.ignore = [], FILM["etag"], False
-        film = site(
-            "film.mp4",
-            "video",
-            sha256=FILM["sha256"],
-            size=len(server.video),
-            chunk_bytes=CHUNK,
-            max_bytes=3 * CHUNK,
-        )
-        film["hosts"] = ["localhost.localdomain"]
-        film["seeds"][0]["url"] = base.replace("127.0.0.1", "localhost.localdomain") + "/film.mp4"
-        catalog, file, options = configure(f, server, base, film)
-        catalog["delegations"]["notices"].update(max_requests=3, max_units=3, max_bytes=3 * CHUNK)
-        catalog["profiles"]["monitor"]["schedule"] = "0 0 29 2 *"
-        catalog["profiles"]["monitor"]["options"] = dict(
-            pace=dict(min_delay_seconds=1, max_delay_seconds=1)
-        )
-        file.write_text(json.dumps(catalog))
-        store = f.root / "originals"
-        store.mkdir(mode=0o700)
+        _, _, options, store = film_source(f, server, base)
         published = store / FILM["sha256"]
         with patch.dict(os.environ, GHIMERA_ARTIFACT_STORE=str(store)):
             variation = point in ("substitute", "expired", "ignored")
