@@ -1072,6 +1072,20 @@ capture = true
     CHECK(!reader_for("unknown"));
 }
 
+TEST(snapshot_member_hashes_the_exact_stream_and_refuses_overwrite_or_length_drift) {
+    const auto dir = temp_dir(), path = dir + "/member";
+    const std::string bytes(140000, '\0');
+    auto stream = anonymous_file(dir);
+    CHECK_EQ(std::fwrite(bytes.data(), 1, bytes.size(), stream.get()), bytes.size());
+    CHECK_EQ(stage_snapshot_file(path, stream.get(), bytes.size()), sha256_hex(bytes));
+    CHECK_EQ(read_file(path), bytes);
+    CHECK_THROWS(stage_snapshot_file(path, stream.get(), 0));
+    CHECK_THROWS(stage_snapshot_file(dir + "/short", stream.get(), bytes.size() + 1));
+    CHECK_THROWS(stage_snapshot_file(dir + "/long", stream.get(), bytes.size() - 1));
+    CHECK_EQ(read_file(path), bytes);
+    CHECK_EQ(stage_snapshot_file(dir + "/empty", anonymous_file(dir).get(), 0), sha256_hex(""));
+}
+
 TEST(atomic_replacement_keeps_modes_under_a_private_umask_and_cleans_failed_staging) {
     namespace fs = std::filesystem;
     const auto dir = temp_dir(), path = dir + "/snapshot", other = dir + "/earlier";

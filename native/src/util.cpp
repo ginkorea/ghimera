@@ -526,6 +526,24 @@ std::string read_file_at(std::FILE* file, uint64_t offset, size_t count) {
     return part;
 }
 
+std::string stage_snapshot_file(const std::string& path, std::FILE* file, uint64_t bytes) {
+    Sha256 sha;
+    const int fd = ::open(path.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) throw std::runtime_error("cannot create snapshot member");
+    try {
+        read_exact(file, bytes, [&](std::string_view part) {
+            if (!sha.update(part)) throw std::runtime_error("SHA-256 update failed");
+            write_all(fd, part);
+        });
+        if (::fchmod(fd, 0600) || ::fsync(fd)) throw std::runtime_error("cannot sync snapshot member");
+    } catch (...) {
+        ::close(fd);
+        throw;
+    }
+    if (::close(fd)) throw std::runtime_error("cannot close snapshot member");
+    return sha.finish();
+}
+
 std::string sha256_file(std::FILE* file, uint64_t bytes) {
     Sha256 sha;
     read_exact(file, bytes, [&](std::string_view part) {

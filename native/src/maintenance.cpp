@@ -267,16 +267,14 @@ struct Inventory {
                 seek_file(file.get(), 0);
                 ++checked;
             }
-            const auto digest = sha256_file(file.get(), st.st_size);
+            const auto digest = !repack && !dest.empty()
+                                    ? stage_snapshot_file((dest / name).string(), file.get(), st.st_size)
+                                    : sha256_file(file.get(), st.st_size);
             allocated += st.st_blocks * 512;
             if (bundle) bundle->file(path, digest, st.st_size, st.st_blocks, fd);
             require(hash.update("F" + digest), "snapshot digest failure");
             if (repack && dest.empty()) repack->measure(path, st.st_size);
             else if (repack) repack->copy(path, dest / name, digest, fd, st.st_size);
-            else if (!dest.empty()) {
-                seek_file(file.get(), 0);
-                require(create_exclusive((dest / name).string(), file.get(), st.st_size), "unexpected snapshot entry");
-            }
             bytes += st.st_size;
             ++files;
         }

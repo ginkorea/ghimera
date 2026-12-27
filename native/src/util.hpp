@@ -87,6 +87,9 @@ void reset_file(std::FILE* file);
 void seek_file(std::FILE* file, uint64_t offset = 0);
 std::string read_file_at(std::FILE* file, uint64_t offset, size_t count);
 std::string sha256_file(std::FILE* file, uint64_t bytes);
+// Only inside an unpublished, private tree. The caller syncs each complete
+// directory, verifies the whole tree, then publishes it with a single rename.
+std::string stage_snapshot_file(const std::string& path, std::FILE* file, uint64_t bytes);
 void make_dirs(const std::string& path, unsigned mode = 0700);
 bool path_exists(const std::string& path);
 
