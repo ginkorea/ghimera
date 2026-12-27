@@ -49,7 +49,7 @@ cmake -S "$src" -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
 cmake --build build --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
 emulate=("$GHN_CROSS_BINUTILS/qemu-x86_64-static" -L "$GHN_SYSROOT")
 "${emulate[@]}" build/ghimera-native version
-for group in all_candidate profile_catalog profile_trigger resource_reservations waiting_schedulers \
+for group in all_candidate profile_catalog profile_trigger resource_reservations mission_archive_size waiting_schedulers \
     the_parts_a_layout a_table_s_tags a_map_of_the_text forum_growth_retains native_senders watch_alerts \
     artifact_ delegation_ profile_research_admission a_question_sent_to_the_service a_run_in_the_service \
     a_run_cut_off_with_the_service a_model_call_nobody_knows a_finished_run_goes_into_the_store \
