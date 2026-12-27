@@ -271,6 +271,33 @@ Rerun the preview after interruption or any tree change. Use
 and verified backups for archival. Neither action expires deduplication or
 approval history. Budget long-term storage for retained evidence.
 
+## Recovery on full storage
+
+On a Linux development host, build the test-only GNU link and use
+the packaged native executable for recovery. Supply the earlier
+Milestone 11 executable for receipt compatibility checks.
+
+```sh
+cmake --build BUILD --target ghn_fault_cli
+scripts/check-pressure-cuts.sh STAGE BUILD/ghn_fault_cli PREVIOUS/ghimera-native
+```
+
+This runs the [40 frozen cases](../native/tests/fixtures/resilience-pressure.json)
+without external networking. Each case reaches a boundary in the actual
+collector, fills a private 256 MiB tmpfs, verifies a failed write with
+`ENOSPC` and zero available blocks, records the point on a separate
+mount and terminates with `SIGKILL`. The kernel releases the anonymous
+file at exit. Recovery begins with space available. Each proof must be
+unique, and the original checks on items, receipts and charges still
+apply. A post-debit interruption must produce a hold and account for
+the retained unit on reconciliation.
+
+The separate `check-storage-pressure.sh`, `check-evidence-pressure.sh`
+and `check-recovery.sh` trials keep the service or command alive through
+failed writes and check its response. Use the guest trial for actual
+user quota exhaustion and interruption of the entire guest. None of
+these tests fills the host volume.
+
 ## Research retention trial
 
 Run `python scripts/benchmark_audit.py STAGE/bin/ghimera-native` for a

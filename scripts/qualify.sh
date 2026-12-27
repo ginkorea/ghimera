@@ -47,6 +47,8 @@ scripts/check-storage-pressure.sh "$work/one" | tee "$work/storage.log"
 scripts/check-recovery.sh "$work/one" | tee "$work/recovery.log"
 scripts/check-evidence-pressure.sh "$work/one" | tee "$work/evidence-pressure.log"
 cmake --build "$build" --target ghn_fault_cli --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
+scripts/check-pressure-cuts.sh "$work/one" "$build/ghn_fault_cli" "$baseline/ghimera-native" \
+    | tee "$work/pressure-cuts.log"
 binary=$work/one/bin/ghimera-native
 run_qualification_trial() {
     local log=$1 script=$2

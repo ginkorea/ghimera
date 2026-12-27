@@ -1,5 +1,9 @@
 // Linux qualification only. Interrupt the real implementation at durable boundaries.
+#include <fcntl.h>
+#include <linux/magic.h>
 #include <sqlite3.h>
+#include <sys/stat.h>
+#include <sys/vfs.h>
 #include <unistd.h>
 #include <cerrno>
 #include <csignal>
@@ -20,8 +24,26 @@ bool descriptor_matches(int fd, std::string_view pattern) {
     return n > 0 && std::string_view(path, n).find(pattern) != std::string_view::npos;
 }
 
+// Only the isolated GNU test link can take this path. The anonymous file
+// keeps the private mount full until the kernel closes it on process death.
+void exhaust() {
+    struct statfs space{};
+    const int proof = open("/pressure-proof", O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    const int fd = open("/trials", O_TMPFILE | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (proof < 0 || fd < 0 || fstatfs(fd, &space) || space.f_type != TMPFS_MAGIC ||
+        space.f_blocks * space.f_bsize != 256U * 1024 * 1024)
+        std::_Exit(70);
+    const auto remaining = static_cast<off_t>(space.f_bavail * space.f_bsize);
+    if (remaining && posix_fallocate(fd, 0, remaining)) std::_Exit(71);
+    if (pwrite(fd, "!", 1, remaining) != -1 || errno != ENOSPC || fstatfs(fd, &space) || space.f_bavail) std::_Exit(72);
+    // mkdirat also rejects a repeated cut. This separate mount survives SIGKILL.
+    if (mkdirat(proof, selected.data(), 0700)) std::_Exit(73);
+}
+
 void interrupt(std::string_view when, std::string_view event) {
-    if (!event.empty() && selected.starts_with(when) && selected.substr(when.size()) == event) std::raise(SIGKILL);
+    if (event.empty() || !selected.starts_with(when) || selected.substr(when.size()) != event) return;
+    if (std::getenv("GHN_FAULT_PRESSURE")) exhaust();
+    std::raise(SIGKILL);
 }
 
 thread_local std::string_view pending;
@@ -37,6 +59,7 @@ std::string_view boundary(sqlite3_stmt* stmt) {
     if (query.find("'artifact-import:") != query.npos && query.find("'cursor'") != query.npos) kind = "import";
     if (query.find("'artifact-download'") != query.npos) kind = "checkpoint";
     if (query.find("'api_quota_units'") != query.npos) kind = "debit";
+    if (query.find("'runs:") != query.npos && query.find(R"("receipt":)") != query.npos) kind = "receipt";
     if (query.find("'runs:") != query.npos && query.find(R"("receipt_gzip")") != query.npos) kind = "compact";
     if (query.find("'idempotency:") != query.npos && query.find("'fault-key'") != query.npos) kind = "admit";
     if (query.find("'delegation-archived'") != query.npos) kind = "archive";

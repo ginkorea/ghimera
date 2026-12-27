@@ -396,6 +396,29 @@ def coverage(work):
     )
 
 
+def pressure_cuts(path):
+    spec = json.loads((FIXTURES / "resilience-pressure.json").read_bytes())
+    cases = [f"{edge}-{event}" for event in spec["events"] for edge in spec["edges"]]
+    expected = spec["expected"]
+    data = rows(path)
+    proof = [r["exhausted_and_recovered"] for r in data if "exhausted_and_recovered" in r]
+    require(
+        len(proof) == expected["recovered"] == expected["cuts"] and proof == cases,
+        "incomplete SIGKILL under ENOSPC",
+    )
+    metered = around("debit", "return", "release")
+    debits = [r for r in data if r.get("point") in metered]
+    units = dict.fromkeys(sorted(metered), expected["units_per_other_delegation"])
+    units["after-debit"] = expected["units_after_debit_reconciliation"]
+    require(
+        len(debits) == len(metered)
+        and {r["point"]: r["units"] for r in debits} == units
+        and all(r["records"] == expected["distinct_mission_records"] for r in debits),
+        "incorrect pressure recovery charges",
+    )
+    return dict(points=proof, volume_bytes=spec["volume_bytes"], units=units)
+
+
 def recovery(work):
     cases = {}
     for name, expected in FAULTS.items():
@@ -494,6 +517,7 @@ def recovery(work):
         trigger_turnover=turnover,
         compaction=compaction,
         pressure=pressure,
+        pressure_cuts=pressure_cuts(work / "pressure-cuts.log"),
         backups=[{k: r[k] for k in keys} for r in trials],
         receiver=receiver,
         disclosure=disclosure,
