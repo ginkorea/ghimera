@@ -1,0 +1,21 @@
+{
+  "schema": "ghimera.resource-scope/1",
+  "workload": "resilience.json#mixed",
+  "duration_seconds": 61200,
+  "restart_seconds": 900,
+  "fault_interval_seconds": 7200,
+  "fault_cycles": 9,
+  "cgroup_v2": {
+    "cpu.max": "100000 100000",
+    "memory.high": "536870912",
+    "memory.max": "805306368",
+    "memory.swap.max": "0",
+    "pids.max": "128"
+  },
+  "allowed_cpus": 2,
+  "oom": 0,
+  "oom_kill": 0,
+  "pids_limit_failures": 0,
+  "interrupted_job_recovery": "same as unconfined mixed trial",
+  "endurance_gate": false
+}
