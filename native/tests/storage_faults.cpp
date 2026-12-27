@@ -91,6 +91,7 @@ int __real_renameat2(int, const char*, int, const char*, unsigned);
 int __wrap_renameat2(int from, const char* old, int to, const char* path, unsigned flags) {
     auto event = std::string_view(old).find("/.ghimera-snapshot-") != std::string_view::npos ? "publish" : "";
     if (std::string_view(old).ends_with(".prepared") && std::string_view(path).ends_with(".json")) event = "release";
+    if (std::string_view(old).ends_with(".json") && std::string_view(path).ends_with(".retired")) event = "retire";
     interrupt("before-", event);
     int result = __real_renameat2(from, old, to, path, flags);
     if (!result) interrupt("after-", event);
