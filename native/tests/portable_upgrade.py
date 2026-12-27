@@ -1,0 +1,222 @@
+"""Exercise migration and rollback using separate installations and a real old executable."""
+
+import argparse
+import gzip
+import json
+import os
+import shutil
+import signal
+import subprocess
+from pathlib import Path
+
+import test_watch_command as watches
+from portable_trial import SHARED, deliver, enable, objects, policy, watch_grant
+
+SOURCE = "outlet_fetch"
+
+
+def cut(tool, point, *arguments):
+    done = subprocess.run(
+        [tool, *arguments], capture_output=True, env=dict(os.environ, GHN_FAULT=point), timeout=20
+    )
+    assert done.returncode == -signal.SIGKILL, (point, done.returncode, done.stdout, done.stderr)
+
+
+def inspect(b, recipe, prior, *options):
+    (state,) = b.call(
+        "preflight",
+        "--inspect-state",
+        b.root / "state",
+        "--out",
+        b.root / "out",
+        "--prior-out",
+        prior,
+        "--allow-sources",
+        SOURCE,
+        "--decisions",
+        b.root / "decisions.toml",
+        "--raw-store",
+        *options,
+        recipe,
+    )
+    return state["migration"]
+
+
+def legacy(b, binary, recipe, remote):
+    watches.BINARY = binary
+    (first,) = b.call("run", *b.options(), "--raw-store", recipe)
+    b.page("https://one.test/a", SHARED["original"].format(edition="X"))
+    (second,) = b.call("run", *b.options(), "--raw-store", recipe)
+    assert first["feed"]["written"] == second["feed"]["written"] == 1
+    spool = b.root / "out"
+    prior = Path(first["feed"]["batches"][0]["keys"][0]["key"])
+    for name in [prior, *[i.relative_to(spool) for i in (spool / "external/raw").rglob("*.gz")]]:
+        (remote / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(spool / name, remote / name)
+    (spool / ".shipped" / prior).parent.mkdir(parents=True)
+    (spool / prior).rename(spool / ".shipped" / prior)
+    return prior
+
+
+def transfer(b, config, apply=False):
+    args = ("publish", "transfer", config, SOURCE)
+    (report,) = b.call(*args)
+    assert report["applicable"], report
+    if apply:
+        (result,) = b.call(*args, "--apply", report["review_sha256"])
+        assert result.pop("applied") and result == {
+            k: v for k, v in report.items() if k != "applied"
+        }
+    return report
+
+
+def migration(current, old, fault, point):
+    with watches.bench() as b:
+        remote = b.root / "receiver"
+        remote.mkdir(mode=0o700)
+        recipe = b.watch("harbour")
+        prior = legacy(b, old, recipe, remote)
+        watches.BINARY = current
+        spool = b.root / "out"
+        good = (remote / prior).read_bytes()
+        (remote / prior).write_bytes(b"x" * len(good))
+        damaged = inspect(b, recipe, remote)
+        assert not damaged["ready_to_switch"] and damaged["sources"][SOURCE]["uncertain"] == 1
+        (remote / prior).write_bytes(good)
+        initial = inspect(b, recipe, remote)
+        source = initial["sources"][SOURCE]
+        assert (
+            not initial["ready_to_switch"]
+            and source["verified_deliveries"] == source["unshipped_batches"] == 1
+            and not source["uncertain"]
+        )
+        c = enable(
+            b,
+            policy(
+                b.root,
+                "migrating",
+                [dict(id="news", directory=str(remote))],
+                [watch_grant(b, recipe)],
+            ),
+        )
+        (bad,) = b.call("publish", "transfer", c, SOURCE, "--apply", "0" * 64, code=1)
+        assert bad["reason"] == "transfer_review_required"
+        review = transfer(b, c)
+        assert review["admit"] == 1 and review["archive"] == 0
+        if point.endswith(("transfer", "publication-queue")):
+            cut(fault, point, "publish", "transfer", c, SOURCE, "--apply", review["review_sha256"])
+        (status,) = b.call("publish", "status", c)
+        if not status["publication"]["pending"]:
+            assert transfer(b, c, True)["admit"] == 1
+        else:
+            assert point.startswith("after-")
+        (held,) = b.call("publish", "transfer", c, SOURCE)
+        assert not held["applicable"] and not held["ready_to_switch"]
+        if point.endswith(
+            ("publication-intent", "completion", "publication-exposed", "publication-verified")
+        ):
+            cut(fault, point, "publish", "run", c)
+        (drain,) = b.call("publish", "run", c)
+        assert drain["publication"]["pending"] == 0
+        pending = transfer(b, c)
+        assert pending["archive"] == 1 and not pending["admit"] and not pending["ready_to_switch"]
+        if point.endswith("archive-batch"):
+            cut(fault, point, "publish", "transfer", c, SOURCE, "--apply", pending["review_sha256"])
+        if not transfer(b, c)["ready_to_switch"]:
+            assert transfer(b, c, True)["archive"] == 1
+        assert transfer(b, c)["ready_to_switch"]
+        published = deliver(b, c, recipe, "changed", "Y")
+        (drain,) = b.call("publish", "run", c)
+        assert drain["verified"] == 1
+        complete = transfer(b, c, True)
+        assert complete["archive"] == 1 and not complete["admit"]
+        assert transfer(b, c)["ready_to_switch"]
+        stream = remote / "portable/v1/migrating/news"
+        b.call("publish", "verify", stream, "--through", "2")
+        deliveries = [
+            json.loads(p.read_text()) for p in sorted((stream / "complete").glob("*.json"))
+        ]
+        assert len(deliveries) == 2 and deliveries[-1]["delivery_id"] == published
+        items = [json.loads(gzip.decompress(good))]
+        for m in deliveries:
+            items.append(json.loads(gzip.decompress(objects(stream, m)[m["objects"][0]["name"]])))
+        assert [r["version"] for r in items] == [1, 2, 3] and len(
+            {r["item_id"] for r in items}
+        ) == 1
+        assert len(list((spool / ".shipped").rglob("*.items.jsonl.gz"))) == 3
+        watches.BINARY = old
+        (unchanged,) = b.call("run", *b.options(), "--raw-store", recipe)
+        assert unchanged["feed"]["written"] == 0
+        b.page("https://one.test/a", SHARED["original"].format(edition="Z"))
+        (edited,) = b.call("run", *b.options(), "--raw-store", recipe)
+        (new,) = edited["feed"]["batches"]
+        (live,) = list((spool / "external").rglob("*.items.jsonl.gz"))
+        assert (
+            live == spool / new["keys"][0]["key"]
+            and json.loads(gzip.decompress(live.read_bytes()))["version"] == 4
+        )
+        watches.BINARY = current
+        again = inspect(b, recipe, remote, "--publication", c)["sources"][SOURCE]
+        assert (
+            again["verified_deliveries"] == 3
+            and again["unshipped_batches"] == 1
+            and again["uncertain"] == 0
+        )
+
+
+def queued(current, old):
+    with watches.bench() as b:
+        watches.BINARY = old
+        recipe = b.watch("queued")
+        out = b.root / "out"
+        out.mkdir(mode=0o700)
+        remote = b.root / "receiver"
+        remote.mkdir(mode=0o700)
+        blocked = out / "external"
+        blocked.write_text("outage")
+        (failed,) = b.call("run", *b.options(), recipe)
+        assert failed["feed"]["delivery_pending"]
+        watches.BINARY = current
+        assert inspect(b, recipe, remote)["sources"][SOURCE]["queued_records"] == 1
+        blocked.unlink()
+        c = enable(
+            b,
+            policy(
+                b.root,
+                "upgrade",
+                [dict(id="news", directory=str(remote))],
+                [watch_grant(b, recipe)],
+            ),
+        )
+        (review,) = b.call("publish", "transfer", c, SOURCE)
+        assert not review["applicable"]
+        watches.BINARY = old
+        (drain,) = b.call("run", *b.options(), recipe)
+        assert drain["feed"]["written"] == 1
+        watches.BINARY = current
+        assert inspect(b, recipe, remote)["sources"][SOURCE]["unshipped_batches"] == 1
+        (pending,) = b.call("publish", "status", c)
+        assert pending["publication"]["pending"] == 0
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("current")
+    parser.add_argument("previous")
+    parser.add_argument("fault")
+    args = parser.parse_args()
+    queued(args.current, args.previous)
+    for event in (
+        "transfer",
+        "publication-queue",
+        "archive-batch",
+        "publication-intent",
+        "completion",
+        "publication-exposed",
+        "publication-verified",
+    ):
+        for side in ("before-", "after-"):
+            migration(args.current, args.previous, args.fault, side + event)
+    print(
+        "OK old outbox, destination substitution, 14 process cuts, rollback and edit after resume"
+    )

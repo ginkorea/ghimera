@@ -28,11 +28,16 @@ public:
     void install(const Policy&);
     void check(const Policy&) const;
     bool installed() const;
+    bool legacy_watch() const;
+    std::map<std::string, long long> pending_runs() const;
     Backlog pending() const;
     std::string enqueue(Manifest manifest, const Policy&);
     json::Value status(const Limits&) const;
     std::vector<std::string> due(int limit) const;
     Ticket ticket(const std::string& id) const;
+    void each(const std::function<void(const Ticket&)>& visit, const std::string& source = {}) const;
+    std::map<std::string, long long> local_queues() const;
+    bool open_feed(const std::string& source) const;
     void begin(const Ticket&);
     void published(const Ticket&);
     void verified(const Ticket&);

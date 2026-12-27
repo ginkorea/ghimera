@@ -57,6 +57,7 @@
 //                          whose document_config_sha256 is this file's digest, and PDFs where no worker reads them)
 #include "publication_command.hpp"
 #include "publication_feed.hpp"
+#include "publication_migration.hpp"
 #include "publication_research.hpp"
 #include "delegated_evidence.hpp"
 #include "artifact_policy.hpp"
@@ -154,7 +155,7 @@ void on_signal(int) { g_stop = true; }
 struct Options {
     std::string state, out, s3_bucket, s3_region, s3_endpoint, prefix = names().prefix, egress, specs_dir;
     std::string person_ruling, worker, record, replay, socket, media_admissions, tor_proxy, search, store, records;
-    std::string preflight_state, run_id, requests_dir, watch_out, publication_file;
+    std::string preflight_state, run_id, requests_dir, watch_out, publication_file, prior_out;
     std::string service, delivery_queue, credentials, worker_pool, sealed_pages, source_versions, browser, attended_browser, documents, gateway;
     std::vector<std::string> decisions, specs, allow_sources, watch_request_sources;
     std::map<std::string, std::string> source_prefixes;
@@ -223,6 +224,7 @@ Options parse(int argc, char** argv, int start, bool preflight = false) {
             return argv[++i];
         };
         if (a == "--state") o.state = next();
+        else if (a == "--prior-out" && preflight) o.prior_out = next();
         else if (a == "--inspect-state" && preflight) o.preflight_state = next();
         else if (a == "--out") o.out = next();
         else if (a == "--s3-bucket") o.s3_bucket = next();
@@ -322,6 +324,8 @@ Options parse(int argc, char** argv, int start, bool preflight = false) {
         throw std::invalid_argument("--checkpoint-standing-on-stop requires --parallel-standing-sources and local --out");
     if (o.ptt_origin_spool && (o.out.empty() || !o.s3_bucket.empty()))
         throw std::invalid_argument("--ptt-origin-evidence private-spool requires local --out");
+    if (!o.prior_out.empty() && (o.preflight_state.empty() || (o.out.empty() && o.watch_out.empty())))
+        throw std::invalid_argument("--prior-out requires --inspect-state and the local --out or --watch-out");
     if (!o.publication_file.empty() && !o.local_spool())
         throw std::invalid_argument("--publication requires local --out");
     if (!o.delivery_queue.empty() && (!o.out.empty() || !o.s3_bucket.empty()))
@@ -364,7 +368,8 @@ bool pending_prefix_change(State& state, const Options& options, const std::stri
     if (!options.local_spool()) return false;
     const auto previous = state.control_get("standing_spool_prefix", source).value_or(options.prefix);
     return previous != options.standing_prefix(source) &&
-           (state.has_pending_standing_delivery(source) || standing_batches_in_spool(options.out, previous + source));
+           (state.has_pending_standing_delivery(source) || publication::Ledger(state).open_feed(source) ||
+            standing_batches_in_spool(options.out, previous + source));
 }
 
 json::Value rss_line() {
@@ -1075,9 +1080,14 @@ struct Core {
         // The runner flushes intermediate arrays to bound memory. The outbox owns the payload.
         ro.on_items = [](auto&&, auto&&) {};
         json::Value taken_over, recovered;
-        if (!private_store)
+        if (!private_store) {
+            // Pre-existing Python outbox rows predate publication review.
+            auto prior = sc;
+            prior.publication_pin.clear();
+            FeedSink compatibility(std::move(prior), destination, *state, run_decisions);
             taken_over = take_over_archive(*state, spec, run_decisions, watch_files.has_value(),
-                                           [&](const json::Value& item) { sink.stage(source, item, {}, RawBody{}); });
+                                           [&](const json::Value& item) { compatibility.stage(source, item, {}, RawBody{}); });
+        }
         drain(true);
         if (!publication_hold.empty())
             return error_line(publication_hold, "resolve the prior publication before collecting");
@@ -1707,8 +1717,12 @@ int cmd_preflight(const Options& o) {
     if (!o.publication_file.empty())
         publishing = publication::open(o.publication_file, o.preflight_state.empty() ? o.state : o.preflight_state, o.out);
     std::unique_ptr<State> state;
+    bool legacy_watch = false;
     if (!o.preflight_state.empty()) {
-        try { state = std::make_unique<State>(o.preflight_state, false, true); }
+        try {
+            state = std::make_unique<State>(o.preflight_state, false, true);
+            legacy_watch = publication::Ledger(*state).legacy_watch();
+        }
         catch (const std::exception&) { ready = false; }
     }
     auto checks = json::Value::array();
@@ -1719,7 +1733,8 @@ int cmd_preflight(const Options& o) {
             const auto spec = load_spec_file(path);
             if (publishing) publication::preflight(*publishing, "standing", spec, o.raw_store || spec.publisher_articles);
             const auto* standing = preflight_refusal(o, spec, capabilities, false);
-            const bool prefix_pending = !standing && state && pending_prefix_change(*state, o, spec.record_source);
+            const bool prefix_pending = !standing && state && !legacy_watch &&
+                                        pending_prefix_change(*state, o, spec.record_source);
             if (prefix_pending) standing = "standing_prefix_change_pending";
             const auto* mission = preflight_refusal(o, spec, capabilities, true);
             auto routes = check_recipe_routes(spec, decisions);
@@ -1780,7 +1795,12 @@ int cmd_preflight(const Options& o) {
     if (!o.preflight_state.empty()) {
         try {
             if (!state) throw std::runtime_error("saved state unavailable");
-            result.set("saved_collections", inspect_saved_collections(*state, o, capabilities, decisions, ready));
+            result.set("saved_collections", legacy_watch ? json::Value::array() :
+                           inspect_saved_collections(*state, o, capabilities, decisions, ready));
+            result.set("watch_only_state", legacy_watch);
+            publication::Ledger ledger(*state);
+            result.set("migration", publication::preview(ledger, o.out, o.prior_out,
+                                                         publishing ? &*publishing : nullptr, o.watch_out));
         }
         catch (const std::exception&) {
             result.set("state_refusal", "saved_state_unavailable");

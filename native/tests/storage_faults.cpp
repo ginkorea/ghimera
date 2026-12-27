@@ -51,11 +51,16 @@ std::string_view boundary(sqlite3_stmt* stmt) {
     std::string_view sql(sqlite3_sql(stmt));
     if (sql.starts_with("INSERT INTO native_outbox(")) return "enqueue";
     if (sql.starts_with("DELETE FROM native_outbox WHERE")) return "ack";
+    if (sql.starts_with("INSERT INTO publication_queue(")) return "publication-queue";
+    if (sql.starts_with("UPDATE publication_queue SET status='sending'")) return "publication-intent";
+    if (sql.starts_with("UPDATE publication_queue SET status='published'")) return "publication-exposed";
+    if (sql.starts_with("UPDATE publication_queue SET status='verified'")) return "publication-verified";
     if (!sql.starts_with("INSERT INTO native_control(")) return {};
     auto* expanded = sqlite3_expanded_sql(stmt);
     if (!expanded) return {};
     std::string_view query(expanded);
     std::string_view kind;
+    if (query.find("'publication-transfer'") != query.npos) kind = "transfer";
     if (query.find("'artifact-import:") != query.npos && query.find("'cursor'") != query.npos) kind = "import";
     if (query.find("'artifact-download'") != query.npos) kind = "checkpoint";
     if (query.find("'api_quota_units'") != query.npos) kind = "debit";
@@ -116,6 +121,7 @@ int __wrap_fsync(int fd) {
 int __real_renameat2(int, const char*, int, const char*, unsigned);
 int __wrap_renameat2(int from, const char* old, int to, const char* path, unsigned flags) {
     auto event = std::string_view(old).find("/.ghimera-snapshot-") != std::string_view::npos ? "publish" : "";
+    if (std::string_view(path).find("/.shipped/") != std::string_view::npos) event = "archive-batch";
     if (std::string_view(old).ends_with(".prepared") && std::string_view(path).ends_with(".json")) event = "release";
     if (std::string_view(old).ends_with(".json") && std::string_view(path).ends_with(".retired")) event = "retire";
     interrupt("before-", event);
@@ -136,6 +142,8 @@ int __wrap_linkat(int from, const char* old, int to, const char* path, int flags
 int __real_link(const char*, const char*);
 int __wrap_link(const char* from, const char* dest) {
     auto event = std::string_view(dest).ends_with(".items.jsonl.gz") ? "deliver" : "";
+    if (std::string_view(dest).ends_with(".json") && !std::string_view(dest).ends_with("/producer.json"))
+        event = "completion";
     interrupt("before-", event);
     int result = __real_link(from, dest);
     if (!result) interrupt("after-", event);

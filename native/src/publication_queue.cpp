@@ -198,6 +198,82 @@ Ticket Ledger::ticket(const std::string& id) const {
     return t;
 }
 
+bool Ledger::legacy_watch() const {
+    std::lock_guard lock(state_.mu_);
+    if (state_.has_column("native_control", "value")) return false;
+    require(!state_.has_column("native_outbox", "items") && !installed() &&
+                state_.has_column("items", "content_sha256") && state_.has_column("pages", "body_sha256") &&
+                state_.has_column("cursors", "next_url") && state_.has_column("hosts", "blocked_reason"),
+            "invalid_watch_state");
+    return true;
+}
+
+std::map<std::string, long long> Ledger::pending_runs() const {
+    std::lock_guard lock(state_.mu_);
+    std::map<std::string, long long> counts;
+    if (state_.has_column("archive_delivery_runs", "receipt")) {
+        Sql rows(state_.db_, "SELECT coalesce(json_extract(receipt,'$.record_source'),'unknown'),count(*) FROM "
+                             "archive_delivery_runs GROUP BY 1");
+        while (rows.step())
+            counts[rows.bytes(0)] += rows.number(1);
+    }
+    return counts;
+}
+
+std::map<std::string, long long> Ledger::local_queues() const {
+    std::lock_guard lock(state_.mu_);
+    std::map<std::string, long long> counts;
+    if (state_.has_column("native_outbox", "items")) {
+        Sql rows(state_.db_,
+                 "SELECT source,sum(json_array_length(items)-item_offset) FROM native_outbox GROUP BY source");
+        while (rows.step())
+            counts[rows.bytes(0)] += rows.number(1);
+    }
+    if (state_.has_column("archive_delivery_items", "payload")) {
+        Sql rows(state_.db_, "SELECT coalesce(json_extract(payload,'$.record_source'),'unknown'),count(*) FROM "
+                             "archive_delivery_items GROUP BY 1");
+        while (rows.step())
+            counts[rows.bytes(0)] += rows.number(1);
+    }
+    return counts;
+}
+
+bool Ledger::open_feed(const std::string& source) const {
+    std::lock_guard lock(state_.mu_);
+    if (!installed()) return false;
+    Sql row(state_.db_, "SELECT 1 FROM publication_queue WHERE status <> 'verified' AND source=? AND mode IN "
+                        "('standing','request') LIMIT 1");
+    return row.text(source).step();
+}
+
+void Ledger::each(const std::function<void(const Ticket&)>& visit, const std::string& source) const {
+    if (!installed()) return;
+    // Finish the SQLite statement before starting any potentially slow readback.
+    long long cursor = 0, last = 0;
+    {
+        std::lock_guard lock(state_.mu_);
+        Sql row(state_.db_, "SELECT coalesce(max(rowid),0) FROM publication_queue");
+        require(row.step(), "missing_queue");
+        last = row.number(0);
+    }
+    while (cursor < last) {
+        std::vector<std::string> ids;
+        {
+            std::lock_guard lock(state_.mu_);
+            Sql rows(state_.db_, "SELECT rowid,delivery FROM publication_queue WHERE rowid>? AND rowid<=? AND (?='' OR "
+                                 "source=?) ORDER BY rowid LIMIT 128");
+            rows.integer(cursor).integer(last).text(source).text(source);
+            while (rows.step()) {
+                cursor = rows.number(0);
+                ids.push_back(rows.bytes(1));
+            }
+        }
+        if (ids.empty()) break;
+        for (const auto& id : ids)
+            visit(ticket(id));
+    }
+}
+
 void Ledger::begin(const Ticket& t) {
     std::lock_guard lock(state_.mu_);
     Sql(state_.db_, "UPDATE publication_queue SET status='sending',attempts=attempts+1,retry_at=0,reason=''"

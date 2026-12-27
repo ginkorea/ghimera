@@ -4,6 +4,7 @@
 #include <ostream>
 
 #include "publication_worker.hpp"
+#include "publication_migration.hpp"
 #include "collector_lease.hpp"
 #include "record_json.hpp"
 #include "spec.hpp"
@@ -42,6 +43,11 @@ int command(const std::vector<std::string>& args, const std::atomic<bool>& stop,
     try {
         if (!args.empty() && args.front() == "verify") {
             out << json::dump(check_stream(args)) << '\n';
+            return 0;
+        }
+        if (!args.empty() && args[0] == "transfer") {
+            require(args.size() == 3 || (args.size() == 5 && args[3] == "--apply"), "usage");
+            out << json::dump(transfer(Policy::load(args[1]), args[2], args.size() == 5 ? args[4] : "")) << '\n';
             return 0;
         }
         require(args.size() == 2 || (args.size() == 3 && (args[0] == "approve" || args[0] == "reconcile")), "usage");
@@ -100,7 +106,8 @@ int command(const std::vector<std::string>& args, const std::atomic<bool>& stop,
     if (code == "usage")
         error.set("usage", "publish recipe|request FILE | verify STREAM [--after N] [--through N] | "
                            "prepare|review|check|status CONFIG | "
-                           "approve CONFIG SHA256 | run|serve CONFIG | reconcile CONFIG DELIVERY_ID");
+                           "approve CONFIG SHA256 | transfer CONFIG SOURCE [--apply SHA256] | run|serve CONFIG | "
+                           "reconcile CONFIG DELIVERY_ID");
     out << json::dump(error) << '\n';
     return 1;
 }
