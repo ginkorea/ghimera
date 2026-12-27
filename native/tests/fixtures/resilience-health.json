@@ -1,0 +1,16 @@
+{
+  "schema": "ghimera.retained-size/1",
+  "workload": "resilience-arrivals.json",
+  "sizes": [0, 256, 2048],
+  "private_originals": [0, 512, 4096],
+  "active": 3,
+  "repeated_reads": 21,
+  "extra_after_restart": 1,
+  "final_admissions": 2049,
+  "final_originals": 4098,
+  "source_site_cycle": ["one", "two", "three"],
+  "logical_bytes": "sum of non-symlink regular files below state/missions",
+  "admitted_keys_survive_restart": true,
+  "repeated_requests": 0,
+  "pending_after_drain": 0
+}
