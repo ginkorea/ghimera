@@ -50,7 +50,11 @@ cmake --build build --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
 emulate=("$GHN_CROSS_BINUTILS/qemu-x86_64-static" -L "$GHN_SYSROOT")
 "${emulate[@]}" build/ghimera-native version
 for group in all_candidate profile_catalog profile_trigger resource_reservations waiting_schedulers \
-    the_parts_a_layout a_table_s_tags a_map_of_the_text forum_growth_retains native_senders watch_alerts; do
+    the_parts_a_layout a_table_s_tags a_map_of_the_text forum_growth_retains native_senders watch_alerts \
+    artifact_ delegation_ profile_research_admission a_question_sent_to_the_service a_run_in_the_service \
+    a_run_cut_off_with_the_service a_model_call_nobody_knows a_finished_run_goes_into_the_store \
+    delivery_reconciliation a_delivery_has_the_python a_queued_result_survives a_copy_that_arrived \
+    a_result_whose_copy_is_gone a_failed_delivery_waits removal_by_age private_storage_refuses; do
     "${emulate[@]}" build/ghn_tests "$group" 2>&1 | tee "$group.log"
     grep -Eq '^[1-9][0-9]* tests, 0 failures$' "$group.log"
 done

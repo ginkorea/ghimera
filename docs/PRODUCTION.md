@@ -37,7 +37,18 @@ command first. Supply a second argument pointing to a saved `packages`
 directory for offline rebuilds. Keep the signed RPM set and verify its
 checksum manifest independently. This procedure extracts a separate sysroot,
 runs selected tests under QEMU user emulation and exercises the service,
-scheduled recovery and restoration. Measure throughput on physical hardware.
+scheduled recovery, delegated acquisition, research restart and settlement.
+To check a relocated archive in both architectures on this machine, use
+the [isolated restore drill](RESILIENCE.md#backup-and-restore) with
+
+```sh
+cross=gate-work/check-x86
+python native/tests/control_upgrade.py STAGE/bin/ghimera-native PREVIOUS/ghimera-native \
+  --isolated --alternate "$cross/build/ghimera-native" \
+  "$cross/tools/usr/bin/qemu-x86_64-static" "$cross/sysroot"
+```
+
+Measure throughput and endurance on physical hardware.
 
 ## Install on a dedicated host
 
