@@ -13,11 +13,11 @@ const auto selected = []() -> std::string_view {
     return {};
 }();
 
-bool snapshot_file(int fd) {
+bool descriptor_matches(int fd, std::string_view pattern) {
     char name[64], path[4096];
     std::snprintf(name, sizeof name, "/proc/self/fd/%d", fd);
     auto n = readlink(name, path, sizeof path);
-    return n > 0 && std::string_view(path, n).find("/.ghimera-snapshot-") != std::string_view::npos;
+    return n > 0 && std::string_view(path, n).find(pattern) != std::string_view::npos;
 }
 
 void interrupt(std::string_view when, std::string_view event) {
@@ -45,7 +45,7 @@ std::string_view boundary(sqlite3_stmt* stmt) {
 extern "C" {
 ssize_t __real_write(int, const void*, size_t);
 ssize_t __wrap_write(int fd, const void* data, size_t size) {
-    if (!snapshot_file(fd)) return __real_write(fd, data, size);
+    if (!descriptor_matches(fd, "/.ghimera-snapshot-")) return __real_write(fd, data, size);
     if (selected == "quota" || selected == "size") {
         errno = selected == "quota" ? EDQUOT : EFBIG;
         return -1;
@@ -58,10 +58,12 @@ ssize_t __wrap_write(int fd, const void* data, size_t size) {
 
 int __real_fsync(int);
 int __wrap_fsync(int fd) {
-    if (!snapshot_file(fd)) return __real_fsync(fd);
-    interrupt("before-", "sync");
+    const bool reclaim = selected.ends_with("reclaim") && descriptor_matches(fd, "/originals");
+    if (!reclaim && !descriptor_matches(fd, "/.ghimera-snapshot-")) return __real_fsync(fd);
+    const auto event = reclaim ? "reclaim" : "sync";
+    interrupt("before-", event);
     int result = __real_fsync(fd);
-    if (!result) interrupt("after-", "sync");
+    if (!result) interrupt("after-", event);
     return result;
 }
 

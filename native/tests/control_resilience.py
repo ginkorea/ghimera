@@ -2,8 +2,11 @@
 
 import argparse
 import contextlib
+import fcntl
+import hashlib
 import json
 import os
+import shutil
 import signal
 import sqlite3
 import subprocess
@@ -53,6 +56,78 @@ def verified_backup(cli, injected):
             for snapshot in (good, dest):
                 assert maintenance(cli, "verify", snapshot, digest)["sha256"] == digest
             print(json.dumps(dict(point=point, verified=True)), flush=True)
+
+
+@contextlib.contextmanager
+def fenced(f):
+    """Assemble the strict, quiescent bundle layout without changing persisted absolute paths."""
+    root = f.root / "installation"
+    root.mkdir(mode=0o700, exist_ok=True)
+    authority = root / "authority"
+    authority.mkdir(mode=0o700, exist_ok=True)
+    shutil.copyfile(f.root / "decisions.toml", authority / "decisions.toml")
+    names = ("state", "out", "research", "runs", "originals")
+    for name in names:
+        folder = f.root / name
+        folder.mkdir(mode=0o700, exist_ok=True)
+        folder.rename(root / name)
+    try:
+        yield root
+    finally:
+        for name in names:
+            (root / name).rename(f.root / name)
+
+
+def refused(binary, *args):
+    proc = subprocess.run([binary, "maintenance", "bundle", *args], capture_output=True, timeout=10)
+    assert proc.returncode > 0, (args, proc.stdout)
+
+
+def reclaim(cli, injected, point):
+    with fixture(cli) as f:
+        f.settings()
+        f.free("one")
+        with f.running():
+            job = f.mission("one")
+            f.reach(job, "completed")
+            f.items(job)
+        with fenced(f) as root:
+            store = root / "originals"
+            body = b"retained publication" * 4096
+            published = store / hashlib.sha256(body).hexdigest()
+            published.write_bytes(body)
+            files = [store / (".partial-" + c * 64) for c in "abc"]
+            files[0].write_bytes(body)
+            files[1].hardlink_to(published)
+            files[2].write_bytes(body[:99])
+            command = ("bundle", "reclaim", root)
+            plan = maintenance(cli, *command)
+            assert plan["reclaimable_logical_bytes"] == len(body)
+            assert plan["retained_partial_files"] == 1 and plan["redundant_partial_files"] == 2
+            apply = (*command, plan["sha256"], "--apply")
+            with files[0].open("rb") as locked:
+                fcntl.flock(locked, fcntl.LOCK_EX)
+                refused(cli, *apply[1:])
+                assert all(path.exists() for path in files)
+            result = subprocess.run(
+                [injected, "maintenance", *apply],
+                env=dict(os.environ, GHN_FAULT=point),
+                capture_output=True,
+                timeout=10,
+            )
+            assert result.returncode == -signal.SIGKILL, result
+            assert not files[0].exists() and files[1].exists()
+            refused(cli, *apply[1:])
+            revised = maintenance(cli, *command)
+            assert revised["redundant_partial_files"] == 1
+            assert revised["reclaimable_logical_bytes"] == 0
+            maintenance(cli, *command, revised["sha256"], "--apply")
+            check = maintenance(cli, *command)
+            assert check["redundant_partial_files"] == 0 and check["retained_partial_files"] == 1
+            assert not files[1].exists() and published.read_bytes() == body
+            assert files[2].read_bytes() == body[:99]
+            assert len(read_items(root / "state" / "missions")) == 2
+            print(json.dumps(dict(point=point, retained=1, reclaimed=2)), flush=True)
 
 
 def totals(f):
@@ -108,8 +183,20 @@ def delegated(cli, injected, point):
         _, catalog["sites"]["port"] = alternate(f, rule)
         file.write_text(json.dumps(catalog))
         start = "profiles/study/start"
+        if point == "after-debit":
+            f.binary = cli
+            with f.running(*options):
+                approve(f, file, catalog)
+            assert totals(f) == 0
+            with fenced(f) as root:
+                snapshot, dest = f.root / "before-debit", f.root / "rollback"
+                digest = maintenance(cli, "bundle", "backup", root, snapshot, "--apply")["sha256"]
+                restore = ("restore", snapshot, dest, digest, "--current", root)
+                token = maintenance(cli, "bundle", *restore)["review_digest"]
+            f.binary = injected
         with patch.dict(os.environ, GHN_FAULT=point), f.running(*options) as proc:
-            approve(f, file, catalog)
+            if point != "after-debit":
+                approve(f, file, catalog)
             payload = dict(
                 revision=request(f.sock, "profiles/study")["revision"],
                 idempotency_key="fault-key",
@@ -118,6 +205,15 @@ def delegated(cli, injected, point):
             job = request(f.sock, start, payload, 202)
             assert proc.wait(timeout=15) == -signal.SIGKILL
         f.binary = cli
+        if point == "after-debit":
+            assert totals(f) == 1
+            with fenced(f):
+                assert maintenance(cli, "bundle", "verify", snapshot, digest)["sha256"] == digest
+                stale = maintenance(cli, "bundle", *restore)
+                assert stale["refusal"] == "current_state_diverged" and "review_digest" not in stale
+                refused(cli, *restore, "--reconciled", token, "--apply")
+                assert not dest.exists()
+            assert totals(f) == 1
         if point.endswith(("return", "release")):
             prefix = f.root / "research" / job["run_id"]
             assert not prefix.with_suffix(".output").exists()
@@ -169,6 +265,7 @@ def main():
     cli, injected = str(args.packaged.resolve()), str(args.instrumented.resolve())
     for case in args.cases or (
         "backup",
+        "reclaim",
         "admit",
         "enqueue",
         "deliver",
@@ -181,6 +278,8 @@ def main():
             verified_backup(cli, injected)
             continue
         test = delegated if case in ("debit", "return", "release") else acquisition
+        if case == "reclaim":
+            test = reclaim
         for edge in ("before-", "after-"):
             test(cli, injected, edge + case)
 
