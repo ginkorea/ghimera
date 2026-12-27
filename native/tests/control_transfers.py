@@ -107,6 +107,8 @@ def trial(binary, injected, point):
         with patch.dict(os.environ, GHIMERA_ARTIFACT_STORE=str(store)):
             variation = point in ("substitute", "expired", "ignored")
             target = "after-checkpoint" if variation else point
+            if point == "stale-final":
+                target = "after-original"
             with (
                 patch.dict(os.environ, GHN_FAULT=target),
                 f.running(*options, replay=False) as proc,
@@ -118,13 +120,20 @@ def trial(binary, injected, point):
                 else:
                     assert proc.wait(timeout=30) == -signal.SIGKILL
             assert not read_items(f.root / "out")
-            assert published.exists() == (point == "after-original")
+            assert published.exists() == (target == "after-original")
             prefix = checkpoint(f)
             offsets = FILM["offsets"]
-            expected = offsets.copy() if point in ("before-original", "after-original") else [0]
+            publication = target in ("before-original", "after-original")
+            expected = offsets.copy() if publication else [0]
             assert server.calls == expected
             (part,) = store.glob(".partial-*")
-            if target == "after-checkpoint":
+            if publication:
+                assert prefix["offset"] == offsets[-1] and prefix["etag"] == FILM["etag"]
+                if point == "stale-final":
+                    assert part.samefile(published)
+                    trusted = server.video
+                    server.video = trusted[:-1] + bytes([trusted[-1] ^ 1])
+            elif target == "after-checkpoint":
                 assert prefix["offset"] == CHUNK and prefix["etag"] == FILM["etag"]
                 assert prefix["prefix"] == sha(sha(server.video[:CHUNK]).encode())
                 if point == "after-checkpoint":
@@ -141,6 +150,14 @@ def trial(binary, injected, point):
                 idle(f, watch)
                 if len(server.calls) == len(expected):
                     f.act(watch, "run_now", key="resume")
+                    idle(f, watch)
+                if point == "stale-final":
+                    expected.append(offsets[-1])
+                    assert server.calls == expected and not read_items(f.root / "out")
+                    assert "artifact_digest_mismatch" in str(receipt(f, watch)["refusals"])
+                    assert published.read_bytes() == trusted
+                    server.video = trusted
+                    f.act(watch, "run_now", key="trusted")
                     idle(f, watch)
                 if point in ("expired", "ignored"):
                     expected.append(CHUNK)
@@ -159,8 +176,10 @@ def trial(binary, injected, point):
                     idle(f, watch)
                 if point == "substitute":
                     assert "artifact_checkpoint_discarded" in str(receipt(f, watch))
-                resume = point in ("after-checkpoint", "ignored")
-                expected.extend(offsets[1:] if resume else offsets)
+                first = 1 if point in ("after-checkpoint", "ignored") else 0
+                if publication and point != "stale-final":
+                    first = len(offsets) - 1
+                expected.extend(offsets[first:])
                 assert server.calls == expected, (point, server.calls, expected)
                 (record,) = read_items(f.root / "out")
                 assert (
@@ -189,5 +208,12 @@ if __name__ == "__main__":
         for kind in ("append", "flush", "checkpoint", "original")
         for prefix in ("before-", "after-")
     ]
-    for case in args.cases or [*edges, "quota-original", "substitute", "expired", "ignored"]:
+    for case in args.cases or [
+        *edges,
+        "quota-original",
+        "substitute",
+        "expired",
+        "ignored",
+        "stale-final",
+    ]:
         trial(str(args.binary.resolve()), str(args.instrumented.resolve()), case)

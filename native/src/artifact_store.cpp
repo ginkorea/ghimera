@@ -110,22 +110,20 @@ void download(Session& s) {
     struct stat st{};
     ensure(fd.fd >= 0 && !flock(fd.fd, LOCK_EX | LOCK_NB) && !fstat(fd.fd, &st) && regular(fd.fd, st.st_size),
            "artifact_storage_unavailable");
-    if (st.st_nlink != 1) {
-        // A crash can leave both names after publication. Never truncate the published inode.
+    const bool linked = st.st_nlink != 1;
+    if (linked) {
+        // A crash can leave both names after publication. Never modify that inode.
         struct stat published{};
-        ensure(st.st_nlink == 2 && !fstatat(dir.fd, digest.c_str(), &published, AT_SYMLINK_NOFOLLOW) &&
-                   st.st_ino == published.st_ino && st.st_dev == published.st_dev && !unlinkat(dir.fd, name.c_str(), 0),
+        ensure(st.st_nlink == 2 && st.st_size == size &&
+                   !fstatat(dir.fd, digest.c_str(), &published, AT_SYMLINK_NOFOLLOW) && st.st_ino == published.st_ino &&
+                   st.st_dev == published.st_dev,
                "artifact_storage_conflict");
-        close(fd.fd);
-        fd.fd = openat(dir.fd, name.c_str(), O_RDWR | O_EXCL | O_CREAT | O_CLOEXEC, 0600);
-        ensure(fd.fd >= 0 && !flock(fd.fd, LOCK_EX | LOCK_NB), "artifact_storage_unavailable");
-        st.st_size = 0;
     }
     auto checkpoint = parse_json(state.control_get("artifact-download", id).value_or("{}"));
     auto offset = checkpoint.integer("offset");
     auto validator = checkpoint.str("etag");
     if (offset < 0 || offset >= size || offset > st.st_size || validator.empty()) offset = 0;
-    auto file = fd.stream("r+b");
+    auto file = fd.stream(linked ? "rb" : "r+b");
     std::string prefix;
     if (offset && checkpoint.has("prefix")) {
         if (checkpoint.integer("chunk") != chunk || offset % chunk)
@@ -146,8 +144,9 @@ void download(Session& s) {
         if (prefix.empty() && offset % chunk == 0) prefix = transfer_prefix(file.get(), offset, chunk);
         s.visit.count("artifact_resumed");
     }
-    ensure(!ftruncate(fileno(file.get()), offset) && !fseeko(file.get(), offset, SEEK_SET),
-           "artifact_storage_unavailable");
+    if (!linked)
+        ensure(!ftruncate(fileno(file.get()), offset) && !fseeko(file.get(), offset, SEEK_SET),
+               "artifact_storage_unavailable");
     auto discard = [&](const char* reason) {
         state.control_erase("artifact-download", id);
         ensure(!unlinkat(dir.fd, name.c_str(), 0) && !fsync(dir.fd), "artifact_storage_unavailable");
@@ -164,8 +163,10 @@ void download(Session& s) {
             discard("artifact_version_changed");
         }
         validator = etag;
-        if (fwrite(r.body.data(), 1, r.body.size(), file.get()) != r.body.size() || fflush(file.get()) ||
-            fsync(fileno(file.get())) || (!offset && fsync(dir.fd))) {
+        if (linked) {
+            if (read_file_at(file.get(), offset, r.body.size()) != r.body) discard("artifact_digest_mismatch");
+        } else if (fwrite(r.body.data(), 1, r.body.size(), file.get()) != r.body.size() || fflush(file.get()) ||
+                   fsync(fileno(file.get())) || (!offset && fsync(dir.fd))) {
             const auto error = errno;
             if (error == ENOSPC) throw Failure{"artifact_storage_full"};
             if (error == EDQUOT) throw Failure{"artifact_storage_quota"};
@@ -185,11 +186,11 @@ void download(Session& s) {
     }
     ensure(!fseeko(file.get(), 0, SEEK_SET), "artifact_storage_unavailable");
     if (sha256_file(file.get(), size) != digest) discard("artifact_digest_mismatch");
-    state.control_erase("artifact-download", id);
-    // Never overwrite a previously published object. Concurrent publishers must agree byte for byte.
-    if (linkat(dir.fd, name.c_str(), dir.fd, digest.c_str(), 0))
+    // Keep the verified prefix until both the immutable file and its evidence are durable.
+    // On restart the final range supplies fresh permission, validator and response metadata.
+    if (!linked && linkat(dir.fd, name.c_str(), dir.fd, digest.c_str(), 0))
         ensure(errno == EEXIST && verify_reference(a), "artifact_storage_conflict");
-    ensure(!unlinkat(dir.fd, name.c_str(), 0) && !fsync(dir.fd), "artifact_storage_unavailable");
+    ensure(!fsync(dir.fd), "artifact_storage_unavailable");
     Value info = Value::object();
     info.set("schema", "ghimera.original/1");
     info.set("sha256", digest);
@@ -199,5 +200,7 @@ void download(Session& s) {
     piece.raw = {sha256_hex(text), "application/json", text, s.visit.spec.record_source};
     piece.got.response.body = text;
     s.emit(piece, a.str("format"), "", std::move(info));
+    state.control_erase("artifact-download", id);
+    ensure(!unlinkat(dir.fd, name.c_str(), 0) && !fsync(dir.fd), "artifact_storage_unavailable");
 }
 }  // namespace ghn::artifacts
