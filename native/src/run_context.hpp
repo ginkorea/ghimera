@@ -87,6 +87,7 @@ struct Runner::Run {
     json::Array media_pending;
     std::vector<json::Value> items;
     std::vector<RawBody> raw;
+    const RawBody* grouped_origin = nullptr;
     int list_pages = 0, candidates = 0, skipped_known = 0, unchanged = 0;
     std::map<std::string, std::map<std::string, int>> sites;
     json::Value ranked_charts = json::Value::object();

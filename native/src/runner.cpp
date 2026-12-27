@@ -2163,7 +2163,9 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
     if (!site.read_linked.empty() && !withdrawn) queue_linked(run, site, key, url, ex.links);
     if (site.references && site.references->cited_by && version == 1 && !withdrawn) want_citing(run, site, key, url, ex.title);
     state_.transaction([&] {
-        if (options_.stage_items) {
+        if (run.grouped_origin) {
+            if (withdrawn || run.grouped_origin != &raw) throw std::logic_error("mixed origins in a row group");
+        } else if (options_.stage_items) {
             if (withdrawn && ex.method != "jetstream") options_.stage_items(item, {}, RawBody{});
             else options_.stage_items(item, {}, raw);
         }
@@ -2243,6 +2245,30 @@ bool Visit::keep(const std::string& key, const std::optional<SeenItem>& known, c
         run_.coverage.mark(row, kept ? "api_new_version" : "unchanged");
     }
     return kept;
+}
+
+void Visit::stage_rows(const RawBody& origin, const std::function<void()>& write) {
+    if (spec.sites.size() != 1 || spec.duplicates || run_.grouped_origin)
+        throw std::logic_error("row groups require an isolated source");
+    const size_t first = run_.items.size(), originals = run_.raw.size();
+    auto counts = run_.sites[site.site_id];
+    try {
+        state.transaction([&] {
+            run_.grouped_origin = &origin;
+            write();
+            run_.grouped_origin = nullptr;
+            if (runner_.options_.stage_items && first < run_.items.size()) {
+                json::Array rest(run_.items.begin() + first + 1, run_.items.end());
+                runner_.options_.stage_items(run_.items[first], rest, origin);
+            }
+        });
+    } catch (...) {
+        run_.grouped_origin = nullptr;
+        run_.items.resize(first);
+        run_.raw.resize(originals);
+        run_.sites[site.site_id] = std::move(counts);
+        throw;
+    }
 }
 
 void Visit::flush_after(int kept) {

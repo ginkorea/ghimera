@@ -76,6 +76,8 @@ public:
               Extracted content, const RawBody& raw, const EventRecord& event, const std::function<void()>& commit = {});
     // Hands on what is held after every 2,000 items, so that a busy site stays within memory.
     void flush_after(int kept);
+    // A single-site row group shares one original, delivery and rollback scope.
+    void stage_rows(const RawBody& origin, const std::function<void()>& write);
     void keep_raw(RawBody raw);  // when items are not staged one by one
 
 private:

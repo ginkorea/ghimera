@@ -19,6 +19,7 @@ robots="api_terms"
 )");
     }
     std::shared_ptr<artifacts::InputCache> cache = std::make_shared<artifacts::InputCache>();
+    decltype(RunnerOptions::stage_items) stage;
     RunResult read(const std::string& config, const std::string& data, const std::string& etag = "") {
         net.page(url, data, "application/octet-stream");
         if (!etag.empty()) net.pages[url].headers["etag"] = etag;
@@ -43,6 +44,7 @@ deliver_original=true
         options.egress = "test-node";
         options.robots = robots;
         options.artifact_inputs = cache;
+        options.stage_items = stage;
         return Runner(net, state, pacer, decisions, options).run(spec, utc_stamp(clock));
     }
 };
@@ -345,4 +347,33 @@ TEST(artifact_revalidation_requires_a_fresh_manifest_and_rejects_in_place_reorde
     CHECK_EQ(f.net.count(url), 3);
     CHECK_EQ(f.net.count(a), 2);
     CHECK_EQ(f.net.count(b), 2);
+}
+TEST(artifact_group_stages_once_and_does_not_report_rolled_back_rows) {
+    Files f;
+    const std::string body = R"({"id":"a"}
+{"id":"b"}
+{"id":"c"}
+)";
+    const auto cfg = "format='jsonl'";
+    int groups = 0;
+    f.stage = [&](const json::Value& first, const json::Array& rest, const RawBody& raw) {
+        CHECK_EQ(first.str("title"), "file#1");
+        CHECK_EQ(rest.size(), 2U);
+        CHECK_EQ(raw.body, body);
+        f.state.stage_delivery("test", "web_news", json::dump(json::Array{first, rest[0], rest[1]}), 3, raw.sha256,
+                               raw.content_type, raw.body, false);
+        if (++groups == 1) throw std::runtime_error("synthetic rollback");
+    };
+    auto failed = f.read(cfg, body);
+    CHECK(refused(failed, "site_failed"));
+    CHECK(failed.items.empty());
+    CHECK(!f.state.has_pending_delivery("test", "web_news"));
+    auto applied = f.read(cfg, body);
+    CHECK_EQ(applied.items.size(), 3U);
+    for (const auto& row : applied.items)
+        CHECK_EQ(row.integer("version"), 1);
+    CHECK_EQ(f.state.pending_deliveries("test", "web_news").size(), 1U);
+    CHECK_EQ(f.state.pending_delivery_items("test", "web_news"), 3);
+    CHECK(f.read(cfg, body).items.empty());
+    CHECK_EQ(groups, 2);
 }

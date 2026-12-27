@@ -152,7 +152,7 @@ void Session::emit_rows(const File& file, std::vector<Row> rows, const std::func
     const auto before = emitted;
     std::optional<Failure> stopped;
     batching = true;
-    visit.state.transaction([&] {
+    visit.stage_rows(file.raw, [&] {
         try {
             write();
             if (checkpoint) checkpoint();
