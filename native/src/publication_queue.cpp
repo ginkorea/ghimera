@@ -137,7 +137,22 @@ std::string Ledger::enqueue(Manifest m, const Policy& p) {
 Value Ledger::status(const Limits& limits) const {
     std::lock_guard lock(state_.mu_);
     auto db = state_.db_;
+    // Keep the aggregate cursor open through the queue queries. Moving a pinned
+    // row into the publisher is atomic and must be visible on one side of this snapshot.
+    Sql staged(db, "SELECT count(*),sum(coalesce(q.item_total,json_array_length(ghimera_rows(q.items)))-q.item_offset),"
+                   " sum(length(cast(q.items AS blob))+coalesce(length(r.body),length(q.raw_body))),"
+                   " count(*) FILTER (WHERE q.attempt_count>0),min(nullif(q.attempt_at,0))"
+                   " FROM native_outbox q LEFT JOIN native_outbox_raw r ON r.sha=q.raw_sha"
+                   " WHERE q.publication_pin<>''");
+    require(staged.step(), "missing_outbox");
     auto info = fields({{"max_pending", limits.deliveries}, {"max_bytes", limits.bytes}});
+    auto local = fields({{"entries", staged.number(0)},
+                         {"records", staged.number(1)},
+                         {"payload_bytes", staged.number(2)},
+                         {"reserved", staged.number(3)}});
+    if (!staged.null(4)) local.set("oldest_attempt_at", staged.real_at(4));
+    if (staged.number(0)) local.set("action", "inspect_collector_receipts");
+    info.set("staged_outbox", std::move(local));
     auto categories = Value::object();
     Sql counts(db, "SELECT status,count(*),sum(bytes),min(created),min(nullif(retry_at,0))"
                    " FROM publication_queue WHERE status <> 'verified' GROUP BY status");
@@ -151,6 +166,7 @@ Value Ledger::status(const Limits& limits) const {
         if (!counts.null(4)) retry = retry ? std::min(retry, counts.real_at(4)) : counts.real_at(4);
     }
     info.set("pending", backlog.deliveries);
+    info.set("queues_empty", backlog.deliveries == 0 && staged.number(0) == 0);
     info.set("pending_bytes", backlog.bytes);
     info.set("pressure", backlog.full(limits));
     info.set("oldest_seconds", now - oldest);

@@ -161,6 +161,26 @@ alone does not prove an empty queue. Check `pending`, `pending_bytes`,
 `GET /operations`. Time counters for the queue use Unix seconds.
 A matching receiver receipt is required for verified completion.
 
+`pending` counts admitted publications. A reserved item can still be in
+the collector's outbox when a grant changes or an original contains
+protected material. Check `staged_outbox` for publication-bound entries,
+unsettled records, reservations and the earliest reservation time.
+`payload_bytes` counts the stored outbox encoding plus original bodies
+per entry, including shared bytes each time. It excludes delivery
+overhead and local-only work. `queues_empty` covers both of these
+queues in one snapshot. Check running jobs and research handoffs
+separately before a transfer. For `inspect_collector_receipts`, check
+the collection run's `feed.batches[].refused` before retrying. The
+publisher cannot reconcile an item with no delivery ID.
+
+The full-original route checks for recognizable credential fields,
+signed links and private locators in metadata and scans original bytes
+for common exposed credentials. A refusal leaves the source unchanged
+and local. Require an independent review of the complete content before
+granting access. A scanner cannot determine the sensitivity of arbitrary
+binary, encoded or compressed content. Use a separate metadata-only
+approval for future records when originals must stay private.
+
 | State | Operator action |
 | --- | --- |
 | `queued` | Waiting for a publisher. Check the unit and destination availability. |

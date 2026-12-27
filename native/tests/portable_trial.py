@@ -353,6 +353,62 @@ def pressure():
             old.rename(path)
 
 
+def protected_response():
+    for scope in ("required", "metadata"):
+        with watches.bench() as b:
+            path = b.watch("private")
+            target = b.root / "receiver"
+            target.mkdir(mode=0o700)
+            config = enable(
+                b,
+                policy(
+                    b.root,
+                    "sender",
+                    [dict(id="news", directory=str(target))],
+                    [dict(watch_grant(b, path), originals=scope)],
+                ),
+            )
+            marker = target / ".ghimera-recipient"
+            provisioned = marker.read_bytes()
+            secret = "https://one.test/file?%2573ig=private-token"
+            body = f"<h1>Notice</h1><article>New notice.</article><!-- {secret} -->"
+            b.page("https://one.test/a", body)
+            args = (*b.options(), "--raw-store", "--publication", config, path)
+            process = subprocess.run(
+                [watches.BINARY, "run", *args], capture_output=True, text=True, timeout=10
+            )
+            assert process.returncode == 0
+            assert "private-token" not in process.stdout + process.stderr
+            feed = json.loads(process.stdout)["feed"]
+            (sent,) = b.call("publish", "run", config)
+            status = sent["publication"]
+            assert "private-token" not in json.dumps(status)
+            assert status["pending"] == 0
+            local = status["staged_outbox"]
+            if scope == "required":
+                assert feed["batches"][0]["refused"] == "private_locator"
+                assert feed["written"] == 0 and feed["delivery_pending"]
+                assert not status["queues_empty"] and sent["verified"] == 0
+                assert local["records"] == local["entries"] == local["reserved"] == 1
+                assert local["payload_bytes"] > len(body) and local["oldest_attempt_at"] > 0
+                assert local["action"] == "inspect_collector_receipts"
+                b.page("https://one.test/a", "<article>Unrelated edit</article>")
+                (held,) = b.call("run", *args)
+                assert held["what"] == "private_locator"
+                (again,) = b.call("publish", "status", config)
+                assert again["publication"]["staged_outbox"] == local
+                assert list(target.iterdir()) == [marker] and marker.read_bytes() == provisioned
+            else:
+                assert feed["written"] == sent["verified"] == 1
+                assert local["entries"] == 0 and status["queues_empty"]
+                stream = target / "portable/v1/sender/news"
+                (result,) = b.call("publish", "verify", stream)
+                assert result["originals"] == 0 and result["records"] == 1
+                manifest = json.loads(next((stream / "complete").glob("*.json")).read_bytes())
+                (payload,) = objects(stream, manifest).values()
+                assert b"private-token" not in gzip.decompress(payload)
+
+
 def metadata_only(sample=None):
     with watches.bench() as b:
         d = b.root / "decisions.toml"
@@ -635,6 +691,7 @@ if __name__ == "__main__":
     watches.BINARY = args.binary
     print(json.dumps(shared(args.binary, args.sample)))
     pressure()
+    protected_response()
     parallel()
     request_scope(args.sample)
     metadata_only(args.sample)
