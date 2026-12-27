@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -33,6 +34,7 @@ private:
     std::mutex mutex_;
     std::set<std::string> active_;
     std::optional<long long> settled_;
+    std::optional<std::pair<uintmax_t, uintmax_t>> volume_;
 };
 
 json::Value resources();

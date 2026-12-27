@@ -2627,8 +2627,11 @@ void serve_control(State& state, const std::string& socket_path, const std::stri
                 if (request.target == "/health") reply.second.set("research", settings.runs->health());
                 if (request.target == "/manifest") reply.second.set("research", settings.runs->manifest());
             }
-            if (request.method == "GET" && request.target == "/health" && reply.first == 200)
-                reply.second.set("retained_archive_bytes", control.mission_bytes.read());
+            if (request.method == "GET" && request.target == "/health" && reply.first == 200) {
+                const auto bytes = control.mission_bytes.read();
+                reply.second.set("retained_archive_bytes", bytes);
+                if (bytes < 0) reply.second.set("retained_archive_error", "measurement_unavailable");
+            }
             return {reply.first, json::dump(reply.second)};
         });
         auto ready = answer([] { return request_of("GET", "/health", ""); }).second;

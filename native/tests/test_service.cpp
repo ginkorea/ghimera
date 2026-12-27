@@ -1,6 +1,7 @@
 // The private HTTP listener, secrets by variable name, the fixed refusal reasons, limits on stages,
 // and helper processes that run locked down and side by side.
 #include <arpa/inet.h>
+#include <sys/inotify.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -12,6 +13,7 @@
 
 #include "credentials.hpp"
 #include "private_api.hpp"
+#include "private_store.hpp"
 #include "operations.hpp"
 #include "refusals.hpp"
 #include "service_settings.hpp"
@@ -367,6 +369,20 @@ TEST(mission_archive_size_survives_cold_start_retry_and_failure) {
     CHECK_EQ(ops::MissionBytes(root).read(), 8);
 }
 
+TEST(mission_archive_size_does_not_reopen_retired_directories) {
+    const auto root = temp_dir();
+    make_dirs(root + "/settled");
+    write_file_atomic(root + "/settled/sealed", "one");
+    Descriptor events(::inotify_init1(IN_NONBLOCK | IN_CLOEXEC));
+    CHECK(events && ::inotify_add_watch(events.get(), (root + "/settled").c_str(), IN_OPEN) >= 0);
+    ops::MissionBytes usage(root);
+    CHECK_EQ(usage.read(), 3);
+    char buffer[4096];
+    CHECK(::read(events.get(), buffer, sizeof buffer) > 0);
+    for (int i = 0; i < 32; ++i) CHECK_EQ(usage.read(), 3);
+    CHECK(::read(events.get(), buffer, sizeof buffer) == -1 && errno == EAGAIN);
+}
+
 TEST(mission_archive_size_retries_a_failed_measurement_and_ignores_symlinks) {
     const auto root = temp_dir();
     const auto missions = root + "/missions";
@@ -383,6 +399,13 @@ TEST(mission_archive_size_retries_a_failed_measurement_and_ignores_symlinks) {
         std::filesystem::rename(missions + "/one", root + "/old");
         write_file_atomic(missions + "/one", "invalid");
     }
+    CHECK_EQ(usage.read(), 7);
+    std::filesystem::rename(missions, root + "/unmounted");
+    CHECK_EQ(usage.read(), -1);
+    make_dirs(missions);
+    CHECK_EQ(usage.read(), -1);
+    std::filesystem::remove(missions);
+    std::filesystem::rename(root + "/unmounted", missions);
     CHECK_EQ(usage.read(), 7);
     CHECK_EQ(ops::MissionBytes("").read(), 0);
 }

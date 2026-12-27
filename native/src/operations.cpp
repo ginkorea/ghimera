@@ -5,6 +5,8 @@
 #include <limits>
 #include <set>
 #include <sys/resource.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "record_json.hpp"
 #include "record_shapes.hpp"
@@ -62,6 +64,18 @@ void MissionBytes::adjust(const std::string& id, bool starting) {
 long long MissionBytes::read() {
     if (directory_.empty()) return 0;
     std::lock_guard lock(mutex_);
+    // A cached total cannot attest that the original store is still mounted
+    // and readable. Check the root without reopening every settled mission.
+    struct stat st{};
+    if (::lstat(directory_.c_str(), &st)) {
+        if (errno != ENOENT || volume_ || settled_.value_or(0) != 0) return -1;
+    } else {
+        const std::pair<uintmax_t, uintmax_t> current{st.st_dev, st.st_ino};
+        if (!S_ISDIR(st.st_mode) || ::access(directory_.c_str(), R_OK | X_OK) ||
+            (volume_ && *volume_ != current)) return -1;
+        if (!volume_) settled_.reset();
+        volume_ = current;
+    }
     if (!settled_) {
         const auto size = measure(directory_, active_);
         if (size < 0) return -1;
