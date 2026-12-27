@@ -29,7 +29,7 @@ bool SourceReaders::fetch_youtube_api(Run& run, const Site& site, const YoutubeA
     base.url = endpoint;
     base.api = plan.api;
     auto& response = got.response;
-    if (!engine_.paced(run, site, endpoint + query, credential->headers, response, false, got.gate,
+    if (!engine_.paced(run, site, endpoint + query, credential->headers, response, nullptr, got.gate,
                true, nullptr, nullptr, 0, &base)) return false;
     if (response.status != 200 || response.truncated) {
         run.refuse(endpoint, "api_page_unavailable", response.truncated ? "response exceeded the byte limit" :

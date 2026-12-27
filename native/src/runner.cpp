@@ -227,7 +227,7 @@ Runner::RobotsEntry Runner::robots_for(Run& run, const Site& site, const std::st
     Response r;
     auto entry = std::make_shared<RobotsEntry>();
     const auto robots_limit = ReaderPolicy(run.spec, site).robots_limit;
-    bool got = paced(run, site, origin + "/robots.txt", {}, r, true, gate, cited, nullptr, nullptr, robots_limit,
+    bool got = paced(run, site, origin + "/robots.txt", {}, r, entry.get(), gate, cited, nullptr, nullptr, robots_limit,
                      nullptr, nullptr, resource_time);
     if (!got || (robots_limit && r.truncated)) {
         entry->rules = RobotsRules::deny_all();
@@ -250,6 +250,9 @@ Runner::RobotsEntry Runner::robots_for(Run& run, const Site& site, const std::st
         entry->rules = RobotsRules::parse(utf8_sanitize(r.body), site.robots.name);
         entry->status = "read";
     }
+    // Host pacing is local to this decision. Caching it as a publisher response
+    // would keep blocking an eligible retry after the oldest request expires.
+    if (entry->hourly_cap) return *entry;
     entry->read_at = pacer_.now();
     if (resource_time && (resource_time() <= 0 || (options_.cancelled && options_.cancelled()))) return *entry;
     std::lock_guard<std::mutex> g(cache.mu);
@@ -381,7 +384,7 @@ Response Runner::attended_page(Run& run, Worker& worker, const std::string& url,
 }
 
 bool Runner::paced(Run& run, const Site& site, const std::string& url, const Headers& headers, Response& out,
-                   bool robots_txt, const Gate& gate, bool public_scope, const RobotsRules* redirect_rules,
+                   RobotsEntry* robots_txt, const Gate& gate, bool public_scope, const RobotsRules* redirect_rules,
                    std::FILE* output, long long media_cap, const Seed* api_seed, ResponseBodySink* body_sink,
                    const std::function<double()>& resource_time, bool fixed_file) {
     const Spec& spec = run.spec;
@@ -560,6 +563,7 @@ bool Runner::paced(Run& run, const Site& site, const std::string& url, const Hea
             return false;
         } catch (const HostUnavailable& u) {
             if (u.reason() == "hourly_cap") {
+                if (robots_txt) robots_txt->hourly_cap = true;
                 run.put(host, "capped", true);
                 run.refuse(report_url, "hourly_cap", std::to_string(pace.hourly_cap) + " requests in the last hour");
             } else if (u.reason() == "acquisition_stopped") {
@@ -853,6 +857,10 @@ Got Runner::get_origin(Run& run, const Site& site, const std::string& url, const
     if (!got.gate.api_terms) {
         RobotsEntry rules = robots_for(run, site, url, got.gate, public_scope, resource_time);
         got.robots = std::make_shared<RobotsEntry>(rules);
+        if (rules.hourly_cap) {
+            run.refuse(url, "robots_hourly_cap", "retry when host capacity becomes available");
+            return got;
+        }
         bool allowed = rules.rules.allowed(url);
         if (site.robots.crawl_delay) got.gate.crawl_delay = rules.rules.crawl_delay();
         if (honor_robots && !allowed) {
@@ -881,7 +889,7 @@ Got Runner::get_origin(Run& run, const Site& site, const std::string& url, const
         got.ok = true;
         return got;
     }
-    got.ok = paced(run, site, url, headers, got.response, false, got.gate, public_scope, redirect_rules, output, media_cap,
+    got.ok = paced(run, site, url, headers, got.response, nullptr, got.gate, public_scope, redirect_rules, output, media_cap,
                    nullptr, body_sink, resource_time, fixed_file);
     if (policy.public_paths && got.ok && got.response.status == 200 &&
         got.response.content_type() != "text/html" && got.response.content_type() != "application/xhtml+xml") {
@@ -2217,7 +2225,7 @@ Got Visit::fixed(const std::string& url, const Headers& headers, long long maxim
 }
 
 bool Visit::ask(const Seed& seed, const std::string& url, const Headers& headers, Got& got) {
-    return runner_.paced(run_, site, url, headers, got.response, false, got.gate, true, nullptr, nullptr, 0, &seed);
+    return runner_.paced(run_, site, url, headers, got.response, nullptr, got.gate, true, nullptr, nullptr, 0, &seed);
 }
 
 bool Visit::private_mission() const { return !runner_.options_.page_namespace.empty(); }

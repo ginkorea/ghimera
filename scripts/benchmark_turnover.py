@@ -11,7 +11,7 @@ import tomllib
 from collections import deque
 from pathlib import Path
 
-from benchmark_audit import populate, verify
+from benchmark_audit import populate, retire, verify
 
 from control_fixtures import request, wait_until  # isort: skip
 from test_service_command import Models, research_fixture, toml  # isort: skip
@@ -72,7 +72,7 @@ def saturated(binary):
     # measurement uses a fresh database and only real loopback requests.
     with (
         research_fixture(binary, research_jobs=1) as (f, _, _),
-        publish(f, 1) as (options, sources),
+        publish(f, 2) as (options, sources),
     ):
         f.free("one")
         populate(f, 1, 1, options, sources)
@@ -106,9 +106,37 @@ def saturated(binary):
             assert len(publisher.calls) - before == target["requests"]
             coverage = f.http("GET", "/runs/" + key + "/coverage")
             assert coverage["outcomes"][target["disposition"]] == 1
+            reasons = [
+                reason
+                for candidate in coverage["candidates"]
+                for reason in candidate.get("reasons", [])
+            ]
+            assert (
+                dict(
+                    category="deferred",
+                    code="hourly_cap",
+                    stage="robots_lookup",
+                    retry="when_host_capacity_returns",
+                )
+                in reasons
+            ), reasons
+            assert host not in json.dumps(coverage)
             assert request(f.sock, "operations/research/retire", dict(run_id=key, apply=True))[
                 "applied"
             ]
+            retire(f, 1, sources[1])
+            assert len(publisher.calls) == before and len(sources[1][0].calls) == 2
+        # Expire only the synthetic filler in the closed control database.
+        with contextlib.closing(sqlite3.connect(work)) as db, db:
+            aged = db.execute(
+                "UPDATE requests SET at=? WHERE host=? AND at<?",
+                (time.time() - 3601, host, time.time() - 90),
+            )
+            assert aged.rowcount == additional
+        with f.running("--raw-store", *options):
+            retire(f, 2, sources[0])
+            assert [path for _, path in publisher.calls[before:]] == SPEC["per_study"]["paths"]
+            assert len(publisher.editions) == 2
 
 
 def turnover(binary, short):

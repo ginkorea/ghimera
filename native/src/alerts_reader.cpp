@@ -68,7 +68,7 @@ void SourceReaders::emit_first_alert(Run& run, const Site& site) {
                 run.refuse(endpoint, got.gate.ok ? "api_terms_required" : got.gate.code);
                 return;
             }
-            got.ok = engine_.paced(run, site, url, credential->headers, got.response, false, got.gate, true, nullptr, nullptr, 0, &authenticated);
+            got.ok = engine_.paced(run, site, url, credential->headers, got.response, nullptr, got.gate, true, nullptr, nullptr, 0, &authenticated);
         } else got = engine_.get(run, site, url, {});
         if (!got.ok || stop()) return;
         auto& response = got.response;

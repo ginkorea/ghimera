@@ -132,7 +132,7 @@ bool Comments::visit_youtube_comments(Run& run, const Site& site, const YoutubeA
             query.url += replies ? "?part=snippet&parentId=" + parent : "?part=snippet%2Creplies&videoId=" + video + "&order=time";
             query.url += "&maxResults=100&textFormat=plainText";
             if (!engine_.paced(run, site, api_url(query, cursor), credential->headers, response,
-                       false, got.gate, true, nullptr, nullptr, 0, &endpoint)) return false;
+                       nullptr, got.gate, true, nullptr, nullptr, 0, &endpoint)) return false;
             if (!cursor.empty() && api_cursor_expired(plan.api, response.status, response.body)) {
                 progress.erase(cursor_field);
                 if (!replies) progress.set(pages_field, 0);

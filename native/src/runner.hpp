@@ -209,7 +209,7 @@ private:
                    std::FILE* output, long long media_cap, ResponseBodySink* body_sink,
                    const std::function<double()>& resource_time = {}, bool item = false, bool fixed_file = false);
     bool paced(Run& run, const Site& site, const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers,
-               Response& out, bool robots_txt, const Gate& gate, bool cited = false,
+               Response& out, RobotsEntry* robots_txt, const Gate& gate, bool cited = false,
                const RobotsRules* redirect_rules = nullptr, std::FILE* output = nullptr, long long media_cap = 0,
                const Seed* api_seed = nullptr, ResponseBodySink* body_sink = nullptr,
                const std::function<double()>& resource_time = {}, bool fixed_file = false);

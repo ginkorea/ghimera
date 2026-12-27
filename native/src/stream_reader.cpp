@@ -46,7 +46,7 @@ void SourceReaders::emit_jetstream(Run& run, const Site& site, const Seed& seed)
     auto read_profile = [&](const std::string& actor, bool refresh = false) -> const json::Value& {
         if (auto known = profiles.find(actor); !refresh && known != profiles.end()) return known->second;
         Response response;
-        if (!engine_.paced(run, site, api_url(profile_endpoint, actor), {}, response, false, profile_gate,
+        if (!engine_.paced(run, site, api_url(profile_endpoint, actor), {}, response, nullptr, profile_gate,
                    true, nullptr, nullptr, 0, &profile_endpoint))
             throw FetchError("AppView request deferred");
         switch (response.status) {
@@ -116,7 +116,7 @@ void SourceReaders::emit_jetstream(Run& run, const Site& site, const Seed& seed)
                 endpoint.url = seed.url;
                 endpoint.api.emplace();
                 Response preflight;
-                if (!engine_.paced(run, site, seed.url, {}, preflight, false, got.gate, true, nullptr, nullptr, 0, &endpoint))
+                if (!engine_.paced(run, site, seed.url, {}, preflight, nullptr, got.gate, true, nullptr, nullptr, 0, &endpoint))
                     return;
                 if (preflight.status != 200 && preflight.status != 400 && preflight.status != 426) {
                     run.refuse(seed.url, "jetstream_preflight_refused", "HTTP " + std::to_string(preflight.status));

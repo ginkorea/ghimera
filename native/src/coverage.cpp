@@ -42,7 +42,7 @@ std::string category(const std::string& code) {
     if (code == "content_type_unwanted" || code == "binary_document" || code.starts_with("unsupported"))
         return "unsupported";
     if (code == "below_score") return "selection";
-    if (code == "robots_wait" || code.ends_with("_deferred")) return "deferred";
+    if (code == "robots_wait" || code == "hourly_cap" || code.ends_with("_deferred")) return "deferred";
     if (code.ends_with("_limit") || code == "seeds_skipped" || code == "bound_exceeded" || code == "budget_exhausted")
         return "budget";
     if (code == "cancelled" || code == "interrupted") return "interrupted";
@@ -94,8 +94,14 @@ void Coverage::refuse(const std::string& url, const std::string& code) {
     const auto key = key_of(url);
     std::lock_guard lock(mutex_);
     if (auto* row = entry(key)) {
-        const auto reason = code_of(code);
-        append(*row, "reasons", fields({{"category", category(reason)}, {"code", reason}}));
+        const bool lookup = code == "robots_hourly_cap";
+        const auto reason = lookup ? "hourly_cap" : code_of(code);
+        auto refusal = fields({{"category", category(reason)}, {"code", reason}});
+        if (reason == "hourly_cap") {
+            refusal.set("retry", "when_host_capacity_returns");
+            if (lookup) refusal.set("stage", "robots_lookup");
+        }
+        append(*row, "reasons", refusal);
     }
 }
 
@@ -322,8 +328,9 @@ Value research_coverage(const Value& result, bool queued) {
         if (!step.str("refusal").empty()) {
             auto code = step.str("refusal");
             const auto detail = step.str("detail");
-            for (const auto* original : {"robots_wait", "robots_disallowed", "terms_refused", "terms_undecided",
-                                         "redirect_out_of_scope", "blocked", "binary_document", "port_not_allowed"})
+            for (const auto* original :
+                 {"robots_wait", "robots_hourly_cap", "hourly_cap", "robots_disallowed", "terms_refused",
+                  "terms_undecided", "redirect_out_of_scope", "blocked", "binary_document", "port_not_allowed"})
                 if (detail == original || detail.starts_with(std::string(original) + ": ")) code = original;
             log.refuse(url, code);
         }
