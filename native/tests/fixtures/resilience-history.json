@@ -1,0 +1,21 @@
+{
+  "schema": "ghimera.resilience-history/1",
+  "mode": "standing",
+  "runs": 56,
+  "unchanged_url": "https://one.test/held-one",
+  "versions": {
+    "url": "https://one.test/plain",
+    "title": "Port edition {number}",
+    "first": 1,
+    "last": 56
+  },
+  "deliveries": 57,
+  "keep": 3,
+  "pages": [25, 25, 6],
+  "eligible": [25, 25, 3],
+  "compressed_receipts": 53,
+  "post_interrupt": {"before-compact": 0, "after-compact": 25},
+  "replayed_observations": 0,
+  "duplicate_deliveries": 0,
+  "retried_runs": 0
+}
