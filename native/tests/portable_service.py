@@ -1,8 +1,12 @@
 """Push actual watch and bounded runs through the Unix control API."""
 
+import contextlib
 import json
+import os
+import sqlite3
 import subprocess
 import sys
+from unittest.mock import patch
 
 import test_watch_command as watches
 from control_fixtures import request, service, wait_until
@@ -42,8 +46,38 @@ def requires_native_helper(binary):
         )
 
 
+def initial_page_size(binary):
+    watches.BINARY = binary
+    with watches.bench() as b:
+        recipe = b.watch("harbour")
+        args = ["run", *b.options(), "--raw-store", recipe]
+        preflight = [
+            binary,
+            "preflight",
+            "--native-only",
+            "--allow-sources",
+            "outlet_fetch",
+            "--decisions",
+            b.root / "decisions.toml",
+            recipe,
+        ]
+        db = b.root / "state/watch-state.sqlite3"
+        with patch.dict(os.environ, GHIMERA_STATE_PAGE_BYTES="513"):
+            rejected = subprocess.run(preflight, capture_output=True)
+            assert rejected.returncode and not db.exists()
+        for size in ("2048", "512"):
+            with patch.dict(os.environ, GHIMERA_STATE_PAGE_BYTES=size):
+                info = json.loads(subprocess.check_output(preflight))
+                assert info["runtime"]["new_state_page_bytes"] == int(size)
+                b.call(*args)
+            with contextlib.closing(sqlite3.connect(db)) as state:
+                assert state.execute("PRAGMA page_size").fetchone() == (2048,)
+        assert len(b.delivered()) == 1
+
+
 def watch_and_mission(binary):
     requires_native_helper(binary)
+    initial_page_size(binary)
     watches.BINARY = binary
     with watches.bench() as b:
         recipe = b.watch("harbour")

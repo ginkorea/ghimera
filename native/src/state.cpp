@@ -223,6 +223,15 @@ void State::prepare_directory(const std::string& directory, bool create, const s
         throw std::runtime_error(purpose + " " + directory + " must be owned by this user and mode 0700");
 }
 
+int State::initial_page_bytes() {
+    const auto size = env("GHIMERA_STATE_PAGE_BYTES");
+    if (size.empty() || size == "512") return 512;
+    if (size == "1024") return 1024;
+    if (size == "2048") return 2048;
+    if (size == "4096") return 4096;
+    throw DatabaseError("GHIMERA_STATE_PAGE_BYTES must be 512, 1024, 2048 or 4096");
+}
+
 State::State(const std::string& directory, bool create, bool read_only) {
     prepare_directory(directory, create);
     std::string path = directory + "/watch-state.sqlite3";
@@ -230,6 +239,7 @@ State::State(const std::string& directory, bool create, bool read_only) {
     struct stat fst;
     bool fresh = ::lstat(path.c_str(), &fst) != 0;
     if (!fresh && S_ISLNK(fst.st_mode)) throw std::runtime_error("watch state file is a symlink");
+    const int page_bytes = fresh && !read_only ? initial_page_bytes() : 0;
     const int access = read_only ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE;
     const int opened = sqlite3_open_v2(path.c_str(), &db_, access | SQLITE_OPEN_FULLMUTEX, nullptr);
     std::unique_ptr<sqlite3, decltype(&sqlite3_close)> initializing(db_, sqlite3_close);
@@ -241,7 +251,7 @@ State::State(const std::string& directory, bool create, bool read_only) {
         if (fresh) ::chmod(path.c_str(), 0600);
         // Small frames limit amplification on the many short admission and debit records.
         // Leave existing page sizes intact. Target roughly 2 MiB per passive checkpoint.
-        if (fresh) exec("PRAGMA page_size=512");
+        if (fresh) exec(("PRAGMA page_size=" + std::to_string(page_bytes)).c_str());
         exec("PRAGMA journal_mode=WAL");
         exec("PRAGMA synchronous=FULL");
         exec("PRAGMA journal_size_limit=2097152");

@@ -683,6 +683,17 @@ freed space without reducing the database file. A rollback to software predating
 packed receipts requires a compatible backup. Catalog rollback needs no file
 format change.
 
+### Choose the layout for a new installation
+
+The native collector uses 512-byte pages by default when creating
+`watch-state.sqlite3`. This limits write amplification for short admissions.
+For installations dedicated to bulk imports, compare the smaller retained
+index and higher write volume with `GHIMERA_STATE_PAGE_BYTES=2048`. Allowed
+values are 512, 1024, 2048 and 4096. Check `runtime.new_state_page_bytes`
+in preflight. A restart or change to this setting never rebuilds an existing
+store. Passive checkpointing still targets approximately 2 MiB of pages
+at every size.
+
 ### Reduce local queue writes
 
 Set `GHIMERA_OUTBOX_STORAGE=gzip` in the collector environment to compress

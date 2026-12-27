@@ -24,5 +24,6 @@ exec bwrap --unshare-all --die-with-parent --new-session --clearenv \
     --proc /proc --dev /dev --ro-bind "$stage" /stage --ro-bind "$previous" /previous \
     --ro-bind "$PWD/native/tests" /native/tests --ro-bind "$PWD/scripts" /scripts \
     "${bind[@]}" --size 4294967296 --tmpfs /tmp --chdir /tmp --setenv PATH /usr/bin \
+    --setenv GHIMERA_OUTBOX_STORAGE "${GHIMERA_OUTBOX_STORAGE:-plain}" \
     --setenv LD_LIBRARY_PATH /stage/lib /usr/bin/python3 -B /scripts/benchmark_arrivals.py \
     /previous /stage/bin/ghimera-native --profile "$profile" --pairs "$pairs" "${counters[@]}"

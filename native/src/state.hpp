@@ -108,6 +108,7 @@ class State {
 public:
     // `directory` must be a real directory, owned by this user, mode 0700 (created when asked).
     static void prepare_directory(const std::string& directory, bool create, const std::string& purpose = "watch state");
+    static int initial_page_bytes();
     explicit State(const std::string& directory, bool create = false, bool read_only = false);
     ~State();
     State(const State&) = delete;
