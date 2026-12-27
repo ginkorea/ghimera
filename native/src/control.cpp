@@ -589,7 +589,7 @@ Value Control::metrics() {
     process.set("pid", static_cast<long long>(::getpid()));
     process.set("started_at", started_at);
     runs.set("queued", counts.queued);
-    runs.set("queued_watches", counts.queued_watches);
+    if (settings.reserved_watch_queue) runs.set("queued_watches", counts.queued_watches);
     runs.set("running", counts.running);
     outbox.set("entries", counts.delivery_entries);
     outbox.set("items", counts.delivery_items);
@@ -1968,9 +1968,10 @@ Value Control::operations(const Request& req, const std::vector<std::string>& pa
         auto report = ai::fields({{"schema", "ghimera.operations/1"}, {"draining", draining}, {"active", active},
             {"worker", capabilities.str("worker_state", "unconfigured")}, {"resources", ops::resources()},
             {"metrics", metrics()}, {"missions", health()}, {"catalog", catalog_request(req, "")},
-            {"limits", ai::fields({{"max_queued", settings.max_queued}, {"reserved_watch_queue", settings.reserved_watch_queue},
-                                    {"max_active_collections", settings.max_active_collections},
+            {"limits", ai::fields({{"max_queued", settings.max_queued}, {"max_active_collections", settings.max_active_collections},
                 {"max_active_per_profile", settings.max_active_per_profile}, {"max_active_per_source", settings.max_active_per_source}})}});
+        if (settings.reserved_watch_queue)
+            report.find("limits")->set("reserved_watch_queue", settings.reserved_watch_queue);
         const auto groups = state.commit_stats();
         report.set("group_commits", ai::fields({{"waiting", groups.waiting}, {"writes", groups.writes}, {"commits", groups.commits},
             {"max_group", groups.max_group}, {"longest_us", groups.longest_us}}));
