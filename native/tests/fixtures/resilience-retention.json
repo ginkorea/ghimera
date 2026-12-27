@@ -1,0 +1,23 @@
+{
+  "schema": "ghimera.resilience-retention/1",
+  "studies": 7200,
+  "restart_every": 120,
+  "retained_slots": 1,
+  "active_jobs": 1,
+  "publishers": 8,
+  "per_publisher": 900,
+  "per_study": {
+    "port_number": "zero-based study index",
+    "publisher": "port number modulo 8",
+    "original": "<article><h1>Port {number}</h1><p>The harbour reopened today.</p></article>",
+    "paths": ["/robots.txt", "/start"],
+    "documents": 1,
+    "archives": 1,
+    "free_after_retirement": 1
+  },
+  "source_hourly_limit": 240,
+  "saturated_publisher": {"documents": 0, "requests": 0, "disposition": "deferred"},
+  "offline_passes": 2,
+  "missing": 0,
+  "duplicate_requests": 0
+}
