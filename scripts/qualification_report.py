@@ -247,6 +247,46 @@ def stress(path, seconds=300, mixed=False):
     return dict(intervals[-1], originals=audit["checked_originals"], state_bytes=audit["bytes"])
 
 
+def arrivals(path, previous, current, profile="short", pairs=1):
+    plan = json.loads((FIXTURES / "resilience-arrivals.json").read_bytes())
+    offer = plan["offers"][profile]
+    records = rows(path)
+    expected = {
+        (binary, rate, pair)
+        for binary in (previous, current)
+        for rate in offer["per_second"]
+        for pair in range(1, pairs + 1)
+    }
+    for row in records:
+        key = row["binary_sha256"], row["per_second"], row["pair"]
+        require(key in expected and row["profile"] == profile, "unexpected offered load")
+        expected.remove(key)
+        admitted = row["verified"]
+        sites = row["site_counts"]
+        refusals = row["refused"]
+        peak = row["sampled_peak"]
+        require(
+            row["seconds"] == offer["seconds"]
+            and row["offered"] == row["seconds"] * row["per_second"]
+            and admitted > 0
+            and admitted == sum(sites.values())
+            and sites.keys() <= set(plan["synthetic_sites"])
+            and row["records"] == admitted * len(plan["expected_per_admission"]["paths"])
+            and refusals.keys() <= set(plan["admission"]["refusals"])
+            and row["client_missed"] >= 0
+            and all(n > 0 for n in refusals.values())
+            and row["offered"] == admitted + row["client_missed"] + sum(refusals.values())
+            and row["full_rate"] == (admitted == row["offered"])
+            and peak["retained"] <= plan["retained_jobs"]
+            and peak["queued"] <= LIMITS["max_queued"]
+            and peak["active"] <= LIMITS["max_active"]
+            and row["peak_kib"] <= LIMITS["max_rss_kib"],
+            "unaccounted demand or capacity overrun",
+        )
+    require(not expected, "missing offered-load trial")
+    return records
+
+
 def scheduled(path, binary, scenario="short"):
     fixture = json.loads((FIXTURES / "resilience-scheduled.json").read_bytes())
     plan = fixture[scenario]
@@ -630,6 +670,9 @@ def summarize(work, sustained, physical):
         installation=installed,
         coverage=coverage(work),
         scheduled=scheduled(work / "scheduled.jsonl", binary),
+        arrivals=arrivals(
+            work / "arrivals.jsonl", run["previous_sha256"]["ghimera-native"], digest(binary)
+        ),
         recovery=recovery_checks,
         performance=timings(work, binary),
         burst=stress(work / "burst.jsonl"),

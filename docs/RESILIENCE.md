@@ -332,6 +332,46 @@ relative to the scheduled poll, `detection_ms` starts at the edit,
 and `settlement_ms` also includes completion and slot release.
 This exercise complements the full physical gate below.
 
+## Measure a single host under steady demand
+
+The service benchmark measures how quickly the engine drains a burst.
+The arrivals benchmark offers new bounded missions at fixed intervals
+while a second client checks receipts and releases the retained slots.
+Each offer rotates across three replay sites. Each admission has its
+own key and two expected originals. The fixture uses an accelerated
+hourly allowance only for those synthetic sites.
+
+Set `TMPDIR` to a short private directory on the volume being measured.
+The profile chooses the offered rates and duration. It never chooses
+or formats a device. Budget storage for feeds, raw responses and the
+database and monitor free space during the trial. Use the short profile
+before longer runs. These commands use a previous and a candidate binary.
+
+```sh
+export TMPDIR=/mnt/test/gh
+python scripts/benchmark_arrivals.py "$previous" "$binary" --profile short
+python scripts/benchmark_arrivals.py "$previous" "$binary" --profile disk --pairs 2
+python scripts/benchmark_arrivals.py "$previous" "$binary" --profile verification_disk
+```
+
+For tmpfs change `TMPDIR` and substitute `memory` and `verification_memory`.
+The [workloads](../native/tests/fixtures/resilience-arrivals.json) use
+60-second steps and 180-second confirmation runs. Run each step on
+fresh state. The script alternates execution order across pairs. A client
+more than 12 offer intervals late skips excess offers and counts them in
+`client_missed`. No refused request is retried. A queue refusal and a
+retained-job refusal appear separately. The accounting must balance after
+drain and offline readback.
+
+Use `full_rate` to identify samples where every offer was sent, accepted
+and verified. `completion_ms` measures queue entry through native completion.
+`offer_to_release_ms` also includes client delay, receipt inspection and
+slot release. Peak jobs, queued and active counts are sampled at most
+four times a second. Actual write traffic and CPU are controller counters.
+The test includes admission and receipt handling costs on a local socket.
+Report its operating range separately from a burst, a 24-hour run or a
+remote provider workload.
+
 ## Continuous qualification
 
 Use only the synthetic development environment. Prepare a staged native

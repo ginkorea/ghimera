@@ -80,6 +80,7 @@ scripts/check-retention.sh "$work/one" --short | tee "$work/turnover.jsonl"
 "$python" scripts/benchmark.py "$build/ghn_tests" --baseline "$baseline/ghn_tests" > "$work/latency.jsonl"
 "$python" scripts/benchmark_service.py "$baseline/ghimera-native" "$work/one/bin/ghimera-native" \
     --count 72 --pairs 7 --monitor --limits --idle 1 --min-relative 0.8 > "$work/throughput.jsonl"
+"$python" scripts/benchmark_arrivals.py "$baseline/ghimera-native" "$binary" > "$work/arrivals.jsonl"
 "$python" scripts/sustained.py "$binary" --seconds 180 --restart 60 --with-faults \
     | tee "$work/mixed.jsonl"
 "$python" scripts/check_sustained_report.py "$work/mixed.jsonl" "$binary" | tee "$work/log-controls.log"
