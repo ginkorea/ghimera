@@ -181,7 +181,16 @@ async def with_browser(tmp_path, origin, operation, *, accept_downloads=None):
             cdp = await context.new_cdp_session(page)
             target_id = (await cdp.send("Target.getTargetInfo"))["targetInfo"]["targetId"]
             await cdp.detach()
-            lines = (profile / "DevToolsActivePort").read_text().splitlines()
+            # The debugging listener publishes its endpoint independently of page creation.
+            async with asyncio.timeout(10):
+                while True:
+                    try:
+                        lines = (profile / "DevToolsActivePort").read_text().splitlines()
+                    except FileNotFoundError:
+                        lines = []
+                    if len(lines) == 2 and lines[0].isdigit() and lines[1].startswith("/devtools/"):
+                        break
+                    await asyncio.sleep(0.02)
             selected = policy(
                 control_endpoint=f"ws://127.0.0.1:{lines[0]}{lines[1]}",
                 target_id=target_id,
