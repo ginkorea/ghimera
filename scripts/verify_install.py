@@ -1,4 +1,4 @@
-"""Verify a staged package without Python on the service PATH and optionally rehearse a rollback."""
+"""Verify a staged package and optionally rehearse a rollback or run in an isolated image."""
 
 import argparse
 import contextlib
@@ -80,8 +80,8 @@ def verify_exhausted_preview(binary, root, env):
     print("temporary preview short write recovered")
 
 
-def verify(stage, previous, pressure=False):
-    binary = stage / "bin/ghimera-native"
+def verify(stage, previous, pressure=False, *, program=None):
+    binary = program or stage / "bin/ghimera-native"
     subprocess.run(["sha256sum", "--check", "SHA256SUMS"], check=True, cwd=stage)
     clean = {"PATH": "/no-programs", "LANG": "C.UTF-8"}
     with fixture(str(binary)) as f:

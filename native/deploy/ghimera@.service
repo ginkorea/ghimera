@@ -1,0 +1,47 @@
+[Unit]
+Description=Ghimera native collector %i
+RequiresMountsFor=/var/lib/ghimera-%i
+After=network-online.target
+Wants=network-online.target ghimera-publisher@%i.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=ghimera-%i
+Group=ghimera-%i
+UMask=0077
+RuntimeDirectory=ghimera-%i
+RuntimeDirectoryMode=0700
+WorkingDirectory=/var/lib/ghimera-%i
+ReadWritePaths=/var/lib/ghimera-%i
+ExecStartPre=/opt/ghimera/current/bin/ghimera-native publish check /etc/ghimera/%i/publication.json
+ExecStart=/opt/ghimera/current/bin/ghimera-native api --native-only \
+    --socket /run/ghimera-%i/api.sock --state /var/lib/ghimera-%i/state --out /var/lib/ghimera-%i/out \
+    --specs /etc/ghimera/%i/specs --decisions /etc/ghimera/%i/decisions.toml \
+    --service /etc/ghimera/%i/service.toml --publication /etc/ghimera/%i/publication.json \
+    --allow-sources web_news --raw-store --parallel-standing-sources --checkpoint-standing-on-stop
+Restart=on-failure
+RestartSec=10
+KillMode=mixed
+TimeoutStopSec=90
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LockPersonality=yes
+LimitNOFILE=2048
+TasksMax=128
+MemoryHigh=384M
+MemoryMax=512M
+CPUQuota=150%
+TemporaryFileSystem=/tmp:rw,nosuid,nodev,size=64M
+
+[Install]
+WantedBy=multi-user.target

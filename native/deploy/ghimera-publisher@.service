@@ -1,0 +1,40 @@
+[Unit]
+Description=Ghimera verified publication for collector %i
+RequiresMountsFor=/var/lib/ghimera-%i
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+Type=exec
+User=ghimera-%i
+Group=ghimera-%i
+UMask=0077
+WorkingDirectory=/var/lib/ghimera-%i
+ReadWritePaths=/var/lib/ghimera-%i
+ReadWritePaths=-/srv/ghimera/%i
+ExecStart=/opt/ghimera/current/bin/ghimera-native publish serve /etc/ghimera/%i/publication.json
+Restart=on-failure
+RestartSec=30
+TimeoutStopSec=90
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LockPersonality=yes
+LimitNOFILE=256
+TasksMax=16
+MemoryHigh=192M
+MemoryMax=256M
+CPUQuota=80%
+TemporaryFileSystem=/tmp:rw,nosuid,nodev,size=32M
+
+[Install]
+WantedBy=multi-user.target

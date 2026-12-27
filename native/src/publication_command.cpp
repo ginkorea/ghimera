@@ -51,6 +51,15 @@ int command(const std::vector<std::string>& args, const std::atomic<bool>& stop,
             return 0;
         }
         require(args.size() == 2 || (args.size() == 3 && (args[0] == "approve" || args[0] == "reconcile")), "usage");
+        if (args[0] == "watch") {
+            const auto watch = load_spec_file(args[1]);
+            out << json::dump(ai::fields({{"mode", "standing"},
+                                          {"source", watch.record_source},
+                                          {"subject", watch.watch_id},
+                                          {"revision", watch.digest}}))
+                << '\n';
+            return 0;
+        }
         if (args[0] == "recipe") {
             const auto recipe = research::Recipe::load(args[1], 1 << 24);
             out << json::dump(ai::fields(
@@ -104,7 +113,7 @@ int command(const std::vector<std::string>& args, const std::atomic<bool>& stop,
     }
     auto error = ai::fields({{"ok", false}, {"reason", code}});
     if (code == "usage")
-        error.set("usage", "publish recipe|request FILE | verify STREAM [--after N] [--through N] | "
+        error.set("usage", "publish watch|recipe|request FILE | verify STREAM [--after N] [--through N] | "
                            "prepare|review|check|status CONFIG | "
                            "approve CONFIG SHA256 | transfer CONFIG SOURCE [--apply SHA256] | run|serve CONFIG | "
                            "reconcile CONFIG DELIVERY_ID");

@@ -12,7 +12,7 @@ cmake --install "$build" --prefix "$target"
 # still be able to traverse the administrator-owned installation.
 install -d -m 0755 "$target/lib" "$target/deploy"
 chmod 0755 "$target/bin"
-install -m 644 native/deploy/{ghimera.service,service.toml,server.toml,decisions.toml} "$target/deploy/"
+install -m 644 native/deploy/{ghimera.service,ghimera@.service,ghimera-publisher@.service,publication.json,service.toml,server.toml,decisions.toml} "$target/deploy/"
 # Use host platform libraries except the two libraries that may be private to the build.
 ldd "$build/ghimera-native" | awk '$1 ~ /^lib(minizip|curl-impersonate)\.so\./ {print $1,$3}' |
 while read -r soname library; do

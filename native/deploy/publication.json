@@ -1,0 +1,14 @@
+{
+  "schema": "ghimera.publication-config/1",
+  "producer": "edge01",
+  "state": "/var/lib/ghimera-edge01/state",
+  "out": "/var/lib/ghimera-edge01/out",
+  "max_pending": 256,
+  "max_bytes": 1073741824,
+  "retry_seconds": 30,
+  "poll_seconds": 5,
+  "destinations": [
+    {"id": "archive", "directory": "/srv/ghimera/edge01", "prefix": "approved/"}
+  ],
+  "grants": []
+}
