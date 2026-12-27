@@ -144,6 +144,17 @@ int __wrap_sqlite3_exec(sqlite3* db, const char* sql, sqlite3_callback callback,
     const std::string_view command(sql);
     // The matrix varies geometry on fresh disposable databases. Keep SQLite's
     // journal and sync policy identical to the production process.
+    if (const auto* format = std::getenv("GHN_PROFILE_LAYOUT");
+        format && command.find("CREATE TABLE IF NOT EXISTS native_control") != command.npos) {
+        std::string ddl(command);
+        for (const auto* name : {"items", "native_control", "native_daily"}) {
+            if (std::string_view(format).find(name) == command.npos) continue;
+            const auto at = ddl.find(std::string("CREATE TABLE IF NOT EXISTS ") + name + " (");
+            if (at == ddl.npos) return SQLITE_MISUSE;
+            ddl.insert(ddl.find(';', at), " WITHOUT ROWID");
+        }
+        return __real_sqlite3_exec(db, ddl.c_str(), callback, arg, error);
+    }
     if (command.starts_with("PRAGMA page_size=")) {
         const auto* size = std::getenv("GHN_PROFILE_PAGE");
         if (size) {

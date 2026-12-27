@@ -135,6 +135,22 @@ void restore(Value& run) {
     run.erase("receipt_sha256");
 }
 
+bool pack_receipt(Value& run, std::string* original) {
+    const auto* source = run.find("receipt");
+    if (!source || run.str("state") != "completed" || run.has("capture")) return false;
+    auto bytes = json::dump(*source);
+    if (!original && bytes.size() < 160) return false;
+    auto packed = record::pack(gzip_deterministic(bytes));
+    const auto* calls = source->find("worker_calls");
+    if (!original && packed.size() + 128 + (calls ? json::dump(*calls).size() : 0) >= bytes.size()) return false;
+    if (calls) { auto copy = *calls; run.set("worker_calls", std::move(copy)); }
+    run.erase("receipt");
+    run.set("receipt_gzip", std::move(packed));
+    run.set("receipt_sha256", sha256_hex(bytes));
+    if (original) *original = std::move(bytes);
+    return true;
+}
+
 // Keep the row, its identity and the entire receipt. No change to indexes, evidence,
 // reservations, retry keys, trigger decisions or active checkpoints.
 Value compact(State& db, const Value& collection, const std::string& after, long long keep, bool apply) {
@@ -152,12 +168,8 @@ Value compact(State& db, const Value& collection, const std::string& after, long
         out.set("scanned", out.integer("scanned") + 1);
         if (id == collection.str("active_run") || std::stoll(id) > until) continue;
         auto run = json::parse(raw);
-        if (!run.has("receipt") || run.str("state") != "completed" || run.has("capture")) continue;
-        const auto receipt = json::dump(*run.find("receipt"));
-        if (const auto* calls = run.find("receipt")->find("worker_calls")) { auto copy = *calls; run.set("worker_calls", std::move(copy)); }
-        run.erase("receipt");
-        run.set("receipt_gzip", record::pack(gzip_deterministic(receipt)));
-        run.set("receipt_sha256", sha256_hex(receipt));
+        std::string receipt;
+        if (!pack_receipt(run, &receipt)) continue;
         const auto packed = json::dump(run);
         if (packed.size() >= raw.size()) continue;
         restore(run);

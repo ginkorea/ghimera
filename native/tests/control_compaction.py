@@ -56,6 +56,10 @@ def contents(directory):
     ) == [
         (n, changes["title"].format(number=n)) for n in range(changes["first"], changes["last"] + 1)
     ]
+    return digests(directory)
+
+
+def digests(directory):
     return {
         str(p.relative_to(directory)): hashlib.sha256(p.read_bytes()).hexdigest()
         for p in directory.rglob("*")
@@ -63,7 +67,7 @@ def contents(directory):
     }
 
 
-def ledger(f, watch):
+def ledger(f, watch, expected=SPEC["runs"]):
     with contextlib.closing(sqlite3.connect(f.root / "state/watch-state.sqlite3")) as db:
         rows, packed, size = db.execute(
             "SELECT count(*), sum(json_type(value,'$.receipt_gzip') IS NOT NULL),"
@@ -71,7 +75,7 @@ def ledger(f, watch):
             " FROM native_control WHERE kind=?",
             ("runs:" + watch["id"],),
         ).fetchone()
-        assert rows == SPEC["runs"]
+        assert rows == expected
         return packed, size, db.execute("SELECT count(*) FROM requests").fetchone()[0]
 
 
@@ -156,6 +160,25 @@ def trial(binary, injected, previous, point):
             )
 
 
+def private_receipt(binary, previous):
+    with fixture(binary) as f:
+        f.settings()
+        f.free("one")
+        with f.running():
+            job = f.mission("one")
+            f.reach(job, "completed")
+            receipt = f.items(job)
+            files = digests(f.root / "state/missions")
+            assert len(read_items(f.root / "state/missions")) == 2
+            assert ledger(f, job, expected=1)[0] == 1
+        for f.binary in previous, binary:
+            with f.running():
+                assert f.mission("one") == job
+                assert f.items(job) == receipt
+                assert digests(f.root / "state/missions") == files
+        print(json.dumps(dict(compressed_on_commit=1, verified_restarts=2)), flush=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary")
@@ -164,5 +187,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not __debug__:
         parser.error("enable assertions")
+    private_receipt(args.binary, args.previous)
     for point in SPEC["post_interrupt"]:
         trial(args.binary, args.instrumented, args.previous, point)

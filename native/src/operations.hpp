@@ -39,5 +39,6 @@ json::Value resources();
 json::Value alerts(const json::Value& report);
 json::Value inspect(State&, const json::Value& collection);
 json::Value compact(State&, const json::Value& collection, const std::string& after, long long keep, bool apply);
+bool pack_receipt(json::Value& run, std::string* original = nullptr);
 void restore(json::Value& run);
 }  // namespace ghn::ops
