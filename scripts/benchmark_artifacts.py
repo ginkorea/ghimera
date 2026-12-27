@@ -122,17 +122,46 @@ def exercise(binary, rows, interrupt, workers, scheduled=None):
             with f.running(*options, kill=True) as proc:
                 job = launch(f, "collect", "backfill")
                 mission = f.root / "state/missions" / job["id"]
-                wait_until(lambda: list(mission.rglob("*.items.jsonl.gz")), bool, timeout=30)
+                if interrupt == "cursor":
+                    with closing(sqlite3.connect(f.root / "state/watch-state.sqlite3")) as database:
+                        wait_until(
+                            lambda: database.execute("SELECT count(*) FROM items").fetchone()[0],
+                            lambda n: n >= rows // 4,
+                            timeout=30,
+                        )
+                else:
+                    wait_until(lambda: list(mission.rglob("*.items.jsonl.gz")), bool, timeout=30)
                 proc.kill()
                 proc.wait(timeout=10)
                 partial = len(read_items(mission))
-                assert 0 < partial < rows, partial
+                if interrupt != "cursor":
+                    assert 0 < partial < rows, partial
+                with closing(sqlite3.connect(f.root / "state/watch-state.sqlite3")) as db:
+                    held = db.execute(
+                        "SELECT value FROM native_control WHERE kind LIKE 'artifact-import:%' "
+                        "AND id='cursor'"
+                    ).fetchone()
+                if interrupt == "cursor":
+                    assert held
+                if held:
+                    saved = json.loads(held[0])
+                    assert saved["source"] == sha(source) and partial <= saved["count"] <= rows
+                    print("committed cursor", saved["count"], flush=True)
         started = time.perf_counter()
         with f.running(*options) as proc:
             startup = time.perf_counter() - started
             if interrupt:
                 f.reach(job, "completed")
                 print("killed after", partial, "records", flush=True)
+                if held:
+                    route = "collections/" + job["id"] + "/runs/"
+                    receipt = request(f.sock, route + "0000000000000001")
+                    assert "artifact_resumed_rows" in str(receipt), str(receipt)[:800]
+                    print(
+                        "resumed in ms",
+                        round((time.perf_counter() - started) * 1000, 2),
+                        flush=True,
+                    )
             else:
                 watch = launch(f, "monitor", "live", run_now=True)
                 idle(f, watch)
@@ -198,9 +227,12 @@ if __name__ == "__main__":
     args.add_argument("--rows", type=int, default=4000)
     args.add_argument("--workers", type=int, default=1)
     args.add_argument("--interrupt", action="store_true")
+    args.add_argument("--cursor", action="store_true")
     options = args.parse_args()
     path = str(options.binary.resolve())
     expected = exercise(path, options.rows, False, options.workers)
+    if options.cursor:
+        assert expected == exercise(path, options.rows, "cursor", options.workers)
     if options.interrupt:
         assert expected == exercise(path, options.rows, True, options.workers)
         for mode in ("independent", "shared"):

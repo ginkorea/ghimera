@@ -114,20 +114,25 @@ void Session::emit(const File& file, std::string locator, std::string text, Valu
         visit.count("artifact_records");
     }
 }
-void Session::emit_rows(const File& file, std::vector<Row> rows) {
+bool Session::isolated_batch() const {
+    return !dedicated && visit.spec.sites.size() == 1 && !visit.spec.duplicates;
+}
+
+void Session::emit_rows(const File& file, std::vector<Row> rows, const std::function<void()>& checkpoint) {
     if (rows.empty()) return;
     auto write = [&] {
         for (auto& row : rows)
             emit(file, std::move(row.locator), std::move(row.text), std::move(row.info), std::move(row.identity));
     };
     // Batch only isolated files, without concurrent site locks or a research handoff.
-    if (rows.size() == 1 || dedicated || visit.spec.sites.size() != 1 || visit.spec.duplicates) return write();
+    if (!isolated_batch() || (rows.size() == 1 && !checkpoint)) return write();
     const auto before = emitted;
     std::optional<Failure> stopped;
     batching = true;
     visit.state.transaction([&] {
         try {
             write();
+            if (checkpoint) checkpoint();
         } catch (const Failure& e) {
             stopped = e;
         }

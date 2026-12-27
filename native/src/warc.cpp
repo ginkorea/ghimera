@@ -189,6 +189,12 @@ struct Walker {
     Session& s;
     std::map<std::string, Capture> seen;
     long long count = 0;
+    struct Deferred {
+        Capture capture;
+        File file;
+        Index index;
+    };
+    std::vector<Deferred> deferred;
     void publish(const File& f, Capture c, const Index* index) {
         if (!c.ref.empty()) {
             auto previous = seen.find(c.ref);
@@ -269,9 +275,12 @@ struct Walker {
                     c.info.set("record_offset", static_cast<long long>(offset));
                 }
                 c.info.set("record_sha256", sha256_hex(std::string(before.substr(0, before.size() - body.size()))));
-                if (!index && !c.ref.empty() && !seen.contains(c.ref))
-                    pending.push_back(std::move(c));
-                else
+                if (!c.ref.empty() && !seen.contains(c.ref)) {
+                    if (index)
+                        deferred.push_back({std::move(c), f, *index});
+                    else
+                        pending.push_back(std::move(c));
+                } else
                     publish(f, std::move(c), index);
             }
             if (!gzip) data = body;
@@ -288,18 +297,32 @@ struct Walker {
         ensure(pending.empty(), "archive_unresolved_revisit");
         ensure(records > 0, "archive_empty_record");
     }
+    void finish_index() {
+        // Each retained range has already consumed its transfer and expansion budgets.
+        for (int pass = 0; !deferred.empty() && pass < 16; ++pass) {
+            auto ready = std::erase_if(deferred, [&](Deferred& row) {
+                s.progress();
+                if (!seen.contains(row.capture.ref)) return false;
+                publish(row.file, std::move(row.capture), &row.index);
+                return true;
+            });
+            if (!ready) break;
+        }
+        ensure(deferred.empty(), "archive_unresolved_revisit");
+    }
 };
 }  // namespace
 void archive(Session& s) {
     const auto target = s.settings.str("target");
     ensure(s.visit.gate(target).ok, "archive_target_refused");
     auto source = s.fetch();
-    Walker reader{s, {}};
+    Walker reader{s, {}, 0, {}};
     if (s.settings.str("format") == "warc") return reader.ingest(source);
     std::istringstream lines(source.raw.body);
     std::vector<std::string> columns = {"N", "b", "a", "m", "s", "k", "r", "M", "S", "V", "g"};
     std::string line;
     long long n = 0;
+    std::set<std::string> selections;
     while (std::getline(lines, line)) {
         if (line.empty()) continue;
         ensure(++n <= s.settings.integer("max_objects") && line.size() <= 16384, "archive_index_limit");
@@ -314,9 +337,16 @@ void archive(Session& s) {
         }
         auto entry = index_line(line, columns, s.settings.str("format") == "cdxj");
         if (entry.url != target) continue;
+        auto selection =
+            json::dump(json::Array{entry.name, entry.range.start, entry.range.size, entry.stamp, entry.digest});
+        if (!selections.insert(std::move(selection)).second) {
+            s.visit.count("archive_duplicate_range");
+            continue;
+        }
         auto data = s.fetch(entry.name, entry.range);
         reader.ingest(data, &entry, source.raw.sha256, line);
     }
     ensure(n > 0, "archive_index_empty");
+    reader.finish_index();
 }
 }  // namespace ghn::artifacts

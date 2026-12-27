@@ -9,6 +9,82 @@
 namespace ghn::artifacts {
 namespace {
 using ai::fields;
+// Only private single-file imports can advance independently of a live
+// watch. Preserve prior key digests so a conflict across a restart still fails.
+class ImportCursor {
+    Session& s;
+    std::string kind, digest, chain;
+    Value keys = Value::array();
+    long long batches = 0;
+
+public:
+    ImportCursor(Session& session, const File& file) : s(session), digest(file.raw.sha256) {
+        if (s.settings.str("format") == "jsonl" && s.isolated_batch() && s.visit.private_mission())
+            kind =
+                "artifact-import:" + sha256_hex(s.visit.spec.digest + "\n" + s.visit.spec.watch_id + "\n" + s.seed.url);
+    }
+    void resume(std::string_view& input, long long& line, long long& count, std::map<std::string, std::string>& seen) {
+        if (kind.empty()) return;
+        auto& state = s.visit.state;
+        auto saved = state.control_get(kind, "cursor");
+        if (!saved) return;
+        auto cursor = parse_json(*saved);
+        if (cursor.str("source") != digest) {
+            state.control_clear(kind);
+            s.visit.count("artifact_import_changed");
+            return;
+        }
+        batches = cursor.integer("batches");
+        line = cursor.integer("line");
+        count = cursor.integer("count");
+        const auto offset = cursor.integer("offset");
+        ensure(batches > 0 && batches <= count && count <= s.settings.integer("max_objects") && line >= count &&
+                   offset > 0 && static_cast<size_t>(offset) <= input.size() &&
+                   (static_cast<size_t>(offset) == input.size() || input[offset - 1] == '\n'),
+               "export_checkpoint_invalid");
+        for (long long i = 0; i < batches; ++i) {
+            auto data = state.control_get(kind, std::to_string(i));
+            ensure(data.has_value(), "export_checkpoint_invalid");
+            chain = sha256_hex(chain + *data);
+            auto group = parse_json(*data);
+            ensure(group.is_array() && group.size() <= 64, "export_checkpoint_invalid");
+            for (const auto& pair : group.as_array()) {
+                ensure(pair.is_array() && pair.size() == 2 && pair.as_array()[0].is_string() &&
+                           pair.as_array()[1].is_string() &&
+                           seen.emplace(pair.as_array()[0].as_string(), pair.as_array()[1].as_string()).second,
+                       "export_checkpoint_invalid");
+            }
+        }
+        ensure(static_cast<long long>(seen.size()) == cursor.integer("unique"), "export_checkpoint_invalid");
+        ensure(sha256_hex(chain + json::dump(json::Array{offset, line, count})) == cursor.str("checksum"),
+               "export_checkpoint_invalid");
+        input.remove_prefix(offset);
+        s.visit.count("artifact_resumed_rows", static_cast<int>(count));
+    }
+    void remember(const std::string& key, const std::string& hash) {
+        if (!kind.empty()) keys.push(json::Array{key, hash});
+    }
+    void commit(long long offset, long long line, long long count, size_t unique) {
+        if (kind.empty()) return;
+        auto& state = s.visit.state;
+        auto encoded = json::dump(keys);
+        state.control_set(kind, std::to_string(batches++), encoded);
+        chain = sha256_hex(chain + encoded);
+        auto checksum = sha256_hex(chain + json::dump(json::Array{offset, line, count}));
+        keys = Value::array();
+        state.control_set(kind, "cursor",
+                          json::dump(fields({{"source", digest},
+                                             {"checksum", checksum},
+                                             {"batches", batches},
+                                             {"line", line},
+                                             {"offset", offset},
+                                             {"count", count},
+                                             {"unique", unique}})));
+    }
+    void complete() {
+        if (!kind.empty() && batches) s.visit.state.control_clear(kind);
+    }
+};
 struct Release {
     Session& s;
     std::string version, manifest;
@@ -27,13 +103,17 @@ struct Release {
             input = expanded;
         }
         if (input.starts_with("\xef\xbb\xbf")) input.remove_prefix(3);
+        long long line = 0;
+        const auto length = input.size();
+        ImportCursor cursor(s, file);
+        cursor.resume(input, line, total, seen);
         std::vector<Row> rows;
         size_t buffered = 0;
         auto flush = [&] {
-            s.emit_rows(file, std::exchange(rows, {}));
+            s.emit_rows(file, std::exchange(rows, {}),
+                        [&] { cursor.commit(length - input.size(), line, total, seen.size()); });
             buffered = 0;
         };
-        long long line = 0;
         auto read = [&](Value row) {
             s.progress();
             ensure(++total <= s.settings.integer("max_objects"), "artifact_object_limit");
@@ -50,6 +130,7 @@ struct Release {
                 s.visit.count("export_repeated");
                 return;
             }
+            cursor.remember(key, hash);
             auto info =
                 fields({{"row", line}, {"key", key}, {"release", version}, {"part", name}, {"encoding", format}});
             if (!manifest.empty()) info.set("manifest_sha256", manifest);
@@ -81,10 +162,13 @@ struct Release {
                 }
             }
         } catch (const Failure&) {
-            flush();
+            // The failing row may already have advanced the parser. Leave
+            // the durable cursor at the preceding fully committed batch.
+            s.emit_rows(file, std::move(rows));
             throw;
         }
         flush();
+        cursor.complete();
     }
 };
 }  // namespace

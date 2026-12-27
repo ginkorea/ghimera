@@ -91,6 +91,36 @@ TEST(artifact_index_checks_identity_range_digest_and_grant) {
     CHECK_EQ(f.net.count("https://files.example.test/unapproved.warc"), 0);
     CHECK_EQ(f.read(cfg, row).items.size(), 1U);
 }
+TEST(artifact_index_joins_forward_revisits_across_files_once) {
+    for (const auto& format : {"cdx", "cdxj"}) {
+        Files f;
+        auto cfg = std::string("format='") + format + "'\ntarget='" + target + "'\nmembers=['ref.warc','source.warc']";
+        auto member = [&](std::string name, std::string body) {
+            auto path = "https://files.example.test/" + name;
+            auto length = std::to_string(body.size());
+            f.net.page(path, body, "application/octet-stream");
+            auto& response = f.net.pages[path];
+            response.status = 206;
+            response.headers["content-range"] = "bytes 0-" + std::to_string(body.size() - 1) + "/" + length;
+            if (std::string(format) == "cdx") return "20200101000000 " + target + " - " + length + " 0 " + name + "\n";
+            return "port 20200101000000 {\"url\":\"" + target + "\",\"filename\":\"" + name +
+                   "\",\"offset\":0,\"length\":" + length + "}\n";
+        };
+        auto ref = member("ref.warc", record(2, 1)), original = member("source.warc", record(1));
+        const std::string header = std::string(format) == "cdx" ? " CDX b a k S V g\n" : "";
+        auto result = f.read(cfg, header + ref + ref + original);
+        CHECK_EQ(result.items.size(), 2U);
+        CHECK_EQ(f.net.count("https://files.example.test/ref.warc"), 1);
+        if (result.items.size() == 2) {
+            auto info = result.items.back().find("provider_record")->find("artifact");
+            CHECK_EQ(info->str("refers_to"), "<1>");
+            CHECK_EQ(info->str("ref_source_sha256"), sha256_hex(record(1)));
+            CHECK_EQ(info->str("source_sha256"), sha256_hex(record(2, 1)));
+            CHECK_EQ(result.items.back().str("text"), "Harbour");
+        }
+        CHECK(refused(f.read(cfg, header + ref), "archive_unresolved_revisit"));
+    }
+}
 TEST(artifact_release_conflicts_checksums_and_stable_keys) {
     Files f;
     auto config = "format='export'\nmembers=['rows.csv']";

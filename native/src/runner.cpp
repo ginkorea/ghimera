@@ -2205,6 +2205,8 @@ bool Visit::ask(const Seed& seed, const std::string& url, const Headers& headers
     return runner_.paced(run_, site, url, headers, got.response, false, got.gate, true, nullptr, nullptr, 0, &seed);
 }
 
+bool Visit::private_mission() const { return !runner_.options_.page_namespace.empty(); }
+
 bool Visit::keep(const std::string& key, const std::optional<SeenItem>& known, const std::string& url, const Got& got,
                  Extracted content, const RawBody& raw, const EventRecord& event, const std::function<void()>& commit) {
     const bool api = content.method == "api";

@@ -37,7 +37,8 @@ public:
     long long expanded;
     File fetch(const std::string& name = {}, std::optional<Range> range = {});
     void emit(const File& file, std::string locator, std::string text, Value info, std::string stable = {});
-    void emit_rows(const File& file, std::vector<Row> rows);
+    bool isolated_batch() const;
+    void emit_rows(const File& file, std::vector<Row> rows, const std::function<void()>& checkpoint = {});
     void progress();
 
 private:
