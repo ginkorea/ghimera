@@ -1,0 +1,18 @@
+#pragma once
+
+#include "publication_io.hpp"
+
+namespace ghn::publication {
+
+// The local feed receipt supplies the batch and published binding keys. Read the
+// item stream to recover its exact closure before admitting it for export.
+void inventory(Manifest&, const json::Value& key, const Locate&);
+
+struct Counts {
+    long long records = 0, originals = 0, media = 0, bindings = 0;
+};
+Counts verify(const Manifest&, const Locate&);
+void check_disclosure(const json::Value&);
+Locate published(const std::filesystem::path& stream);
+json::Value verify_stream(const std::filesystem::path& stream, long long after, long long through);
+}  // namespace ghn::publication

@@ -1,0 +1,55 @@
+#include "publication_command.hpp"
+
+#include <charconv>
+#include <ostream>
+
+#include "publication_evidence.hpp"
+#include "record_json.hpp"
+
+namespace ghn::publication {
+namespace {
+long long decimal(const std::string& text) {
+    long long number = 0;
+    auto end = text.data() + text.size();
+    const auto result = std::from_chars(text.data(), end, number);
+    require(result.ptr == end && result.ec == std::errc{} && number >= 0, "invalid_number");
+    return number;
+}
+
+json::Value check_stream(const std::vector<std::string>& args) {
+    require(args.size() >= 2 && args.size() % 2 == 0, "usage");
+    long long after = 0, through = 0;
+    for (size_t i = 2; i < args.size(); i += 2) {
+        if (args[i] == "--after")
+            after = decimal(args[i + 1]);
+        else if (args[i] == "--through")
+            through = decimal(args[i + 1]);
+        else
+            throw Refusal("usage");
+    }
+    std::filesystem::path root = std::filesystem::absolute(args[1]).lexically_normal();
+    if (root.filename().empty()) root = root.parent_path();
+    return verify_stream(root, after, through);
+}
+}  // namespace
+
+int command(const std::vector<std::string>& args, const std::atomic<bool>& stop, std::ostream& out) {
+    std::string code;
+    try {
+        if (!args.empty() && args.front() == "verify") {
+            out << json::dump(check_stream(args)) << '\n';
+            return 0;
+        }
+        throw Refusal("usage");
+    } catch (const Refusal& e) {
+        code = e.what();
+    } catch (const std::exception&) {
+        // The wire parser and store may carry file names, private fields or addresses.
+        code = "invalid_publication";
+    }
+    auto error = ai::fields({{"ok", false}, {"reason", code}});
+    if (code == "usage") error.set("usage", "publish verify STREAM [--after N] [--through N]");
+    out << json::dump(error) << '\n';
+    return 1;
+}
+}  // namespace ghn::publication

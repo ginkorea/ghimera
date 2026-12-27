@@ -52,6 +52,7 @@ json::Value capture_media(const MediaPosition& position, MediaDecision decision,
                           ObjectStore& store, State& state, const InspectPicture& inspect = {});
 
 std::string media_blob_key(const std::string& sha256);
+json::Value expected_binding(const json::Value& item, const json::Value& ref);
 json::Value write_media_manifests(const std::vector<json::Value>& items, ObjectStore& store);
 
 }  // namespace ghn

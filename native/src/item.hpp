@@ -40,6 +40,8 @@ const std::vector<std::string>& person_sources();
 
 // Validate one item strictly (unknown fields, required fields, types, the /1 rules). Throws ItemRefused.
 void check_item(const json::Value& item);
+// Check published /2 bytes against their declared name without changing the sender's source allowlist.
+void check_published_item(const json::Value& item, const std::string& format);
 // Order the item's fields in wire order, schema first, drop nulls (recursively within blocks).
 json::Value wire_order(const json::Value& item);
 // One JSON Lines line (no newline).

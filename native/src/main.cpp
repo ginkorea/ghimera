@@ -55,6 +55,7 @@
 //              person keeps open, without the worker; [human_assistance] in it says how to ask them past a login)
 //          --documents FILE (ghimera.native-documents/1: read PDF, Word and picture files without Python, for sites
 //                          whose document_config_sha256 is this file's digest, and PDFs where no worker reads them)
+#include "publication_command.hpp"
 #include "delegated_evidence.hpp"
 #include "artifact_policy.hpp"
 #include <functional>
@@ -2058,7 +2059,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (argc < 2) {
-        std::cerr << "usage: ghimera-native maintenance|profiles|check|try|golive|question|research|preflight|run|serve|request|api|delivery|gateway-status|document|selectors|copies|refusals|store|run-log|originals|source-versions|model-calls|probe|graph|import-youtube-state|export-youtube-state"
+        std::cerr << "usage: ghimera-native maintenance|profiles|check|try|golive|question|research|preflight|run|serve|request|api|publish|delivery|gateway-status|document|selectors|copies|refusals|store|run-log|originals|source-versions|model-calls|probe|graph|import-youtube-state|export-youtube-state"
                      "|import-bluesky-state|export-bluesky-state|import-telegram-state|export-telegram-state|version ...\n";
         return 2;
     }
@@ -2117,6 +2118,11 @@ int main(int argc, char** argv) {
             return cmd_naver_handoff(argc, argv, cmd == "export-naver-state");
         if (cmd == "import-first-alert-state" || cmd == "export-first-alert-state")
             return cmd_first_alert_handoff(argc, argv, cmd == "export-first-alert-state");
+        if (cmd == "publish") {
+            signal(SIGTERM, on_signal);
+            signal(SIGINT, on_signal);
+            return publication::command({argv + 2, argv + argc}, g_stop, std::cout);
+        }
         if (cmd == "delivery") {
             signal(SIGTERM, on_signal);
             signal(SIGINT, on_signal);

@@ -134,15 +134,21 @@ void check_url(const json::Value* v, const std::string& field) {
 
 }  // namespace
 
-void check_item(const json::Value& item) {
+static void validate_item(const json::Value& item, const std::string& schema, bool for_delivery) {
     if (!item.is_object()) refuse("item", "is a JSON object");
-    if (item.str("schema") != item_schema()) refuse("schema", "is " + item_schema(), "wrong_schema");
+    if (item.str("schema") != schema) refuse("schema", "is " + schema, "wrong_schema");
     std::vector<std::string> allowed = kItemFields;
     allowed.insert(allowed.begin(), "schema");
     only(item, allowed, "");
     for (const char* name : {"record_source", "item_id", "version", "provenance", "provider_record"})
         if (!item.has(name)) refuse(name, "is required", "missing_field");
-    if (const auto why = undeliverable_source(text(*item.find("record_source"), "record_source")); !why.empty()) refuse("record_source", why);
+    const auto source = text(*item.find("record_source"), "record_source");
+    if (for_delivery) {
+        if (const auto why = undeliverable_source(source); !why.empty()) refuse("record_source", why);
+    } else {
+        static const Regex name(R"(\A[a-z][a-z0-9_]{0,40}\z)");
+        if (!name.search(source)) refuse("record_source", "invalid published source name");
+    }
     const std::string& id = text(*item.find("item_id"), "item_id");
     if (py_strip(id).empty() || id.size() > 1024 || id.find('\n') != std::string::npos)
         refuse("item_id", "is one non-empty line, at most 1024 characters");
@@ -270,6 +276,12 @@ void check_item(const json::Value& item) {
     std::string t = item.str("text"), ti = item.str("title"), u = item.str("url");
     if (py_strip(t).empty() && py_strip(ti).empty() && u.empty())
         refuse("text", "an item says something: text, a title or a URL", "empty_item");
+}
+
+void check_item(const json::Value& item) { validate_item(item, item_schema(), true); }
+
+void check_published_item(const json::Value& item, const std::string& format) {
+    validate_item(item, format, false);
 }
 
 json::Value wire_order(const json::Value& item) {

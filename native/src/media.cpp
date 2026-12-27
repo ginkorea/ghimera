@@ -348,6 +348,14 @@ json::Value capture_media(const MediaPosition& position, MediaDecision decision,
     }
 }
 
+json::Value expected_binding(const json::Value& item, const json::Value& ref) {
+    if (item.str("record_source").size() + 1 + item.str("item_id").size() > 512 || !can_bind(ref)) return {};
+    const auto at = parse_instant(item.find("provenance")->str("fetched_at"));
+    if (!at) throw SinkRefused("invalid_item", "media capture time is missing");
+    const auto month = utc_day(parse_instant(item.str("published_at")).value_or(*at)).substr(0, 7) + "-01";
+    return media_binding(item, ref, utc_iso(*at), month);
+}
+
 json::Value write_media_manifests(const std::vector<json::Value>& items, ObjectStore& store) {
     constexpr size_t max_positions = 1000;  // input limit of the existing unresolved-binding handoff
     std::map<std::string, Manifest> days;
@@ -368,16 +376,11 @@ json::Value write_media_manifests(const std::vector<json::Value>& items, ObjectS
     for (const auto& item : items) {
         const auto* refs = item.find("media_refs");
         if (!refs || refs->size() == 0) continue;
-        if (item.str("record_source").size() + 1 + item.str("item_id").size() > 512) continue;
-        const auto captured = item.find("provenance")->str("fetched_at");
-        const auto at = parse_instant(captured);
-        if (!at) throw SinkRefused("invalid_item", "media capture time is missing");
-        const auto day = utc_day(*at);
-        const auto filed_month = utc_day(parse_instant(item.str("published_at")).value_or(*at)).substr(0, 7) + "-01";
-        auto& part = days[day];
         for (const auto& ref : refs->as_array()) {
-            if (!can_bind(ref)) continue;
-            auto binding = media_binding(item, ref, utc_iso(*at), filed_month);
+            auto binding = expected_binding(item, ref);
+            if (binding.is_null()) continue;
+            const auto day = binding.str("captured_at").substr(0, 10);
+            auto& part = days[day];
             const auto position = std::make_pair(binding.str("occurrence_id"), binding.integer("ordinal"));
             if (part.positions.size() >= max_positions || part.positions.count(position)) flush(day, part);
             part.positions.insert(position);
