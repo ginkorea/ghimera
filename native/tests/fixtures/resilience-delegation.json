@@ -8,6 +8,19 @@
     "released_mission_slots": 20, "released_research_slots": 20,
     "duplicate_deliveries": 0, "charges_on_overflow_or_replay": 0
   },
+  "invalid_archives": [
+    "missing_private_mission",
+    "both_active_and_archived",
+    "mismatched_archive_id",
+    "missing_receipt",
+    "missing_request",
+    "mismatched_approval",
+    "mutated_request",
+    "mutated_return",
+    "missing_retired_study",
+    "archive_with_provider_debit",
+    "archived_while_pending"
+  ],
   "single": {
     "mission_slots": 1, "research_slots": 1,
     "full_after_research_only": "mission_capacity_exhausted",
