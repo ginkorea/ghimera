@@ -1,0 +1,33 @@
+{
+  "schema": "ghimera.portable-hour/1",
+  "base": "portable-load.json",
+  "rate": "resilience-arrivals.json#offers.disk_hour",
+  "pilot_seconds": 120,
+  "start_second": 10,
+  "edit_second_after_start": 17,
+  "watches": [
+    {"name": "live", "path": "plain", "title": "Live edition {number}"},
+    {"name": "bulletin", "path": "updates", "title": "Bulletin edition {number}"}
+  ],
+  "schedule": "* * * * *",
+  "first_run": "immediate",
+  "period_seconds": 60,
+  "directory_workers": 3,
+  "slow_receiver_ms": 5,
+  "outage_seconds": 5,
+  "expected": {
+    "admissions": 21600,
+    "bounded_records": 43200,
+    "published_watches": 2,
+    "watch_edits": 120,
+    "watch_versions": 122,
+    "imports_local": 4000,
+    "retired_studies": 1,
+    "client_misses": 0,
+    "refusals": 0,
+    "unverified_admissions": 0,
+    "requests_on_replay": 0,
+    "logical_deliveries_on_replay": 0,
+    "unexplained_deliveries": 0
+  }
+}
