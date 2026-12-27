@@ -135,9 +135,44 @@ def corrupt(root, ids, name):
             assert db.execute(mutation).rowcount == 1
 
 
+def pending(state):
+    # Opening read-write may checkpoint the WAL on close, changing the witness.
+    uri = (state / "watch-state.sqlite3").as_uri() + "?mode=ro"
+    with contextlib.closing(sqlite3.connect(uri, uri=True)) as db:
+        ((job,),) = db.execute(
+            "SELECT id FROM native_control WHERE kind='collections' "
+            "AND json_extract(value, '$.mode')='mission' "
+            "AND json_extract(value, '$.active_run') IS NOT NULL"
+        )
+        ((items, digest, private),) = db.execute(
+            "SELECT items,raw_sha,private_mission FROM native_outbox"
+        )
+        (row,) = json.loads(items)
+        assert private and digest == SPEC["live"]["first_sha256"]
+        assert row["url"] == SPEC["live"]["urls"][0] and row["version"] == 1
+        return job, row
+
+
+def restore_pending(binary, root, backup, digest):
+    expected = pending(root / "state")
+    destination = root.parent / "restored"
+    args = ("bundle", "restore", backup, destination, digest, "--current", root)
+    token = maintenance(binary, *args)["review_digest"]
+    restored = maintenance(binary, *args, "--reconciled", token, "--apply")
+    assert (
+        restored["applied"]
+        and restored["pending_deliveries"] == restored["checked_pending_originals"] == 1
+    )
+    assert pending(destination / "state") == expected
+    root.rename(root.parent / "fenced")
+    destination.rename(root)
+    return *expected, restored["pending_deliveries"]
+
+
 def qualify(binary, instrumented):
     with research_fixture(binary) as (f, server, _):
         ids = watch_and_research(f)
+        standing = {r["url"]: r for r in read_items(f.root / "out")}
         interrupt(f, instrumented)
         server.shutdown()
         with fenced(f) as root, patch.dict(os.environ, {"PATH": os.environ["PATH"]}, clear=True):
@@ -169,21 +204,40 @@ def qualify(binary, instrumented):
                 maintenance(binary, "bundle", "verify", backup, good["sha256"])["sha256"]
                 == good["sha256"]
             )
+            job, queued, restored_pending = restore_pending(binary, root, backup, good["sha256"])
         f.binary = binary
         with f.running("--raw-store"):
             resumed = f.mission("one", "interrupted")
+            assert resumed["id"] == job
             f.reach(resumed, "completed")
             f.items(resumed)
-            assert len(read_items(f.root / "out")) == SPEC["live"]["deliveries_after_recovery"]
-            assert (
-                len(read_items(f.root / "state/missions"))
-                == SPEC["pending"]["mission_rows_after_recovery"]
-            )
+            live = read_items(f.root / "out")
+            assert len(live) == SPEC["live"]["deliveries_after_recovery"]
+            assert {r["url"]: r for r in live} == standing
+            rows = read_items(f.root / "state/missions")
+            assert len(rows) == SPEC["pending"]["mission_rows_after_recovery"]
+            assert sorted(r["url"] for r in rows) == sorted(SPEC["live"]["urls"])
+            (settled,) = [r for r in rows if r["item_id"] == queued["item_id"]]
+            for field in ("version", "url", "title", "text", "provenance", "watch"):
+                assert settled[field] == queued[field], field
+            assert settled["provider_record"]["raw"]["sha256"] == SPEC["live"]["first_sha256"]
             for run in ids:
                 assert f.http("GET", "/runs/" + run)["phase"] == "completed"
+        with fenced(f) as root:
+            checked = maintenance(binary, "bundle", "audit", root)
+            assert checked["pending_deliveries"] == 0 and checked["checked_raw_links"] == 4
+            assert checked["checked_research_archives"] == SPEC["research"]["sealed"]
+            assert pending(f.root / "fenced/state") == (job, queued)
         print(
             json.dumps(
-                dict(rejected=len(SPEC["refuse_before_backup"]), pending=1, recovered=2, sealed=2)
+                dict(
+                    rejected=len(SPEC["refuse_before_backup"]),
+                    pending=summary["pending_deliveries"],
+                    restored_pending=restored_pending,
+                    recovered=len(rows),
+                    sealed=checked["checked_research_archives"],
+                    raw_links=checked["checked_raw_links"],
+                )
             ),
             flush=True,
         )

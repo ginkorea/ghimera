@@ -500,7 +500,13 @@ def recovery(work):
         and not disclosure["after_revocation_requests"],
         "disclosure mismatch",
     )
-    require(damaged["rejected"] == 22 and damaged["sealed"] == 2, "missing corruption controls")
+    require(
+        damaged["rejected"] == 22
+        and damaged["sealed"] == damaged["recovered"] == 2
+        and damaged["pending"] == damaged["restored_pending"] == 1
+        and damaged["raw_links"] == 4,
+        "missing corruption or pending restore controls",
+    )
     require(
         upgrade["stale_refused"] and not upgrade["rollback_replay_requests"],
         "rollback verification failed",

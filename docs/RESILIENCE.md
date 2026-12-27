@@ -191,7 +191,10 @@ jq '.review.checks, .current_matches, .refusal' "$report.review"
 Stop if the current tree differs, the witness is missing or any authority,
 admission, debit, receipt or later outcome is unresolved. A diverged tree
 gives `current_state_diverged` and no review digest. Do not use a second
-copy of the backup as the witness. Preserve the newer state, reconcile
+copy of the backup as the witness. Leave the stopped databases and SQLite
+sidecars untouched. Even opening a database for queries in read-write mode
+can checkpoint its WAL on close and invalidate a byte-for-byte comparison.
+Use a separate disposable copy for investigation. Preserve the newer state, reconcile
 external outcomes and obtain a fresh verified snapshot. There is no
 automatic merge or unattended disaster recovery after loss of the witness.
 
