@@ -14,6 +14,17 @@ from control_resilience import fenced, maintenance, refused
 from portable_trial import SHARED, deliver, enable, objects, policy, watch_grant
 
 SOURCE = "outlet_fetch"
+CUTS = (
+    "transfer",
+    "publication-queue",
+    "archive-batch",
+    "publication-intent",
+    "stream-owner",
+    "recipient-payload",
+    "completion",
+    "publication-exposed",
+    "publication-verified",
+)
 
 
 def cut(tool, point, *arguments):
@@ -228,17 +239,7 @@ if __name__ == "__main__":
     parser.add_argument("fault")
     args = parser.parse_args()
     queued(args.current, args.previous)
-    for event in (
-        "transfer",
-        "publication-queue",
-        "archive-batch",
-        "publication-intent",
-        "stream-owner",
-        "recipient-payload",
-        "completion",
-        "publication-exposed",
-        "publication-verified",
-    ):
+    for event in CUTS:
         for side in ("before-", "after-"):
             migration(args.current, args.previous, args.fault, side + event)
     print(

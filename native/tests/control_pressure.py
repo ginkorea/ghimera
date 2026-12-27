@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 import tempfile
 from pathlib import Path
 
@@ -39,12 +40,52 @@ def check(point):
         raise ValueError(event)
 
 
+def publication():
+    import control_repack
+    import portable_compaction
+    import portable_retention
+    import portable_upgrade
+
+    spec = json.loads((Path(__file__).parent / "fixtures/portable-pressure.json").read_bytes())
+    events = spec["events"]
+    assert events["upgrade"] == list(portable_upgrade.CUTS)
+    assert events["retention"] == list(portable_retention.CUTS)
+    assert events["repack"] == list(control_repack.EVENTS)
+    assert events["database"] == list(portable_compaction.CUTS)
+    control_repack.trial(CLI, FAULT, "/previous")
+    expected = set()
+    for group, cuts in events.items():
+        for event in cuts:
+            for edge in SPEC["edges"]:
+                point = f"{edge}-{event}"
+                if group == "upgrade":
+                    portable_upgrade.migration(CLI, "/previous", FAULT, point)
+                elif group == "retention":
+                    portable_retention.trial(CLI, FAULT, point)
+                elif group == "database":
+                    portable_compaction.trial(
+                        CLI, "incremental" if event == "incremental" else "full", FAULT, point
+                    )
+                else:
+                    assert group == "repack"
+                assert (PROOF / point).is_dir() and point not in expected
+                expected.add(point)
+                print(json.dumps(dict(exhausted_and_recovered=point)), flush=True)
+    assert {p.name for p in PROOF.iterdir()} == expected
+    assert len(expected) == spec["expected"]["recovered"]
+
+
 def main():
     root = Path("/trials")
     info = os.statvfs(root)
     assert Path(tempfile.gettempdir()) == root and root.is_mount() and PROOF.is_mount()
     assert root.stat().st_dev != PROOF.stat().st_dev and not list(PROOF.iterdir())
     assert info.f_blocks * info.f_frsize == SPEC["volume_bytes"]
+    if sys.argv[1:] == ["--publication"]:
+        publication()
+        assert not list(root.iterdir()), "unexpected retained test files"
+        return
+    assert not sys.argv[1:]
     control_resilience.verified_backup(CLI, FAULT)
     expected = set()
     for event in SPEC["events"]:

@@ -1,0 +1,14 @@
+{
+  "schema": "ghimera.publication-pressure/1",
+  "filesystem": "resilience-pressure.json",
+  "events": {
+    "upgrade": [
+      "transfer", "publication-queue", "archive-batch", "publication-intent",
+      "stream-owner", "recipient-payload", "completion", "publication-exposed", "publication-verified"
+    ],
+    "repack": ["repack-write", "repack-sync", "repack-member", "repack-seal", "repack-publish"],
+    "retention": ["copy-intent", "copy-unlink", "copy-sync", "copy-settle"],
+    "database": ["vacuum", "incremental", "vacuum-sync"]
+  },
+  "expected": {"recovered": 42, "duplicate_deliveries": 0, "additional_debits": 0}
+}

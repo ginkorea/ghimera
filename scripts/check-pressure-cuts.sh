@@ -14,4 +14,4 @@ exec bwrap --unshare-all --die-with-parent --new-session --clearenv \
     --size 1048576 --tmpfs /pressure-proof --size 268435456 --tmpfs /trials \
     --symlink /trials /tmp --chdir /trials --setenv TMPDIR /trials \
     --setenv PATH /usr/bin --setenv LD_LIBRARY_PATH /stage/lib \
-    --setenv GHN_FAULT_PRESSURE 1 /usr/bin/python3 -B /native/tests/control_pressure.py
+    --setenv GHN_FAULT_PRESSURE 1 /usr/bin/python3 -B /native/tests/control_pressure.py "${@:4}"
