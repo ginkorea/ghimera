@@ -1,5 +1,6 @@
 #include "registry.hpp"
 #include "spec.hpp"
+#include "artifact_policy.hpp"
 
 #include <algorithm>
 
@@ -347,6 +348,11 @@ Seed read_seed(const json::Value& raw, const std::string& where, json::Value& ou
     s.index_files_per_run = static_cast<int>(m.integer("index_files_per_run", 4, 1, 200));
     static const Regex http("\\Ahttps?://[^/\\s]+");
     if (!http.search(s.url)) refuse(where + ".url", "seed '" + s.url + "' is not an absolute http(s) URL");
+    if (const auto* raw_artifact = m.get("artifact")) {
+        if (!v2 || s.kind != "artifact") refuse(where, "artifact settings require an artifact seed in ghimera.watch/2");
+        s.artifact = artifacts::validate(*raw_artifact, s.url, where + ".artifact");
+        m.put("artifact", s.artifact);
+    } else if (s.kind == "artifact") refuse(where, "supply artifact format and original storage approval");
     if (const json::Value* r = m.get("records")) {
         json::Value rec_out;
         s.records = read_records(*r, where + ".records", rec_out, s.kind == "api");
@@ -1562,6 +1568,7 @@ Spec spec_from_value(const json::Value& raw, const std::string& path) {
                           seed.records->author_id.empty() && seed.records->author_name.empty()))
                         refuse("spec.sites.seeds", "Discord uses public HTML or unauthenticated structured replay");
                 }
+                if (seed.kind == "artifact") artifacts::check_site(spec, configured, seed);
                 if (seed.records && !seed.records->withdrawal_field.empty() && spec.record_source != "discord")
                     refuse("spec.record_source", "the explicit API withdrawal mapping requires discord");
                 if (spec.publisher_articles && seed.kind != "list" && seed.kind != "feed" && seed.kind != "sitemap" && seed.kind != "item")

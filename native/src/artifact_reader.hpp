@@ -1,0 +1,45 @@
+#pragma once
+#include <set>
+#include "reader.hpp"
+#include "records.hpp"
+#include "artifact_policy.hpp"
+
+namespace ghn::artifacts {
+using json::Value;
+struct Reader final : SiteReader {
+    void read(Visit&, const Seed&) override;
+};
+struct Failure {
+    const char* reason;
+};
+inline void ensure(bool valid, const char* reason) {
+    if (!valid) throw Failure{reason};
+}
+
+struct File {
+    std::string url;
+    Got got;
+    RawBody raw;
+};
+struct Range {
+    long long start, size;
+};
+class Session {
+public:
+    Session(Visit&, const Seed&);
+    Visit& visit;
+    const Seed& seed;
+    const Value& settings;
+    long long expanded;
+    File fetch(const std::string& name = {}, std::optional<Range> range = {});
+    void emit(const File& file, std::string locator, std::string text, Value info, std::string stable = {});
+    void progress();
+
+private:
+    int emitted = 0, requests = 0;
+    long long left;
+    std::set<std::string> saved;
+};
+void archive(Session&);
+std::string inflate_member(std::string_view input, long long& left, size_t& used);
+}  // namespace ghn::artifacts

@@ -4,6 +4,7 @@
 #include <set>
 
 #include "ability_context.hpp"
+#include "artifact_reader.hpp"
 #include "registry.hpp"
 #include "rows_reader.hpp"
 #include "source_readers.hpp"
@@ -31,6 +32,7 @@ using enum Route;
 constexpr Reader readers[] = {
     {"list", pages, listing, nullptr, ResearchInput::html}, {"feed", pages, listing, nullptr, ResearchInput::feed}, {"sitemap", pages, discovery, nullptr, ResearchInput::feed},
     {"item", pages, listing, nullptr, ResearchInput::html}, {"index", pages, listing},
+    {"artifact", artifact, dedicated, make<artifacts::Reader>},
     {"records", rows, dedicated, make<DocumentReader>, ResearchInput::structured},
     {"api", rows, dedicated, make<ApiReader>, ResearchInput::structured},
     {"youtube_atom", rows, dedicated, make<ProtocolReader<&Visit::video_channel>>},

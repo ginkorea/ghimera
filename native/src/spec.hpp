@@ -172,6 +172,7 @@ struct Seed {
     std::optional<ElsewhereRule> elsewhere;  // search: open_web, keep answers on other hosts too
     std::string index_pointer_pattern, index_delimiter = "\t";
     int index_url_column = 4, index_window_minutes = 0, index_backfill_windows = 0, index_files_per_run = 4;
+    json::Value artifact;  // canonical settings for a fixed original and its approved dependencies
     std::optional<RecordsMapping> records;
     std::optional<RankedChartMapping> ranked_chart;
     std::optional<ApiRecipe> api;

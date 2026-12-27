@@ -65,14 +65,21 @@ def office(book=True, label="Harbour"):
 
     def add(path, xml, typ):
         nonlocal types
-        types += f'<Override PartName="/{path}" ContentType="application/vnd.openxmlformats-officedocument.{kind}.{typ}+xml"/>'
+        types += (
+            f'<Override PartName="/{path}" ContentType="application'
+            f'/vnd.openxmlformats-officedocument.{kind}.{typ}+xml"/>'
+        )
         files[path] = xml
 
     relationships("_rels/.rels", [("officeDocument", file)])
     if book:
         add(
             file,
-            f'<workbook xmlns="{main}" xmlns:r="{rel}"><sheets><sheet name="Ports" sheetId="1" r:id="rId1"/><sheet name="Private" sheetId="2" state="hidden" r:id="rId2"/></sheets></workbook>',
+            (
+                f'<workbook xmlns="{main}" xmlns:r="{rel}"><sheets><sheet name="Ports"'
+                f' sheetId="1" r:id="rId1"/><sheet name="Private" sheetId="2" state="hidden"'
+                f' r:id="rId2"/></sheets></workbook>'
+            ),
             "sheet.main",
         )
         relationships(
@@ -90,28 +97,47 @@ def office(book=True, label="Harbour"):
         )
         add(
             "xl/worksheets/sheet3.xml",
-            f'<worksheet xmlns="{main}"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row><row r="2"><c r="A2"><v>3</v></c><c r="B2"><f>A2*2</f><v>6</v></c><c r="D2"/></row></sheetData><mergeCells count="1"><mergeCell ref="A1:B1"/></mergeCells></worksheet>',
+            (
+                f'<worksheet xmlns="{main}"><sheetData><row r="1"><c r="A1" t="s"><v>0</v><'
+                f'/c></row><row r="2"><c r="A2"><v>3</v></c><c r="B2"><f>A2*2</f><v>6</v></c>'
+                f'<c r="D2"/></row></sheetData><mergeCells count="1"><mergeCell ref="A1:B1"/>'
+                f"</mergeCells></worksheet>"
+            ),
             "worksheet",
         )
         add(
             "xl/worksheets/sheet9.xml",
-            f'<worksheet xmlns="{main}"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Restricted</t></is></c></row></sheetData></worksheet>',
+            (
+                f'<worksheet xmlns="{main}"><sheetData><row r="1"><c r="A1" t="inlineStr">'
+                f"<is><t>Restricted</t></is></c></row></sheetData></worksheet>"
+            ),
             "worksheet",
         )
     else:
         add(
             file,
-            f'<p:presentation xmlns:p="{main}" xmlns:r="{rel}"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>',
+            (
+                f'<p:presentation xmlns:p="{main}" xmlns:r="{rel}"><p:sldIdLst><p:sldId'
+                f' id="256" r:id="rId1"/></p:sldIdLst></p:presentation>'
+            ),
             "presentation.main",
         )
         relationships("ppt/_rels/presentation.xml.rels", [("slide", "slides/slide7.xml")])
         add(
             "ppt/slides/slide7.xml",
-            f'<p:sld xmlns:p="{main}" xmlns:a="{ns}drawingml/2006/main"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id="8" name="Title"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p><a:r><a:t>{label}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>',
+            (
+                f'<p:sld xmlns:p="{main}" xmlns:a="{ns}drawingml/2006/main"><p:cSld>'
+                f'<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/><'
+                f'/p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id="8" name="Title"/>'
+                f"<p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:p><a:r>"
+                f"<a:t>{label}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"
+            ),
             "slide",
         )
     files["[Content_Types].xml"] = (
-        f'<Types xmlns="{ns}package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>{types}</Types>'
+        f'<Types xmlns="{ns}package/2006/content-types"><Default Extension="rels"'
+        f' ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        f'<Default Extension="xml" ContentType="application/xml"/>{types}</Types>'
     )
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as archive:
@@ -123,7 +149,10 @@ def office(book=True, label="Harbour"):
 def samples():
     a = packed(warc())
     b = packed(warc(2, revisit=1))
-    cdx = f" CDX N b a m s k S V g\norg,example)/port 20200102030405 {URL} text/plain 200 {sha(OLD.encode())} {len(a)} 0 history.warc.gz\n"
+    cdx = (
+        f" CDX N b a m s k S V g\norg,example)/port 20200102030405 {URL} text/plain 200 "
+        f"{sha(OLD.encode())} {len(a)} 0 history.warc.gz\n"
+    )
     cdxj = (
         "org,example)/port 20200102030405 "
         + json.dumps(dict(url=URL, offset="0", length=str(len(a)), filename="history.warc.gz"))
@@ -146,7 +175,9 @@ def samples():
             "sheet.xlsx": office(),
             "talk.pptx": office(False),
             "updated.pptx": office(False, "New harbour"),
-            "table.html": "<table><tr><th rowspan='2'>港</th><td>East</td></tr><tr><td>West</td></tr></table>".encode(),
+            "table.html": (
+                "<table><tr><th rowspan='2'>港</th><td>East</td></tr><tr><td>West</td></tr></table>"
+            ).encode(),
             "ports.csv": b'id,name\r\n1,"East, port"\r\n2,"West\nbay"\r\n',
             "ports.jsonl.gz": packed(b'{"id":3,"name":"South"}\n{"id":3,"name":"South"}\n'),
             "audio.wav": audio.getvalue(),

@@ -11,7 +11,7 @@ struct Site;
 struct Seed;
 class SiteReader;
 
-enum class ReaderKind { pages, forum, rows, stream, channel };
+enum class ReaderKind { pages, forum, rows, stream, channel, artifact };
 // The research planner can request a bounded, replayable response. Protocols
 // which need their own session, cursor or long-running subscription opt out.
 enum class ResearchInput { dedicated_only, html, feed, structured };

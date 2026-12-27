@@ -27,17 +27,25 @@ Value validate(const profiles::Catalog& catalog, const std::string& name, const 
     const auto& site = spec.sites.front();
     const auto& seed = site.seeds.front();
     const bool comments = seed.kind == "item" && site.thread && !site.thread->comments_url.empty();
+    const bool artifact = seed.kind == "artifact" && seed.artifact.find("research_original")->as_bool();
+    if (seed.kind == "artifact" && !artifact)
+        refuse(m.where(), "the full original requires independent research_original approval");
     const bool channel = seed.youtube_atom && !seed.youtube_atom->enrichment && !seed.youtube_atom->comments;
     if (site.hosts.empty() || site.grounding || seed.elsewhere || site.render_html || site.media.capture ||
         (seed.api && spec.rules().api_replay_only) || site.references || !site.read_linked.empty() ||
-        !(seed.api || seed.jetstream || channel || seed.telegram || comments))
-        refuse(m.where(),
-               "select one fixed API, stream, channel feed, session channel or separate discussion endpoint");
+        !(seed.api || seed.jetstream || channel || seed.telegram || artifact || comments))
+        refuse(m.where(), "select one fixed API, stream, channel feed, session channel or separate discussion endpoint "
+                          "or approved artifact");
     if (m.boolean("enabled", false) && (!target.enabled || !caller.enabled))
         refuse(m.where(), "disable delegation before retiring a profile");
     m.str("approval", "");
     m.integer("expires_at", 0, 1, last_second);
-    const auto clock = m.literal("clock", "published", {"published", "observed", "event"});
+    const auto clock = m.literal("clock", "published", {"published", "observed", "event", "captured"});
+    if (artifact) {
+        if (clock != "observed" && !(clock == "captured" && seed.artifact.has("target")))
+            refuse(m.where(), "use observed time for original files or captured time for archive records");
+    } else if (clock == "captured")
+        refuse(m.where(), "captured time needs an archive");
     if (clock == "event" && !seed.jetstream) refuse(m.where(), "event time needs a stream timestamp");
     if (m.get("lookback_seconds"))
         m.integer("lookback_seconds", 0, 1, 31536000);
@@ -58,6 +66,7 @@ Value validate(const profiles::Catalog& catalog, const std::string& name, const 
     auto out = m.out();
     out.set("binding", name);
     out.set("operation", "read");
+    if (artifact) out.set("artifact", seed.artifact);
     out.set("research_fields", json::Array{"title", "text", "language", "version_locator"});
     out.set("archive", "records_and_original_responses");
     out.set("site", site.site_id);

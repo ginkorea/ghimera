@@ -65,6 +65,7 @@ public:
     Got get(const std::string& url, const Headers& headers = {});
     // One request to an API seed: no redirects, its quota kept. False when it was not answered.
     bool ask(const Seed& seed, const std::string& url, const Headers& headers, Got& got);
+    Got fixed(const std::string& url, const Headers& headers, long long maximum);
     Gate gate(const std::string& url) const;
     bool replaying() const;
 

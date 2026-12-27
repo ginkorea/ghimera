@@ -383,7 +383,7 @@ Response Runner::attended_page(Run& run, Worker& worker, const std::string& url,
 bool Runner::paced(Run& run, const Site& site, const std::string& url, const Headers& headers, Response& out,
                    bool robots_txt, const Gate& gate, bool public_scope, const RobotsRules* redirect_rules,
                    std::FILE* output, long long media_cap, const Seed* api_seed, ResponseBodySink* body_sink,
-                   const std::function<double()>& resource_time) {
+                   const std::function<double()>& resource_time, bool fixed_file) {
     const Spec& spec = run.spec;
     const auto& report_url = api_seed ? api_seed->url : url;
     std::string host = url_host(url);
@@ -445,7 +445,7 @@ bool Runner::paced(Run& run, const Site& site, const std::string& url, const Hea
     req.user_agent = site.user_agent;
     // Site stop rules need the destination at the runner's per-hop decision point.
     const ReaderPolicy policy(spec, site);
-    req.follow_redirects = !policy.public_paths && !api_seed && (robots_txt ||
+    req.follow_redirects = !fixed_file && !policy.public_paths && !api_seed && (robots_txt ||
         (!original && !options_.watch_request_max_items && !output && !body_sink && !policy.public_scope && site.stop.empty()));
     req.keep_header_list = original || (site.render_html && !robots_txt);
     req.record = !original && !api_seed && policy.record_response;
@@ -803,7 +803,7 @@ Got Runner::get_through(Run& run, const Site& site, const std::string& url, cons
 
 Got Runner::get_origin(Run& run, const Site& site, const std::string& url, const Headers& headers, bool cited,
                                std::FILE* output, long long media_cap, ResponseBodySink* body_sink,
-                               const std::function<double()>& resource_time, bool item) {
+                               const std::function<double()>& resource_time, bool item, bool fixed_file) {
     Got got;
     const bool watch_request = options_.watch_request_max_items > 0;
     const ReaderPolicy policy(run.spec, site);
@@ -867,7 +867,7 @@ Got Runner::get_origin(Run& run, const Site& site, const std::string& url, const
         return got;
     }
     got.ok = paced(run, site, url, headers, got.response, false, got.gate, public_scope, redirect_rules, output, media_cap,
-                   nullptr, body_sink, resource_time);
+                   nullptr, body_sink, resource_time, fixed_file);
     if (policy.public_paths && got.ok && got.response.status == 200 &&
         got.response.content_type() != "text/html" && got.response.content_type() != "application/xhtml+xml") {
         run.refuse(url, "discord_public_html_required");
@@ -2196,6 +2196,10 @@ void Visit::unchanged() {
 }
 
 Got Visit::get(const std::string& url, const Headers& headers) { return runner_.get(run_, site, url, headers); }
+
+Got Visit::fixed(const std::string& url, const Headers& headers, long long maximum) {
+    return runner_.get_origin(run_, site, url, headers, false, nullptr, maximum, nullptr, {}, false, true);
+}
 
 bool Visit::ask(const Seed& seed, const std::string& url, const Headers& headers, Got& got) {
     return runner_.paced(run_, site, url, headers, got.response, false, got.gate, true, nullptr, nullptr, 0, &seed);

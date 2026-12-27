@@ -231,7 +231,7 @@ TEST(coverage_bounds_redaction_and_checkpoint_merge) {
 
 TEST(reader_matrix_preserves_mode_boundaries) {
     const std::set<std::string> replayable{"item", "list", "feed", "sitemap", "api", "records", "json"};
-    const std::set<std::string> dedicated{"index", "search", "youtube_atom", "jetstream", "telegram",
+    const std::set<std::string> dedicated{"artifact", "index", "search", "youtube_atom", "jetstream", "telegram",
         "naver_section", "naver_search", "naver_rss", "ranked_html", "first_alert"};
     const auto raw = profiles::read(std::string(GHN_FIXTURES) + "/../../../examples/readers.toml");
     const auto catalog = profiles::compile(raw);

@@ -24,6 +24,10 @@ const Value& part(const Value& value, const char* key) {
 }
 long long source_time(const Value& item, const Value& request) {
     if (request.str("clock") == "event") return part(item, "provider_record").integer("time_us") / 1000000;
+    if (request.str("clock") == "captured") {
+        auto date = parse_date(part(part(item, "provider_record"), "artifact").str("captured_at"));
+        return date ? static_cast<long long>(date->epoch) : 0;
+    }
     const auto parsed = parse_date(item.str("published_at"));
     return parsed ? static_cast<long long>(parsed->epoch) : 0;
 }
@@ -206,7 +210,7 @@ Value assemble(State& state, const Value& request, const Value& receipt) {
     bool terminal = false;
     if (auto* sites = receipt.find("sites"); sites && sites->is_object())
         for (const auto& [_, site] : sites->members()) {
-            terminal |= site.integer("api_terminal_page") > 0;
+            terminal |= site.integer("api_terminal_page") > 0 || site.integer("artifact_complete") > 0;
             for (auto name : {"api_missing_fields", "api_pending_rows", "jetstream_profiles_gone",
                               "jetstream_unknown_withdrawal", "jetstream_malformed_events"})
                 if (site.integer(name)) gaps.push(name);

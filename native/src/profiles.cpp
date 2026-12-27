@@ -190,6 +190,8 @@ Value Plan::summary() const {
             if (mode == "standing" || ability->id != Ability::revisit) abilities.push(ability->name);
         auto route = fields({{"readers", readers}, {"abilities", abilities}});
         if (mode != "research") {
+            for (const auto& seed : site.seeds)
+                if (seed.kind == "artifact") route.set("artifact", seed.artifact);
             route.set("max_pages_per_run", site.max_pages_per_run);
             route.set("max_items_per_run", site.max_items_per_run);
         }
