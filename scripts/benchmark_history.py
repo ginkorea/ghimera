@@ -321,7 +321,30 @@ def research(f, kind, summary, expected, edition):
     print(json.dumps(result), flush=True)
 
 
-def trial(binary, kind, previous, forward, with_research):
+def check_previous_index(f, kind):
+    """Measure the Milestone 11 refusal using the very same approved forward index."""
+    for mode in ("monitor", "collect", "research"):
+        if mode == "research":
+            study = launch(f, "study", "review", delegation=dict(binding="notices"))
+            evidence, _ = returned(f, study)
+            assert evidence["status"] == "partial"
+            assert "archive_unresolved_revisit" in evidence["omissions"]
+            assert not evidence["records"] and not evidence["usage"]["units"]
+            job = {"id": study["collection_id"]}
+        else:
+            job = launch(f, mode, mode, **({"run_now": True} if mode == "monitor" else {}))
+            idle(f, job)
+        result = receipt(f, job)
+        reasons = [r["reason"] for r in result["refusals"]]
+        assert reasons == ["archive_unresolved_revisit"]
+        assert result["feed"]["written"] == 0
+        print(
+            json.dumps(dict(previous_index=kind, mode=mode, refusal=reasons[0], rows=0)), flush=True
+        )
+    assert not read_items(f.root / "out") and not read_items(f.root / "state/missions")
+
+
+def trial(binary, kind, previous, forward, with_research, *, index_control=False):
     name, files, expected = inputs(kind, forward)
     with (
         research_fixture(binary) as (f, server, base),
@@ -358,6 +381,9 @@ def trial(binary, kind, previous, forward, with_research):
         with f.running(*options) as process:
             if with_research:
                 approve(f, file, catalog)
+            if index_control:
+                check_previous_index(f, kind)
+                return
             for mode in ("monitor", "collect"):
                 job, result = one(f, process, mode, expected, previous)
                 if mode == "monitor":
@@ -392,8 +418,15 @@ if __name__ == "__main__":
     parser.add_argument("--previous", action="store_true")
     parser.add_argument("--forward", action="store_true")
     parser.add_argument("--research", action="store_true")
+    parser.add_argument(
+        "--index-baseline", type=Path, help="measure the Milestone 11 forward revisit refusal"
+    )
     args = parser.parse_args()
     if not __debug__:
         parser.error("qualification requires assertions")
+    if args.index_baseline and (not args.research or not args.forward or args.previous):
+        parser.error("use --index-baseline with --forward --research on the candidate")
     for kind in args.kinds or ("warc", "cdx", "cdxj", "hls", "export", "vtt"):
+        if args.index_baseline and kind in ("cdx", "cdxj"):
+            trial(str(args.index_baseline.resolve()), kind, True, True, True, index_control=True)
         trial(str(args.binary.resolve()), kind, args.previous, args.forward, args.research)

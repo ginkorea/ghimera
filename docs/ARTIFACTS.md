@@ -186,3 +186,19 @@ use the independent target, record ID, capture time, payload digest and
 selected index line or sequential offset. Retrieval time and any supplied
 modification date are separate. An archive timestamp never fills in an
 unknown publication date.
+
+### Reproduce forward revisit coverage
+
+From the synthetic test checkout, run
+
+```sh
+python scripts/benchmark_history.py STAGE/bin/ghimera-native cdx cdxj \
+  --forward --research --index-baseline PREVIOUS_BUILD/ghimera-native
+```
+
+Use the preserved Milestone 11 executable for `--index-baseline`. It must
+report `archive_unresolved_revisit` for the same six cases. The candidate
+checks 120 payloads, 24 revisits and their links in each index for each
+mode. Both indexes refer to the same captures. Omit the baseline option
+to exercise just the new executable. Omit the two format names as well
+to include sequential archives, releases, segmented media and captions.
