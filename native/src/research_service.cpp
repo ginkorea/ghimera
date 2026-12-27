@@ -218,15 +218,24 @@ void RunService::open_jobs() {
     const Lock lock(mu_);
     for (const auto& entry : std::filesystem::directory_iterator(directory_)) {
         if (entry.path().extension() == ".retired") ++retired_;
-        if (entry.path().extension() != ".json") continue;
+        const auto extension = entry.path().extension().string();
+        if (extension != ".json" && extension != ".prepared") continue;
         auto job = record::parse("CollectionJob", read_private_file(entry.path().string(), config_.integer("max_manifest_bytes")));
-        if (entry.path().filename().string() != job.str("run_id") + ".json") throw std::runtime_error(entry.path().string() + " is another job's file");
-        jobs_[job.str("run_id")].record = std::move(job);
+        const auto id = job.str("run_id");
+        if (entry.path().filename().string() != id + extension || jobs_.contains(id) ||
+            std::filesystem::exists(std::filesystem::symlink_status(directory_ + "/" + id + ".retired")))
+            throw std::runtime_error("conflicting research job manifests");
+        if (extension == ".prepared") {
+            need(job.str("phase") == "queued", "invalid staged research return");
+            staged_returns_.insert(id);
+        }
+        jobs_[id].record = std::move(job);
     }
     if (static_cast<long long>(jobs_.size()) > config_.integer("max_jobs")) refuse("research.max_jobs", "is below the " + std::to_string(jobs_.size()) + " jobs already kept in " + directory_);
     std::vector<std::string> ids;
     for (const auto& [id, _] : jobs_) ids.push_back(id);
     for (const auto& id : ids) {
+        if (staged_returns_.contains(id)) continue;
         const auto job = at(id).record;
         const auto phase = job.str("phase");
         const bool ended = phase == "completed" || phase == "cancelled" || phase == "failed", old = job.str("schema") == "ghimera.collection-job/1";
@@ -268,7 +277,8 @@ void RunService::save(Job& job, Value next) {
     const auto text = record::text(next);
     if (static_cast<long long>(text.size()) > config_.integer("max_manifest_bytes")) throw std::invalid_argument("the job's record is over research.max_manifest_bytes");
     try {
-        write_file_atomic(directory_ + "/" + next.str("run_id") + ".json", text, 0600);
+        const auto id = next.str("run_id");
+        write_file_atomic(directory_ + "/" + id + (staged_returns_.contains(id) ? ".prepared" : ".json"), text, 0600);
     } catch (const std::runtime_error&) {
         // Rename may already have succeeded. Only a restart can establish
         // which manifest is durable. Do not publish a conflicting failure.
@@ -674,15 +684,20 @@ Value RunService::enqueue(const Value& request, const Recipe& recipe, const std:
     };
     if (!key.empty()) stage(snapshot_path(run_id), snapshot);
     stage(directory_ + "/" + run_id + ".request", text);
+    // A worker may start only after the controller commits this exact return.
+    // Older collectors ignore the prepared manifest on a rollback.
+    const bool delegated = request.has("delegation");
+    if (delegated) staged_returns_.insert(run_id);
     auto& held = jobs_[run_id];
     try {
         save(held, job);
     } catch (...) {
         jobs_.erase(run_id);
+        staged_returns_.erase(run_id);
         throw;
     }
     reservations_.erase(run_id);
-    launch(run_id);
+    if (!delegated) launch(run_id);
     return held.record;
 }
 
@@ -838,6 +853,7 @@ ApiReply RunService::route(const std::string& method, const std::vector<std::str
     }
     if (!post) return trouble(404, "unknown_route");
     if (storage_hold_) throw ManifestFailure();
+    need(!staged_returns_.contains(run_id), "delegated return awaiting settlement");
     if (what == "recover") {
         Value selector;
         if (!body.empty()) {
@@ -880,6 +896,48 @@ void RunService::pending_returns(std::set<std::string> pending) {
     const Lock lock(mu_);
     std::erase_if(pending, [&](const auto& id) { return jobs_.contains(id); });
     reservations_ = std::move(pending);
+}
+
+std::set<std::string> RunService::staged_returns() const {
+    const Lock lock(mu_);
+    return staged_returns_;
+}
+
+void RunService::resolve_return(const std::string& id, const Value& decision) {
+    const Lock lock(mu_);
+    if (!staged_returns_.contains(id) || closing_ || storage_hold_) return;
+    const auto& job = at(id).record;
+    const auto prefix = directory_ + "/" + id;
+    const bool accepted = decision.str("phase") == "accepted";
+    try {
+        if (accepted) {
+            const auto request = request_of(id);
+            const auto* evidence = request.find("delegation");
+            const auto* receipt = decision.find("return");
+            need(receipt && evidence && !receipt->str("sha256").empty() &&
+                 receipt->str("sha256") == evidence->str("sha256") &&
+                 job.str("policy_sha256") != policy_ && unchanged(job), "unverified research return");
+        } else {
+            need(decision.str("phase") == "authorization_refused", "unresolved research return");
+        }
+        need(record::parse("CollectionJob", read_private_file(prefix + ".prepared", config_.integer("max_manifest_bytes"))) == job,
+             "staged research manifest changed");
+    } catch (const std::exception&) {
+        // A missing or changed grant, input or receipt cannot authorize the job.
+        return;
+    }
+    try {
+        const auto path = prefix + (accepted ? ".json" : ".refused");
+        if (::renameat2(AT_FDCWD, (prefix + ".prepared").c_str(), AT_FDCWD, path.c_str(), RENAME_NOREPLACE))
+            throw ManifestFailure();
+        sync_directory(directory_);
+    } catch (const std::runtime_error&) {
+        storage_hold_ = true;
+        return;
+    }
+    staged_returns_.erase(id);
+    if (accepted) launch(id);
+    else jobs_.erase(id);
 }
 
 // Release a scheduler slot only. Keep the immutable manifest, inputs, log,
@@ -943,7 +1001,8 @@ Value RunService::health() const {
     out.set("states", states);
     const auto occupied = static_cast<long long>(jobs_.size() + reservations_.size());
     out.set("occupied", occupied);
-    out.set("pending_returns", reservations_.size());
+    out.set("pending_returns", reservations_.size() + staged_returns_.size());
+    out.set("awaiting_settlement", staged_returns_.size());
     out.set("retired", retired_);
     const auto free = std::max(0LL, config_.integer("max_jobs") - occupied);
     out.set("available", free);

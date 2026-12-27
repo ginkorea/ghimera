@@ -29,6 +29,9 @@ systemd-analyze verify "$work/ghimera.service"
 "$python" scripts/verify_install.py "$work/one" | tee "$work/fresh.log"
 scripts/check-storage-pressure.sh "$work/one" | tee "$work/storage.log"
 scripts/check-recovery.sh "$work/one" | tee "$work/recovery.log"
+cmake --build "$build" --target ghn_fault_cli --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
+"$python" native/tests/control_resilience.py "$work/one/bin/ghimera-native" "$build/ghn_fault_cli" \
+    | tee "$work/boundaries.log"
 "$python" scripts/benchmark_delegation.py "$baseline/ghimera-native" "$work/one/bin/ghimera-native" \
     --count 20 --cycles 3 | tee "$work/research-bursts.jsonl"
 "$python" scripts/benchmark_artifacts.py "$work/one/bin/ghimera-native" --rows 12000 --interrupt --cursor \

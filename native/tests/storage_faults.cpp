@@ -1,0 +1,114 @@
+// Linux qualification only. Interrupt the real implementation at durable boundaries.
+#include <sqlite3.h>
+#include <unistd.h>
+#include <cerrno>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <string_view>
+
+namespace {
+const auto selected = []() -> std::string_view {
+    if (const auto* point = std::getenv("GHN_FAULT")) return point;
+    return {};
+}();
+
+bool snapshot_file(int fd) {
+    char name[64], path[4096];
+    std::snprintf(name, sizeof name, "/proc/self/fd/%d", fd);
+    auto n = readlink(name, path, sizeof path);
+    return n > 0 && std::string_view(path, n).find("/.ghimera-snapshot-") != std::string_view::npos;
+}
+
+void interrupt(std::string_view when, std::string_view event) {
+    if (!event.empty() && selected.starts_with(when) && selected.substr(when.size()) == event) std::raise(SIGKILL);
+}
+
+thread_local std::string_view pending;
+std::string_view boundary(sqlite3_stmt* stmt) {
+    std::string_view sql(sqlite3_sql(stmt));
+    if (sql.starts_with("INSERT INTO native_outbox(")) return "enqueue";
+    if (sql.starts_with("DELETE FROM native_outbox WHERE")) return "ack";
+    if (!sql.starts_with("INSERT INTO native_control(")) return {};
+    auto* expanded = sqlite3_expanded_sql(stmt);
+    if (!expanded) return {};
+    std::string_view query(expanded);
+    std::string_view kind;
+    if (query.find("'api_quota_units'") != query.npos) kind = "debit";
+    if (query.find("'idempotency:") != query.npos && query.find("'fault-key'") != query.npos) kind = "admit";
+    if (query.find("'delegation-status'") != query.npos && query.find(R"("accepted")") != query.npos) kind = "return";
+    sqlite3_free(expanded);
+    return kind;
+}
+}  // namespace
+
+extern "C" {
+ssize_t __real_write(int, const void*, size_t);
+ssize_t __wrap_write(int fd, const void* data, size_t size) {
+    if (!snapshot_file(fd)) return __real_write(fd, data, size);
+    if (selected == "quota" || selected == "size") {
+        errno = selected == "quota" ? EDQUOT : EFBIG;
+        return -1;
+    }
+    interrupt("before-", "write");
+    auto result = __real_write(fd, data, size);
+    if (result > 0) interrupt("after-", "write");
+    return result;
+}
+
+int __real_fsync(int);
+int __wrap_fsync(int fd) {
+    if (!snapshot_file(fd)) return __real_fsync(fd);
+    interrupt("before-", "sync");
+    int result = __real_fsync(fd);
+    if (!result) interrupt("after-", "sync");
+    return result;
+}
+
+int __real_renameat2(int, const char*, int, const char*, unsigned);
+int __wrap_renameat2(int from, const char* old, int to, const char* path, unsigned flags) {
+    auto event = std::string_view(old).find("/.ghimera-snapshot-") != std::string_view::npos ? "publish" : "";
+    if (std::string_view(old).ends_with(".prepared") && std::string_view(path).ends_with(".json")) event = "release";
+    interrupt("before-", event);
+    int result = __real_renameat2(from, old, to, path, flags);
+    if (!result) interrupt("after-", event);
+    return result;
+}
+
+int __real_link(const char*, const char*);
+int __wrap_link(const char* from, const char* dest) {
+    auto event = std::string_view(dest).ends_with(".items.jsonl.gz") ? "deliver" : "";
+    interrupt("before-", event);
+    int result = __real_link(from, dest);
+    if (!result) interrupt("after-", event);
+    return result;
+}
+
+int __real_sqlite3_step(sqlite3_stmt*);
+int __wrap_sqlite3_step(sqlite3_stmt* stmt) {
+    auto event = boundary(stmt);
+    if (!event.empty() && selected.ends_with(event)) {
+        if (sqlite3_get_autocommit(sqlite3_db_handle(stmt))) {
+            interrupt("before-", event);
+            auto result = __real_sqlite3_step(stmt);
+            if (result == SQLITE_DONE) interrupt("after-", event);
+            return result;
+        }
+        pending = event;
+    }
+    return __real_sqlite3_step(stmt);
+}
+
+int __real_sqlite3_exec(sqlite3*, const char*, sqlite3_callback, void*, char**);
+int __wrap_sqlite3_exec(sqlite3* db, const char* sql, sqlite3_callback callback, void* arg, char** error) {
+    std::string_view command(sql);
+    if (command == "ROLLBACK") pending = {};
+    if (command != "COMMIT") return __real_sqlite3_exec(db, sql, callback, arg, error);
+    auto event = pending;
+    pending = {};
+    interrupt("before-", event);
+    auto result = __real_sqlite3_exec(db, sql, callback, arg, error);
+    if (result == SQLITE_OK) interrupt("after-", event);
+    return result;
+}
+}

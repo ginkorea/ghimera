@@ -49,6 +49,8 @@ public:
     void drain(bool enabled);
     bool reserve_return(const std::string& id);
     void pending_returns(std::set<std::string> pending);
+    std::set<std::string> staged_returns() const;
+    void resolve_return(const std::string& id, const Value& decision);
     Value retire(const std::string& id, bool apply);
     Value health() const;
     Value manifest() const;
@@ -111,7 +113,7 @@ private:
     std::condition_variable_any changed_;
     std::map<std::string, Job> jobs_;
     std::deque<std::string> waiting_;
-    std::set<std::string> reservations_;
+    std::set<std::string> reservations_, staged_returns_;
     long long retired_ = 0;
     bool storage_hold_ = false;
     bool draining_ = false, closing_ = false, cut_off_ = false;

@@ -751,7 +751,13 @@ void Control::refresh_returns() {
     std::set<std::string> ids;
     for (const auto& [run, _] : state.control_list("delegation-pending", "", 256)) ids.insert(run);
     pending_delegations = !ids.empty();
-    if (settings.runs) settings.runs->pending_returns(std::move(ids));
+    if (!settings.runs) return;
+    for (const auto& id : settings.runs->staged_returns()) {
+        if (ids.contains(id)) continue;
+        if (const auto saved = state.control_get("delegation-status", id))
+            settings.runs->resolve_return(id, json::parse(*saved));
+    }
+    settings.runs->pending_returns(std::move(ids));
 }
 
 void Control::load_catalog() {
