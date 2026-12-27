@@ -521,6 +521,13 @@ Add `"apply":true` to release a settled slot. Only verified completed jobs
 with acknowledged handoffs are eligible. The [capacity guide](RESILIENCE.md#research-capacity)
 lists retained data, status codes and inspection routes.
 
+For the private mission associated with a delegated study, use
+`POST /v1/delegations/RUN/retire` with `{"request_sha256":"DIGEST"}`
+to preview. Obtain the digest from `GET /v1/delegations/RUN`. Adding
+`"apply":true` archives a settled mission without dropping its receipts
+or allowing resubmission. Follow the [two independent retention limits](RESILIENCE.md#release-a-delegated-mission-slot).
+This operation leaves ordinary mission `forget` behavior unchanged.
+
 ## One-time watch requests
 
 Enable `POST /v1/watch-requests` with `--watch-request-sources` listing the sources approved for one-time requests. Those sources also need to appear in `--allow-sources`. The capabilities response reports `watch_requests: true` when enabled. Submit the existing `ghimera.watch-request/1` JSON object, up to 200,000 bytes.

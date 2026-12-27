@@ -47,6 +47,46 @@ return matches. Inspect HTTP 409 for pending or unsettled jobs, HTTP 503 for
 archive or storage trouble. Recheck capacity and the original run ID after
 an interrupted operation.
 
+## Release a delegated mission slot
+
+A delegated study consumes two independent slots. Inspect `missions.jobs`
+and `missions.capacity` in `GET /v1/operations`. A null mission capacity
+means no configured retention limit. The research count can be zero while
+the private collection pool is still full. An operator can address
+`mission_capacity_exhausted` without expanding either limit.
+
+For an accepted return, first [retire the completed research job](#research-capacity).
+For a cancelled or failed mission or a terminal authorization refusal,
+check the disposition and any outstanding delivery or provider outcome.
+Inspect the correlation between `run_id`, `collection_id`, `request_sha256`
+and the original approval. The following examples use the same private socket.
+
+```sh
+route=/v1/delegations/$run
+review=$("$bin" profiles api "$socket" "$route" | jq -ec '{request_sha256}')
+"$bin" profiles api "$socket" "$route/retire" "$review"
+# After confirming the request and reviewing the preview
+"$bin" profiles api "$socket" "$route/retire" "$(printf '%s' "$review" | jq -c '.apply=true')"
+"$bin" profiles api "$socket" "$route"
+```
+
+A successful apply moves only
+the scheduler entry into the archive, in one database transaction. The
+delegation now shows `collection_retired:true`. The entry leaves the live
+collection list. Read the original `/v1/collections/ID`, run receipts,
+coverage and `/v1/operations/ID` by ID. The charge ledger, original request,
+approval, evidence, status, journal and replay keys remain available.
+Repeating an applied request is safe. A restart between the two retirements
+can leave only the mission slot occupied. Recheck the same run and complete
+the outstanding step.
+
+HTTP 409 means a stale request, unsettled work, missing proof or an
+unretired study. Restore and check storage on HTTP 503. Keep a pending
+handoff or unknown debit held until resolved. Check `archived_delegations`
+and `checked_archived_returns` in the bundle audit. The second counts only
+accepted returns. Older builds cannot inspect these archived missions.
+Use a compatible recovery point for a downgrade.
+
 ## Release bounded mission capacity
 
 Use `forget` only after a mission is terminal and its evidence and receipts

@@ -617,7 +617,9 @@ groups and keep the oldest eligible run first. Due watches remain due if the
 queue is full. A manual submission can receive `queue_full`. Investigate
 sustained saturation before increasing any limit. Research retains separate
 `max_jobs`, `max_active_jobs`, host concurrency and per-stage budgets. Size
-the sum of both pools for the machine, including helper processes. Changing
+the sum of both pools for the machine, including helper processes. For
+delegated work [retire each slot separately](RESILIENCE.md#release-a-delegated-mission-slot).
+Changing
 service pool sizes still requires a restart.
 
 ```sh

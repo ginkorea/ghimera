@@ -88,7 +88,10 @@ byte allowance and requires the store for offline replay.
   `GET /v1/operations` on the private socket and `GET /health` on the
   research listener. Use [reviewed retirement](RESILIENCE.md#research-capacity)
   to release a slot while preserving the result, journal, delivery proof
-  and key. Budget disk for the whole retained history.
+  and key. Also [release the separate mission slot](RESILIENCE.md#release-a-delegated-mission-slot)
+  after a settled handoff. A completed private mission still counts against
+  `jobs.max_jobs` until that second operation. Budget disk for the whole
+  retained history.
 - The proof limit is 256 records per return. The maximum raw allowance
   is 16 MiB. Per-response allowance is at most the raw allowance divided
   by approved attempts, rounded down. Allow room for the largest page
