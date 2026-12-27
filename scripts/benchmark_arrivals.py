@@ -12,6 +12,7 @@ from pathlib import Path
 from benchmark_service import usage, write_calls
 from control_delegation import read_items
 from control_fixtures import UnixConnection, request
+from profile_target import block_counters, block_device
 from sustained_report import LIMITS, ROOT, digest, distribution
 from test_service_command import fixture
 
@@ -77,7 +78,7 @@ def verify(binary, state, accepted):
     return dict(records=audit["checked_originals"], state_bytes=audit["bytes"])
 
 
-def drive(f, proc, pool, seconds, rate):
+def drive(f, proc, pool, seconds, rate, device=None):
     configs = [
         request(
             f.sock,
@@ -94,6 +95,7 @@ def drive(f, proc, pool, seconds, rate):
     calls, chars = write_calls(proc.pid)
     missed = queued = retained = active = 0
     total = seconds * rate
+    initial = block_counters(device) if device is not None else None
     start = next_sample = time.monotonic()
     for number in range(total):
         due = start + number / rate
@@ -123,6 +125,13 @@ def drive(f, proc, pool, seconds, rate):
             active = max(active, health["active"])
     finished.extend(future.result() for future in pending)
     end = time.monotonic()
+    io = {}
+    if initial is not None:
+        final = block_counters(device)
+        if initial.keys() != final.keys() or any(final[k] < v for k, v in initial.items()):
+            raise RuntimeError("host block counters reset during the trial")
+        delta = {k: final[k] - v for k, v in initial.items()}
+        io["host_io"] = dict(device=device, seconds=round(end - start, 3), **delta)
     assert f.http("GET", "/health")["jobs"] == 0
     cpu, peak, writes = usage(proc.pid)
     after, logical = write_calls(proc.pid)
@@ -155,10 +164,11 @@ def drive(f, proc, pool, seconds, rate):
         write_chars=logical - chars,
         write_syscalls=after - calls,
         sampled_peak=dict(retained=retained, queued=queued, active=active),
+        **io,
     )
 
 
-def measure(binary, seconds, rate):
+def measure(binary, seconds, rate, device=None):
     with fixture(binary) as f:
         assert list(f.names) == PLAN["synthetic_sites"]
         f.settings(f"""[jobs]
@@ -174,7 +184,7 @@ max_per_host={PLAN["active_per_host"]}
                 recipe.write(f"\n[pace]\nhourly_cap={PLAN['hourly_cap_per_site']}\n")
             f.free(name)
         with f.running() as proc, ThreadPoolExecutor(max_workers=1) as pool:
-            committed, metrics = drive(f, proc, pool, seconds, rate)
+            committed, metrics = drive(f, proc, pool, seconds, rate, device)
         return dict(metrics, **verify(binary, f.root / "state", committed))
 
 
@@ -183,6 +193,11 @@ if __name__ == "__main__":
     parser.add_argument("binaries", type=Path, nargs="+")
     parser.add_argument("--profile", choices=PLAN["offers"], default="short")
     parser.add_argument("--pairs", type=int, default=1)
+    parser.add_argument(
+        "--block-device",
+        type=block_device,
+        help="measure host-wide block I/O during each timed trial",
+    )
     args = parser.parse_args()
     if not __debug__ or args.pairs < 1:
         parser.error("enable assertions and use at least one repetition")
@@ -190,7 +205,7 @@ if __name__ == "__main__":
     for rate in plan["per_second"]:
         for pair in range(args.pairs):
             for binary in args.binaries[:: (-1 if pair % 2 else 1)]:
-                result = measure(binary.resolve(), plan["seconds"], rate)
+                result = measure(binary.resolve(), plan["seconds"], rate, args.block_device)
                 print(
                     json.dumps(
                         dict(
