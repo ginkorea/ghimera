@@ -58,7 +58,7 @@ def publication():
         for event in cuts:
             for edge in SPEC["edges"]:
                 point = f"{edge}-{event}"
-                if group == "upgrade":
+                if group in {"upgrade", "staging"}:
                     portable_upgrade.migration(CLI, "/previous", FAULT, point)
                 elif group == "retention":
                     portable_retention.trial(CLI, FAULT, point)

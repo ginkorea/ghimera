@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cerrno>
 #include <csignal>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <string_view>
@@ -85,6 +86,21 @@ std::string_view boundary(sqlite3_stmt* stmt) {
 }  // namespace
 
 extern "C" {
+int __real_openat(int, const char*, int, ...);
+int __wrap_openat(int parent, const char* name, int flags, ...) {
+    const bool temporary = (flags & O_TMPFILE) == O_TMPFILE;
+    if (temporary && selected.find("named-") != selected.npos && descriptor_matches(parent, "/portable/v1/")) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+    if (!temporary && !(flags & O_CREAT)) return __real_openat(parent, name, flags);
+    va_list args;
+    va_start(args, flags);
+    auto mode = va_arg(args, mode_t);
+    va_end(args);
+    return __real_openat(parent, name, flags, mode);
+}
+
 ssize_t __real_write(int, const void*, size_t);
 ssize_t __wrap_write(int fd, const void* data, size_t size) {
     if (descriptor_matches(fd, "/.ghimera-repack-") && descriptor_matches(fd, "/member")) {
@@ -129,7 +145,19 @@ int __wrap_unlinkat(int fd, const char* path, int flags) {
 
 int __real_fsync(int);
 int __wrap_fsync(int fd) {
-    if (selected == "stall-private" && descriptor_matches(fd, "/missions/") && descriptor_matches(fd, "/evidence/")) {
+    if (selected.ends_with("named-sync") && descriptor_matches(fd, "/portable/v1/") &&
+        descriptor_matches(fd, "/.ghimera-object-")) {
+        interrupt("before-", "named-sync");
+        auto result = __real_fsync(fd);
+        if (!result) interrupt("after-", "named-sync");
+        return result;
+    }
+    struct stat info{};
+    const bool stalled_copy = (selected == "stall-copy" || selected == "stall-named-copy") &&
+                              descriptor_matches(fd, "/portable/v1/") && descriptor_matches(fd, "/objects/") &&
+                              !::fstat(fd, &info) && S_ISREG(info.st_mode);
+    if (stalled_copy ||
+        (selected == "stall-private" && descriptor_matches(fd, "/missions/") && descriptor_matches(fd, "/evidence/"))) {
         static std::atomic_flag first;
         if (!first.test_and_set()) {
             const auto* barrier = std::getenv("GHN_BARRIER");
@@ -219,8 +247,10 @@ int __real_linkat(int, const char*, int, const char*, int);
 int __wrap_linkat(int from, const char* old, int to, const char* path, int flags) {
     if (std::string_view(old).starts_with("/proc/self/fd/") && descriptor_matches(to, "/portable/v1/")) {
         auto leaf = std::string_view(path);
-        const auto kind = leaf == "producer.json"   ? "stream-owner"
-                          : leaf.ends_with(".json") ? "completion"
+        const bool named = selected.find("named-") != selected.npos;
+        const auto kind = leaf == "producer.json"   ? named ? "named-stream-owner" : "stream-owner"
+                          : leaf.ends_with(".json") ? named ? "named-completion" : "completion"
+                          : named                   ? "named-recipient-payload"
                                                     : "recipient-payload";
         interrupt("before-", kind);
         const auto rc = __real_linkat(from, old, to, path, flags);

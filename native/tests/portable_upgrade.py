@@ -13,7 +13,7 @@ from unittest.mock import patch
 import test_watch_command as watches
 from control_fixtures import wait_until
 from control_resilience import fenced, maintenance, refused
-from portable_trial import SHARED, deliver, enable, objects, policy, watch_grant
+from portable_trial import SHARED, deliver, enable, objects, policy, watch_grant, write_policy
 from test_service_command import fixture
 
 SOURCE = "outlet_fetch"
@@ -132,6 +132,7 @@ def migration(current, old, fault, point):
                 "publication-intent",
                 "stream-owner",
                 "recipient-payload",
+                "named-sync",
                 "completion",
                 "publication-exposed",
                 "publication-verified",
@@ -198,6 +199,52 @@ def migration(current, old, fault, point):
             and again["unshipped_batches"] == 1
             and again["uncertain"] == 0
         )
+
+
+def revoke_during_publication(current, fault, named):
+    watches.BINARY = current
+    with watches.bench() as b:
+        remote = b.root / "receiver"
+        remote.mkdir(mode=0o700)
+        recipe = b.watch("review")
+        policy_data = policy(
+            b.root, "sender", [dict(id="news", directory=str(remote))], [watch_grant(b, recipe)]
+        )
+        config = enable(b, policy_data)
+        receipt = deliver(b, config, recipe, "start", "X")
+        barrier = b.root / "pending-link"
+        environment = dict(
+            os.environ,
+            GHN_FAULT="stall-named-copy" if named else "stall-copy",
+            GHN_BARRIER=str(barrier),
+        )
+        stream = remote / "portable/v1/sender/news"
+        with subprocess.Popen(
+            [fault, "publish", "run", config],
+            env=environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        ) as worker:
+            wait_until(lambda: barrier.exists() or worker.poll() is not None, bool)
+            assert worker.poll() is None
+            try:
+                assert bool(list(stream.rglob(".ghimera-object-*"))) == named
+                revised = b.root / "revised"
+                write_policy(revised, dict(policy_data, grants=[]))
+                revised.replace(config)
+            finally:
+                barrier.rmdir()
+            out, err = worker.communicate(timeout=12)
+            assert worker.returncode == 1 and not err, (out, err)
+        oldest = json.loads(out)["publication"]["oldest"]
+        assert len(oldest) == 1 and oldest[0]["reason"] == "approval_changed", oldest
+        assert oldest[0]["delivery_id"] == receipt
+        assert not list((stream / "objects").glob("*/*")) and not (stream / "complete").exists()
+        write_policy(config, policy_data)
+        (resumed,) = b.call("publish", "reconcile", config, receipt)
+        assert resumed["verified"] == 1 and resumed["publication"]["pending"] == 0
+        (result,) = b.call("publish", "verify", stream)
+        assert result["records"] == result["deliveries"] == result["originals"] == 1
 
 
 def private_stall(fault):
@@ -267,6 +314,8 @@ if __name__ == "__main__":
     parser.add_argument("fault")
     args = parser.parse_args()
     private_stall(args.fault)
+    for named in (False, True):
+        revoke_during_publication(args.current, args.fault, named)
     queued(args.current, args.previous)
     for event in CUTS:
         for side in ("before-", "after-"):

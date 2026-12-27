@@ -120,7 +120,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_executable(ghn_fault_cli EXCLUDE_FROM_ALL src/main.cpp tests/storage_faults.cpp)
   target_link_libraries(ghn_fault_cli PRIVATE ghn_core)
   target_link_options(ghn_fault_cli PRIVATE
-    "LINKER:--wrap=write,--wrap=fwrite,--wrap=fsync,--wrap=rename,--wrap=renameat2,--wrap=link,--wrap=linkat,--wrap=unlinkat,--wrap=sqlite3_exec,--wrap=sqlite3_step")
+    "LINKER:--wrap=openat,--wrap=write,--wrap=fwrite,--wrap=fsync,--wrap=rename,--wrap=renameat2,--wrap=link,--wrap=linkat,--wrap=unlinkat,--wrap=sqlite3_exec,--wrap=sqlite3_step")
 endif()
 add_executable(ghn_tests tests/test_main.cpp tests/test_core.cpp tests/test_profiles.cpp tests/test_artifacts.cpp tests/test_names.cpp tests/test_runner.cpp tests/test_forum.cpp
   tests/test_sink.cpp tests/test_media.cpp tests/test_stream.cpp tests/test_reach.cpp tests/test_search.cpp tests/test_watch.cpp tests/test_golive.cpp tests/test_language.cpp tests/test_pages.cpp tests/test_fetching.cpp tests/test_read.cpp tests/test_store.cpp tests/test_records.cpp

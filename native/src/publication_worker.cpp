@@ -47,43 +47,76 @@ std::string pinned(int fd) {
     return "/proc/self/fd/" + std::to_string(fd);
 }
 
-// A public key appears only after all bytes, content checks and a fresh
-// authorization. Anonymous staging also disappears on SIGKILL. Filesystems
-// without O_TMPFILE use the existing exclusive, same-directory writer.
-template <class Write, class Authorize>
-bool anonymous_publish(int parent, const std::string& leaf, Write write, Authorize authorize) {
-    Descriptor staging(::openat(parent, ".", O_TMPFILE | O_WRONLY | O_CLOEXEC, 0600));
-    if (!staging) {
-        if (errno == EOPNOTSUPP || errno == EINVAL || errno == EISDIR || errno == ENOSYS) return false;
-        throw Refusal("recipient_unavailable");
+std::string pending_key(const std::string& installation, const std::string& leaf) {
+    return ".ghimera-object-" + installation + "-" + leaf;
+}
+
+// Only clean this installation's scratch name, under the same parent lock
+// as the named-file writer. A process may die on either side of linkat.
+void remove_pending(int parent, const std::string& name) {
+    struct stat info{};
+    if (::fstatat(parent, name.c_str(), &info, AT_SYMLINK_NOFOLLOW)) {
+        require(errno == ENOENT, "recipient_unavailable");
+        return;
     }
-    write([&](std::string_view bytes) {
-        while (!bytes.empty()) {
-            const auto count = ::write(staging.get(), bytes.data(), bytes.size());
-            if (count < 0 && errno == EINTR) continue;
-            require(count > 0, "recipient_unavailable");
-            bytes.remove_prefix(static_cast<size_t>(count));
+    require(S_ISREG(info.st_mode) && info.st_uid == ::geteuid() && !(info.st_mode & 0077), "recipient_conflict");
+    require(!::unlinkat(parent, name.c_str(), 0), "recipient_unavailable");
+}
+
+// Both staging methods write once and revalidate the grant immediately
+// before linking the checked descriptor. A public key is never replaced.
+template <class Write, class Authorize>
+void publish_member(int parent, const Ticket& ticket, const std::string& leaf, Write write, Authorize authorize) {
+    Descriptor staging(::openat(parent, ".", O_TMPFILE | O_WRONLY | O_CLOEXEC, 0600));
+    std::string pending;
+    if (!staging || ticket.attempts) {
+        require(staging || errno == EOPNOTSUPP || errno == EINVAL || errno == EISDIR || errno == ENOSYS,
+                "recipient_unavailable");
+        require(!::flock(parent, LOCK_EX | LOCK_NB), "recipient_unavailable");
+        // Recovery may run on a mount which now supports unnamed files.
+        auto old = pending_key(ticket.manifest.installation_sha256, leaf);
+        remove_pending(parent, old);
+        if (!staging) {
+            pending = std::move(old);
+            staging.reset(
+                ::openat(parent, pending.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600));
+            require(static_cast<bool>(staging), "recipient_unavailable");
         }
-    });
-    require(!::fchmod(staging.get(), 0600) && !::fsync(staging.get()), "recipient_unavailable");
-    authorize();
-    require(!::linkat(AT_FDCWD, pinned(staging.get()).c_str(), parent, leaf.c_str(), AT_SYMLINK_FOLLOW) ||
-                errno == EEXIST,
-            "recipient_unavailable");
+    }
+    try {
+        write([&](std::string_view bytes) {
+            while (!bytes.empty()) {
+                const auto count = ::write(staging.get(), bytes.data(), bytes.size());
+                if (count < 0 && errno == EINTR) continue;
+                require(count > 0, "recipient_unavailable");
+                bytes.remove_prefix(static_cast<size_t>(count));
+            }
+        });
+        require(!::fchmod(staging.get(), 0600) && !::fsync(staging.get()), "recipient_unavailable");
+        authorize();
+        require(!::linkat(AT_FDCWD, pinned(staging.get()).c_str(), parent, leaf.c_str(), AT_SYMLINK_FOLLOW) ||
+                    errno == EEXIST,
+                "recipient_unavailable");
+    } catch (...) {
+        if (!pending.empty() && !::unlinkat(parent, pending.c_str(), 0)) ::fsync(parent);
+        throw;
+    }
+    if (!pending.empty()) remove_pending(parent, pending);
     require(!::fsync(parent), "recipient_unavailable");
-    return true;
 }
 
 struct Recipient {
     const Policy& p;
+    const Ticket& ticket;
     const Manifest& m;
     const Destination& destination;
     std::string prefix;
     Descriptor root;
     std::unique_ptr<S3Store> s3;
 
-    Recipient(const Policy& policy, const Manifest& manifest)
-        : p(policy), m(manifest), destination(p.authorize(m)), prefix(destination.stream(p.producer)) {
+    Recipient(const Policy& policy, const Ticket& entry)
+        : p(policy), ticket(entry), m(entry.manifest), destination(p.authorize(m)),
+          prefix(destination.stream(p.producer)) {
         if (destination.directory.empty()) {
             s3 = std::make_unique<S3Store>(destination.bucket, destination.region, destination.endpoint);
         } else {
@@ -121,7 +154,13 @@ struct Recipient {
             require(!::fstat(fd, &info) && S_ISREG(info.st_mode) && info.st_size == bytes, "recipient_conflict");
             require(sha256_file(file.get(), bytes) == sha, "recipient_conflict");
             // A lost reply could be a crash between link and directory sync.
-            if (resume) require(!::fsync(parent.get()), "recipient_unavailable");
+            if (resume) {
+                if (info.st_nlink > 1 && !::flock(parent.get(), LOCK_EX | LOCK_NB)) {
+                    check();
+                    remove_pending(parent.get(), pending_key(m.installation_sha256, leaf.string()));
+                }
+                require(!::fsync(parent.get()), "recipient_unavailable");
+            }
         }
         return true;
     }
@@ -131,18 +170,17 @@ struct Recipient {
         if (matches(key, member.sha256, member.bytes, true)) return;
         const auto path = locate(member);
         check();
-        auto parent = s3 ? Descriptor{} : parent_at(root.get(), prefix + key, true);
-        auto stream = [&](const Block& write) {
-            require(read_member(path, member.bytes, write) == member.sha256, "local_substitution");
-        };
-        if (s3 || !anonymous_publish(parent.get(), member.sha256, stream, [&] { check(); })) {
+        if (s3) {
             auto file = open_member(path, member.bytes);
             require(sha256_file(file.get(), member.bytes) == member.sha256, "local_substitution");
             check();
-            if (s3)
-                s3->put_new_file(prefix + key, file.get(), member.bytes, member.sha256, "application/octet-stream");
-            else
-                create_exclusive(pinned(parent.get()) + "/" + member.sha256, file.get(), member.bytes);
+            s3->put_new_file(prefix + key, file.get(), member.bytes, member.sha256, "application/octet-stream");
+        } else {
+            auto parent = parent_at(root.get(), prefix + key, true);
+            auto stream = [&](const Block& write) {
+                require(read_member(path, member.bytes, write) == member.sha256, "local_substitution");
+            };
+            publish_member(parent.get(), ticket, member.sha256, stream, [&] { check(); });
         }
         require(matches(key, member.sha256, member.bytes), "missing_payload");
     }
@@ -159,8 +197,7 @@ struct Recipient {
         } else {
             auto parent = parent_at(root.get(), key, true);
             const auto name = fs::path(key).filename().string();
-            if (!anonymous_publish(parent.get(), name, [&](const Block& write) { write(wire); }, [&] { check(); }))
-                create_exclusive(pinned(parent.get()) + "/" + name, wire);
+            publish_member(parent.get(), ticket, name, [&](const Block& write) { write(wire); }, [&] { check(); });
         }
     }
 
@@ -187,7 +224,7 @@ void transfer(const Policy& p, Ledger& queue, const Ticket& t, const std::atomic
         return;
     }
     const auto& m = t.manifest;
-    Recipient recipient(p, m);
+    Recipient recipient(p, t);
     // The sender may have lost the reply to the final create. Read first,
     // including on the first attempt from a newly restored installation.
     if (recipient.complete(t.wire, true)) {
@@ -284,7 +321,7 @@ Outcomes drain(const Policy& p, Ledger& queue, const std::vector<std::string>& d
 }  // namespace
 
 void check_receipt(const Policy& p, const Ticket& t) {
-    Recipient recipient(p, t.manifest);
+    Recipient recipient(p, t);
     recipient.owner(false);
     require(recipient.complete(t.wire), "missing_completion");
     recipient.check_members();
