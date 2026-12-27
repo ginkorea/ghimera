@@ -1,0 +1,31 @@
+{
+  "schema": "ghimera.offered-load/1",
+  "inventory": "resilience.json",
+  "synthetic_sites": ["one", "two", "three"],
+  "hourly_cap_per_site": 100000,
+  "retained_jobs": 32,
+  "active_per_host": 1,
+  "offers": {
+    "short": {"seconds": 3, "per_second": [10, 1000]},
+    "disk": {"seconds": 60, "per_second": [6, 12, 18, 24, 36, 60]},
+    "memory": {"seconds": 60, "per_second": [60, 120, 180, 240, 360, 600]},
+    "verification_disk": {"seconds": 180, "per_second": [15, 30]},
+    "verification_memory": {"seconds": 180, "per_second": [150, 300]}
+  },
+  "admission": {
+    "schedule": "equal intervals starting at zero, rotate one offer per site",
+    "max_client_backlog": 12,
+    "refusals": ["queue_full", "mission_capacity_exhausted"],
+    "attempts_per_sent_offer": 1,
+    "dropped_after_admission": 0
+  },
+  "expected_per_admission": {
+    "paths": ["plain", "held-{site}"],
+    "version": 1,
+    "deliveries_per_url": 1,
+    "pending_after_drain": 0
+  },
+  "deliveries_per_refusal": 0,
+  "deliveries_per_unsubmitted_offer": 0,
+  "criterion": "Count a full-rate sample only if every offer is sent, admitted and verified. Report a client miss, HTTP refusal or unfinished job separately. Only settled jobs count as delivered."
+}
