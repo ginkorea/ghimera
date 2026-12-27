@@ -137,9 +137,13 @@ void download(Session& s) {
             discard("artifact_version_changed");
         }
         validator = etag;
-        ensure(fwrite(r.body.data(), 1, r.body.size(), file.get()) == r.body.size() && !fflush(file.get()) &&
-                   !fsync(fileno(file.get())),
-               "artifact_storage_unavailable");
+        if (fwrite(r.body.data(), 1, r.body.size(), file.get()) != r.body.size() || fflush(file.get()) ||
+            fsync(fileno(file.get())) || (!offset && fsync(dir.fd))) {
+            const auto error = errno;
+            if (error == ENOSPC) throw Failure{"artifact_storage_full"};
+            if (error == EDQUOT) throw Failure{"artifact_storage_quota"};
+            throw Failure{"artifact_storage_unavailable"};
+        }
         offset += r.body.size();
         if (offset < size) {
             checkpoint.set("etag", validator);

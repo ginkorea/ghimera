@@ -11,6 +11,8 @@
 
 #include "collector_lease.hpp"
 #include "operations.hpp"
+#include "private_store.hpp"
+#include "recovery_bundle.hpp"
 #include "record_json.hpp"
 #include "util.hpp"
 
@@ -48,7 +50,7 @@ void verify_batch(const fs::path& root, const fs::path& folder, const Value& ite
             "evidence batch disagrees with its receipt");
 }
 
-void check_db(const fs::path& root, Value& report) {
+void check_db(const fs::path& root, Value& report, Bundle* bundle = nullptr) {
     const auto path = root / "watch-state.sqlite3";
     sqlite3* ptr = nullptr;
     const auto status = sqlite3_open_v2(path.c_str(), &ptr, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOFOLLOW, nullptr);
@@ -95,15 +97,18 @@ void check_db(const fs::path& root, Value& report) {
         if (!batches || !batches->is_array()) return;
         for (const auto& batch : batches->as_array()) {
             const auto store = batch.str("store");
-            const auto folder = starts_with(store, "dir:/") ?
+            auto folder = starts_with(store, "dir:/") ?
                 fs::path(store.substr(4)).lexically_relative(root) : fs::path{};
-            if (folder.empty() || *folder.begin() == "..") {
+            if (bundle && starts_with(store, "dir:/")) {
+                folder = bundle->destination(store.substr(4));
+            }
+            if (folder.empty() || (!bundle && *folder.begin() == "..")) {
                 ++external;
                 continue;
             }
             if (const auto* keys = batch.find("keys"))
                 for (const auto& item : keys->as_array()) {
-                    verify_batch(root, folder, item);
+                    verify_batch(bundle ? root.parent_path() : root, folder, item);
                     ++verified;
                 }
         }
@@ -120,6 +125,18 @@ void check_db(const fs::path& root, Value& report) {
                               {"pending_events", "SELECT count(*) FROM native_control WHERE kind='trigger-pending'"},
                               {"checkpoints", "SELECT count(*) FROM native_control WHERE kind LIKE '%-acquisition-checkpoint'"}})
         query(sql, [&](auto n) { report.set(name, std::stoll(n)); });
+    if (bundle) {
+        query("SELECT json_array(id,json(value)) FROM native_control WHERE kind='artifact-download'", [&](const auto& row) {
+            const auto pair = json::parse(row);
+            bundle->partial(pair.as_array()[0].as_string(), pair.as_array()[1]);
+        });
+        query("SELECT json_extract(value,'$.item') FROM native_control WHERE kind GLOB 'delegation-items:*'", [&](const auto& row) {
+            bundle->item(json::parse(row));
+        });
+        query("SELECT j.value FROM native_outbox o, json_each(o.items) j", [&](const auto& row) {
+            bundle->item(json::parse(row));
+        });
+    }
     report.set("checked_receipts", packed);
     report.set("database", "ok");
 }
@@ -150,6 +167,7 @@ void verify_original(int fd, const std::string& digest) {
 
 // Hash length-delimited names and bytes, including directory boundaries.
 struct Inventory {
+    Bundle* bundle = nullptr;
     bool originals = false;
     long long checked = 0;
     long long bytes = 0, files = 0;
@@ -184,6 +202,7 @@ struct Inventory {
                 ++checked;
             }
             const auto digest = sha256_file(file.get(), st.st_size);
+            if (bundle) bundle->file(path, digest, st.st_size, fd);
             require(hash.update("F" + digest), "snapshot digest failure");
             if (!dest.empty()) {
                 seek_file(file.get(), 0);
@@ -202,7 +221,9 @@ struct Stage {
 };
 }  // namespace
 
-Value maintenance(const std::vector<std::string>& args) {
+Value maintenance(const std::vector<std::string>& command) {
+    const bool bundled = !command.empty() && command.front() == "bundle";
+    const std::vector<std::string> args(command.begin() + bundled, command.end());
     const auto action = args.empty() ? "" : args[0];
     const bool backup = action == "backup", restoring = action == "restore", verify = action == "verify";
     const bool transfer = backup || restoring;
@@ -217,10 +238,23 @@ Value maintenance(const std::vector<std::string>& args) {
     State::prepare_directory(args[1], false);
     const auto root = fs::canonical(args[1]);
     CollectorLease lease;
+    Bundle bundle(root);
+    Descriptor research;
+    auto acquire = [&](const fs::path& dir) {
+        lease.acquire((bundled ? dir / "state" : dir).string(), false);
+        if (bundled) {
+            research.reset(::open((dir / "research").c_str(), O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW | O_RDONLY));
+            require(research && !flock(research.get(), LOCK_EX | LOCK_NB), "research store unavailable or active");
+        }
+    };
+    if (bundled) {
+        bundle.validate_layout();
+        require(!restoring || current, "bundle restore requires --current and a fenced current installation");
+    }
     auto report = fields({{"schema", "ghimera.maintenance/1"}, {"operation", action}, {"applied", false}});
     if (!verify && !restoring) {
-        lease.acquire(root.string(), false);
-        check_db(root, report);
+        acquire(root);
+        check_db(bundled ? root / "state" : root, report, bundled ? &bundle : nullptr);
     }
     fs::path target, latest;
     if (current) {
@@ -228,7 +262,7 @@ Value maintenance(const std::vector<std::string>& args) {
         latest = fs::canonical(args[count + 1]);
         require(latest != root && !latest.string().starts_with(root.string() + "/") &&
                 !root.string().starts_with(latest.string() + "/"), "use a separate quiescent state root");
-        lease.acquire(latest.string(), false);
+        acquire(latest);
     }
     Stage stage;
     if (transfer) {
@@ -256,8 +290,10 @@ Value maintenance(const std::vector<std::string>& args) {
         }
     }
     Inventory inventory;
-    inventory.originals = !verify;
+    inventory.originals = bundled || !verify;
+    inventory.bundle = bundled ? &bundle : nullptr;
     inventory.visit(root, stage.dir);
+    if (bundled) bundle.report(report);
     report.set("checked_originals", inventory.checked);
     const auto digest = inventory.hash.finish();
     if (restoring || verify) require(digest == args[count - 1], "snapshot digest mismatch");
@@ -299,7 +335,13 @@ Value maintenance(const std::vector<std::string>& args) {
         Inventory copy;
         copy.visit(stage.dir);
         require(copy.hash.finish() == digest, "snapshot copy mismatch");
-        if (restoring) check_db(stage.dir, report);
+        if (restoring) {
+            if (bundled) {
+                Bundle restored(stage.dir);
+                check_db(stage.dir / "state", report, &restored);
+                restored.verify_required(bundle);
+            } else check_db(stage.dir, report);
+        }
         else {
             Inventory after;
             after.visit(root);

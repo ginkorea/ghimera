@@ -1,0 +1,23 @@
+#pragma once
+#include "json.hpp"
+#include <filesystem>
+#include <map>
+
+namespace ghn::ops {
+class Bundle {
+public:
+    explicit Bundle(std::filesystem::path root) : root_(std::move(root)) {}
+    void validate_layout() const;
+    static std::filesystem::path destination(const std::filesystem::path& store);
+    void item(const json::Value&);
+    void partial(const std::string&, const json::Value&);
+    void file(const std::filesystem::path&, const std::string& digest, long long size, int fd);
+    void verify_required(const Bundle&) const;
+    void report(json::Value&) const;
+
+private:
+    std::filesystem::path root_;
+    std::map<std::string, long long> expected_, objects_, sizes_;
+    long long records_ = 0, partials_ = 0;
+};
+}  // namespace ghn::ops
