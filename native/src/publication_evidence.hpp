@@ -17,5 +17,6 @@ Counts verify_research(const Manifest&, const Locate&);
 Counts verify(const Manifest&, const Locate&);
 void check_disclosure(const json::Value&);
 Locate published(const std::filesystem::path& stream);
-json::Value verify_stream(const std::filesystem::path& stream, long long after, long long through);
+json::Value verify_stream(const std::filesystem::path& stream, long long after, long long through,
+                          const std::string& anchor = {});
 }  // namespace ghn::publication

@@ -101,7 +101,16 @@ def deliver(b, config, watch, run, edition, url="https://one.test/a", extra=()):
 def objects(stream, manifest):
     """Independent consumer, using no Ghimera code or SQLite."""
     assert manifest["schema"] == "ghimera.publication/1"
-    body = {k: v for k, v in manifest.items() if k not in {"sequence", "delivery_id"}}
+    owner = json.loads((stream / "producer.json").read_bytes())
+    assert owner == dict(
+        schema="ghimera.producer/1",
+        **{k: manifest[k] for k in ("producer", "destination", "installation_sha256")},
+    )
+    body = {
+        k: v
+        for k, v in manifest.items()
+        if k not in {"sequence", "delivery_id", "previous_manifest_sha256"}
+    }
     assert (
         digest(json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode())
         == manifest["delivery_id"]
@@ -226,9 +235,13 @@ def shared(binary, sample=None):
             )
             assert report["records"] == report["originals"] == len(fixture["versions"])
             if report["records"] > 1:
+                (first, second) = sorted((stream / "complete").glob("*.json"))
+                after = digest(first.read_bytes())
+                assert json.loads(second.read_bytes())["previous_manifest_sha256"] == after
                 delta = json.loads(
                     subprocess.check_output(
-                        [binary, "publish", "verify", stream, "--after", "1"], timeout=10
+                        [binary, "publish", "verify", stream, "--after", "1", "--anchor", after],
+                        timeout=10,
                     )
                 )
                 assert delta["records"] == 1 and delta["through"] == 2
@@ -410,13 +423,14 @@ require = ["title", "text"]
         member.update(bytes=len(damaged), sha256=sha, key=key)
         m.pop("delivery_id")
         seq = m.pop("sequence")
+        previous = m.pop("previous_manifest_sha256")
 
         def wire(data):
             return json.dumps(
                 data, sort_keys=True, ensure_ascii=False, separators=(",", ":")
             ).encode()
 
-        m.update(sequence=seq, delivery_id=digest(wire(m)))
+        m.update(sequence=seq, previous_manifest_sha256=previous, delivery_id=digest(wire(m)))
         path.write_bytes(wire(m) + b"\n")
         (failure,) = b.call("publish", "verify", stream, code=1)
         assert failure["reason"] == "metadata_scope", failure

@@ -344,6 +344,7 @@ Value transfer(const Policy& p, const std::string& source, const std::string& re
             ++adopting;
             auto m = *change.adoption;
             m.sequence = 9223372036854775807LL;
+            m.previous_manifest_sha256 = std::string(64, '0');
             bytes += m.transferred() + m.bytes().size();
         }
     }

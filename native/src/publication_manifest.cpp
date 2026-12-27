@@ -66,8 +66,8 @@ Value content(const Manifest& m) {
     static const Regex item_format(R"(\A[a-z][a-z0-9-]{0,40}\.external-item/2\z)");
     static const Regex source_name(R"(\A[a-z][a-z0-9_]{0,40}\z)");
     const auto& grant = m.approval;
-    require(identifier(m.producer) && identifier(m.destination) && modes.contains(m.mode) &&
-                source_name.search(m.source) && identifier(m.subject) && digest(m.revision),
+    require(identifier(m.producer) && identifier(m.destination) && digest(m.installation_sha256) &&
+                modes.contains(m.mode) && source_name.search(m.source) && identifier(m.subject) && digest(m.revision),
             "invalid_scope");
     require(identifier(grant.id) && digest(grant.sha256) && parse_instant(grant.expires_at) &&
                 (grant.originals == "required" || grant.originals == "available" || grant.originals == "digest" ||
@@ -125,6 +125,7 @@ Value content(const Manifest& m) {
                             {"protected_data", grant.protected_data}});
     auto body = fields({{"schema", "ghimera.publication/1"},
                         {"producer", m.producer},
+                        {"installation_sha256", m.installation_sha256},
                         {"destination", m.destination},
                         {"mode", m.mode},
                         {"source", m.source},
@@ -139,6 +140,15 @@ Value content(const Manifest& m) {
 }
 }  // namespace
 
+std::string Manifest::owner() const {
+    require(identifier(producer) && identifier(destination) && digest(installation_sha256), "invalid_owner");
+    return ai::sorted_json(fields({{"schema", "ghimera.producer/1"},
+                                   {"producer", producer},
+                                   {"destination", destination},
+                                   {"installation_sha256", installation_sha256}})) +
+           "\n";
+}
+
 std::string Manifest::id() const {
     return ai::content_digest_of(content(*this));
 }
@@ -148,6 +158,8 @@ std::string Manifest::bytes() const {
     auto body = content(*this);
     body.set("delivery_id", ai::content_digest_of(body));
     body.set("sequence", sequence);
+    require(sequence == 1 ? previous_manifest_sha256.empty() : digest(previous_manifest_sha256), "invalid_chain");
+    if (sequence > 1) body.set("previous_manifest_sha256", previous_manifest_sha256);
     auto bytes = ai::sorted_json(body) + "\n";
     require(bytes.size() <= max_manifest, "manifest_too_large");
     return bytes;
@@ -167,6 +179,8 @@ Manifest Manifest::parse(const std::string& bytes) {
     require(body.str("schema") == "ghimera.publication/1", "unsupported_manifest");
     Manifest m;
     m.producer = body.str("producer");
+    m.installation_sha256 = body.str("installation_sha256");
+    m.previous_manifest_sha256 = body.str("previous_manifest_sha256");
     m.destination = body.str("destination");
     m.mode = body.str("mode");
     m.source = body.str("source");

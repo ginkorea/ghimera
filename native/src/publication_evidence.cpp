@@ -224,7 +224,8 @@ Locate published(const fs::path& root) {
     return [root](const Member& member) { return root / object_key(member.sha256); };
 }
 
-Value verify_stream(const fs::path& root, long long after, long long through) {
+Value verify_stream(const fs::path& root, long long after, long long through, const std::string& anchor) {
+    require(anchor.empty() || (after > 0 && digest(anchor)), "invalid_anchor");
     require(after >= 0 && (through == 0 || through > after), "invalid_window");
     refuse_symlinks(root / "complete");
     if (!through) {
@@ -244,6 +245,15 @@ Value verify_stream(const fs::path& root, long long after, long long through) {
     require(through - after <= 100000, "reduce_verification_window");
     std::set<std::string> deliveries;
     std::string producer = root.parent_path().filename(), destination = root.filename(), last;
+    const auto owner = bounded_read(root / "producer.json", 1024);
+    if (after) {
+        const auto previous = bounded_read(root / completion_key(after), max_manifest);
+        const auto m = Manifest::parse(previous);
+        require(m.producer == producer && m.destination == destination && m.sequence == after && m.owner() == owner,
+                "stream_mismatch");
+        last = sha256_hex(previous);
+        require(anchor.empty() || last == anchor, "anchor_mismatch");
+    }
     Counts total;
     for (long long index = after; index < through;) {
         const auto file = root / completion_key(++index);
@@ -251,7 +261,9 @@ Value verify_stream(const fs::path& root, long long after, long long through) {
         const auto bytes = bounded_read(file, max_manifest);
         const auto m = Manifest::parse(bytes);
         require(deliveries.insert(m.id()).second, "duplicate_delivery");
-        require(m.producer == producer && m.destination == destination && m.sequence == index, "stream_mismatch");
+        require(m.producer == producer && m.destination == destination && m.sequence == index && m.owner() == owner,
+                "stream_mismatch");
+        require(m.previous_manifest_sha256 == last, "broken_manifest_chain");
         auto n = verify(m, locate);
         total.records += n.records;
         total.originals += n.originals;
@@ -264,6 +276,7 @@ Value verify_stream(const fs::path& root, long long after, long long through) {
     return ai::fields({{"schema", "ghimera.publication-verification/1"},
                        {"producer", producer},
                        {"destination", destination},
+                       {"installation_sha256", json::parse(owner).str("installation_sha256")},
                        {"after", after},
                        {"through", through},
                        {"deliveries", through - after},

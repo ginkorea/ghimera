@@ -176,8 +176,10 @@ void check_actor(const Policy& p, const Manifest& m) {
     const auto* target = p.destinations.contains(m.destination) ? &p.destinations.at(m.destination) : nullptr;
     require(target && p.producer == m.producer, "recipient_mismatch");
     const auto selected = p.select(m.mode, m.source, m.subject, m.revision);
-    require(selected && selected->destination == m.destination && selected->approval.sha256 == m.approval.sha256 &&
-                selected->approval.id == m.approval.id && selected->approval.media == m.approval.media &&
+    require(selected && selected->destination == m.destination &&
+                selected->installation_sha256 == m.installation_sha256 &&
+                selected->approval.sha256 == m.approval.sha256 && selected->approval.id == m.approval.id &&
+                selected->approval.media == m.approval.media &&
                 selected->approval.protected_data == m.approval.protected_data &&
                 selected->approval.originals == m.approval.originals &&
                 selected->approval.expires_at == m.approval.expires_at,
@@ -311,6 +313,7 @@ std::optional<Manifest> Policy::select(const std::string& mode, const std::strin
         }
         require(*parse_instant(grant.approval.expires_at) > now_seconds(), "grant_expired");
         grant.subject = subject;
+        grant.installation_sha256 = sha256_hex(installation());
         return grant;
     }
     require(!wrong_revision, "unapproved_revision");

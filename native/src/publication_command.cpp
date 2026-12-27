@@ -24,17 +24,21 @@ long long decimal(const std::string& text) {
 json::Value check_stream(const std::vector<std::string>& args) {
     require(args.size() >= 2 && args.size() % 2 == 0, "usage");
     long long after = 0, through = 0;
+    std::string anchor;
     for (size_t i = 2; i < args.size(); i += 2) {
         if (args[i] == "--after")
             after = decimal(args[i + 1]);
-        else if (args[i] == "--through")
+        else if (args[i] == "--anchor") {
+            require(anchor.empty() && digest(args[i + 1]), "invalid_anchor");
+            anchor = args[i + 1];
+        } else if (args[i] == "--through")
             through = decimal(args[i + 1]);
         else
             throw Refusal("usage");
     }
     std::filesystem::path root = std::filesystem::absolute(args[1]).lexically_normal();
     if (root.filename().empty()) root = root.parent_path();
-    return verify_stream(root, after, through);
+    return verify_stream(root, after, through, anchor);
 }
 }  // namespace
 
@@ -113,10 +117,11 @@ int command(const std::vector<std::string>& args, const std::atomic<bool>& stop,
     }
     auto error = ai::fields({{"ok", false}, {"reason", code}});
     if (code == "usage")
-        error.set("usage", "publish watch|recipe|request FILE | verify STREAM [--after N] [--through N] | "
-                           "prepare|review|check|status CONFIG | "
-                           "approve CONFIG SHA256 | transfer CONFIG SOURCE [--apply SHA256] | run|serve CONFIG | "
-                           "reconcile CONFIG DELIVERY_ID");
+        error.set("usage",
+                  "publish watch|recipe|request FILE | verify STREAM [--after N [--anchor SHA256]] [--through N] | "
+                  "prepare|review|check|status CONFIG | "
+                  "approve CONFIG SHA256 | transfer CONFIG SOURCE [--apply SHA256] | run|serve CONFIG | "
+                  "reconcile CONFIG DELIVERY_ID");
     out << json::dump(error) << '\n';
     return 1;
 }

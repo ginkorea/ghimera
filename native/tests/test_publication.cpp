@@ -19,6 +19,7 @@ namespace {
 publication::Manifest sample_manifest() {
     publication::Manifest m;
     m.producer = "alpha";
+    m.installation_sha256 = sha256_hex("identity");
     m.destination = "station";
     m.mode = "standing";
     m.source = "web_news";
@@ -43,6 +44,8 @@ TEST(publication_manifest_binds_producer_approval_and_content) {
     CHECK_EQ(m.transferred(), 233);
     CHECK_EQ(publication::completion_key(91), "complete/00000000000000000091.json");
     ++other.sequence;
+    CHECK_THROWS(other.bytes());
+    other.previous_manifest_sha256 = sha256_hex(bytes);
     CHECK_EQ(m.id(), other.id());
     CHECK(other.bytes() != bytes);
     other.producer = "beta";
@@ -120,10 +123,17 @@ TEST(publication_verifies_a_complete_stream_without_local_state_or_original_host
     fs::rename(spool, base / "disconnected");
     make_dirs(stream / "complete");
     write_file_atomic(stream / completion_key(1), m.bytes());
+    CHECK_THROWS(verify_stream(stream, 0, 1));
+    write_file_atomic(stream / "producer.json", replace_all(m.owner(), m.installation_sha256, sha256_hex("foreign")));
+    CHECK_THROWS(verify_stream(stream, 0, 1));
+    write_file_atomic(stream / "producer.json", m.owner());
+    CHECK_THROWS(verify_stream(stream, 1, 0, sha256_hex("fork")));
+    CHECK_EQ(verify_stream(stream, 1, 0, sha256_hex(m.bytes())).integer("deliveries"), 0);
     CHECK_EQ(verify_stream(stream, 0, 0).integer("records"), 1);
     CHECK_THROWS(verify_stream(stream, 0, 2));
     auto unrelated = m;
     unrelated.sequence = 3;
+    unrelated.previous_manifest_sha256 = sha256_hex(m.bytes());
     write_file_atomic(stream / completion_key(3), unrelated.bytes());
     CHECK_THROWS(verify_stream(stream, 0, 0));
     CHECK_EQ(verify_stream(stream, 0, 1).integer("deliveries"), 1);
@@ -275,6 +285,7 @@ TEST(publication_atomic_queue_admission_pressure_and_reconciliation) {
     const auto initial = p.prepare();
     auto m = sample_manifest();
     m.approval = p.grants.front().approval;
+    m.installation_sha256 = sha256_hex(p.installation());
     auto second = m;
     second.objects[0].sha256 = sha256_hex("other");
     auto third = m;
@@ -311,6 +322,7 @@ TEST(publication_atomic_queue_admission_pressure_and_reconciliation) {
         CHECK_THROWS(queue.enqueue(second, small));
         auto next = queue.enqueue(second, p);
         CHECK_EQ(queue.ticket(next).manifest.sequence, 2);
+        CHECK_EQ(queue.ticket(next).manifest.previous_manifest_sha256, sha256_hex(first.wire));
         CHECK(queue.pending().full(p.limits));
         CHECK_THROWS(queue.enqueue(third, p));
         CHECK_EQ(queue.enqueue(m, p), id);
@@ -352,6 +364,7 @@ TEST(publication_worker_readback_is_idempotent_and_refuses_lost_or_damaged_recei
     write_file_atomic(files.config, replace_all(read_file(files.config), "web_news", "forum_web"));
     auto p = files.provision();
     auto m = p.grants.front();
+    m.installation_sha256 = sha256_hex(p.installation());
     m.subject = "harbour";
     const std::string original = "Synthetic report.";
     const auto hash = sha256_hex(original), key = "raw/forum_web/" + hash + ".html.gz";

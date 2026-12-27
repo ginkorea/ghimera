@@ -74,7 +74,7 @@ Backlog Ledger::pending() const {
 std::string Ledger::enqueue(Manifest m, const Policy& p) {
     auto grant = p.select(m.mode, m.source, m.subject, m.revision);
     require(grant && grant->approval.sha256 == m.approval.sha256 && grant->destination == m.destination &&
-                p.producer == m.producer,
+                p.producer == m.producer && grant->installation_sha256 == m.installation_sha256,
             "approval_changed");
     const auto id = m.id();
     const auto binding = p.destinations.at(m.destination).fingerprint();
@@ -93,9 +93,16 @@ std::string Ledger::enqueue(Manifest m, const Policy& p) {
             require(ticket(id).manifest.id() == id, "receipt_conflict");
             return;
         }
-        Sql last(db, "SELECT coalesce(max(sequence),0)+1 FROM publication_queue WHERE destination=?");
-        require(last.text(m.destination).step(), "missing_stream");
-        m.sequence = last.number(0);
+        Sql last(db, "SELECT delivery FROM publication_queue WHERE destination=? ORDER BY sequence DESC LIMIT 1");
+        m.sequence = 1;
+        m.previous_manifest_sha256.clear();
+        if (last.text(m.destination).step()) {
+            const auto prior = ticket(last.bytes(0));
+            require(prior.manifest.sequence < INT64_MAX && prior.manifest.installation_sha256 == m.installation_sha256,
+                    "stream_binding_changed");
+            m.sequence = prior.manifest.sequence + 1;
+            m.previous_manifest_sha256 = sha256_hex(prior.wire);
+        }
         auto wire = m.bytes();
         auto bytes = m.transferred() + static_cast<long long>(wire.size());
         require(bytes <= p.limits.bytes, "delivery_too_large");

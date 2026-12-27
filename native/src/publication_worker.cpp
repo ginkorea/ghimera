@@ -127,11 +127,7 @@ struct Recipient {
 
     void owner(bool claim) const {
         const std::string key = "producer.json";
-        const auto wire = ai::sorted_json(fields({{"schema", "ghimera.producer/1"},
-                                                  {"producer", m.producer},
-                                                  {"destination", m.destination},
-                                                  {"installation_sha256", sha256_hex(p.installation())}})) +
-                          "\n";
+        const auto wire = m.owner();
         const auto hash = sha256_hex(wire);
         if (matches(key, hash, wire.size())) return;
         require(claim, "missing_producer");

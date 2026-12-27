@@ -43,7 +43,7 @@ struct Approval {
 };
 
 struct Manifest {
-    std::string producer, destination;
+    std::string producer, destination, installation_sha256;
     std::string mode, source, subject, revision;
     Approval approval;
     std::string format;
@@ -54,6 +54,8 @@ struct Manifest {
 
     // Sequence belongs to the destination stream. A retry always reuses it.
     long long sequence = 0;
+    std::string previous_manifest_sha256;
+    std::string owner() const;
     std::string id() const;
     std::string bytes() const;
     long long transferred() const;
