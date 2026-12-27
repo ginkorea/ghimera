@@ -17,6 +17,7 @@ from benchmark_service import measure as service
 from benchmark_service import usage
 from control_delegation import read_items
 from control_resilience import fenced, maintenance
+from portable_research import native_service
 from sustained import install, research_fixture, start_watch, wait_until, wave
 
 LINE = re.compile(r"^([0-9.]+) (\w+)\((\d+)<(.*?)>[,)].*\s=\s+([0-9]+) <([0-9.]+)>$")
@@ -124,7 +125,7 @@ def trace_command(root, tracer, binary):
     return str(path)
 
 
-def measure(binary, cycles, tracer, slow_reader=False, monitor=False):
+def measure(binary, cycles, tracer, slow_reader=False, monitor=False, native_only=False):
     with tempfile.TemporaryDirectory(dir="/tmp") as work:
         command = trace_command(Path(work), tracer, binary) if tracer else binary
         with research_fixture(str(command)) as (f, _, _):
@@ -134,8 +135,20 @@ def measure(binary, cycles, tracer, slow_reader=False, monitor=False):
             file.write_text(file.read_text().replace("* * * * *", "0 0 29 2 *"))
             db = f.root / "state/watch-state.sqlite3"
             wal = Path(str(db) + "-wal")
+            if native_only:
+                # A distinct profile. These static pages need no fixture render worker.
+                for name in f.names:
+                    spec = f.root / (name + ".toml")
+                    spec.write_text(
+                        spec.read_text().replace("render_html = true", "render_html = false")
+                    )
+                controller = native_service(
+                    f, ("--specs", f.root, "--allow-sources", "outlet_fetch")
+                )
+            else:
+                controller = f.running()
             now = time.monotonic()
-            with f.running() as proc:
+            with controller as proc:
                 watch = start_watch(f)
                 route = "/v1/collections/" + watch
 
@@ -198,6 +211,7 @@ def measure(binary, cycles, tracer, slow_reader=False, monitor=False):
                 traced=bool(tracer),
                 monitor=monitor,
                 reader=slow_reader,
+                native_only=native_only,
                 seconds=elapsed,
                 ready_seconds=init,
                 cycles=cycles,
@@ -239,15 +253,25 @@ if __name__ == "__main__":
     parser.add_argument("--tracer", type=Path)
     parser.add_argument("--slow-reader", action="store_true")
     parser.add_argument("--monitor", action="store_true")
+    parser.add_argument("--native-only", action="store_true")
     parser.add_argument("--bounded", type=int)
     args = parser.parse_args()
     if args.bounded:
+        if args.native_only:
+            parser.error("--native-only applies to mixed measurement")
         if not args.tracer:
             parser.error("bounded attribution requires --tracer")
         print(json.dumps(bounded(args.binary.resolve(), args.bounded, args.tracer)))
         raise SystemExit
     print(
         json.dumps(
-            measure(args.binary.resolve(), args.cycles, args.tracer, args.slow_reader, args.monitor)
+            measure(
+                args.binary.resolve(),
+                args.cycles,
+                args.tracer,
+                args.slow_reader,
+                args.monitor,
+                args.native_only,
+            )
         )
     )
