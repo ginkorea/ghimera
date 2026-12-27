@@ -20,6 +20,13 @@ def sha(data):
 
 
 def packed(data):
+    # The pinned imports and WARC offsets must be identical with zlib and zlib-ng.
+    # Identify their stored gzip members by the uncompressed input.
+    member = ROOT / "gzip" / f"{sha(data)}.gz"
+    if member.is_file():
+        source = member.read_bytes()
+        assert zlib.decompress(source, 31) == data
+        return source
     encoder = zlib.compressobj(6, zlib.DEFLATED, 31)
     return encoder.compress(data) + encoder.flush()
 
@@ -203,3 +210,10 @@ def samples():
 if __name__ == "__main__":
     frozen = json.loads((ROOT / "inventory.json").read_text())
     assert frozen["sha256"] == {k: sha(v) for k, v in samples().items()}
+    imports = json.loads((ROOT.parent / "resilience.json").read_bytes())["imports"]
+    for entry in imports:
+        rows = b"".join(
+            json.dumps({"id": str(i), "value": f"Port {i}"}).encode() + b"\n"
+            for i in range(entry["rows"])
+        )
+        assert sha(packed(rows)) == entry["sha256"]
