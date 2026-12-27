@@ -1,0 +1,120 @@
+{
+  "sha256": {
+    "init.mp4": "dcd9d1ce8b79696db30babac955faed2dc552fa7a717562c61e05fa79a57798e",
+    "part0.m4s": "ccbc73336ef5b36eca86e73f411ecd0472be79813c945d20418f9a5a8a180e00",
+    "part1.m4s": "09c5ce519dcecc58b7f75a85c5f47257cb49400ddf8549998d43183ae329e7c5",
+    "movie.m3u8": "0f8acf813ad755b8131365112c0e64bc968cb31a14046ccbc4c8b6a92713884f",
+    "history.warc.gz": "49ca46bdda20cafb427627e5d0f5894c39288c2133580ab6577c1a2abcca9d56",
+    "index.cdx": "cc4f3a75dcecc0db1996537109c1d6694302961bd1956e8a4b3ccdb5f05ace1b",
+    "alternate.cdxj": "82f7377c6e462746fed920b679ed4a9344cc0d5895ed045abfc823fbf8a7b6d7",
+    "old.warc": "794bc30c0f5c9e73ce6deb2cb8297d3af91cde60beacd28440a6b1f3ec7588d1",
+    "sheet.xlsx": "a4d4757b0406fe3e5b027a36bc684b72f4acbbeb187af988cd9782eb34cd5ca3",
+    "talk.pptx": "0797201af128a4915365b54ede8f3141284cc1ca0669a0b6c16dfdf57a207a7e",
+    "updated.pptx": "3421055e47e84f8f81fb9ff089cc70929c802c39ea88ae7feaf5583fe2f9713f",
+    "table.html": "9f6dfd4e2b8e33415fb5ede73f6f6df45df2794f0be05124589497a805809a05",
+    "ports.csv": "52ebcda4fd72ccd7e63b0768a6ad611b305e3baf609ca2983f01c27c6bd943f7",
+    "ports.jsonl.gz": "240d89ef512232bb3d23509e746a4b3178eb5bb4ece310733b50816677f1e2b7",
+    "audio.wav": "c726d333dd159a31423f3480dbb1c5c4a9dfcd30efe1f7e12ade390dc92e8908",
+    "video.mp4": "077dcf7fb2a2380734741b2a3cf1c00ed155072c5cebab5ec44b17aed023cb0e",
+    "ko.vtt": "985b508bd86dd938f7d096bef4a5f744b2f0db5e4b85389e245a0e779c12bf71",
+    "en.srt": "994162327b3de85145adf01fcd9fbfe165dda34ec42ca486eef90eb1b7f76d74",
+    "corrected.srt": "d7955ecb9b04c9dccf00ea87c29fc72566f5d5c6ebc394e536a781276054d9e8",
+    "transcript.txt": "85ef38b60606affbfd979c14e40c03ee67e5dee3b6e1ad8209e285c26999d738",
+    "release.json": "14ee86c14c5c50401ec8886eb33a74cd5f27c1954759c8c3de106716efd89a9d"
+  },
+  "historical": {
+    "url": "https://example.org/port",
+    "body": "Historic harbour",
+    "payload_sha256": "6198f37f67d1a5daf4ba80a2506d4404ad42d928e01a5cc3836fd83fff68352e",
+    "capture": "2020-01-02T03:04:05Z",
+    "repeat": "2020-01-02T03:04:06Z",
+    "live": [
+      "Current harbour",
+      "Live edit"
+    ]
+  },
+  "bulk": {
+    "release": "R1",
+    "rows": [
+      "1",
+      "2",
+      "3"
+    ],
+    "repeated": "3"
+  },
+  "cells": {
+    "Ports!A1": "항구",
+    "Ports!A2": "3",
+    "Ports!B2": "6",
+    "Ports!D2": ""
+  },
+  "formula": "A2*2",
+  "merged": "A1:B1",
+  "absent": "Ports!C2",
+  "hidden": "Private",
+  "slide": {
+    "1/8": [
+      "Harbour",
+      "New harbour"
+    ]
+  },
+  "table": {
+    "1/1/1": "港",
+    "1/1/2": "East",
+    "1/2/2": "West"
+  },
+  "segments": [
+    "init.mp4",
+    "part0.m4s",
+    "part1.m4s"
+  ],
+  "tracks": {
+    "ko.vtt": [
+      0,
+      1000,
+      "항구"
+    ],
+    "en.srt": [
+      500,
+      1000,
+      "Port"
+    ],
+    "corrected.srt": [
+      500,
+      1000,
+      "Harbour"
+    ],
+    "transcript.txt": [
+      null,
+      null,
+      "Published account"
+    ]
+  },
+  "refuse": [
+    "outside scope",
+    "missing payload",
+    "checksum mismatch",
+    "unapproved destination",
+    "encrypted playlist",
+    "external relationship",
+    "unsafe name",
+    "expired grant",
+    "range mismatch",
+    "incomplete segment"
+  ],
+  "interrupt": [
+    "transfer",
+    "parse",
+    "checkpoint",
+    "return",
+    "delivery"
+  ],
+  "limits": {
+    "max_watch_lag_polls": 3,
+    "requests": 12,
+    "bytes": 1048576,
+    "seconds": 60,
+    "records": 32,
+    "jobs": 20
+  }
+}
