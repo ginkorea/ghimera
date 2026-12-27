@@ -1580,13 +1580,16 @@ WorkloadCounts State::workload_counts() {
     std::lock_guard<std::recursive_mutex> guard(mu_);
     WorkloadCounts result;
     Stmt runs(db_, "SELECT count(*) FILTER (WHERE json_extract(r.value,'$.state')='queued'),"
-                   " count(*) FILTER (WHERE json_extract(r.value,'$.state')='running')"
+                   " count(*) FILTER (WHERE json_extract(r.value,'$.state')='running'),"
+                   " count(*) FILTER (WHERE json_extract(r.value,'$.state')='queued'"
+                   " AND json_extract(c.value,'$.mode')='standing' AND coalesce(json_extract(c.value,'$.max_items'),0)=0)"
                    " FROM native_control AS c INDEXED BY native_control_pending"
                    " JOIN native_control AS r ON r.kind='runs:'||c.id AND r.id=json_extract(c.value,'$.active_run')"
                    " WHERE c.kind='collections' AND json_type(c.value,'$.active_run')='text'");
     if (runs.step()) {
         result.queued = runs.col_int(0);
         result.running = runs.col_int(1);
+        result.queued_watches = runs.col_int(2);
     }
     Stmt outbox(db_, "SELECT count(*), coalesce(sum(coalesce(item_total,json_array_length(ghimera_rows(items)))-item_offset),0),"
                      " count(*) FILTER (WHERE attempt_count>0) FROM native_outbox");

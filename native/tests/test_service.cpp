@@ -143,6 +143,9 @@ TEST(the_listener_stays_on_this_machine_unless_told) {
     CHECK(says(with("[recovery]\non_restart = \"forget\"\n"), "service.recovery.on_restart"));
     CHECK(says(with("[jobs]\nmax_jobs = 1\nmax_active_jobs = 2\n"), "max_active_jobs"));
     CHECK(says(with("[jobs]\nmax_job = 1\n"), "service.jobs.max_job:"));
+    CHECK(says(with("[jobs]\nreserved_watch_queue = 1\n"), "service.jobs.reserved_watch_queue"));
+    CHECK(says(with("[jobs]\nmax_queued = 2\nreserved_watch_queue = 2\n"), "reserved_watch_queue"));
+    CHECK_EQ(with("[jobs]\nmax_queued = 2\nreserved_watch_queue = 1\n"), std::string());
     CHECK(says(with("token = \"x\"\n"), "service.token"));
 }
 

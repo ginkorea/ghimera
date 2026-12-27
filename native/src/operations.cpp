@@ -135,7 +135,10 @@ Value alerts(const Value& report) {
         warn("configuration_drift", "Preview the installed catalog and compare its revision with the active snapshot");
     const auto queued = metrics.find("runs")->integer("queued");
     const auto cap = report.find("limits")->integer("max_queued");
+    const auto reserved = report.find("limits")->integer("reserved_watch_queue");
     if (cap && queued >= cap) warn("queue_full", "Wait for capacity and inspect queued work by collection ID");
+    else if (reserved && queued - metrics.find("runs")->integer("queued_watches") >= cap - reserved)
+        warn("reserved_watch_capacity", "Only reserved standing watch slots remain. Retry other work after a run starts");
     return out;
 }
 

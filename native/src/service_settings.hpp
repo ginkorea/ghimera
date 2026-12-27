@@ -26,6 +26,7 @@ struct ServiceSettings {
     long long max_jobs = 0;                                       // 0: no limit
     int max_active_jobs = 1;
     long long max_queued = 0, max_active_collections = 0, max_active_per_source = 0, max_active_per_profile = 0;
+    long long reserved_watch_queue = 0;
     std::optional<double> shutdown_grace_seconds;  // absent: a stop waits for missions to finish
     std::optional<RecoveryRule> recovery;
     json::Value research;                          // [research], a ghimera.collection-service table, or null

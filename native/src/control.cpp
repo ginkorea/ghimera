@@ -491,13 +491,18 @@ private:
         catch (const std::exception&) { return Value::object(); }
     }
     Value delegate(const std::string& caller, Value selection, const std::string& key);
-    std::string queue_refusal() {
+    std::string queue_refusal(bool watch = false) {
         if (state.journal().held) return "checkpoint_pressure";
         if (settings.resources) {
             auto reason = settings.resources->pressure_reason();
             if (!reason.empty()) return reason;
         }
-        return settings.max_queued && state.workload_counts().queued >= settings.max_queued ? "queue_full" : "";
+        if (!settings.max_queued) return {};
+        const auto counts = state.workload_counts();
+        if (counts.queued >= settings.max_queued) return "queue_full";
+        if (!watch && counts.queued - counts.queued_watches >= settings.max_queued - settings.reserved_watch_queue)
+            return "queue_full";
+        return {};
     }
     Demand demand(const Value& collection);
     std::string blocked(const Value& collection, bool waiting = false);
@@ -582,6 +587,7 @@ Value Control::metrics() {
     process.set("pid", static_cast<long long>(::getpid()));
     process.set("started_at", started_at);
     runs.set("queued", counts.queued);
+    runs.set("queued_watches", counts.queued_watches);
     runs.set("running", counts.running);
     outbox.set("entries", counts.delivery_entries);
     outbox.set("items", counts.delivery_items);
@@ -1212,7 +1218,8 @@ Value Control::queue(Value& collection, double now, const Value& leads, const st
     // their schedule. A second sample could turn a deferral into an exception
     // in tick(). Starting the job still requires a live permit.
     if (!scheduled) {
-        if (auto reason = queue_refusal(); !reason.empty()) throw BadRequest(409, reason.c_str());
+        if (auto reason = queue_refusal(collection.str("mode") == "standing" && !collection.integer("max_items")); !reason.empty())
+            throw BadRequest(409, reason.c_str());
     }
     const auto number = collection.integer("run_count") + 1;
     const std::string ordinal = std::to_string(number);
@@ -1468,7 +1475,8 @@ Value Control::action(Value collection, const Value& body) {
             const auto active = collection.str("active_run");
             auto record = active.empty() ? Value{} : fetch("runs:" + id, active);
             if (record.str("state") != "queued" && !active.empty()) {
-                if (auto reason = queue_refusal(); !reason.empty()) throw BadRequest(409, reason.c_str());
+                if (auto reason = queue_refusal(collection.str("mode") == "standing" && !collection.integer("max_items")); !reason.empty())
+                    throw BadRequest(409, reason.c_str());
             }
             if (verb == "recover") {
                 if (!settings.recovery) throw BadRequest(409, "recovery_disabled");
@@ -1938,7 +1946,8 @@ Value Control::operations(const Request& req, const std::vector<std::string>& pa
         auto report = ai::fields({{"schema", "ghimera.operations/1"}, {"draining", draining}, {"active", active},
             {"worker", capabilities.str("worker_state", "unconfigured")}, {"resources", ops::resources()},
             {"metrics", metrics()}, {"missions", health()}, {"catalog", catalog_request(req, "")},
-            {"limits", ai::fields({{"max_queued", settings.max_queued}, {"max_active_collections", settings.max_active_collections},
+            {"limits", ai::fields({{"max_queued", settings.max_queued}, {"reserved_watch_queue", settings.reserved_watch_queue},
+                                    {"max_active_collections", settings.max_active_collections},
                 {"max_active_per_profile", settings.max_active_per_profile}, {"max_active_per_source", settings.max_active_per_source}})}});
         const auto groups = state.commit_stats();
         report.set("group_commits", ai::fields({{"waiting", groups.waiting}, {"writes", groups.writes}, {"commits", groups.commits},
@@ -2441,7 +2450,7 @@ void Control::tick(bool stopping) {
             }
             const auto scheduled = time_field(collection, "next_run_at");
             // Retrying delivery never acquires the sources due on this timer.
-            if (!draining && status == "active" && scheduled <= now && !flag(record, "delivery_only") && queue_refusal().empty() &&
+            if (!draining && status == "active" && scheduled <= now && !flag(record, "delivery_only") && queue_refusal(true).empty() &&
                 !awaiting_worker(collection)) {
                 auto config = fetch("revision:" + collection.str("configuration_id"), collection.str("revision"));
                 auto spec = spec_from_value(*config.find("spec"));

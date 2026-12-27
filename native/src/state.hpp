@@ -38,7 +38,7 @@ struct JournalUsage {
 };
 
 struct WorkloadCounts {
-    long long queued = 0, running = 0;
+    long long queued = 0, running = 0, queued_watches = 0;
     long long delivery_entries = 0, delivery_items = 0, delivery_reservations = 0;
 };
 

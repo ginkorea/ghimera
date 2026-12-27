@@ -408,6 +408,37 @@ def test_overdue_watch_waits_for_space_and_runs_once(binary):
             assert request(f.sock, route)["run_count"] == 1
 
 
+def test_queue_reserve_guarantees_watch_admission_with_bounded_pressure(binary):
+    with fixture(binary) as f:
+        f.settings("[jobs]\nmax_active_collections=1\nmax_queued=2\nreserved_watch_queue=1\n")
+        with f.running():
+            def watch(name, status):
+                payload = dict(id="watch-" + name, recipe=name, mode="standing")
+                recipe = request(f.sock, "configurations", payload, 201)
+                return request(f.sock, "collections", dict(configuration_id=recipe["id"],
+                               revision=recipe["revision"], idempotency_key="watch-" + name,
+                               run_now=True), status)
+
+            one = f.mission("one")
+            f.began("one")
+            two = f.mission("two")
+            assert f.mission("three", status=409) == {"error": "queue_full"}
+            ops = request(f.sock, "operations")
+            assert ops["limits"]["reserved_watch_queue"] == 1
+            assert "reserved_watch_capacity" in str(ops["alerts"])
+            live = watch("three", 202)
+            assert watch("two", 409) == {"error": "queue_full"}
+            counts = request(f.sock, "operations")["metrics"]["runs"]
+            assert counts["queued"] == 2 and counts["queued_watches"] == 1
+            for name in f.names:
+                f.free(name)
+            f.reach(one, "completed")
+            f.reach(two, "completed")
+            path = f"collections/{live['id']}/runs/{live['active_run']}"
+            wait_until(lambda: request(f.sock, path), lambda row: row["state"] == "completed")
+            f.reach(f.mission("three"), "completed")
+
+
 def test_operations_enforce_limits_drain_and_recover(binary):
     with fixture(binary) as f:
         f.settings("[jobs]\nmax_active_jobs = 3\nmax_active_per_source = 1\nmax_queued = 1\n")

@@ -32,6 +32,11 @@ ServiceSettings read_service_settings(const json::Value& raw) {
         s.max_active_jobs = static_cast<int>(jobs.integer("max_active_jobs", 1, 1, 16));
         s.shutdown_grace_seconds = jobs.flt("shutdown_grace_seconds", 30, 0, true, 86400);
         if (jobs.get("max_queued")) s.max_queued = jobs.integer("max_queued", 0, 1, 1000000);
+        if (jobs.get("reserved_watch_queue")) {
+            s.reserved_watch_queue = jobs.integer("reserved_watch_queue", 0, 0, 999999);
+            if (s.reserved_watch_queue && s.reserved_watch_queue >= s.max_queued)
+                strict::refuse("service.jobs.reserved_watch_queue", "requires max_queued and at least one unreserved slot");
+        }
         for (auto [name, value] : {std::pair{"max_active_collections", &s.max_active_collections},
                                   {"max_active_per_source", &s.max_active_per_source},
                                   {"max_active_per_profile", &s.max_active_per_profile}})

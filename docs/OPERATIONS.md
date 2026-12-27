@@ -618,7 +618,13 @@ shutdown_grace_seconds = 30
 The new collection limits are opt-in. They limit simultaneous jobs, independent
 of the existing per-site pacing and safe parallelism controls. Source means
 record source. Profile falls back to configuration ID. `max_jobs` counts retained
-missions. `max_queued` bounds waiting collection runs. Capacity checks skip busy
+missions. `max_queued` bounds waiting collection runs. In a busy installation
+set `jobs.reserved_watch_queue = 1` to keep a waiting slot available to
+standing watches. This reservation fits inside `max_queued` and must leave
+at least one slot for other work. It defaults to zero. One-time requests
+share the unreserved slots with missions. The operations report shows
+`queued_watches` and a `reserved_watch_capacity` alert when only reserved
+slots remain. Capacity checks skip busy
 groups and keep the oldest eligible run first. Due watches remain due if the
 queue is full. A manual submission can receive `queue_full`. Investigate
 sustained saturation before increasing any limit. Research retains separate
