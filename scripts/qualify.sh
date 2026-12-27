@@ -16,6 +16,8 @@ build=$(realpath -m "$GHIMERA_NATIVE_BUILD")
 [[ "$baseline" != "$build" && -x "$baseline/ghn_tests" && -x "$baseline/ghimera-native" ]]
 git rev-parse HEAD > "$work/commit"
 uname -sm > "$work/platform"
+"$python" scripts/qualification_report.py "$work" --record-inputs "$baseline" > "$work/inputs.json"
+scripts/check-collection.sh | tee "$work/quality.log"
 scripts/verify.sh release 2>&1 | tee "$work/regression.log"
 cp "$build/capabilities.json" "$work/"
 cp "$build/Testing/Temporary/LastTest.log" "$work/integration.log"
@@ -24,23 +26,50 @@ cmake --build "$work/core" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
 scripts/package-native.sh "$work/core" "$work/one" | tee "$work/package-one.log"
 (umask 022; scripts/package-native.sh "$work/core" "$work/two") | tee "$work/package-two.log"
 cmp "$work/one.tar.gz" "$work/two.tar.gz"
+# A successful corpus test must leave no SQLite files or temporary directories.
+bwrap --unshare-all --die-with-parent --new-session --clearenv \
+    --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 \
+    --ro-bind "$PWD/native/tests/fixtures" "$PWD/native/tests/fixtures" \
+    --ro-bind "$work/one" /package --ro-bind "$build/ghn_tests" /tests \
+    --proc /proc --dev /dev --size 134217728 --tmpfs /tmp --chdir /tmp \
+    --setenv PATH /usr/bin --setenv LD_LIBRARY_PATH /package/lib \
+    /usr/bin/bash -euc '
+        /tests a_store_made_in_python_gives_the_same_answers_here 2>&1
+        entries=$(find /tmp -mindepth 1 -maxdepth 1 | wc -l)
+        echo "Retained test scratch entries: $entries"
+        test "$entries" -eq 0
+    ' | tee "$work/scratch.log"
+grep -qx '1 tests, 0 failures' "$work/scratch.log"
 sed "s|/opt/ghimera/current|$work/one|" native/deploy/ghimera.service > "$work/ghimera.service"
 systemd-analyze verify "$work/ghimera.service"
 "$python" scripts/verify_install.py "$work/one" | tee "$work/fresh.log"
 scripts/check-storage-pressure.sh "$work/one" | tee "$work/storage.log"
 scripts/check-recovery.sh "$work/one" | tee "$work/recovery.log"
+scripts/check-evidence-pressure.sh "$work/one" | tee "$work/evidence-pressure.log"
 cmake --build "$build" --target ghn_fault_cli --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
-"$python" native/tests/control_resilience.py "$work/one/bin/ghimera-native" "$build/ghn_fault_cli" \
-    | tee "$work/boundaries.log"
-"$python" native/tests/control_transfers.py "$work/one/bin/ghimera-native" "$build/ghn_fault_cli" \
-    | tee "$work/transfers.log"
-"$python" native/tests/control_receivers.py "$work/one/bin/ghimera-native" | tee "$work/receiver.log"
-"$python" native/tests/control_disclosure.py "$work/one/bin/ghimera-native" "$baseline/ghimera-native" \
-    | tee "$work/disclosure.log"
+binary=$work/one/bin/ghimera-native
+run_qualification_trial() {
+    local log=$1 script=$2
+    shift 2
+    "$python" "native/tests/control_$script.py" "$binary" "$@" | tee "$work/$log.log"
+}
+run_qualification_trial boundaries resilience "$build/ghn_fault_cli"
+run_qualification_trial transfers transfers "$build/ghn_fault_cli"
+run_qualification_trial capacity capacity "$build/ghn_fault_cli"
+run_qualification_trial compaction compaction "$build/ghn_fault_cli" "$baseline/ghimera-native"
+run_qualification_trial versions versions "$build/ghn_fault_cli"
+run_qualification_trial integrity storage "$build/ghn_fault_cli"
+run_qualification_trial receiver receivers
+run_qualification_trial disclosure disclosure "$baseline/ghimera-native"
+run_qualification_trial rollover upgrade "$baseline/ghimera-native" --isolated
 "$python" scripts/benchmark_delegation.py "$baseline/ghimera-native" "$work/one/bin/ghimera-native" \
     --count 20 --cycles 3 | tee "$work/research-bursts.jsonl"
 "$python" scripts/benchmark_artifacts.py "$work/one/bin/ghimera-native" --rows 12000 --interrupt --cursor \
     | tee "$work/large-import.log"
+"$python" scripts/benchmark_artifacts.py "$binary" --compare-recovery "$baseline/ghimera-native" \
+    --pairs 5 | tee "$work/restart.log"
+"$python" scripts/benchmark_audit.py "$binary" | tee "$work/audit.log"
+scripts/check-retention.sh "$work/one" --short | tee "$work/turnover.jsonl"
 "$python" scripts/benchmark_history.py "$baseline/ghimera-native" --previous | tee "$work/history-previous.log"
 "$python" scripts/benchmark_history.py "$work/one/bin/ghimera-native" | tee "$work/history-current.log"
 "$python" scripts/benchmark_history.py "$work/one/bin/ghimera-native" --forward --research \
@@ -49,11 +78,15 @@ cmake --build "$build" --target ghn_fault_cli --parallel "${CMAKE_BUILD_PARALLEL
 "$python" scripts/benchmark.py "$build/ghn_tests" --baseline "$baseline/ghn_tests" > "$work/latency.jsonl"
 "$python" scripts/benchmark_service.py "$baseline/ghimera-native" "$work/one/bin/ghimera-native" \
     --count 72 --pairs 7 --monitor --limits --idle 1 --min-relative 0.8 > "$work/throughput.jsonl"
+"$python" scripts/sustained.py "$binary" --seconds 180 --restart 60 --with-faults \
+    | tee "$work/mixed.jsonl"
+"$python" scripts/check_sustained_report.py "$work/mixed.jsonl" "$binary" | tee "$work/log-controls.log"
 scripts/stress-native.sh "$work/one" burst | tee "$work/burst.jsonl"
 scripts/stress-native.sh "$work/one" mixed | tee "$work/endurance.jsonl"
 cmake -S native -B "$work/san" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DGHN_SANITIZE=ON \
     -DCMAKE_CXX_FLAGS_DEBUG="-O0 -g1" -DGHN_SEALED_TEST_BINARY="$build/ghn_tests"
-cmake --build "$work/san" --parallel "${GHIMERA_SANITIZER_JOBS:-1}"
+mkdir "$work/compiler"
+TMPDIR="$work/compiler" cmake --build "$work/san" --parallel "${GHIMERA_SANITIZER_JOBS:-1}"
 # This test resumes Python-created journals. The corresponding stand-alone case
 # has no work until the Python driver supplies GHN_PYTHON_RUNS.
 ASAN_OPTIONS=detect_leaks=1 ctest --test-dir "$work/san" -R '^ghn_records_python$' \
@@ -74,7 +107,11 @@ grep -E '^[0-9]+ tests, 0 failures$' "$work/sanitizers.log"
 if [[ ${GHIMERA_CLANG_CHECKS:-0} == 1 ]]; then
     scripts/check-native-analysis.sh "$work/tsan" | tee "$work/analysis.log"
 fi
+echo "All local checks passed for $(cat "$work/commit") on $(cat "$work/platform")" > "$work/result"
+"$python" scripts/qualification_report.py "$work" > "$work/summary.json"
+cat "$work/result"
 if [[ ${GHIMERA_PHYSICAL_ENDURANCE:-0} == 1 ]]; then
-    "$python" scripts/sustained.py "$work/one/bin/ghimera-native" --with-faults | tee "$work/sustained.jsonl"
+    "$python" scripts/sustained.py "$binary" --with-faults | tee "$work/sustained.jsonl"
+    "$python" scripts/qualification_report.py "$work" --sustained "$work/sustained.jsonl" \
+        --physical --require-24h > "$work/hardware.json"
 fi
-echo "All local checks passed for $(cat "$work/commit") on $(cat "$work/platform")" | tee "$work/result"

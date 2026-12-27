@@ -1,0 +1,579 @@
+"""Read a completed local qualification directory without exposing private paths."""
+
+import argparse
+import json
+import os
+import platform
+import re
+import statistics
+import subprocess
+from collections import Counter, defaultdict
+from pathlib import Path
+
+from benchmark import CASES
+from sustained_report import LIMITS, ROOT, digest, distribution, report, require
+
+FIXTURES = ROOT / "native/tests/fixtures"
+SUITES = {
+    "ghn_tests",
+    "ghn_control",
+    "ghn_service_command",
+    "ghn_watch_command",
+    "ghn_golive_api",
+    "ghn_records_python",
+}
+
+
+def around(*names):
+    return {f"{when}-{name}" for name in names for when in ("before", "after")}
+
+
+FAULTS = {
+    "boundaries": around(
+        "write",
+        "sync",
+        "publish",
+        "reclaim",
+        "admit",
+        "enqueue",
+        "deliver",
+        "ack",
+        "debit",
+        "return",
+        "release",
+    )
+    | {"size", "quota"},
+    "transfers": around("append", "flush", "checkpoint", "original")
+    | {"quota-original", "substitute", "expired", "ignored", "stale-final"},
+    "capacity": around("retire") | {"expired", "substituted", "pause", "cancel", "drain"},
+    "versions": {
+        "cdx",
+        "cdxj",
+        "before_commit",
+        "after_commit",
+        "replaced",
+        "replaced_pinned",
+        "damaged_checkpoint",
+    },
+}
+
+
+def inputs(baseline):
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
+
+    files = [
+        *sorted(FIXTURES.glob("resilience*.json")),
+        FIXTURES / "artifacts/inventory.json",
+        FIXTURES / "delegation.json",
+        FIXTURES / "retention.hosts",
+    ]
+    return dict(
+        revision=git("rev-parse", "HEAD"),
+        engine_revision=git("log", "-1", "--format=%H", "--", "native/src"),
+        native_tree=git("rev-parse", "HEAD:native/src"),
+        test_tree=git("rev-parse", "HEAD:native/tests"),
+        scripts_tree=git("rev-parse", "HEAD:scripts"),
+        endurance_seconds=int(os.getenv("GHIMERA_ENDURANCE_SECONDS", "3600")),
+        tracked_changes=bool(git("status", "--porcelain", "--untracked-files=no")),
+        previous_sha256={name: digest(baseline / name) for name in ("ghimera-native", "ghn_tests")},
+        fixtures={str(p.relative_to(ROOT)): digest(p) for p in files},
+        platform=dict(
+            system=platform.system(),
+            machine=platform.machine(),
+            release=platform.release(),
+            python=platform.python_version(),
+            logical_cpus=os.cpu_count(),
+            affinity=len(os.sched_getaffinity(0)),
+            memory_bytes=os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE"),
+        ),
+        clang_checks=os.getenv("GHIMERA_CLANG_CHECKS") == "1",
+    )
+
+
+def build_info(directory):
+    (compiler,) = (directory / "CMakeFiles").glob("*/CMakeCXXCompiler.cmake")
+    cache = (directory / "CMakeCache.txt").read_text()
+    (build,) = re.findall(r"^CMAKE_BUILD_TYPE:STRING=(\w+)$", cache, re.M)
+    (compiler_name,) = re.findall(
+        r'^set\(CMAKE_CXX_COMPILER_ID "(\w+)"\)', compiler.read_text(), re.M
+    )
+    (version,) = re.findall(
+        r'^set\(CMAKE_CXX_COMPILER_VERSION "([\w.]+)"\)', compiler.read_text(), re.M
+    )
+    return dict(
+        build=build,
+        compiler=compiler_name,
+        version=version,
+        options=dict(re.findall(r"^GHN_(\w+):BOOL=(ON|OFF)$", cache, re.M)),
+    )
+
+
+def rows(path):
+    return [json.loads(line) for line in path.read_text().splitlines() if line.startswith("{")]
+
+
+def single(path):
+    [value] = rows(path)
+    return value
+
+
+def passed(log):
+    matches = re.findall(r"^(\d+) tests, 0 failures$", log.read_text(), re.M)
+    require(matches and all(int(x) for x in matches), "missing native results")
+    return sum(map(int, matches))
+
+
+def suites(work, clang):
+    native = passed(work / "integration.log")
+    sanitized = passed(work / "sanitizers.log")
+    require(sanitized == native, "inconsistent sanitizer coverage")
+    integration = (work / "integration.log").read_text()
+    names = re.findall(r"^\d+/\d+ Testing: (\w+)$", integration, re.M)
+    require(
+        SUITES.issubset(names)
+        and len(set(names)) == integration.count("Test Passed.") == len(names)
+        and "skipped:" not in integration,
+        "missing integration suites",
+    )
+    [python] = re.findall(r"^(\d+) passed in ", (work / "regression.log").read_text(), re.M)
+    inventory = json.loads((work / "capabilities.json").read_bytes())
+    require(
+        len(inventory) == 192 and inventory == json.loads((work / "sanitized.json").read_bytes()),
+        "inconsistent capability inventory",
+    )
+    result = dict(
+        native=native,
+        integration=sorted(names),
+        python=int(python),
+        asan_ubsan_lsan=sanitized,
+        tsan=None,
+        analyzed_files=None,
+        capabilities=Counter(item["status"] for item in inventory.values()),
+    )
+    if clang:
+        result["tsan"] = passed(work / "analysis.log")
+        analyses = list((work / "tsan").glob("analyze-*.log"))
+        require(
+            analyses
+            and all(
+                "warning:" not in p.read_text() and "error:" not in p.read_text() for p in analyses
+            ),
+            "missing or failed static analysis",
+        )
+        result["analyzed_files"] = len(analyses)
+    return result
+
+
+def history(log):
+    counts = defaultdict(dict)
+    editions = defaultdict(set)
+    edges = Counter()
+    returned = Counter()
+    partitions = []
+    for entry in rows(log):
+        kind = entry["kind"]
+        require(entry["forward"] and not entry["previous"], "wrong archive variation")
+        if entry.get("mode") == "research":
+            name = entry["edition"]
+            require(name not in editions[kind], "duplicate edition")
+            editions[kind].add(name)
+            edges[kind] += entry["edges"]
+            if kind == "export":
+                joined = entry["exhaustive"]
+                require(
+                    sorted(entry["omissions"]) == ["provider_window", "record_limit"]
+                    and entry["rows"] == 256
+                    and joined["direct_edges"] == entry["edges"] == 255
+                    and joined["verified_partition_joins"] == 1793
+                    and joined["edition"] == name
+                    and joined["rows"] == 2049
+                    and joined["usage"]["requests"] == joined["usage"]["units"] == 18,
+                    "incomplete partition coverage",
+                )
+                partitions.append(joined)
+                returned[kind] += joined["rows"]
+            else:
+                require(not entry["omissions"], "unexplained omission")
+                returned[kind] += entry["rows"]
+        if "qualified" in entry:
+            mode = entry["qualified"]
+            require(not entry["duplicates"] and kind not in counts[mode], "duplicate history")
+            counts[mode][kind] = entry["total_rows"]
+    expected = dict(warc=144, cdx=144, cdxj=144, export=4098, hls=146, vtt=12)
+    require(
+        counts == {k: expected for k in ("monitor", "collect", "research")},
+        "incomplete history inventory",
+    )
+    require(
+        returned == expected
+        and editions["export"] == {"winter", "spring"}
+        and editions["vtt"] == {str(i) for i in range(1, 13)},
+        "incomplete research editions",
+    )
+    require(
+        edges == dict(warc=24, cdx=24, cdxj=24, export=510, hls=145, vtt=0),
+        "missing research relationships",
+    )
+    return dict(rows=counts, research_edges=edges, partition_readback=partitions)
+
+
+def stress(path, seconds=300, mixed=False):
+    *intervals, audit = rows(path)
+    require(
+        intervals
+        and intervals[-1]["seconds"] >= seconds > 0
+        and (intervals[-1]["research"] > 0 if mixed else intervals[-1]["missions"] >= 60000)
+        and all(
+            r["restarts"] == i
+            and r["kills"] == (i + 1) // 2
+            and r["peak_rss_kib"] <= LIMITS["max_rss_kib"]
+            and r["max_fds"] <= LIMITS["max_fds"]
+            and r["missions"] > (intervals[i - 1]["missions"] if i else 0)
+            for i, r in enumerate(intervals)
+        )
+        and audit["database"] == "ok"
+        and not audit["pending_deliveries"]
+        and audit["checked_originals"] == intervals[-1]["missions"] * 2,
+        "stress audit mismatch",
+    )
+    return dict(intervals[-1], originals=audit["checked_originals"], state_bytes=audit["bytes"])
+
+
+def coverage(work):
+    cycles = rows(work / "research-bursts.jsonl")
+    require([r["cycle"] for r in cycles] == [1, 2, 3], "missing capacity cycle")
+    for burst in cycles:
+        burst.pop("binary")
+        require(
+            burst["waves"] == 20
+            and burst["watch_versions"] == 21
+            and burst["provider_units"] == 80
+            and burst["drain_seconds"] < 240,
+            "incomplete capacity cycle",
+        )
+    turnover = rows(work / "turnover.jsonl")
+    trial = turnover[-1]
+    require(
+        [r["retired"] for r in turnover[:-1]] == [4, 8]
+        and trial["studies"] == trial["documents"] == trial["publishers"] == 8
+        and trial["requests_per_publisher"] == trial["pairs"] == trial["hourly_peak"] == 2
+        and trial["restarts"] == 1
+        and trial["saturated_control"] == "deferred",
+        "incomplete one-slot retention or pacing trial",
+    )
+    imports = work / "large-import.log"
+    positions = [
+        (r["first_line"], r["rows"]) for r in rows(imports) if "committed" in r and r["skipped"]
+    ]
+    require(
+        positions == [(1, 4000), (4001, 4000), (8001, 4000)]
+        and "matched uninterrupted delivery" in imports.read_text(),
+        "incomplete import",
+    )
+    lag = {}
+    for mode in ("independent", "same"):
+        delays = re.findall(rf"Scheduled watch {mode} host lag ms ([\d.]+)", imports.read_text())
+        require(len(delays) == 3, "missing scheduled watch trial")
+        lag[mode] = distribution([float(x) for x in delays])
+    return dict(
+        history=history(work / "history-exhaustive.log"),
+        research=cycles,
+        retention=trial,
+        pinned_rows=sum(n for _, n in positions),
+        watch_lag_ms=lag,
+    )
+
+
+def recovery(work):
+    cases = {}
+    for name, expected in FAULTS.items():
+        points = [r["point"] for r in rows(work / (name + ".log"))]
+        require(
+            len(points) == len(expected) and set(points) == expected,
+            f"missing or repeated {name} checks",
+        )
+        cases[name] = sorted(points)
+    pressure = rows(work / "evidence-pressure.log")
+    require(
+        len(pressure) == 3
+        and {r["edge"] for r in pressure} == {"raw", "batch", "wal"}
+        and all(
+            r["pending"] == 1
+            and r["delivered"] == (2 if r["edge"] == "wal" else 1)
+            and r.get("duplicates", 0) == r.get("acquired_again", 0) == 0
+            for r in pressure
+        ),
+        "incomplete pressure trials",
+    )
+    trials = rows(work / "recovery.log")
+    require(
+        len(trials) == 2
+        and all(
+            r["checked_raw_links"] == 4004
+            and r["checked_research_archives"] == 1
+            and not r["pending_deliveries"]
+            and r["private_objects"] == 1
+            and r["original_references"] == 2
+            for r in trials
+        ),
+        "missing recovery verification",
+    )
+    keys = (
+        "checked_raw_links",
+        "checked_research_archives",
+        "checked_batches",
+        "original_references",
+        "private_objects",
+        "checked_originals",
+        "bytes",
+        "files",
+    )
+    compaction = rows(work / "compaction.log")
+    require(
+        [(case["point"], case["committed_at_crash"]) for case in compaction]
+        == [("before-compact", 0), ("after-compact", 25)]
+        and all(
+            case["runs"] == 56
+            and case["receipts"] == 53
+            and case["deliveries"] == 57
+            and case["bytes_saved"] > 0
+            for case in compaction
+        ),
+        "incomplete compaction trial",
+    )
+    receiver = single(work / "receiver.log")
+    disclosure = single(work / "disclosure.log")
+    damaged = single(work / "integrity.log")
+    upgrade = single(work / "rollover.log")
+    require(
+        receiver["puts"] == receiver["attempts"] == receiver["acknowledged"] == 1,
+        "receiver settlement mismatch",
+    )
+    require(
+        disclosure["projected_cells"] == 1
+        and not disclosure["replay_requests"]
+        and not disclosure["after_revocation_requests"],
+        "disclosure mismatch",
+    )
+    require(damaged["rejected"] == 22 and damaged["sealed"] == 2, "missing corruption controls")
+    require(
+        upgrade["stale_refused"] and not upgrade["rollback_replay_requests"],
+        "rollback verification failed",
+    )
+    [local] = [run for run in upgrade["relocation"] if not run["emulated"]]
+    require(
+        local["checked_archives"] == 1
+        and local["checked_batches"] == local["references"] == 2
+        and local["substitution_refused"],
+        "relocated evidence mismatch",
+    )
+    return dict(
+        points=cases,
+        compaction=compaction,
+        pressure=pressure,
+        backups=[{k: r[k] for k in keys} for r in trials],
+        receiver=receiver,
+        disclosure=disclosure,
+        damaged=damaged,
+        upgrade=upgrade,
+    )
+
+
+def service_rates(data, current):
+    by_profile = defaultdict(list)
+    for row in data:
+        variant = "candidate" if Path(row["binary"]) == current else "previous"
+        key = (row["concurrency"], variant, row["limits"], row["monitor"])
+        by_profile[key].append(row)
+    profiles = []
+    for (width, variant, limits, monitor), samples in sorted(by_profile.items()):
+
+        def median(field, samples=samples):
+            return round(statistics.median(r[field] for r in samples), 4)
+
+        profiles.append(
+            dict(
+                width=width,
+                build=variant,
+                limits=limits,
+                monitoring=monitor,
+                runs=len(samples),
+                jobs_per_run=samples[0]["missions"],
+                **{
+                    k: median(k)
+                    for k in (
+                        "ready_ms",
+                        "idle_cpu_seconds",
+                        "items_per_second",
+                        "cpu_seconds",
+                        "peak_rss_kib",
+                        "write_bytes",
+                        "write_chars",
+                        "state_bytes",
+                    )
+                },
+                median_p95_ms={
+                    k: statistics.median(s[k]["p95_ms"] for s in samples)
+                    for k in ("queue", "processing", "completion")
+                },
+            )
+        )
+    return profiles
+
+
+def timings(work, binary):
+    groups = defaultdict(list)
+    for sample in rows(work / "restart.log"):
+        if "binary" in sample:
+            current = Path(sample["binary"]) == binary
+            require(
+                sample["rows"] == 4000
+                and sample["committed"] >= 3008
+                and sample["skipped"] == (sample["committed"] if current else 0),
+                "invalid restart boundary",
+            )
+            groups["candidate" if current else "previous"].append(sample)
+    require(
+        len(groups) == 2 and all(len(samples) == 5 for samples in groups.values()),
+        "incomplete recovery timings",
+    )
+    profiles = service_rates(rows(work / "throughput.jsonl"), binary)
+    require(
+        len(profiles) == 8 and all(p["runs"] == 7 for p in profiles), "incomplete replay series"
+    )
+    latency = rows(work / "latency.jsonl")
+    require(
+        [r["case"] for r in latency] == list(CASES)
+        and all(
+            len(r["samples"]) == 2 and all(len(samples) == 21 for samples in r["samples"])
+            for r in latency
+        ),
+        "incomplete latency series",
+    )
+    return dict(
+        restart_seconds={
+            k: distribution([s["restart_seconds"] for s in samples])
+            for k, samples in groups.items()
+        },
+        audit=single(work / "audit.log"),
+        service=profiles,
+        latency_ms={
+            r["case"]: dict(
+                previous=distribution(r["samples"][0]), candidate=distribution(r["samples"][1])
+            )
+            for r in latency
+        },
+    )
+
+
+def summarize(work, sustained, physical):
+    run = json.loads((work / "inputs.json").read_bytes())
+    revision = (work / "commit").read_text().strip()
+    require(
+        run["revision"] == revision
+        and re.fullmatch("[0-9a-f]{40}", revision)
+        and (work / "result").read_text().strip()
+        == f"All local checks passed for {revision} on {(work / 'platform').read_text().strip()}",
+        "missing completion or mismatched revision",
+    )
+    package = digest(work / "one.tar.gz")
+    require(package == digest(work / "two.tar.gz"), "package mismatch")
+    binary = work / "one/bin/ghimera-native"
+    require(digest(binary) == digest(work / "two/bin/ghimera-native"), "staged binary mismatch")
+    require(
+        all(digest(ROOT / p) == expected for p, expected in run["fixtures"].items()),
+        "qualification inputs changed",
+    )
+    short = report(work / "mixed.jsonl", binary)
+    require(
+        short["run"]["revision"] == revision
+        and short["status"] == "completed"
+        and short["fault_cycles"]
+        and short["settled"]["kills"],
+        "incomplete mixed run",
+    )
+    installed = {name: single(work / (name + ".log")) for name in ("fresh", "storage", "upgrade")}
+    require(
+        all(v["native_only"] and v["restored"] for v in installed.values())
+        and installed["upgrade"]["previous_build"],
+        "installation rehearsal failed",
+    )
+    scratch = work / "scratch.log"
+    require(
+        passed(scratch) == 1 and "Retained test scratch entries: 0" in scratch.read_text(),
+        "test scratch leak",
+    )
+    controls = single(work / "log-controls.log")
+    require(
+        controls["rejected"] >= 20 and controls["partial_passed"] is False,
+        "continuous run controls missing",
+    )
+    recovery_checks = recovery(work)
+    (local,) = [item for item in recovery_checks["upgrade"]["relocation"] if not item["emulated"]]
+    require(
+        local["binary_sha256"] == digest(binary), "isolated restore used a different executable"
+    )
+    builds = {name: build_info(work / name) for name in ("core", "san")}
+    require(
+        builds["core"]["build"] == "Release" and builds["san"]["options"]["SANITIZE"] == "ON",
+        "expected a release package and instrumented tests",
+    )
+    if run["clang_checks"]:
+        builds["tsan"] = build_info(work / "tsan")
+    logs = {
+        path.name: digest(path)
+        for path in sorted(work.iterdir())
+        if path.is_file() and path.suffix in (".log", ".jsonl") and path.name != "sustained.jsonl"
+    }
+    return dict(
+        schema="ghimera.qualification/1",
+        run=run,
+        builds=builds,
+        log_controls=controls,
+        package_sha256=package,
+        binary_sha256=digest(binary),
+        tests=suites(work, run["clang_checks"]),
+        installation=installed,
+        coverage=coverage(work),
+        recovery=recovery_checks,
+        performance=timings(work, binary),
+        burst=stress(work / "burst.jsonl"),
+        accelerated_mixed=stress(work / "endurance.jsonl", run["endurance_seconds"], mixed=True),
+        mixed=short,
+        physical_run=report(sustained, binary, physical) if sustained else None,
+        log_sha256=logs,
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("work", type=Path)
+    parser.add_argument("--record-inputs", type=Path, metavar="PREVIOUS_BUILD")
+    parser.add_argument("--sustained", type=Path, help="single continuous hardware log")
+    parser.add_argument("--physical", action="store_true", help="attest physical hardware")
+    parser.add_argument("--require-24h", action="store_true")
+    args = parser.parse_args()
+    if (args.physical or args.require_24h) and not args.sustained:
+        parser.error("provide --sustained with the original continuous workload log")
+    if args.record_inputs:
+        result = inputs(args.record_inputs)
+    else:
+        try:
+            result = summarize(args.work.resolve(), args.sustained, args.physical)
+            if args.sustained:
+                original = json.loads((args.work / "summary.json").read_bytes())
+                require(
+                    original == dict(result, physical_run=None), "previous software results changed"
+                )
+        except (OSError, IndexError, KeyError, TypeError, ValueError) as error:
+            parser.error(
+                str(error) if type(error) is ValueError else "missing or invalid local report"
+            )
+    print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
+    if args.require_24h and not (result.get("physical_run") or {}).get("physical_24h_passed"):
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

@@ -237,15 +237,33 @@ a delivery. Hold uncertain outcomes for independent receipt reconciliation.
 
 ## Qualification
 
-Use `scripts/qualify.sh PREVIOUS_BUILD` from a configured development
-environment with the [fixture dependencies](FINISHING.md). Both previous
-executables are required. It runs the suites, checks inventory references
-against passing tests, builds a separate runtime, stages it twice, verifies
-the unit and installation, rehearses upgrade and rollback, measures performance,
-exercises repeated restarts and runs ASan, UBSan and leak detection.
-Reports go under `gate-work/qualification.*`. The storage and endurance
-checks require Linux with bubblewrap, user namespaces and `/usr/bin/python3`
-3.11 or newer. Each endurance trial uses an isolated 4 GiB temporary filesystem.
+Start from a clean local revision with the [fixture dependencies](FINISHING.md),
+Clang Format, CMake, Ninja, systemd-analyze, bubblewrap, Linux user namespaces
+and `/usr/bin/python3` 3.11 or newer. Set `CLANG_FORMAT` if the formatter
+is outside `PATH`. Use a separate lightweight build directory. Supply both
+`ghimera-native` and `ghn_tests` from the [previous build](MILESTONE-12-BASELINE.md)
+without rebuilding it in place. Keep the checkout and package fixed while
+the tests run.
+
+```sh
+export GHIMERA_CLANG_CHECKS=1
+scripts/qualify.sh PREVIOUS_BUILD
+```
+
+The command prints a new private `gate-work/qualification.*` directory.
+It checks the inventory against passing tests, runs regressions, builds a
+standalone package twice, verifies the unit and rehearses install, upgrade,
+rollback and isolated restore. It exercises process termination, real
+storage pressure, returned evidence, paced research, fresh watches and
+historical acquisition. It compares performance, then runs address,
+undefined behavior and leak sanitizers. Set `GHIMERA_CLANG_CHECKS=1` for
+the focused Clang analyzer and ThreadSanitizer checks, or run
+`scripts/check-native-analysis.sh` separately.
+
+The accelerated replay trials use isolated 4 GiB temporary filesystems.
+The short retention control uses a separate 6 GiB ceiling. These limits
+do not reserve memory. Run the [long retention trial](RESILIENCE.md#research-retention-trial)
+separately.
 Budget RAM and swap accordingly. The burst runs at least 60,000 missions and
 the mixed workload runs for one hour by default. Exercise one independently
 with `scripts/stress-native.sh STAGE burst` or `scripts/stress-native.sh STAGE mixed`.
@@ -255,11 +273,34 @@ with `TMPDIR` on a **dedicated** test volume with ample inodes.
 Size it from measured growth with headroom for evidence and journals.
 Check `df -i` as well as `df -h`. Exhausting a shared temporary filesystem
 can affect unrelated services.
-Set `GHIMERA_CLANG_CHECKS=1` to include the focused Clang analyzer and
-ThreadSanitizer checks or run `scripts/check-native-analysis.sh` separately.
 Use `GHIMERA_SANITIZER_JOBS=1` on a memory-constrained build host. Set `GHIMERA_SANITIZER_SHARDS=4` for four parallel test processes on larger hosts. The release
 helper runs under the real sandbox memory ceiling because ASan shadow mappings
 exceed it. The parent and in-process implementations remain instrumented.
+
+### Read and verify the local report
+
+Keep `summary.json` and its private input logs with the tested package.
+The report records the revision, fixture and log hashes, compiler, build
+settings, operator-selected options, resource use, fault checks and timings.
+Keep raw logs private. The software run includes a short timed control.
+An incomplete physical run remains a separate, failed hardware gate.
+
+To run the additional full day automatically as part of qualification,
+set `GHIMERA_PHYSICAL_ENDURANCE=1` on a verified physical test machine.
+Alternatively run the [continuous workload](RESILIENCE.md#continuous-qualification)
+alongside the software tests with a byte-identical binary. Use the actual
+directory printed by the script and write the combined report separately.
+
+```sh
+work=gate-work/qualification.XXXXXXXX
+python scripts/qualification_report.py "$work" --sustained "$TMPDIR/mixed.jsonl" \
+  --physical --require-24h > "$work/hardware.json"
+```
+
+Use `--physical` only to attest an actual hardware run. The verifier checks
+the continuous log against the staged executable and the software summary
+against the original logs. Omit `--require-24h` only to inspect progress.
+A physical pass requires the measured duration and final evidence audit.
 
 Run separately on x86-64 Linux, ARM64 Linux and each intended physical Pi model.
 Record OS, compiler, CPU, storage medium and filesystem, RAM, cooling, throttling,
