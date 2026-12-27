@@ -1,0 +1,20 @@
+{
+  "schema": "ghimera.guest-transfer/1",
+  "baseline": "resilience-guest.json",
+  "historical_inventory": "resilience-relocation.json",
+  "inode_inventory": "resilience-inodes.json",
+  "producer": "aarch64",
+  "consumer": "x86_64",
+  "transport": "shut down the synthetic provider, fence the producer, transfer the snapshot and current installation independently",
+  "replay": {
+    "source_trees": 6,
+    "sealed_journals": 49,
+    "verified_raw_links": 14064,
+    "distinct_source_sha256": 195,
+    "changed_locations": 0,
+    "changed_versions": 0,
+    "changed_raw_digests": 0,
+    "mismatched_member_rejections": 3586,
+    "different_snapshot_accepted": 0
+  }
+}
