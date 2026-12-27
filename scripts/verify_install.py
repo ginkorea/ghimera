@@ -23,6 +23,16 @@ def fill(path, size):
     if info.f_blocks * info.f_frsize != size or not os.path.ismount(path):
         raise RuntimeError("use scripts/check-storage-pressure.sh")
     with (path / "load").open("xb", buffering=0) as file:
+        # Reserve the bulk before the probe. Copying hundreds of MiB here
+        # can race the two-second synthetic provider deadline in a VM.
+        space = os.statvfs(path)
+        if space.f_bavail:
+            try:
+                os.posix_fallocate(file.fileno(), 0, space.f_bavail * space.f_frsize)
+                file.seek(0, os.SEEK_END)
+            except OSError as exc:
+                if exc.errno not in (errno.ENOSPC, errno.EOPNOTSUPP):
+                    raise
         try:
             for _ in range(1 + size // 65536):
                 file.write(bytes(65536))
@@ -31,6 +41,8 @@ def fill(path, size):
                 raise
         else:
             raise RuntimeError("expected a full test filesystem")
+        if os.statvfs(path).f_bavail:
+            raise RuntimeError("the pressure mount has free blocks after ENOSPC")
         try:
             yield
         finally:

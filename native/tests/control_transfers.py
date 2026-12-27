@@ -94,7 +94,6 @@ def film_source(f, server, base):
     film["seeds"][0]["url"] = base.replace("127.0.0.1", "localhost.localdomain") + "/film.mp4"
     catalog, file, options = configure(f, server, base, film)
     catalog["delegations"]["notices"].update(max_requests=3, max_units=3, max_bytes=3 * CHUNK)
-    catalog["profiles"]["monitor"]["schedule"] = "0 0 29 2 *"
     for profile in ("monitor", "collect"):
         catalog["profiles"][profile]["options"] = dict(
             pace=dict(min_delay_seconds=1, max_delay_seconds=1)

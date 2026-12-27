@@ -26,6 +26,11 @@ def setup(f, server, base):
     file = folder / "catalog.json"
     source = HERE.parents[1] / "examples/delegation.toml"
     catalog = tomllib.loads(source.read_text())
+    # Explicit run_now trials count every request. Keep scheduled runs several
+    # days away, including on leap days. Timed fixtures set their own schedule.
+    catalog["profiles"]["monitor"]["schedule"] = (
+        "0 0 15 * *" if time.gmtime().tm_mday <= 10 else "0 0 5 * *"
+    )
     server.page = "<article><h1>Harbour</h1><p>The eastern port is open this morning.</p></article>"
     address = base.split("//")[1]
     base = base.replace("127.0.0.1", "localhost.localdomain")

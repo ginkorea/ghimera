@@ -23,7 +23,7 @@ def configure(f, server, base):
     source = example["sites"]["direct"]
     catalog["sites"]["port"].update(hosts=source["hosts"], seeds=source["seeds"])
     plans = catalog["profiles"]
-    plans["monitor"]["schedule"] = "0 0 29 2 *"
+    plans["monitor"]["schedule"] = example["profiles"]["monitor"]["schedule"]
     plans["collect"]["sites"] = ["port"]
     for rule in catalog["triggers"].values():
         rule.update(

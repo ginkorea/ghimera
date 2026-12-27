@@ -353,7 +353,6 @@ def trial(binary, kind, previous, forward, with_research, *, index_control=False
         catalog, file, options = configure(f, server, base, source(f, kind, name, files))
         plans = catalog["profiles"]
         plans["collect"]["limits"].update(max_requests=180, max_seconds=120)
-        plans["monitor"]["schedule"] = "0 0 29 2 *"
         rule = catalog["delegations"]["notices"]
         rule.update(
             max_requests=180, max_units=180, max_bytes=16777216, max_records=256, max_seconds=120

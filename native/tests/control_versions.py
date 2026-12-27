@@ -178,7 +178,6 @@ def archive(binary, kind):
         index = publish(f, f"index.{kind}", source("initial"), "text/plain")
         definition = site(index.name, kind, target=url, members=[p.name for p in paths.values()])
         catalog, file, options = configure(f, server, base, definition)
-        catalog["profiles"]["monitor"]["schedule"] = "0 0 29 2 *"
         file.write_text(json.dumps(catalog))
         with f.running(*options, kill=True) as proc:
             approve(f, file, catalog)
