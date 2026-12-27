@@ -58,6 +58,7 @@ run_qualification_trial() {
 }
 run_qualification_trial boundaries resilience "$build/ghn_fault_cli"
 run_qualification_trial transfers transfers "$build/ghn_fault_cli"
+run_qualification_trial confirmation confirmation
 run_qualification_trial capacity capacity "$build/ghn_fault_cli"
 run_qualification_trial triggers turnover "$baseline/ghimera-native"
 "$python" scripts/benchmark_scheduled.py "$binary" --short | tee "$work/scheduled.jsonl"

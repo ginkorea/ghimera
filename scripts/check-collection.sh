@@ -11,7 +11,7 @@ modules=(
     scripts/{sustained,sustained_report,profile_sustained,profile_target,check_sustained_report}.py
     scripts/benchmark_{arrivals,artifacts,audit,delegation,history,scheduled,service,turnover}.py
     native/tests/{artifact,resilience}_samples.py native/tests/relocated_{bundle,history}.py
-    native/tests/control_{capacity,compaction,disclosure,pressure,receivers,resilience,storage,transfers,turnover,upgrade,versions}.py
+    native/tests/control_{capacity,compaction,confirmation,disclosure,pressure,receivers,resilience,storage,transfers,turnover,upgrade,versions}.py
     native/tests/control_{fixtures,discovery,depth,application,delegation}.py
     native/tests/control_{artifacts,originals,ranges,artifact_failures}.py
 )

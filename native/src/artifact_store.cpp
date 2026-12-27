@@ -4,6 +4,8 @@
 #include "transfer_prefix.hpp"
 #include <sys/file.h>
 #include <algorithm>
+#include <array>
+#include <utility>
 #include "url.hpp"
 
 #include <fcntl.h>
@@ -19,6 +21,7 @@ struct Handle {
     ~Handle() {
         if (fd >= 0) close(fd);
     }
+    int release() { return std::exchange(fd, -1); }
     ghn::File stream(const char* mode) {
         auto* fp = fdopen(fd, mode);
         ensure(fp, "artifact_storage_unavailable");
@@ -72,14 +75,49 @@ int store(const char* path = nullptr) {
     Handle dir(open(path, O_RDONLY | O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC));
     struct stat st{};
     if (dir.fd < 0 || fstat(dir.fd, &st) || st.st_uid != geteuid() || (st.st_mode & 077)) return -1;
-    int fd = dir.fd;
-    dir.fd = -1;
-    return fd;
+    return dir.release();
 }
 bool regular(int fd, long long size) {
     struct stat st{};
     return fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid() && !(st.st_mode & 077) &&
            st.st_size == size;
+}
+
+// A new authorized observation still fetches every range. For a published
+// original, compare the responses against its immutable bytes instead of
+// allocating another full file. The second name is the same recoverable
+// layout as a crash between publication and removal of the partial.
+int open_transfer(int dir, const std::string& name, const std::string& digest, long long size, bool resuming) {
+    if (!resuming) {
+        Handle existing(openat(dir, digest.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+        struct stat st{};
+        if (existing.fd >= 0 && !flock(existing.fd, LOCK_EX | LOCK_NB) && regular(existing.fd, size) &&
+            !fstat(existing.fd, &st) && st.st_nlink == 1 && !linkat(dir, digest.c_str(), dir, name.c_str(), 0)) {
+            ensure(!fsync(dir), "artifact_storage_unavailable");
+            return existing.release();
+        }
+    }
+    // A concurrent reader, interrupted transfer or unsupported link keeps
+    // the independent staging path and its original checkpoint semantics.
+    return openat(dir, name.c_str(), O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_CREAT, 0600);
+}
+
+bool same_publication(int dir, const std::string& digest, const struct stat& original, long long size) {
+    struct stat published{};
+    return !fstatat(dir, digest.c_str(), &published, AT_SYMLINK_NOFOLLOW) && published.st_nlink == 2 &&
+           published.st_size == size && published.st_ino == original.st_ino && published.st_dev == original.st_dev;
+}
+
+bool matches_range(std::FILE* file, long long offset, std::string_view bytes) {
+    ensure(!fseeko(file, offset, SEEK_SET), "artifact_storage_unavailable");
+    std::array<char, 65536> buffer;
+    while (!bytes.empty()) {
+        const auto count = std::min(bytes.size(), buffer.size());
+        ensure(fread(buffer.data(), 1, count, file) == count, "artifact_storage_unavailable");
+        if (std::string_view(buffer.data(), count) != bytes.substr(0, count)) return false;
+        bytes.remove_prefix(count);
+    }
+    return true;
 }
 }  // namespace
 bool verify_reference(const Value& a, const char* directory) {
@@ -106,20 +144,13 @@ void download(Session& s) {
     const auto name = ".partial-" + id;
     Handle dir(store());
     if (dir.fd < 0) throw Failure{"artifact_storage_unavailable"};
-    Handle fd(openat(dir.fd, name.c_str(), O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_CREAT, 0600));
+    auto checkpoint = parse_json(state.control_get("artifact-download", id).value_or("{}"));
+    Handle fd(open_transfer(dir.fd, name, digest, size, checkpoint.has("offset")));
     struct stat st{};
     ensure(fd.fd >= 0 && !flock(fd.fd, LOCK_EX | LOCK_NB) && !fstat(fd.fd, &st) && regular(fd.fd, st.st_size),
            "artifact_storage_unavailable");
     const bool linked = st.st_nlink != 1;
-    if (linked) {
-        // A crash can leave both names after publication. Never modify that inode.
-        struct stat published{};
-        ensure(st.st_nlink == 2 && st.st_size == size &&
-                   !fstatat(dir.fd, digest.c_str(), &published, AT_SYMLINK_NOFOLLOW) && st.st_ino == published.st_ino &&
-                   st.st_dev == published.st_dev,
-               "artifact_storage_conflict");
-    }
-    auto checkpoint = parse_json(state.control_get("artifact-download", id).value_or("{}"));
+    if (linked) ensure(same_publication(dir.fd, digest, st, size), "artifact_storage_conflict");
     auto offset = checkpoint.integer("offset");
     auto validator = checkpoint.str("etag");
     if (offset < 0 || offset >= size || offset > st.st_size || validator.empty()) offset = 0;
@@ -164,7 +195,7 @@ void download(Session& s) {
         }
         validator = etag;
         if (linked) {
-            if (read_file_at(file.get(), offset, r.body.size()) != r.body) discard("artifact_digest_mismatch");
+            if (!matches_range(file.get(), offset, r.body)) discard("artifact_digest_mismatch");
         } else if (fwrite(r.body.data(), 1, r.body.size(), file.get()) != r.body.size() || fflush(file.get()) ||
                    fsync(fileno(file.get())) || (!offset && fsync(dir.fd))) {
             const auto error = errno;
@@ -188,8 +219,11 @@ void download(Session& s) {
     if (sha256_file(file.get(), size) != digest) discard("artifact_digest_mismatch");
     // Keep the verified prefix until both the immutable file and its evidence are durable.
     // On restart the final range supplies fresh permission, validator and response metadata.
-    if (!linked && linkat(dir.fd, name.c_str(), dir.fd, digest.c_str(), 0))
+    if (linked) {
+        ensure(same_publication(dir.fd, digest, st, size), "artifact_storage_conflict");
+    } else if (linkat(dir.fd, name.c_str(), dir.fd, digest.c_str(), 0)) {
         ensure(errno == EEXIST && verify_reference(a), "artifact_storage_conflict");
+    }
     ensure(!fsync(dir.fd), "artifact_storage_unavailable");
     Value info = Value::object();
     info.set("schema", "ghimera.original/1");

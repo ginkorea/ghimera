@@ -513,6 +513,36 @@ def coverage(work):
     )
 
 
+def confirmation(path):
+    plan = json.loads((FIXTURES / "resilience-confirmation.json").read_bytes())
+    trial, *holds = rows(path)
+    expected = plan["expected"]
+    offsets = expected["ranges_per_mode"]
+    require(
+        trial["previous"] is False
+        and trial["extra_bytes"] == expected["additional_staged_data_bytes"]
+        and trial["ranges"] == offsets[:1] + expected["permitted_retry_offsets"] + offsets[1:]
+        and trial["units"] == expected["research_debits"]
+        and trial["references"] == expected["observations"]
+        and trial["objects"] == expected["published_objects"],
+        "inconsistent observation of a published original",
+    )
+    require(
+        [e["point"] for e in holds] == plan["holds"]
+        and all(
+            e["recovery"] == (offsets[-1:] if e["point"] == "missing_publication" else offsets)
+            and e["reason"]
+            == {
+                "missing_publication": "artifact_storage_conflict",
+                "replaced_validator": "artifact_version_changed",
+            }.get(e["point"], "artifact_digest_mismatch")
+            for e in holds
+        ),
+        "missing range confirmation refusals",
+    )
+    return dict(transfer=trial, refusals=holds)
+
+
 def inode_pressure(path):
     plan = json.loads((FIXTURES / "resilience-inodes.json").read_bytes())
     watch = plan["watch"]
@@ -810,6 +840,8 @@ def summarize(work, sustained, physical):
         "continuous run controls missing",
     )
     recovery_checks = recovery(work)
+    if "native/tests/fixtures/resilience-confirmation.json" in run["fixtures"]:
+        recovery_checks["confirmation"] = confirmation(work / "confirmation.log")
     if "native/tests/fixtures/resilience-inodes.json" in run["fixtures"]:
         recovery_checks["inode_pressure"] = inode_pressure(work / "inode-pressure.log")
     (local,) = [item for item in recovery_checks["upgrade"]["relocation"] if not item["emulated"]]
