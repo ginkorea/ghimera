@@ -1,0 +1,20 @@
+{
+  "schema": "ghimera.delegation-retirement/1",
+  "cycles": 3,
+  "mission_slots": 20,
+  "research_slots": 20,
+  "per_cycle": {
+    "new_keys": 20, "watch_versions": 21, "private_records": 40, "units": 80,
+    "released_mission_slots": 20, "released_research_slots": 20,
+    "duplicate_deliveries": 0, "charges_on_overflow_or_replay": 0
+  },
+  "single": {
+    "mission_slots": 1, "research_slots": 1,
+    "full_after_research_only": "mission_capacity_exhausted",
+    "crashes": ["before-archive", "after-archive"],
+    "retained_on_restart": [1, 0],
+    "charges_per_key": 2, "items_per_key": 2, "replay_charge": 0,
+    "release_after": ["retired_research", "authorization_refused", "cancelled", "failed"],
+    "protect": ["active", "pending_return", "unretired_research", "stale_request", "pending_delivery", "unresolved_debit"]
+  }
+}
