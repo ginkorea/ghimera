@@ -15,6 +15,7 @@
 #include "private_store.hpp"
 #include "recovery_bundle.hpp"
 #include "record_json.hpp"
+#include "repack.hpp"
 #include "util.hpp"
 
 namespace ghn::ops {
@@ -219,6 +220,7 @@ void verify_original(int fd, const std::string& digest) {
 // Hash length-delimited names and bytes, including directory boundaries.
 struct Inventory {
     Bundle* bundle = nullptr;
+    Repack* repack = nullptr;
     bool originals = false;
     long long checked = 0;
     long long bytes = 0, files = 0;
@@ -232,7 +234,8 @@ struct Inventory {
             const auto key = name.string();
             require(hash.update(std::to_string(key.size()) + ":" + key), "snapshot digest failure");
             if (fs::is_directory(type)) {
-                if (!dest.empty()) require(::mkdir((dest / name).c_str(), 0700) == 0, "cannot create snapshot directory");
+                if (repack && !dest.empty()) State::prepare_directory(dest / name, true, "staged directory");
+                else if (!dest.empty()) require(::mkdir((dest / name).c_str(), 0700) == 0, "cannot create snapshot directory");
                 require(hash.update("D"), "snapshot digest failure");
                 visit(path, dest.empty() ? dest : dest / name);
                 require(hash.update("E"), "snapshot digest failure");
@@ -255,13 +258,18 @@ struct Inventory {
             const auto digest = sha256_file(file.get(), st.st_size);
             if (bundle) bundle->file(path, digest, st.st_size, fd);
             require(hash.update("F" + digest), "snapshot digest failure");
-            if (!dest.empty()) {
+            if (repack && dest.empty()) repack->measure(path, st.st_size);
+            else if (repack) repack->copy(path, dest / name, digest, fd, st.st_size);
+            else if (!dest.empty()) {
                 seek_file(file.get(), 0);
                 require(create_exclusive((dest / name).string(), file.get(), st.st_size), "unexpected snapshot entry");
             }
             bytes += st.st_size;
             ++files;
         }
+        if (repack && !dest.empty())
+            require(std::distance(fs::directory_iterator(dest), fs::directory_iterator()) == static_cast<long>(entries.size()),
+                    "unexpected staged files");
         if (!dest.empty()) sync_dir(dest);
     }
 };
@@ -278,12 +286,14 @@ Value maintenance(const std::vector<std::string>& command) {
     const auto action = args.empty() ? "" : args[0];
     const bool backup = action == "backup", restoring = action == "restore", verify = action == "verify";
     const bool reclaim = bundled && action == "reclaim";
-    const bool transfer = backup || restoring;
+    const bool repacking = bundled && action == "repack";
+    const bool transfer = backup || restoring || repacking;
     const bool compare = action == "audit" && args.size() == 3;
-    const size_t count = 2 + compare + transfer + (verify || restoring);
+    const size_t count = 2 + compare + transfer + (verify || restoring || repacking);
     const bool current = restoring && args.size() >= count + 2 && args[count] == "--current";
     const size_t options = count + (current ? 2 : 0);
-    const bool apply = (reclaim && args.size()==4 && args.back()=="--apply") || (backup && args.size() == count + 1 && args.back() == "--apply") ||
+    const bool apply = (repacking && args.size() == 6 && args.back() == "--apply") ||
+        (reclaim && args.size()==4 && args.back()=="--apply") || (backup && args.size() == count + 1 && args.back() == "--apply") ||
         (restoring && args.size() == options + 3 && args[options] == "--reconciled" && args.back() == "--apply");
     require((action == "audit" || transfer || verify || reclaim) && (apply || args.size() == options),
             "use maintenance audit STATE [PREVIOUS_REPORT] | backup STATE DEST [--apply] | verify SNAPSHOT DIGEST | restore SNAPSHOT DEST DIGEST [--current STATE] [--reconciled REVIEW --apply]");
@@ -324,7 +334,7 @@ Value maintenance(const std::vector<std::string>& command) {
         const auto path = fs::absolute(args[2]);
         require(!path.filename().empty() && path.filename() != "." && path.filename() != "..", "name a new target directory");
         target = fs::canonical(path.parent_path()) / path.filename();
-        require(!fs::exists(fs::symlink_status(target)) && !target.string().starts_with(root.string() + "/"),
+        require(((repacking && apply) || !fs::exists(fs::symlink_status(target))) && target != root && !target.string().starts_with(root.string() + "/"),
                 "target must be new and outside the source");
         if (restoring) {
             require(!current || !target.string().starts_with(latest.string() + "/"), "restore outside the current state");
@@ -338,13 +348,15 @@ Value maintenance(const std::vector<std::string>& command) {
             report.set("review_digest", token);
             if (apply) require(args[options + 1] == token, "restore review changed, preview and reconcile again");
         }
-        if (apply) {
+        if (apply && !repacking) {
             auto name = (target.parent_path() / ".ghimera-snapshot-XXXXXX").string();
             require(::mkdtemp(name.data()) != nullptr, "cannot create private staging directory");
             stage.dir = name;
         }
     }
+    std::optional<Repack> repack;
     Inventory inventory;
+    if (repacking) inventory.repack = &repack.emplace(root, args[3]);
     inventory.originals = bundled || !verify;
     inventory.bundle = bundled ? &bundle : nullptr;
     inventory.visit(root, stage.dir);
@@ -385,6 +397,38 @@ Value maintenance(const std::vector<std::string>& command) {
             report.set("bytes_per_second", rate);
             report.set("estimated_seconds_to_full", rate > 0 ? Value(free / rate) : Value());
         }
+    }
+    if (repack) {
+        repack->review(target, digest, report);
+        if (!apply) return report;
+        require(args[4] == report.str("review_digest"), "conversion review changed, preview again");
+        const auto layout = repack->begin();
+        if (!repack->published()) {
+            Inventory source;
+            source.repack = &*repack;
+            source.visit(root, layout);
+            require(source.hash.finish() == digest, "source changed during conversion");
+        }
+        Bundle converted(layout);
+        converted.validate_layout();
+        auto verified = Value::object();
+        check_db(layout / "state", verified, &converted);
+        Inventory result;
+        result.originals = true;
+        result.bundle = &converted;
+        result.visit(layout);
+        converted.report(verified);
+        require(result.files == inventory.files && result.checked == inventory.checked &&
+                verified.integer("checked_research_archives") == report.integer("checked_research_archives"),
+                "converted inventory mismatch");
+        report.set("converted_sha256", result.hash.finish());
+        report.set("converted_total_bytes", result.bytes);
+        report.set("verified", std::move(verified));
+        Inventory after;
+        after.visit(root);
+        require(after.hash.finish() == digest, "source changed during verification");
+        repack->publish(report);
+        return report;
     }
     if (reclaim) {
         require(!apply || args[2]==digest,"reclamation review changed, preview again");

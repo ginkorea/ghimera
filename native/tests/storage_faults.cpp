@@ -78,6 +78,12 @@ std::string_view boundary(sqlite3_stmt* stmt) {
 extern "C" {
 ssize_t __real_write(int, const void*, size_t);
 ssize_t __wrap_write(int fd, const void* data, size_t size) {
+    if (descriptor_matches(fd, "/.ghimera-repack-") && descriptor_matches(fd, "/member")) {
+        interrupt("before-", "repack-write");
+        auto result = __real_write(fd, data, size);
+        if (result > 0) interrupt("after-", "repack-write");
+        return result;
+    }
     if (!descriptor_matches(fd, "/.ghimera-snapshot-")) return __real_write(fd, data, size);
     if (selected == "quota" || selected == "size") {
         errno = selected == "quota" ? EDQUOT : EFBIG;
@@ -104,6 +110,12 @@ size_t __wrap_fwrite(const void* data, size_t size, size_t count, std::FILE* fil
 
 int __real_fsync(int);
 int __wrap_fsync(int fd) {
+    if (descriptor_matches(fd, "/.ghimera-repack-") && descriptor_matches(fd, "/member")) {
+        interrupt("before-", "repack-sync");
+        auto result = __real_fsync(fd);
+        if (!result) interrupt("after-", "repack-sync");
+        return result;
+    }
     if (descriptor_matches(fd, "/originals/.partial-")) {
         interrupt("before-", "flush");
         auto result = __real_fsync(fd);
@@ -122,6 +134,11 @@ int __wrap_fsync(int fd) {
 int __real_renameat2(int, const char*, int, const char*, unsigned);
 int __wrap_renameat2(int from, const char* old, int to, const char* path, unsigned flags) {
     auto event = std::string_view(old).find("/.ghimera-snapshot-") != std::string_view::npos ? "publish" : "";
+    if (std::string_view(old).find("/.ghimera-repack-") != std::string_view::npos) {
+        event = std::string_view(old).ends_with("/data")    ? "repack-publish"
+                : std::string_view(path).ends_with("/seal") ? "repack-seal"
+                                                            : "repack-member";
+    }
     if (std::string_view(path).find("/.shipped/") != std::string_view::npos) event = "archive-batch";
     if (std::string_view(old).ends_with(".prepared") && std::string_view(path).ends_with(".json")) event = "release";
     if (std::string_view(old).ends_with(".json") && std::string_view(path).ends_with(".retired")) event = "retire";

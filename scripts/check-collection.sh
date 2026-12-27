@@ -13,7 +13,7 @@ modules=(
     native/tests/portable_*.py
     src/ghimera/{journal,retained,result_archive}.py tests/test_retained.py
     native/tests/{artifact,resilience}_samples.py native/tests/relocated_{bundle,bursts,history}.py
-    native/tests/control_{capacity,compaction,confirmation,disclosure,pressure,receivers,resilience,storage,transfers,turnover,upgrade,versions}.py
+    native/tests/control_{capacity,compaction,confirmation,disclosure,pressure,receivers,repack,resilience,storage,transfers,turnover,upgrade,versions}.py
     native/tests/control_{fixtures,discovery,depth,application,delegation}.py
     native/tests/control_{artifacts,originals,ranges,artifact_failures}.py
 )
@@ -28,7 +28,7 @@ sh -n native/tests/guest/init
 "$python" -m ruff check --select F,I native/tests/test_{control,service_command,golive_api,watch_command}.py
 "$formatter" --dry-run --Werror native/src/{coverage,site_discovery,page_collector,profile_reader,run_reports}.{cpp,hpp} \
     native/src/{discovery_links,discovery_frontier,extraction_review,api_page,dynamic}.{cpp,hpp} native/src/runner_discovery.cpp \
-    native/src/gzip_stream.hpp native/src/retained.{cpp,hpp} native/src/commit_group.cpp native/src/deployment.{cpp,hpp} native/src/publication_*.{cpp,hpp} native/tests/test_publication.cpp \
+    native/src/gzip_stream.hpp native/src/{retained,repack}.{cpp,hpp} native/src/commit_group.cpp native/src/deployment.{cpp,hpp} native/src/publication_*.{cpp,hpp} native/tests/test_publication.cpp \
     native/src/{delegation,delegated_evidence,delegated_jobs}.{cpp,hpp} \
     native/src/{artifact_reader,artifact_policy,recovery_bundle}.{cpp,hpp} native/src/transfer_prefix.hpp native/src/csv_rows.hpp \
     native/src/{artifact_store,bulk,published_media,structured,warc}.cpp native/tests/{storage_faults.cpp,write_profile.cpp,commit_trial.cpp,encoding_trial.cpp,runner_fixture.hpp,test_artifacts.cpp}
