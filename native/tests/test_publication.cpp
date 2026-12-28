@@ -199,6 +199,50 @@ TEST(publication_verifies_a_complete_stream_without_local_state_or_original_host
     fs::remove_all(base);
 }
 
+TEST(publication_recovers_only_verified_legacy_artifact_lengths) {
+    using namespace publication;
+    using ai::fields;
+    const std::filesystem::path spool(temp_dir());
+    const std::string input = "{\"id\":1}\n";
+    const auto hash = sha256_hex(input), key = "raw/forum_web/" + hash + ".bin.gz";
+    make_dirs(spool / "raw/forum_web");
+    write_file_atomic(spool / key, gzip_deterministic(input));
+    auto local = [&](const Member& obj) { return spool / obj.name; };
+    auto check = [&](const std::string& version, long long bytes, long long length, const std::string& digest) {
+        auto m = sample_manifest();
+        m.source = "forum_web";
+        m.objects.clear();
+        auto row = valid_item();
+        row.set(
+            "watch",
+            fields(
+                {{"watch_id", m.subject}, {"spec_sha256", m.revision}, {"run_id", "import"}, {"body_sha256", hash}}));
+        auto* origin = row.find("provenance");
+        origin->set("collector", kCollector);
+        origin->set("version", version);
+        auto* provider = row.find("provider_record");
+        provider->set("raw", fields({{"sha256", hash}, {"key", key}, {"bytes", bytes}}));
+        provider->set("artifact", fields({{"source_sha256", digest}, {"source_bytes", length}, {"locator", "file#1"}}));
+        const auto payload = gzip_deterministic(item_line(row) + "\n");
+        const auto batch = fields({{"key", "batch.items.jsonl.gz"},
+                                   {"sha256", sha256_hex(payload)},
+                                   {"bytes", payload.size()},
+                                   {"items", 1}});
+        write_file_atomic(spool / batch.str("key"), payload);
+        inventory(m, batch, local);
+        CHECK_EQ(verify(m, local).originals, 1);
+        CHECK_EQ(m.objects.back().original_bytes, static_cast<long long>(input.size()));
+        CHECK_EQ(read_file(spool / batch.str("key")), payload);
+    };
+    check("0.6.0", 0, input.size(), hash);
+    check(kVersion, input.size(), input.size(), hash);
+    CHECK_THROWS(check(kVersion, 0, input.size(), hash));
+    CHECK_THROWS(check("0.6.0", 1, input.size(), hash));
+    CHECK_THROWS(check("0.6.0", 0, input.size() - 1, hash));
+    CHECK_THROWS(check("0.6.0", 0, input.size(), sha256_hex("other")));
+    std::filesystem::remove_all(spool);
+}
+
 TEST(publication_gzip_bounds_and_sensitive_fields_are_enforced) {
     using namespace publication;
     const auto dir = temp_dir(), path = dir + "/object";

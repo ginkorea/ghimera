@@ -96,7 +96,15 @@ struct Feed {
                     ("/" + name).find("/raw/" + m.source + "/") != std::string::npos &&
                     fs::path(name).filename().string().starts_with(hash + ".") && name.ends_with(".gz"),
                 "invalid_original");
-        const auto& body = link({"raw", name, {}, 0, hash, raw->integer("bytes", -1)});
+        auto length = raw->integer("bytes", -1);
+        // 0.6.0 could stage an artifact after moving the HTTP body. Keep its
+        // exact wire bytes and verify the retained source length and digest.
+        if (artifact && length == 0) {
+            const auto* origin = row.find("provenance");
+            if (origin && origin->str("collector") == kCollector && origin->str("version") == "0.6.0")
+                length = artifact->integer("source_bytes", -1);
+        }
+        const auto& body = link({"raw", name, {}, 0, hash, length});
         if (!artifact) return;
         require(artifact->str("source_sha256") == hash &&
                     artifact->integer("source_bytes", -1) == body.original_bytes && !artifact->str("locator").empty(),

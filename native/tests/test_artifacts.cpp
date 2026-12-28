@@ -272,6 +272,9 @@ TEST(artifact_validated_windows_preserve_bytes_locations_and_fresh_limits) {
         const auto& item = result.items.front();
         CHECK_EQ(item.str("text"), "{\"id\":512}");
         CHECK_EQ(item.find("watch")->integer("http_status"), 304);
+        const auto* raw = item.find("provider_record")->find("raw");
+        CHECK_EQ(raw->integer("bytes"), static_cast<long long>(body.size()));
+        CHECK_EQ(raw->str("sha256"), sha256_hex(body));
         const auto* a = item.find("provider_record")->find("artifact");
         CHECK_EQ(a->str("source_sha256"), sha256_hex(body));
         CHECK_EQ(a->integer("row"), 512);

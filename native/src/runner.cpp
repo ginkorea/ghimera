@@ -1525,7 +1525,7 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
          .precision = ex.published ? ex.published->precision : "none",
          .link_text = &link_text, .links = std::move(links)});
     item.set("provenance", std::move(origin.provenance));
-    auto provider = http_record(response, charset, raw.sha256, index);
+    auto provider = http_record(response, charset, raw, index);
     if (event && event->provider.is_object())
         for (const auto& [name, value] : event->provider.members()) provider.set(name, value);
     if (ex.reading.is_object()) provider.set("reading", ex.reading);

@@ -37,7 +37,7 @@ struct SourceOrigin {
 
 SourceOrigin source_origin(const Visit::RunState&, const Site&, const Got&, const Transport&, double fetched_at,
                            ObservationFields);
-json::Value http_record(const Response&, const std::string& charset, const std::string& body_sha, const IndexLink*);
+json::Value http_record(const Response&, const std::string& charset, const RawBody&, const IndexLink*);
 std::string bcp47(const std::string& language);
 
 }  // namespace ghn

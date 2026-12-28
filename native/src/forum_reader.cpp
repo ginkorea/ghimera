@@ -570,7 +570,8 @@ void SourceReaders::emit_conversation(Run& run, const Site& site, const ForumAda
                                     .published_raw = c.published_raw,
                                     .precision = published_at.empty() ? "none" : "second"});
     item.set("provenance", prov);
-    json::Value provider = http_record(response, charset, body_sha, index);
+    RawBody raw{body_sha, response.content_type(), response.body, spec.record_source};
+    json::Value provider = http_record(response, charset, raw, index);
     auto thread_origin = json::Value::array();
     if (!origin_by_post.empty())
         for (const auto& post : snapshot)
@@ -756,7 +757,6 @@ void SourceReaders::emit_conversation(Run& run, const Site& site, const ForumAda
     cs.last_version = version;
     cs.first_seen = conv_state ? conv_state->first_seen : now;
     cs.closed = closed;
-    RawBody raw{body_sha, response.content_type(), response.body, spec.record_source};
     engine_.state_.transaction([&] {
         if (engine_.options_.stage_items) {
             if (pages.originals.empty())

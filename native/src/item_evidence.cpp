@@ -228,7 +228,7 @@ SourceOrigin source_origin(const Visit::RunState& run, const Site& site, const G
     return {std::move(p), std::move(w)};
 }
 
-json::Value http_record(const Response& r, const std::string& charset, const std::string& body_sha,
+json::Value http_record(const Response& r, const std::string& charset, const RawBody& original,
                         const IndexLink* index) {
     json::Value rec = json::Value::object();
     json::Value http = json::Value::object();
@@ -256,8 +256,9 @@ json::Value http_record(const Response& r, const std::string& charset, const std
     if (!r.browser_evidence.empty()) http.set("source", "attended_browser");
     rec.set("http", std::move(http));
     json::Value raw = json::Value::object();
-    raw.set("sha256", body_sha.empty() ? sha256_hex(r.body) : body_sha);
-    raw.set("bytes", static_cast<long long>(r.body.size()));
+    // Readers may transfer the response body or reuse a validated original on 304.
+    raw.set("sha256", original.sha256.empty() ? sha256_hex(original.body) : original.sha256);
+    raw.set("bytes", static_cast<long long>(original.body.size()));
     rec.set("raw", std::move(raw));
     if (!r.browser_evidence.empty()) rec.set("attended_browser", json::parse(r.browser_evidence));
     if (!r.session.empty()) {
