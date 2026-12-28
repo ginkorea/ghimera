@@ -6,6 +6,10 @@ authorization and recovery. The recipient only needs a read-only copy
 of a stream. No collector settings, model, SQLite database, source site
 or live API are required.
 
+The optional [archive extension](ARCHIVE.md) indexes sealed v1 deliveries
+in Parquet or JSON Lines with Zstandard. Each edition still has a single v1
+delivery identity. Archive tables never count as additional observations.
+
 ## First read
 
 From the repository root, set `bin` to an installed native executable.

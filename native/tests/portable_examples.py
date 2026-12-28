@@ -46,6 +46,11 @@ def validators():
     result["publication-config-1"].validate(
         json.loads((ROOT / "native/deploy/publication.json").read_bytes())
     )
+    archive = ROOT / "examples/archives"
+    result["publication-config-1"].validate(json.loads((archive / "publication.json").read_bytes()))
+    for seal in archive.glob("*/*/*/archive/v1/complete/*.json"):
+        assert digest(seal.read_bytes()) == seal.stem
+        result["archive-1"].validate(json.loads(seal.read_bytes()))
     return result
 
 

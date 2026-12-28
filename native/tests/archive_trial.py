@@ -145,6 +145,43 @@ def smoke(encoding, source, sample=None):
         }
 
 
+def examples():
+    root = Path(__file__).resolve().parents[2] / "examples/archives"
+    with watches.bench() as b:
+        for encoding, key in {
+            "parquet-zstd": "47758f07494c6a29a963baf7d06b1316e927657393c59b0a6fb6f46b1a1acb57",
+            "jsonl-zstd": "8853665568041909c37d194b2e3b274fbbe57d62f653652b1223e0a3f48462f5",
+        }.items():
+            stream = root / encoding / "a/news"
+            (verified,) = b.call("publish", "archive-verify", stream, key)
+            assert verified["encoding"] == encoding
+            assert verified["records"] == verified["originals"] == 3
+        watch = b.watch(TURN["watch"], extra="[sites.extraction]\nmin_body_chars=1")
+        data = json.loads((root / "publication.json").read_bytes())
+        assert data["grants"][0]["revision"] == watch_grant(b, watch)["revision"]
+        for key in ("state", "out", "recipient"):
+            (b.root / key).mkdir(mode=0o700)
+        data.update(out=str(b.root / "out"), state=str(b.root / "state"))
+        data["destinations"][0]["directory"] = str(b.root / "recipient")
+        config = enable(b, data)
+        (storage,) = b.call("publish", "status", config)[0]["publication"]["volumes"]
+        if storage["pressure"]:
+            # The 4 TB example reserves more than some test machines own.
+            assert storage["reason"] in ("storage_reserve", "storage_inodes")
+            data["volumes"][0].update(
+                min_free_bytes=1 << 20,
+                reserve_bytes=1 << 20,
+                workspace_bytes=1 << 20,
+                min_free_inodes=4,
+                reserve_files=4,
+            )
+            config = enable(b, data)
+        deliver(b, config, watch, "harbour", 1)
+        assert b.call("publish", "run", config)[0]["verified"] == 1
+        assert apply(b, config)["rows"] == 1
+        assert b.call("publish", "retire", config, "news", 0)[0]["eligible"] == 0
+
+
 def capacity():
     with (
         tempfile.TemporaryDirectory() as folder,
@@ -194,6 +231,7 @@ if __name__ == "__main__":
     if args.without_parquet:
         unavailable()
     else:
+        examples()
         capacity()
         for encoding in ARCHIVE["encodings"]:
             for route in ("recipient", "direct"):

@@ -9,6 +9,10 @@ creates the completion last and verifies the result. The existing
 [private result outbox](DELIVERY_OUTBOX.md), legacy file readers and
 local-only configurations continue to work.
 
+Optional [compressed archives and verified local retirement](ARCHIVE.md)
+use the same recipients and publication grants. Explicitly select the
+encoding, protected volume limits and permissions before enabling either.
+
 ## Provision once per installation
 
 Use the [Linux package and readiness checks](PRODUCTION.md). The package

@@ -18,6 +18,9 @@
     "retry_seconds": {"type": "integer", "minimum": 1, "maximum": 86400, "default": 30},
     "poll_seconds": {"type": "integer", "minimum": 1, "maximum": 3600, "default": 5},
     "directory_workers": {"type": "integer", "minimum": 1, "maximum": 4, "default": 1},
+    "wake_on_write": {"type": "boolean", "default": false},
+    "archive": {"$ref": "#/$defs/archive"},
+    "volumes": {"type": "array", "minItems": 1, "maxItems": 32, "items": {"$ref": "#/$defs/volume"}},
     "retention": {
       "type": "object",
       "additionalProperties": false,
@@ -43,6 +46,58 @@
   "$defs": {
     "id": {"type": "string", "pattern": "^(?!.*\\.\\.)[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"},
     "directory": {"type": "string", "pattern": "^/[^\\u0000]+$"},
+    "selection": {"type": "array", "minItems": 1, "maxItems": 1024, "uniqueItems": true, "items": {"$ref": "#/$defs/id"}},
+    "capacity": {"type": "integer", "minimum": 0, "maximum": 72057594037927936},
+    "fileCount": {"type": "integer", "minimum": 0, "maximum": 1099511627776},
+    "volume": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "anyOf": [{"required": ["stores"]}, {"required": ["extra"]}],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "stores": {"type": "array", "uniqueItems": true, "minItems": 1, "items": {"enum": ["state", "out", "originals", "research"]}},
+        "extra": {"type": "object", "maxProperties": 32, "propertyNames": {"$ref": "#/$defs/id"}, "additionalProperties": {"$ref": "#/$defs/directory"}},
+        "max_bytes": {"$ref": "#/$defs/capacity", "default": 0},
+        "max_files": {"$ref": "#/$defs/fileCount", "default": 0},
+        "reserve_bytes": {"$ref": "#/$defs/capacity", "default": 0},
+        "reserve_files": {"$ref": "#/$defs/fileCount", "default": 0},
+        "workspace_bytes": {"$ref": "#/$defs/capacity", "default": 33554432},
+        "min_free_bytes": {"$ref": "#/$defs/capacity", "default": 268435456},
+        "min_free_inodes": {"$ref": "#/$defs/fileCount", "default": 256},
+        "max_scan_entries": {"type": "integer", "minimum": 1, "maximum": 10000000, "default": 250000}
+      }
+    },
+    "archive": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["encoding", "grants"],
+      "properties": {
+        "encoding": {"enum": ["jsonl-zstd", "parquet-zstd"]},
+        "grants": {"$ref": "#/$defs/selection"},
+        "input": {"enum": ["direct", "recipient"], "default": "recipient"},
+        "automatic": {"type": "boolean", "default": false},
+        "max_rows": {"type": "integer", "minimum": 1, "maximum": 65536, "default": 16384},
+        "max_entries": {"type": "integer", "minimum": 1, "maximum": 512, "default": 64},
+        "max_file_bytes": {"type": "integer", "minimum": 4096, "maximum": 16777216, "default": 16777216},
+        "max_read_bytes": {"type": "integer", "minimum": 4096, "maximum": 17592186044416, "default": 268435456},
+        "flush_seconds": {"type": "integer", "minimum": 0, "maximum": 86400, "default": 30},
+        "max_seconds": {"type": "integer", "minimum": 1, "maximum": 86400, "default": 300},
+        "retire": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["grants"],
+          "properties": {
+            "grants": {"$ref": "#/$defs/selection"},
+            "automatic": {"type": "boolean", "default": false},
+            "min_age_seconds": {"type": "integer", "minimum": 0, "maximum": 315576000, "default": 604800},
+            "max_scan_files": {"type": "integer", "minimum": 1, "maximum": 1000000, "default": 10000},
+            "max_scan_bytes": {"type": "integer", "minimum": 4096, "maximum": 1099511627776, "default": 268435456},
+            "holds": {"type": "array", "uniqueItems": true, "maxItems": 4096, "items": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}
+          }
+        }
+      }
+    },
     "destination": {
       "type": "object",
       "additionalProperties": false,

@@ -28,7 +28,7 @@ cmake --install "$build" --prefix "$target"
 install -d -m 0755 "$target/lib" "$target/deploy"
 chmod 0755 "$target/bin"
 install -d -m 0755 "$target/deploy/schemas"
-install -m 0644 docs/schemas/{publication-1,publication-config-1,publication-rows-1,research-evidence-1}.json "$target/deploy/schemas/"
+install -m 0644 docs/schemas/{archive-1,publication-1,publication-config-1,publication-rows-1,research-evidence-1}.json "$target/deploy/schemas/"
 install -m 644 native/deploy/{ghimera.service,ghimera@.service,ghimera-publisher@.service,publication.json,service.toml,server.toml,decisions.toml} "$target/deploy/"
 # Use host platform libraries except the two libraries that may be private to the build.
 "${lookup[@]}" "$build/ghimera-native" | awk '$1 ~ /^lib(minizip|curl-impersonate)\.so\./ {print $1,$3}' |

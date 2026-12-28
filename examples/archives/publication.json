@@ -1,0 +1,50 @@
+{
+  "schema": "ghimera.publication-config/1",
+  "producer": "edge01",
+  "state": "/var/lib/ghimera-edge01/state",
+  "out": "/var/lib/ghimera-edge01/out",
+  "max_pending": 256,
+  "max_bytes": 1073741824,
+  "wake_on_write": true,
+  "volumes": [{
+    "id": "data",
+    "stores": ["out", "state"],
+    "max_bytes": 3200000000000,
+    "max_files": 150000,
+    "reserve_bytes": 20000000000,
+    "reserve_files": 4000,
+    "workspace_bytes": 134217728,
+    "min_free_bytes": 200000000000,
+    "min_free_inodes": 10000
+  }],
+  "destinations": [
+    {"id": "news", "directory": "/srv/ghimera/edge01", "prefix": "approved/"}
+  ],
+  "grants": [{
+    "id": "news-standing",
+    "mode": "standing",
+    "subject": "harbour",
+    "source": "outlet_fetch",
+    "revision": "12f25c17bd475427e1f77a80efe372b43c86acae20c6200056d244ee1661a47f",
+    "destination": "news",
+    "expires_at": "2035-04-01T00:00:00Z",
+    "originals": "required"
+  }],
+  "archive": {
+    "encoding": "parquet-zstd",
+    "input": "recipient",
+    "grants": ["news-standing"],
+    "automatic": false,
+    "max_entries": 64,
+    "flush_seconds": 30,
+    "max_seconds": 300,
+    "retire": {
+      "grants": ["news-standing"],
+      "automatic": false,
+      "min_age_seconds": 604800,
+      "max_scan_files": 200000,
+      "max_scan_bytes": 1073741824,
+      "holds": []
+    }
+  }
+}
