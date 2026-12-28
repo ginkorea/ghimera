@@ -158,8 +158,13 @@ units stopped, use the following commands with the approved recipe.
 alone does not prove an empty queue. Check `pending`, `pending_bytes`,
 `pressure`, `oldest_seconds`, `oldest`, `retry_at`, `states` and
 `last_verified` in `publish status` or the `publication` member of
-`GET /operations`. Time counters for the queue use Unix seconds.
-A matching receiver receipt is required for verified completion.
+`GET /v1/operations`. Both interfaces expose the same `publication`
+object. Each snapshot lists up to 32 open deliveries in `oldest`.
+`oldest_seconds` measures age. `retry_at` is the earliest scheduled
+retry in Unix seconds, or zero when none is scheduled.
+`last_verified` appears after the first verified delivery and carries
+its `delivery_id` and verification time `at` in Unix seconds. Confirm
+the exact delivery against the recipient before retiring a local copy.
 
 `pending` counts admitted publications. A reserved item can still be in
 the collector's outbox when a grant changes or an original contains

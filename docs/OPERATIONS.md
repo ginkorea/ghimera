@@ -600,6 +600,11 @@ Long runs and an intentional drain can explain a late watch. Look for
 affected runs of the same revision. A delivery-only run breaks the sequence.
 These indicators never change admission or retry policy.
 
+A collector configured with `--publication FILE` also reports its
+[queued and reserved deliveries](COLLECTION-API.md#portable-publication)
+at `GET /v1/operations`. Check both the collector and the independently
+supervised publisher before moving an installation.
+
 ## Allocate work and drain
 
 Example service settings for a small installation with a separate research pool

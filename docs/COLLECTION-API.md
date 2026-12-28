@@ -492,6 +492,32 @@ made at the first start. After a crash a job that was running is held for `recov
 held either way. A stop of the service lets runs reach a checkpoint for `shutdown_grace_seconds`; those go on at the
 next start. `GET /health` and `GET /manifest` have a `research` part.
 
+## Portable publication
+
+For a standing watch, one-time request, bounded mission or research run,
+use [native publication](PUBLICATION.md) to send explicitly approved
+evidence to an independent recipient. Start the API with `--out` and
+`--publication FILE` and run the publisher against the same policy. Each
+recipient can verify the [portable format](PORTABLE-EVIDENCE.md) offline.
+The API leaves existing local and direct routes available.
+
+Read `GET /v1/operations` on the private socket. With publication enabled,
+the `publication` field matches the corresponding field of
+`ghimera-native publish status FILE`. During collection the run receipt's
+`feed.batches[].publication_id` identifies the queued delivery. Local feed
+completion can precede recipient verification. Use that ID for readback.
+
+| Observation | How to proceed |
+| --- | --- |
+| `publication.staged_outbox.entries > 0` | Inspect the collector receipts for unsettled records. A reservation can precede admission to the publisher. |
+| `publication.pressure` | Check pending bytes and count against their limits. Affected collections can report `waiting_for` equal to `publication_backpressure` at `GET /v1/operations/ID`. |
+| `publication.oldest[].status` is `held` | Check the reason and grant, preserve the copy and follow [reconciliation](PUBLICATION.md#run-inspect-and-recover). |
+| `publication.queues_empty` | Both local queues were empty at the snapshot. Check in-flight runs, research handoffs and the intended recipient before a transfer. |
+
+Reconciliation for this route uses `publish reconcile`. It may finish an
+interrupted publication. The separate result delivery command below has a
+readback-only reconcile operation.
+
 ## Durable delivery queue
 
 `ghimera-native delivery` keeps the files and records of the Python `ghimera-delivery`, so either can take

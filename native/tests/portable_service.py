@@ -198,6 +198,16 @@ def watch_and_mission(binary, sample=None):
             pressure = request(sock, "operations")["publication"]
             assert {row["delivery_id"] for row in pressure["oldest"]} == set(ids.values())
             assert pressure["pending"] == 2 and pressure["pressure"]
+            assert pressure["states"] == {"queued": 2}
+            assert not pressure["queues_empty"] and pressure["pending_bytes"] > 0
+            assert "last_verified" not in pressure
+            (online,) = b.call("publish", "status", config)
+            assert online["producer"] == "primary"
+            # Age advances between the API snapshot and the command.
+            assert online["publication"]["oldest_seconds"] >= pressure["oldest_seconds"]
+            assert online["publication"] == dict(
+                pressure, oldest_seconds=online["publication"]["oldest_seconds"]
+            )
             resume = request(
                 sock, route + "/actions", dict(action="run_now", idempotency_key="fresh"), 202
             )
@@ -210,7 +220,13 @@ def watch_and_mission(binary, sample=None):
                 lambda: request(sock, route + "/runs/" + resume["id"]), lambda r: "receipt" in r
             )
             assert not result["receipt"]["feed"]["written"]
-            assert request(sock, "operations")["publication"]["pending"] == 0
+            settled = request(sock, "operations")["publication"]
+            assert settled["pending"] == 0 and settled["queues_empty"]
+            assert not settled["oldest"] and not settled["states"] and not settled["pressure"]
+            assert settled["last_verified"]["delivery_id"] in ids.values()
+            assert settled["last_verified"]["at"] > 0
+            (online,) = b.call("publish", "status", config)
+            assert online["publication"] == settled
         published = {}
         for auth in public, private:
             stream = target / "portable/v1/primary" / auth["destination"]
