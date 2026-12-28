@@ -1,10 +1,10 @@
 # Ghimera collection roadmap
 
-The original collection plan at `d1c2443` now covers Milestones 7–13.
+The original collection plan at `d1c2443` covers Milestones 7–14.
 [Milestone 14](#milestone-14--qualify-sustained-delivery-on-deployment-hardware)
-is the last numbered stage. The [14A engineering goal](MILESTONE-14A-GOAL.md)
-prepares Ghimera 1.0.0 RC1. Its [live trial](#live-qualification-of-ghimera-100-rc1)
-is the deployment qualification in 14B.
+is the last numbered stage. The [14A engineering assessment](MILESTONE-14A.md)
+reports against the [approved goal](MILESTONE-14A-GOAL.md). Ghimera 1.0.0 RC1
+remains unpublished pending [14B deployment qualification](#live-qualification-of-ghimera-100-rc1).
 The [Milestone 7 implementation goal](MILESTONE-7-GOAL.md) defines the shared acquisition baseline.
 The [Milestone 7 results and reader matrix](MILESTONE-7.md) and
 [Milestone 8 discovery results](MILESTONE-8.md),
@@ -367,9 +367,10 @@ Start with the [Milestone 13 measurements](MILESTONE-13-RESULTS.json)
 and [assessment](MILESTONE-13.md). Keep each collector independently
 deployable. The central platform owns ingestion, joins and enrichment.
 Use disposable installations, synthetic fixtures and an independent
-recipient in 14A. Leave the existing production Pi untouched. Use short,
-paired runs and explicit projections for development. Reserve live
-collection and sustained deployment qualification for 14B.
+recipient for the 14A software measurements. Use short, paired runs
+and explicit projections for development. The separately authorized
+Pi installation check is outside that dataset. Reserve sustained
+deployment qualification for 14B.
 
 #### How to finish the modernization
 
@@ -418,7 +419,16 @@ scope. There is no automatic follow-on milestone.
 #### Live qualification of Ghimera 1.0.0 RC1
 
 Follow the [14B trial procedure](MILESTONE-14B.md).
-Use the [14A](MILESTONE-14A-GOAL.md) package hashes and build manifest.
+Use the [14A package hashes and build manifest](MILESTONE-14A-RC1.json).
+Review the [measurements and limits](MILESTONE-14A.md) before setting the
+target's approved workload and retention policy.
+Keep the [article nickname regression](MILESTONE-14A.md#board-extraction-finding)
+open until the corrected candidate delivers the original thread, opener
+and reply once, preserves the original bytes, and accounts for earlier
+refusals under the same approval.
+Check [Unicode link boundaries](MILESTONE-14A.md#link-validation-finding)
+against the intended receiver. Preserve each valid link and original.
+Require a confirmed disposition for every previously rejected batch.
 The live trial itself qualifies the candidate. Count its measured runtime
 toward the physical endurance requirement when the target, load, monitoring
 and final audit meet the checklist. Use one continuous qualifying window
@@ -602,7 +612,9 @@ Before choosing defaults, verify the following on equivalent work.
   for every known omission. Run native, optional library, integration and
   Python regression suites before accepting a milestone.
 
-Use synthetic fixtures throughout 14A and for controlled regression and
-fault tests. Only the [14B qualification](#live-qualification-of-ghimera-100-rc1)
-uses approved live sources. Distinguish verified results on each deployment
-from exact recall on fixed fixtures. Neither establishes universal coverage.
+Use synthetic fixtures for all 14A software measurements, controlled
+regression and fault tests. The separately approved Pi replacement is
+an installation check. Its ordinary collection history cannot be used to
+backfill an [approved 14B window](#live-qualification-of-ghimera-100-rc1).
+Report verified deployment results separately from exact recall on fixed
+fixtures. Neither establishes universal coverage.

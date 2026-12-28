@@ -1,11 +1,23 @@
 # Milestone 14B · Live qualification of Ghimera 1.0.0 RC1
 
-**Status — awaiting separate approval.** No live source, service, destination,
-credential or production change is authorized by this plan. Use the exact
-locally qualified packages from the 14A manifest. Keep established collectors,
-especially the production Pi, their storage and delivery routes untouched.
-This trial decides whether the candidate can sustain the selected workloads.
-Publication and cutover each need a later, explicit decision.
+**Status — formal qualification pending.** This plan grants no access or
+permission to deploy. Use the exact packages from the [14A manifest](MILESTONE-14A-RC1.json).
+A separately authorized installation check on an existing Pi does not meet
+the workload, monitoring or duration requirements below. Keep that
+installation and its delivery route separate from the formal trial.
+Use disposable targets for storage exhaustion, power loss and takeover.
+Each additional deployment and any publication need their own approval.
+
+Review the [board extraction finding](MILESTONE-14A.md#board-extraction-finding)
+before setting the run card. Include a valid account with a blank nickname,
+a named account, a reply and an unchanged revisit in the controlled checks.
+Require exact original readback, valid author fields, complete threads
+and no duplicate after revisit. RC1 cannot clear that case. A corrected
+candidate needs its own recorded package hashes and fresh windows.
+Also check [link validation](MILESTONE-14A.md#link-validation-finding)
+with a Unicode hostname, a malformed hostname and two URLs separated
+by non-ASCII whitespace. Verify every valid reference, the source text
+and the recipient receipt. Reconcile rejected batches individually.
 
 ## 1. Freeze the trial record
 

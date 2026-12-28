@@ -20,11 +20,14 @@ Native coverage includes 191 of the 192 listed capabilities with optional
 inference libraries. A15 retains Python gateway recovery. See
 [remaining gaps](docs/FINISHING.md).
 
-**Release 1.0.0rc1.** The Python distribution accompanies native
-`1.0.0-rc.1`. This is a local release candidate for qualification.
-Production approval requires a separate live trial.
-See the [changelog](CHANGELOG.md), [verified archival and retention](docs/ARCHIVE.md)
-and [monitoring procedure](docs/QUALIFICATION-WINDOW.md).
+**Ghimera 1.0.0 RC1** is a local engineering candidate. The Python
+distribution `1.0.0rc1` accompanies native `1.0.0-rc.1`. See the
+[engineering results](docs/MILESTONE-14A.md), [package manifest](docs/MILESTONE-14A-RC1.json)
+and [changelog](CHANGELOG.md). Production approval requires a separate
+[live trial](docs/MILESTONE-14B.md). Review the [known extraction and
+delivery issues](docs/MILESTONE-14A.md#deployment-limits),
+[archival and retention](docs/ARCHIVE.md) and the
+[monitoring procedure](docs/QUALIFICATION-WINDOW.md) before that trial.
 
 The native collector combines [readers and abilities](docs/READERS.md) in reusable
 [site definitions and execution profiles](docs/PROFILES.md). Standing observations

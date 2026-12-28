@@ -1,0 +1,1480 @@
+{
+  "schema": "ghimera.local-candidate/1",
+  "name": "Ghimera 1.0.0 RC1",
+  "version": "1.0.0-rc.1",
+  "revision": "685ffbbedb970f2ad583a09a189602b407a3bce8",
+  "status": "local engineering candidate",
+  "feature_freeze": true,
+  "live_qualified": false,
+  "production_approved": false,
+  "published": false,
+  "instructions": "docs/PRODUCTION.md",
+  "notes": "CHANGELOG.md",
+  "qualification": "docs/MILESTONE-14A.md",
+  "next_approval": "docs/MILESTONE-14B.md",
+  "build": {
+    "arrow": {
+      "x86_64": {
+        "wheel_tag": [
+          "cp311-cp311-manylinux_2_28_x86_64"
+        ],
+        "project": "pyarrow",
+        "version": "25.0.1",
+        "runtime": "C++ shared libraries only",
+        "record_sha256": "a7079a595b38b22e2e26a7a7193a68fc8a135f50d6217da7bc7b6b109f876142",
+        "licenses": {
+          "LICENSE.txt": "d1c981370f1ffd4edcdd2fb3565c8939cc40c75e24e1f92d581d04e54f0dff81",
+          "NOTICE.txt": "afd895d61a00101f6d5a41cf518c83865d815e8109e956f512a0ce4ea9738c06"
+        },
+        "libraries": {
+          "libarrow.so.2500": "98eeddf7743c060b670ed0288419e135540584e73727f21ae05179da73c7cfe0",
+          "libparquet.so.2500": "e156e75ab78dca976d8788021de8ae2f4b0119f40d81e7cd7e52b3df47653915"
+        }
+      },
+      "aarch64": {
+        "wheel_tag": [
+          "cp313-cp313-manylinux_2_28_aarch64"
+        ],
+        "project": "pyarrow",
+        "version": "25.0.1",
+        "runtime": "C++ shared libraries only",
+        "record_sha256": "6778b51393e59af0323bd30c3f043e5599fe624b1d27272eb68c1264e21ebb4f",
+        "licenses": {
+          "LICENSE.txt": "d1c981370f1ffd4edcdd2fb3565c8939cc40c75e24e1f92d581d04e54f0dff81",
+          "NOTICE.txt": "afd895d61a00101f6d5a41cf518c83865d815e8109e956f512a0ce4ea9738c06"
+        },
+        "libraries": {
+          "libarrow.so.2500": "3b43c78709dcbb480feffa63cb860fd8390dab3c7cbe578489514d14be5161ad",
+          "libparquet.so.2500": "ed1dd2bef16e399dab849d6f3f461f273b116379dfd786fefdde29322ec46db8"
+        }
+      }
+    },
+    "fedora_arm64": {
+      "label": "Fedora 45 build host, aarch64. ELF closure excludes optional dynamically loaded workers. Distribution libraries remain target prerequisites.",
+      "build": [
+        "binutils-2.47-1.fc45.aarch64",
+        "cmake-4.3.0-7.fc45.aarch64",
+        "gcc-16.2.1-3.fc45.aarch64",
+        "gcc-c++-16.2.1-3.fc45.aarch64",
+        "git-core-2.98.0-1.fc45.aarch64",
+        "glibc-devel-2.44-3.fc45.aarch64",
+        "gzip-1.14-4.fc45.aarch64",
+        "libstdc++-devel-16.2.1-3.fc45.aarch64",
+        "libzstd-devel-1.6.0-1.fc45.aarch64",
+        "ninja-build-1.13.2-6.fc45.aarch64",
+        "pkgconf-pkg-config-2.5.1-2.fc45.aarch64",
+        "tar-1.35-10.fc45.aarch64"
+      ],
+      "development_rpms": {
+        "libcurl-devel-8.21.0-13.fc45.aarch64.rpm": "87dc1bc74a213b0191b88e1414c8a99fb1e8c66c9e2363041aa48bbaa6284d5b",
+        "libxml2-devel-2.15.4-1.fc45.aarch64.rpm": "338d7b753cb067952e192bd460e654d0f083b78b250f2c68b4539421abe1eb46",
+        "minizip-ng-compat-4.1.0-5.fc45.aarch64.rpm": "dd7e03de11114ca559a2c6e6bbe76085416b3dda6bf0643eada505c677ae400d",
+        "minizip-ng-compat-devel-4.1.0-5.fc45.aarch64.rpm": "c69016795fadd547677a0431d76275cb33bac969df2ff4216dbca56ee567fc44",
+        "openssl-devel-4.0.4-1.fc45.aarch64.rpm": "aa581055bd6c75099829844674f499dac8cbeda1d591dd39b18bcb9e8b231602",
+        "pcre2-devel-10.49-1.fc45.aarch64.rpm": "ef22c5cf0d0e7326c7cb277e2d7592e16ef880fe1290c2ff34379a81968ca118",
+        "sqlite-devel-3.54.1-2.fc45.aarch64.rpm": "354510423fe3061dc0a4ddbf613c08a334969041229f65c4c41f6170e96df7da",
+        "zlib-ng-compat-devel-2.3.3-6.fc45.aarch64.rpm": "6552348bed53f91ac55b375d20374292ea817807682e0200b403091e0da88bfc"
+      },
+      "installed_runtime": [
+        "bzip2-libs-1.0.8-24.fc45.aarch64",
+        "cyrus-sasl-lib-2.1.28-37.fc45.aarch64",
+        "glibc-2.44-3.fc45.aarch64",
+        "keyutils-libs-1.6.3-8.fc45.aarch64",
+        "krb5-libs-1.22.3-1.fc45.aarch64",
+        "libbrotli-1.2.1-1.fc45.aarch64",
+        "libcbor-0.14.0-3.fc45.aarch64",
+        "libcom_err-1.47.4-2.fc45.aarch64",
+        "libcurl-8.21.0-13.fc45.aarch64",
+        "libevent-2.1.13-1.fc45.aarch64",
+        "libfido2-1.17.0-6.fc45.aarch64",
+        "libgcc-16.2.1-3.fc45.aarch64",
+        "libidn2-2.3.8-4.fc45.aarch64",
+        "libnghttp2-1.69.0-6.fc45.aarch64",
+        "libnghttp3-1.19.0-1.fc45.aarch64",
+        "libpsl-0.23.1-1.fc45.aarch64",
+        "libselinux-3.11-5.fc45.aarch64",
+        "libssh-0.12.2-1.fc45.aarch64",
+        "libstdc++-16.2.1-3.fc45.aarch64",
+        "libunistring-1.1-12.fc45.aarch64",
+        "libxcrypt-4.5.2-4.fc45.aarch64",
+        "libxml2-2.15.4-1.fc45.aarch64",
+        "libzstd-1.6.0-1.fc45.aarch64",
+        "ngtcp2-1.22.1-3.fc45.aarch64",
+        "ngtcp2-crypto-ossl-1.22.1-3.fc45.aarch64",
+        "openldap-2.6.16-1.fc45.aarch64",
+        "openssl-libs-4.0.4-1.fc45.aarch64",
+        "pcre2-10.49-1.fc45.aarch64",
+        "sqlite-libs-3.54.1-2.fc45.aarch64",
+        "systemd-libs-262.2-1.fc45.aarch64",
+        "xz-libs-5.8.3-2.fc45.aarch64",
+        "zlib-ng-compat-2.3.3-6.fc45.aarch64"
+      ],
+      "shared_libraries": {
+        "libxml2.so.16": {
+          "path": "/usr/lib64/libxml2.so.16.1.4",
+          "sha256": "eb92b223052d6f5faa3a1db373c05ce7418a1b89dcd69ceea54a167fdddb2664",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libsqlite3.so.0": {
+          "path": "/usr/lib64/libsqlite3.so.3.54.1",
+          "sha256": "7c8317ddd50d91ebf42d76e57f1aa53919b92c3b1c2e96c12f5b7efa69a68547",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libpcre2-8.so.0": {
+          "path": "/usr/lib64/libpcre2-8.so.0.16.1",
+          "sha256": "61ad8ac9c31fa093106faf54f08ce3a9754f68842d10d0f1edaf261586cba6b0",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libz.so.1": {
+          "path": "/usr/lib64/libz.so.1.3.1.zlib-ng",
+          "sha256": "7daae3cb8adb9679c0b7a7f44974b8374d71a557382eadeca8385b129cbd33bf",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libcrypto.so.4": {
+          "path": "/usr/lib64/libcrypto.so.4.0.4",
+          "sha256": "747716fba86ebf30dda04d3c708342e9f2318a56f5227b99060a077b3d1df72a",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libcurl.so.4": {
+          "path": "/usr/lib64/libcurl.so.4.8.0",
+          "sha256": "58406142e7b4254518416ded67731d22bd000b4ec5fe14f066fca073736e7350",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libstdc++.so.6": {
+          "path": "/usr/lib64/libstdc++.so.6.0.36",
+          "sha256": "2573b7b7a5dc3222c7b2ecb452ba8c2e9129a750812fd52a0be54ce4ca22ed34",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libm.so.6": {
+          "path": "/usr/lib64/libm.so.6",
+          "sha256": "280398bea3c82bb1f49a249725c80c3c53f2b546dd74f1aabc98ee8115b4082c",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libgcc_s.so.1": {
+          "path": "/usr/lib64/libgcc_s-16-20261029.so.1",
+          "sha256": "91235b54eee6d66a51b8f507996822e227581d68e279179dcbd323663af9538a",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libc.so.6": {
+          "path": "/usr/lib64/libc.so.6",
+          "sha256": "6a2c90c64428644beeb32a1d90ab07c62397a39e5a2baa8eec211c1770ff6c80",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "ld-linux-aarch64.so.1": {
+          "path": "/usr/lib/ld-linux-aarch64.so.1",
+          "sha256": "a480b19d551005dda3f249bf9d377d2465806c912c11ba83e93d44c133431ed7",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libbz2.so.1": {
+          "path": "/usr/lib64/libbz2.so.1.0.8",
+          "sha256": "38e73d4bc01b1b318c4a0be8b3a89ed59e3d1644fa4354dd84549669ba33680f",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "liblzma.so.5": {
+          "path": "/usr/lib64/liblzma.so.5.8.3",
+          "sha256": "22de33288c790f3d2e229d08f0ce081e354dacbddb44d1777e1820c440fa0cbf",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libzstd.so.1": {
+          "path": "/usr/lib64/libzstd.so.1.6.0",
+          "sha256": "99fb476291b7ef4f7953bfdc6216fc991123c09b96ab00ee2b17c85d98defd6d",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libnghttp3.so.9": {
+          "path": "/usr/lib64/libnghttp3.so.9.9.1",
+          "sha256": "801d6ac41a9b4aea1ecd1cca9e9bb36b512f336563cd119f2baf2b7f3e451a40",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libngtcp2_crypto_ossl.so.0": {
+          "path": "/usr/lib64/libngtcp2_crypto_ossl.so.0.2.0",
+          "sha256": "25e88dd56f487cdc1b35e6af0e08ff2a6bef36ced11b036bb10b13d320c4bab5",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libngtcp2.so.16": {
+          "path": "/usr/lib64/libngtcp2.so.16.8.1",
+          "sha256": "9cfbcd4477e97690370913b264996d80b424080ac11be600c72eeadb19de5eb4",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libnghttp2.so.14": {
+          "path": "/usr/lib64/libnghttp2.so.14.29.4",
+          "sha256": "b2fe729b105b89e2a4659dc3b3753a22236b6c763f1bca12a8bce780c0c1eba2",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libidn2.so.0": {
+          "path": "/usr/lib64/libidn2.so.0.4.0",
+          "sha256": "7ef04a9e262284b0db6e93c24e77c46ea607e8c886d81613e5aa42f39bb88b48",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libldap.so.2": {
+          "path": "/usr/lib64/libldap.so.2.0.200",
+          "sha256": "2a6cccfa4ce16e7f9ba6d908a45a6222489bad266cb8a7d54f75b992e53b4de0",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "liblber.so.2": {
+          "path": "/usr/lib64/liblber.so.2.0.200",
+          "sha256": "808f0d489516f02eff6bdd2a0d16b0968c1d6f4b6fd4faa8a6d75c269a336d1b",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libssh.so.4": {
+          "path": "/usr/lib64/libssh.so.4.12.0",
+          "sha256": "42a8c3f9086f812991b11f7a86c2c115a319687be860bc0b35d6913d21103a0c",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libpsl.so.5": {
+          "path": "/usr/lib64/libpsl.so.5.3.8",
+          "sha256": "ad0245df78371d538df6154bbbf580954475fbeedd39223d99ff5f3cd23d0947",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libssl.so.4": {
+          "path": "/usr/lib64/libssl.so.4.0.4",
+          "sha256": "e8bb0f0ea2e00c6a5fc740c96879ab2767c40e6228be49040e192fbb69efd08f",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libgssapi_krb5.so.2": {
+          "path": "/usr/lib64/libgssapi_krb5.so.2.2",
+          "sha256": "1b8f0f081012d5c4544b085c78d481d82132bd96d332d602d50c9acb80d616bd",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libbrotlidec.so.1": {
+          "path": "/usr/lib64/libbrotlidec.so.1.2.1",
+          "sha256": "4b50adc77e324a99784c2bdf8a5e6412d27aa068b728129c306e30f6f8c01d34",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libbrotlicommon.so.1": {
+          "path": "/usr/lib64/libbrotlicommon.so.1.2.1",
+          "sha256": "412c0146ac8476cd60707824a31d504ead6b4d1fc2203ea475e255e9677aad95",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libunistring.so.5": {
+          "path": "/usr/lib64/libunistring.so.5.0.0",
+          "sha256": "23ac8c8e316f8a8f2e8ceba3559eb6c07e7eaa0066fbae7d1f754e6e281e675b",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libevent-2.1.so.7": {
+          "path": "/usr/lib64/libevent-2.1.so.7.0.2",
+          "sha256": "f83b552bcccf63ef72647e29c2cb89b436c9b49b982ec480c316434f814a13c6",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libsasl2.so.3": {
+          "path": "/usr/lib64/libsasl2.so.3.0.0",
+          "sha256": "5bf379cda2ac4ca2cd93378b7aa0c7ba4718e1e6be8fce82c1f5a2fb654f1982",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libfido2.so.1": {
+          "path": "/usr/lib64/libfido2.so.1.17.0",
+          "sha256": "86c3b58ebbf630b94f531680bc9e8845cfdab43987487ba3548c6d6bc0a62998",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libkrb5.so.3": {
+          "path": "/usr/lib64/libkrb5.so.3.3",
+          "sha256": "5a05769e140ba45a674afddff5b288dcd11f2e6695ca5ff3f140704cce70f9e0",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libk5crypto.so.3": {
+          "path": "/usr/lib64/libk5crypto.so.3.1",
+          "sha256": "29628bf502ad4e2478e20a6a06f9c04343a49390d4d806336c729c8ded756e41",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libcom_err.so.2": {
+          "path": "/usr/lib64/libcom_err.so.2.1",
+          "sha256": "ec5c3bc296e8d6c4dcacf5f7092508c876d739ce65d205c34c8bb3b562715853",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libkrb5support.so.0": {
+          "path": "/usr/lib64/libkrb5support.so.0.1",
+          "sha256": "ee5708e29a0145ff5e5d24ad786119dc6379289cb8d4cfb3e9f2a2dd209378c4",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libkeyutils.so.1": {
+          "path": "/usr/lib64/libkeyutils.so.1.10",
+          "sha256": "ffa866d724141590eccca06ff9d980a35048557ce90883fd7914eb92bb3ca590",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libresolv.so.2": {
+          "path": "/usr/lib64/libresolv.so.2",
+          "sha256": "d58d597dd079c4d067d7c528ca4ba7dc26bef3ab0f503e3c5bbbb1a352995b80",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libcrypt.so.2": {
+          "path": "/usr/lib64/libcrypt.so.2.0.0",
+          "sha256": "9e1f1a32d049dacb5159915140f7d713cf5b778c2453ad0e06d264ca65e851a0",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libcbor.so.0.14": {
+          "path": "/usr/lib64/libcbor.so.0.14.0",
+          "sha256": "07246e93236f25f3bb55430e6bb4fbb56aa2d82db697d72fc410ecb2568e3831",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libudev.so.1": {
+          "path": "/usr/lib64/libudev.so.1.7.15",
+          "sha256": "d0ecfef572964ad30cce46a55fecd8636bf990d3a55be92a2c0638339d9c9734",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libselinux.so.1": {
+          "path": "/usr/lib64/libselinux.so.1",
+          "sha256": "c9edfec980b8a05666d24dc3a4e15b502431334e2c7e3adcae189402b5031f6d",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libpthread.so.0": {
+          "path": "/usr/lib64/libpthread.so.0",
+          "sha256": "30a9054b9128f69a47a81a871f02457b3014d56d7e0c282a4fc3d3c1b8b726b1",
+          "variants": [
+            "archive"
+          ]
+        },
+        "librt.so.1": {
+          "path": "/usr/lib64/librt.so.1",
+          "sha256": "70cb69053679bd69c396f879676b54d4e8beb4d094ae37156a2a2e1e7d51ffaf",
+          "variants": [
+            "archive"
+          ]
+        },
+        "libdl.so.2": {
+          "path": "/usr/lib64/libdl.so.2",
+          "sha256": "e251961f73b1e930dea4ec701cdf16ded9ccd5df700e3e8904793155a5625a4b",
+          "variants": [
+            "archive"
+          ]
+        }
+      }
+    },
+    "external_runtime": {
+      "debian13_arm64": {
+        "libxml2.so.2": {
+          "path": "/usr/lib/aarch64-linux-gnu/libxml2.so.2.9.14",
+          "sha256": "1729c2e360adc7a56b1358758234bca7395c2b990bb8cf5acb4218d06839602d",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libsqlite3.so.0": {
+          "path": "/usr/lib/aarch64-linux-gnu/libsqlite3.so.0.8.6",
+          "sha256": "203e52aaa9cfa34eab0f4ea46b434e8a69031610a46d72c2f7886389990468a1",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libpcre2-8.so.0": {
+          "path": "/usr/lib/aarch64-linux-gnu/libpcre2-8.so.0.14.0",
+          "sha256": "4b3eb9a1c37310c689a156a7c0431ec0148a375b9bbe40725a4af7378a6bc1d5",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libz.so.1": {
+          "path": "/usr/lib/aarch64-linux-gnu/libz.so.1.3.1",
+          "sha256": "ac4b7f163145ca73ddba8e657cc35c5b5380ce01f75cbf3b65f8deeebd9c1e72",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libcrypto.so.3": {
+          "path": "/usr/lib/aarch64-linux-gnu/libcrypto.so.3",
+          "sha256": "5626fa63f2ab0d5452dbe2e65636e9e80b61917c2cef667af556c10961c8445e",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libcurl.so.4": {
+          "path": "/usr/lib/aarch64-linux-gnu/libcurl.so.4.8.0",
+          "sha256": "98c0caeb9ff368f8ecc9223f1f22a922d2fd28c2326969d38eaba85316850b16",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libstdc++.so.6": {
+          "path": "/usr/lib/aarch64-linux-gnu/libstdc++.so.6.0.33",
+          "sha256": "fff1f0050a33ddf29c44634c7639ac16e2573a61e3daab4fcc4c007b432ccf19",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libm.so.6": {
+          "path": "/usr/lib/aarch64-linux-gnu/libm.so.6",
+          "sha256": "a8afb2d1f4a0c5e14c0fc82f794ec839eafe29738907aa92895410f57630bbe2",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libgcc_s.so.1": {
+          "path": "/usr/lib/aarch64-linux-gnu/libgcc_s.so.1",
+          "sha256": "9a146967dc38c3820c5dc21c3209812655f66b6551264072b187bd0e787947e0",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libc.so.6": {
+          "path": "/usr/lib/aarch64-linux-gnu/libc.so.6",
+          "sha256": "8ca3645e66bacafe8f1f0d3a1919ec2b1f3931ec99015beec432a88ec5a4704e",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "liblzma.so.5": {
+          "path": "/usr/lib/aarch64-linux-gnu/liblzma.so.5.8.1",
+          "sha256": "abc92a2b9322d612f7a7f418b25965361098d0a534c5527fc692f2f0c33d0f9f",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "ld-linux-aarch64.so.1": {
+          "path": "/usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1",
+          "sha256": "8839358cf3489b3399256c8ad6daff5147e61023cc3dd584966dfb3eb1928035",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libzstd.so.1": {
+          "path": "/usr/lib/aarch64-linux-gnu/libzstd.so.1.5.7",
+          "sha256": "1279c4edfbfb08878b5b7fb40d392c1bdc9b30100d9b7a019d4aefaf10d2046c",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libnghttp3.so.9": {
+          "path": "/usr/lib/aarch64-linux-gnu/libnghttp3.so.9.2.6",
+          "sha256": "82319f388b327a204047d2de787decbd9f592f81e23984d4a1b166306e69667c",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libnghttp2.so.14": {
+          "path": "/usr/lib/aarch64-linux-gnu/libnghttp2.so.14.28.3",
+          "sha256": "cbee84479172acd6a667a58de811d9039eb03a6d1f6fce543fa9c7c9c3c07e46",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libidn2.so.0": {
+          "path": "/usr/lib/aarch64-linux-gnu/libidn2.so.0.4.0",
+          "sha256": "6ce57885b9ff21ba3fa902c1c515050230d8d6703f12f9a7d1e3d4e27279966e",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "librtmp.so.1": {
+          "path": "/usr/lib/aarch64-linux-gnu/librtmp.so.1",
+          "sha256": "52aab346adb8506ce39846ead65f99ee398142865a4185fd5a9a0aa8504b2d74",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libssh2.so.1": {
+          "path": "/usr/lib/aarch64-linux-gnu/libssh2.so.1.0.1",
+          "sha256": "24f2c629b73a7cbb8290ae4f5ca460d6de280ac8ad0575be7d84e77935a63968",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libpsl.so.5": {
+          "path": "/usr/lib/aarch64-linux-gnu/libpsl.so.5.3.4",
+          "sha256": "582cac0f86e9eb52b4f10e1927c79b23310482c0e0323d201b1d11a1fd9d1db8",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libssl.so.3": {
+          "path": "/usr/lib/aarch64-linux-gnu/libssl.so.3",
+          "sha256": "a0867244ac5456ea260ba76d200e035dc9082a5650deef09012d1c51734ce50b",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libgssapi_krb5.so.2": {
+          "path": "/usr/lib/aarch64-linux-gnu/libgssapi_krb5.so.2.2",
+          "sha256": "967b9c108b49481f6cc1358d675a6c1b16754254c84c421c43a5814010e2a215",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libldap.so.2": {
+          "path": "/usr/lib/aarch64-linux-gnu/libldap.so.2.0.200",
+          "sha256": "52130bdf6f1abdd8b476193cfd532d8c9f3a6d57eeabe06e4edb65b1711be83c",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "liblber.so.2": {
+          "path": "/usr/lib/aarch64-linux-gnu/liblber.so.2.0.200",
+          "sha256": "87376cef9c124257cec7fc0b5eac1b4c8535f597c6ebae70ad9334385cfb14d3",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libbrotlidec.so.1": {
+          "path": "/usr/lib/aarch64-linux-gnu/libbrotlidec.so.1.1.0",
+          "sha256": "7036e36469a0258c92e9254819ece57406e88974af79482969a3fcfdef1b0f60",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libunistring.so.5": {
+          "path": "/usr/lib/aarch64-linux-gnu/libunistring.so.5.2.0",
+          "sha256": "26bda6bd707b57c7d02bb6331adda65906950d4ef8ad7ed82901a7cf81a4d44f",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libgnutls.so.30": {
+          "path": "/usr/lib/aarch64-linux-gnu/libgnutls.so.30.40.3",
+          "sha256": "560c04722d04d0331b0eeda8a249491139ba46bf0e294897ebceb04993380596",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libhogweed.so.6": {
+          "path": "/usr/lib/aarch64-linux-gnu/libhogweed.so.6.10",
+          "sha256": "047d4fde470f4664a0e84ce80c84c9b03672948214be50f51f3915070c9ca4b6",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libnettle.so.8": {
+          "path": "/usr/lib/aarch64-linux-gnu/libnettle.so.8.10",
+          "sha256": "81f40d719e01fc7241e60eb8295aca2109cb15197c9080fa6d26175f6defc897",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libgmp.so.10": {
+          "path": "/usr/lib/aarch64-linux-gnu/libgmp.so.10.5.0",
+          "sha256": "8858b931d041b74a8ce9dcb16d9912eb431c4f55b97ca2e58646a1c1bd991852",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libkrb5.so.3": {
+          "path": "/usr/lib/aarch64-linux-gnu/libkrb5.so.3.3",
+          "sha256": "deb1db5877ee7535d8434003404b4a4e181ab660a9e5370ba66c4b8e759e1111",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libk5crypto.so.3": {
+          "path": "/usr/lib/aarch64-linux-gnu/libk5crypto.so.3.1",
+          "sha256": "950c7c9c2da1d5ebaae583a6c4da6b9b41bbbee6a4a8f848a868c0e106fe9335",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libcom_err.so.2": {
+          "path": "/usr/lib/aarch64-linux-gnu/libcom_err.so.2.1",
+          "sha256": "6a3258ad8e42f54f4333b8a5b6c671922a4482d261a89f75114b0de3ef565013",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libkrb5support.so.0": {
+          "path": "/usr/lib/aarch64-linux-gnu/libkrb5support.so.0.1",
+          "sha256": "265157c5541d3cc73f5bb5cf43e8a58e996a25211d716a9ab2ba65b1a787633a",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libsasl2.so.2": {
+          "path": "/usr/lib/aarch64-linux-gnu/libsasl2.so.2.0.25",
+          "sha256": "8bfeedd24d410b345ac39c26dfa9970609fe0ca6738a20fd6ac154a232aec152",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libbrotlicommon.so.1": {
+          "path": "/usr/lib/aarch64-linux-gnu/libbrotlicommon.so.1.1.0",
+          "sha256": "59581c0e7385320706f110e2a68f11168a7d7f430c2135b1b801ade5c27fd35d",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libp11-kit.so.0": {
+          "path": "/usr/lib/aarch64-linux-gnu/libp11-kit.so.0.4.1",
+          "sha256": "6664704a1baa3f6541a7a3af752ab2c008256d56438f70ba18acc59aee3978c7",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libtasn1.so.6": {
+          "path": "/usr/lib/aarch64-linux-gnu/libtasn1.so.6.6.4",
+          "sha256": "ccf71c4269a4e770940e01777207b9f771d203bd33f7744910f1bfe032924f42",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libkeyutils.so.1": {
+          "path": "/usr/lib/aarch64-linux-gnu/libkeyutils.so.1.10",
+          "sha256": "729c2c3578b96763a2e7148ad5a26f0136958025dff0f309e4267f09b9f61a4a",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libresolv.so.2": {
+          "path": "/usr/lib/aarch64-linux-gnu/libresolv.so.2",
+          "sha256": "32350d33eecae756cbc154555f329e908c4552c642c650d9720cd6edb29d3d66",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libffi.so.8": {
+          "path": "/usr/lib/aarch64-linux-gnu/libffi.so.8.1.4",
+          "sha256": "f0527ef7efeaf85fc2f5855d68fddb63bf7b3b90f1228c6b49fb6020b0dca490",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libpthread.so.0": {
+          "path": "/usr/lib/aarch64-linux-gnu/libpthread.so.0",
+          "sha256": "b4f0bcbb029e42861545757592356a490d87ef42cfa8a7f2d4295846e42698b5",
+          "variants": [
+            "archive"
+          ]
+        },
+        "librt.so.1": {
+          "path": "/usr/lib/aarch64-linux-gnu/librt.so.1",
+          "sha256": "a4b07c4b8bf45da4ec97170e6cd15097c42af1f94124a9ab251551a9a0a79556",
+          "variants": [
+            "archive"
+          ]
+        },
+        "libdl.so.2": {
+          "path": "/usr/lib/aarch64-linux-gnu/libdl.so.2",
+          "sha256": "8023ba7cb6ecabb57d1910ecd24ce347cba5653d1b547d9c7950301ed59716ca",
+          "variants": [
+            "archive"
+          ]
+        }
+      },
+      "fedora45_x86_64": {
+        "libxml2.so.16": {
+          "path": "/usr/lib64/libxml2.so.16.1.4",
+          "sha256": "06b1884fd69ed14a74e36dd0f20455be9ea4d0b44a731a5483aa812551418eda",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libsqlite3.so.0": {
+          "path": "/usr/lib64/libsqlite3.so.3.53.4",
+          "sha256": "9daeea3cc4f8e27aad79126cb0582159fcf5d984346e5518238da8ae7dc28343",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libpcre2-8.so.0": {
+          "path": "/usr/lib64/libpcre2-8.so.0.15.0",
+          "sha256": "8d7220ad2d2032f7935001098c5f8397a30fe431a65a694b51cdc57002dc9fde",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libz.so.1": {
+          "path": "/usr/lib64/libz.so.1.3.1.zlib-ng",
+          "sha256": "bcc97bb783dd4986a54482af2182841712728646ed19236aac3f4aad6605e172",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libcrypto.so.4": {
+          "path": "/usr/lib64/libcrypto.so.4.0.3",
+          "sha256": "d7a694d6c0504aab4cbaf1d209d19c846f1407e4356f9f13a8c8638b51fa3f90",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libcurl.so.4": {
+          "path": "/usr/lib64/libcurl.so.4.8.0",
+          "sha256": "8f6e696a101db9f0c223a51754ab30e2d527f8e93597f2102c6146156ae8cb2c",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libstdc++.so.6": {
+          "path": "/usr/lib64/libstdc++.so.6.0.36",
+          "sha256": "dc06297bc910364477ee006b153337a18ce729ae0066794a12ae7fb3addd3e93",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libm.so.6": {
+          "path": "/usr/lib64/libm.so.6",
+          "sha256": "9317b7bfaef87aa61ba8fdc10e0b33a0fd601511e2c953f07cda86d26098cf91",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libgcc_s.so.1": {
+          "path": "/usr/lib64/libgcc_s-16-20260819.so.1",
+          "sha256": "ffbab132b348b91280463800fccecccd12aacdc8cc5f1b55da6ffa62a27139e8",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libc.so.6": {
+          "path": "/usr/lib64/libc.so.6",
+          "sha256": "2d81bd624285f01fa232c05c5c1b3f25ad28983a6b22008fd426e56ad1fe17f6",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "ld-linux-x86-64.so.2": {
+          "path": "/usr/lib64/ld-linux-x86-64.so.2",
+          "sha256": "c552aad1b19dc7655beed97f7cdc2a543d82e2d14f11194467454c009a1d74bd",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libbz2.so.1": {
+          "path": "/usr/lib64/libbz2.so.1.0.8",
+          "sha256": "9911b43735fe91042f694df846ec738b3945cfebed8823c0fc4b61fd9c777db9",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "liblzma.so.5": {
+          "path": "/usr/lib64/liblzma.so.5.8.3",
+          "sha256": "1d6722b63c8d4cca0d83f995e62d979434e6282a961c65c2f44d72b80cd1fcc8",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libzstd.so.1": {
+          "path": "/usr/lib64/libzstd.so.1.5.7",
+          "sha256": "fbcf5cff976a8f4e047a3978839e22f422598390112665703602304bf0e7d781",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libnghttp3.so.9": {
+          "path": "/usr/lib64/libnghttp3.so.9.9.0",
+          "sha256": "2d064c77d8d0761d2381502d902d1931cf70bd85088683354bac4a5cc1794f79",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libngtcp2_crypto_ossl.so.0": {
+          "path": "/usr/lib64/libngtcp2_crypto_ossl.so.0.2.0",
+          "sha256": "eab5fc5084cbfef9ae1249f7e0d734f3023c9e11ff6ccad42a28d65b823ec9e8",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libngtcp2.so.16": {
+          "path": "/usr/lib64/libngtcp2.so.16.8.1",
+          "sha256": "78af74cc387528af1459bbd8a87c93a8c1ba4c0bb1333d835771599ddcd8e214",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libnghttp2.so.14": {
+          "path": "/usr/lib64/libnghttp2.so.14.29.4",
+          "sha256": "e54e14a796f21a5ef072fae26f4a4d622915ea8ec3c0925eaa85749a8baac4aa",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libidn2.so.0": {
+          "path": "/usr/lib64/libidn2.so.0.4.0",
+          "sha256": "a59332efddc8ff6c31ee91bb170be1ee249dda03c2c40618919913091442f21f",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libldap.so.2": {
+          "path": "/usr/lib64/libldap.so.2.0.200",
+          "sha256": "9c145046aa500534c399bc7d548ea2cc34c6a4203fbf506b9d2bef8d674eb6ca",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "liblber.so.2": {
+          "path": "/usr/lib64/liblber.so.2.0.200",
+          "sha256": "3b9c60e80c176a74350c5b155fcda767857c72646dd618b5af8bb8382475c7fe",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libssh.so.4": {
+          "path": "/usr/lib64/libssh.so.4.12.0",
+          "sha256": "ecea72c6ca75ea336c29cd7c13c4887c9bc30ebf7c0712f7b75f289f0962a257",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libpsl.so.5": {
+          "path": "/usr/lib64/libpsl.so.5.3.8",
+          "sha256": "c77b0f310b63dbcdaa2693f226e791bd4dbbf31a91a34338a605bba2d598fe8e",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libssl.so.4": {
+          "path": "/usr/lib64/libssl.so.4.0.3",
+          "sha256": "7941af75795fa28c8284295fdcb53553d8f214c4e3ecc93c2dcc289908c80726",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libgssapi_krb5.so.2": {
+          "path": "/usr/lib64/libgssapi_krb5.so.2.2",
+          "sha256": "343726ae584b7cdebb88a656c29160aac2fc3b8514b16889203912a5802b2961",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libbrotlidec.so.1": {
+          "path": "/usr/lib64/libbrotlidec.so.1.2.1",
+          "sha256": "5a3925de59317b5a95611ba7f728cee4e01c91c7f65ef173be2a259dd6e4feeb",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libbrotlicommon.so.1": {
+          "path": "/usr/lib64/libbrotlicommon.so.1.2.1",
+          "sha256": "b6d9339a53dead246b465c14ae24b2da19542608c920e7b030453d58a1c10844",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libunistring.so.5": {
+          "path": "/usr/lib64/libunistring.so.5.0.0",
+          "sha256": "b86e3b58a33b63d4a726321a80d3108afbe2516fb60906e7d367638cd4aac0ae",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libevent-2.1.so.7": {
+          "path": "/usr/lib64/libevent-2.1.so.7.0.2",
+          "sha256": "71cb4551cd06381c5b9a1293e1c05795f74430b241c79429f46c4041dd39bddb",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libsasl2.so.3": {
+          "path": "/usr/lib64/libsasl2.so.3.0.0",
+          "sha256": "c3b71cac51726021dff173eeb6818c0ca433b848712241f8bb23a2de909d71cd",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libfido2.so.1": {
+          "path": "/usr/lib64/libfido2.so.1.17.0",
+          "sha256": "9e02e8dc3aace99e8c26f0f38a4176dd791c5f510ba17c6b96351aff2a2692d4",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libkrb5.so.3": {
+          "path": "/usr/lib64/libkrb5.so.3.3",
+          "sha256": "71f562f06f3d280fa9bc75d0e45ddd55cdef33f5b46ee04e80a5c519fdd9a1a8",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libk5crypto.so.3": {
+          "path": "/usr/lib64/libk5crypto.so.3.1",
+          "sha256": "f0213a463994a57b83eb4f74fced53b3ab1cd5156441dcddbef04b7ec3f59f57",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libcom_err.so.2": {
+          "path": "/usr/lib64/libcom_err.so.2.1",
+          "sha256": "30f6b8553e9258559a5f855baad770ed3dd8bd75fd4699dc201adbc817cc2655",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libkrb5support.so.0": {
+          "path": "/usr/lib64/libkrb5support.so.0.1",
+          "sha256": "ba565845c5aff5942d38551d1d09ad7fe7e598ad6388cc6cd05e3f5fafdcd661",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libkeyutils.so.1": {
+          "path": "/usr/lib64/libkeyutils.so.1.10",
+          "sha256": "4510f6eff39786750063968cc2a8e33dab016f1c9fcb07a261b4c0498a8a14b1",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libresolv.so.2": {
+          "path": "/usr/lib64/libresolv.so.2",
+          "sha256": "223afa9524600d6498e8ce84f7de7e40fb9e0c5a172323930c3b54e1b8c8b558",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libcrypt.so.2": {
+          "path": "/usr/lib64/libcrypt.so.2.0.0",
+          "sha256": "3def349e1f780fff5def242c6dc9f3f23d3653dfd1ef125820c97a1c5c029330",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libcbor.so.0.14": {
+          "path": "/usr/lib64/libcbor.so.0.14.0",
+          "sha256": "69f62c346c3ae9cb1e586a1ae0eef1535821a43a81f5992facbeb50377576fdb",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libudev.so.1": {
+          "path": "/usr/lib64/libudev.so.1.7.15",
+          "sha256": "89a9fcb3c1f8ebd503cf449d9032a248f5ffbeb4e0dd253bc2c4afa841bf81ae",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libselinux.so.1": {
+          "path": "/usr/lib64/libselinux.so.1",
+          "sha256": "41579067440ce593b606999241a6343db867e4c9c3e2b6e1e96348ab6a9cab75",
+          "variants": [
+            "core",
+            "archive"
+          ]
+        },
+        "libpthread.so.0": {
+          "path": "/usr/lib64/libpthread.so.0",
+          "sha256": "12a88f25d57b34bcd1caaec54aec38fa863ec033133724b2007f240246ab8cee",
+          "variants": [
+            "archive"
+          ]
+        },
+        "librt.so.1": {
+          "path": "/usr/lib64/librt.so.1",
+          "sha256": "a18b893c8a55110f6fd9b4f66b649588a60d4037d956f618edff3e9a9f3302cd",
+          "variants": [
+            "archive"
+          ]
+        },
+        "libdl.so.2": {
+          "path": "/usr/lib64/libdl.so.2",
+          "sha256": "e6ca06356c195e4b849206c36298f112f069e625dcb43d95a1bf903cb6659638",
+          "variants": [
+            "archive"
+          ]
+        }
+      },
+      "scope": "Resolved ELF dependencies in both builds. Paths are relative to each target root. Explicitly loaded integrations are separate."
+    },
+    "debian": {
+      "version": "13.8",
+      "codename": "trixie",
+      "release_date": "2026-11-21",
+      "inrelease_sha256": "bfacad4ca61899ce20d4a0d439f29339f66541561b67506364efb88e27dee870",
+      "packages_xz_sha256": "5b9a010e6730e4019e90fcb81c92ad59f061955890d691b7d111637d3f8d3dab",
+      "checked_packages": 162,
+      "inventory_sha256": "8db7eef2b73bd791e5b2bd476d4875695b6442e3298e6e35d8e61015f39a5db6"
+    },
+    "fedora_x86_64": {
+      "files": 60,
+      "sha256sums_sha256": "32662c77bbec9a23f33dba83a65e1ddc92b401459cbc0008514f76b40d3e7481"
+    },
+    "fedora_guest": {
+      "files": 31,
+      "sha256sums_sha256": "dacb4084a0e11a67dbb5c4837967fffe0212025030b3c116228a35400fc4c126"
+    },
+    "git_tree": "1c4d931c34098e457e50408f7bac693ab83d82c3",
+    "native_source_tree": "bab6f7b91bc1c52751c099045f3177a4a554c73f",
+    "build_tools_tree": "c88424e0fbe435778f93032894b47323ca71ee1f",
+    "scripts_tree": "798082b6b51b762ba5374324051e3a3ba2e80539",
+    "python_lock_sha256": "9de793814ec0f9d5e0b2584dd7be9ef80034a26fdc0d172acda4d800215bf0e7"
+  },
+  "packages": {
+    "ghimera-1.0.0-rc.1-linux-aarch64-fedora45-core.tar.gz": {
+      "machine": "aarch64",
+      "bytes": 7154412,
+      "package_sha256": "6fabd445c7a3e5b6b95b3e8f78cf9358f0c25183db4138c82325557241c0cb7d",
+      "binary_sha256": "e3185bead6bd4959ba15755ce1d1ac0baa809faac1fd8c2b467676e0c4b03ae4",
+      "manifest_sha256": "c98bdae561ca15bb7a73ece845afad1235b1f4f8541014d2026be325eb698487",
+      "library_sha256": {
+        "lib/libminizip.so.1": "00e70f2157193c7ac5ec6ddb728704ee07e4bc4be91a704034a9c4a61317c07b"
+      },
+      "files": 16,
+      "distribution": "fedora45",
+      "variant": "core",
+      "native_runtime_only": true,
+      "verified_builds": 2,
+      "compiler": "GNU 16.2.1",
+      "cmake": "4.3.0",
+      "options": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_TESTING": "OFF",
+        "CMAKE_GENERATOR": "Ninja",
+        "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG",
+        "GHN_IMPERSONATE": "OFF",
+        "GHN_TOKENIZERS": "OFF",
+        "GHN_ONNX": "OFF",
+        "GHN_PARQUET": "OFF",
+        "GHN_ZSTD": "OFF",
+        "GHN_SANITIZE": "OFF"
+      }
+    },
+    "ghimera-1.0.0-rc.1-linux-aarch64-fedora45-archive.tar.gz": {
+      "machine": "aarch64",
+      "bytes": 28655983,
+      "package_sha256": "8794627e94165c84582bf80a1a1b4eac14c0231f2bbaea7fb12be05cd3f09e09",
+      "binary_sha256": "4062102241f7311dfeb282a294e6f83235fe1e93567b81def364eee8b76ecd28",
+      "manifest_sha256": "1a3eaaf400c3ce9e624154b142cd648d2aa9d383794752ff70579752a29d1b09",
+      "library_sha256": {
+        "lib/libarrow.so.2500": "3b43c78709dcbb480feffa63cb860fd8390dab3c7cbe578489514d14be5161ad",
+        "lib/libminizip.so.1": "00e70f2157193c7ac5ec6ddb728704ee07e4bc4be91a704034a9c4a61317c07b",
+        "lib/libparquet.so.2500": "ed1dd2bef16e399dab849d6f3f461f273b116379dfd786fefdde29322ec46db8"
+      },
+      "files": 20,
+      "distribution": "fedora45",
+      "variant": "archive",
+      "native_runtime_only": true,
+      "verified_builds": 2,
+      "compiler": "GNU 16.2.1",
+      "cmake": "4.3.0",
+      "options": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_TESTING": "ON",
+        "CMAKE_GENERATOR": "Ninja",
+        "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG",
+        "GHN_IMPERSONATE": "OFF",
+        "GHN_TOKENIZERS": "OFF",
+        "GHN_ONNX": "OFF",
+        "GHN_PARQUET": "ON",
+        "GHN_ZSTD": "ON",
+        "GHN_SANITIZE": "OFF"
+      },
+      "second_BUILD_TESTING": "OFF"
+    },
+    "ghimera-1.0.0-rc.1-linux-x86_64-fedora45-core.tar.gz": {
+      "machine": "x86_64",
+      "bytes": 7348740,
+      "package_sha256": "ed19adec9c61177336b87447bafb3b852aedbefeb8569343b33e376c5eae1de9",
+      "binary_sha256": "b8f1ab46f57ec713cd4ee82dec6b22c26f78c779b22fccea4c14dba980e63750",
+      "manifest_sha256": "7c1798f4acd8e4f2cda3ef18f4724be11bb8bebb2f8a7aa3de8c780867e21eb3",
+      "library_sha256": {
+        "lib/libminizip.so.1": "1dffeed7aa4676af7b19878a0e09aee998a82ac323f31405c6dba58129fb291f"
+      },
+      "files": 16,
+      "distribution": "fedora45",
+      "variant": "core",
+      "native_runtime_only": true,
+      "verified_builds": 2,
+      "compiler": "Clang 23.1.8",
+      "cmake": "4.3.0",
+      "options": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_TESTING": "ON",
+        "CMAKE_GENERATOR": "Ninja",
+        "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG",
+        "GHN_IMPERSONATE": "OFF",
+        "GHN_TOKENIZERS": "OFF",
+        "GHN_ONNX": "OFF",
+        "GHN_PARQUET": "OFF",
+        "GHN_ZSTD": "OFF",
+        "GHN_SANITIZE": "OFF"
+      }
+    },
+    "ghimera-1.0.0-rc.1-linux-x86_64-fedora45-archive.tar.gz": {
+      "machine": "x86_64",
+      "bytes": 30207944,
+      "package_sha256": "2ec3ed9f6ba0ea3de8837dd22328dbfb53ed0f5426ce759e0aa08e2bb7db77fb",
+      "binary_sha256": "499715010b441aa2620ade8fce69983b82a15ecbeb69960021a638f3652f589e",
+      "manifest_sha256": "eefa5b6d753aad2d3e811c5c17fea6ea429abc72ba0d0a614eec799c82c11127",
+      "library_sha256": {
+        "lib/libarrow.so.2500": "98eeddf7743c060b670ed0288419e135540584e73727f21ae05179da73c7cfe0",
+        "lib/libminizip.so.1": "1dffeed7aa4676af7b19878a0e09aee998a82ac323f31405c6dba58129fb291f",
+        "lib/libparquet.so.2500": "e156e75ab78dca976d8788021de8ae2f4b0119f40d81e7cd7e52b3df47653915"
+      },
+      "files": 20,
+      "distribution": "fedora45",
+      "variant": "archive",
+      "native_runtime_only": true,
+      "verified_builds": 2,
+      "compiler": "Clang 23.1.8",
+      "cmake": "4.3.0",
+      "options": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_TESTING": "ON",
+        "CMAKE_GENERATOR": "Ninja",
+        "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG",
+        "GHN_IMPERSONATE": "OFF",
+        "GHN_TOKENIZERS": "OFF",
+        "GHN_ONNX": "OFF",
+        "GHN_PARQUET": "ON",
+        "GHN_ZSTD": "ON",
+        "GHN_SANITIZE": "OFF"
+      }
+    },
+    "ghimera-1.0.0-rc.1-linux-aarch64-debian13-core.tar.gz": {
+      "machine": "aarch64",
+      "bytes": 7369085,
+      "package_sha256": "f4ac3be9ffd51e6b84976172a63526e179171257dca0aa1a9b2f80e0d82a3b7c",
+      "binary_sha256": "6d54d8f78292379637392f1a8c2334109c0da07d1604a47a80f5912dfd2a8ecc",
+      "manifest_sha256": "336b67e3e280444b377f2f9e21d6f4b8c6e520dd4f36c7bc4716c88987ae2c3a",
+      "library_sha256": {
+        "lib/libminizip.so.1": "0e8e53123960e36b8e8e8d1a8321c0326634ad4df527ae3d08819d7a0a87c644"
+      },
+      "files": 16,
+      "distribution": "debian13",
+      "variant": "core",
+      "native_runtime_only": true,
+      "verified_builds": 2,
+      "compiler": "GNU 14.2.0",
+      "cmake": "3.31.6",
+      "options": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_TESTING": "OFF",
+        "CMAKE_GENERATOR": "Ninja",
+        "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG",
+        "GHN_IMPERSONATE": "OFF",
+        "GHN_TOKENIZERS": "OFF",
+        "GHN_ONNX": "OFF",
+        "GHN_PARQUET": "OFF",
+        "GHN_ZSTD": "OFF",
+        "GHN_SANITIZE": "OFF"
+      }
+    },
+    "ghimera-1.0.0-rc.1-linux-aarch64-debian13-archive.tar.gz": {
+      "machine": "aarch64",
+      "bytes": 28868342,
+      "package_sha256": "f58e546ce7c4d4e14caf368864313e59cef32650b6b5806acca27582e25237cb",
+      "binary_sha256": "a0f374f50deb4e02d95dd709b182f3914763ad6a01be46d8b24fe6ed83490192",
+      "manifest_sha256": "4b03f34beee3136b64dfccac7aab9226996237c5dcaff4896d676d54d9b63d87",
+      "library_sha256": {
+        "lib/libarrow.so.2500": "3b43c78709dcbb480feffa63cb860fd8390dab3c7cbe578489514d14be5161ad",
+        "lib/libminizip.so.1": "0e8e53123960e36b8e8e8d1a8321c0326634ad4df527ae3d08819d7a0a87c644",
+        "lib/libparquet.so.2500": "ed1dd2bef16e399dab849d6f3f461f273b116379dfd786fefdde29322ec46db8"
+      },
+      "files": 20,
+      "distribution": "debian13",
+      "variant": "archive",
+      "native_runtime_only": true,
+      "verified_builds": 2,
+      "compiler": "GNU 14.2.0",
+      "cmake": "3.31.6",
+      "options": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_TESTING": "OFF",
+        "CMAKE_GENERATOR": "Ninja",
+        "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG",
+        "GHN_IMPERSONATE": "OFF",
+        "GHN_TOKENIZERS": "OFF",
+        "GHN_ONNX": "OFF",
+        "GHN_PARQUET": "ON",
+        "GHN_ZSTD": "ON",
+        "GHN_SANITIZE": "OFF"
+      }
+    }
+  },
+  "python_compatibility": {
+    "entry_points": [
+      "ghimera",
+      "ghimera-delivery",
+      "ghimera-service",
+      "ghimera-watch"
+    ],
+    "revision": "685ffbbedb970f2ad583a09a189602b407a3bce8",
+    "sha256": {
+      "ghimera-1.0.0rc1-py3-none-any.whl": "e821e52bcf09b233b0e20c05d4b02b18a2e60642818b390d67ebb0c9410a7cd2",
+      "ghimera-1.0.0rc1.tar.gz": "d3f945afb9916be18bb04100067c757c46932dc81998775846232acb6459baa6"
+    },
+    "source_date_epoch": "1798478044",
+    "version": "1.0.0rc1",
+    "watch_sha256": "4f374cbcb47747cbc1e8ef34ce412e9c6ba8c32b298782a151db049365d2c073"
+  },
+  "sha256": {
+    "examples/archives/jsonl-zstd/a/news/archive/v1/complete/8853665568041909c37d194b2e3b274fbbe57d62f653652b1223e0a3f48462f5.json": "8853665568041909c37d194b2e3b274fbbe57d62f653652b1223e0a3f48462f5",
+    "examples/archives/jsonl-zstd/a/news/archive/v1/tables/63b3c84e636d1fdfa1a6bda8e27b887cf14d9511af33fc85a53848b9a7a5d00d.jsonl.zst": "63b3c84e636d1fdfa1a6bda8e27b887cf14d9511af33fc85a53848b9a7a5d00d",
+    "examples/archives/jsonl-zstd/a/news/complete/00000000000000000001.json": "81991b018227cd2ab41e6ff50d4a13c230d0c6ce234e985413cbcbab008c40aa",
+    "examples/archives/jsonl-zstd/a/news/complete/00000000000000000002.json": "c45e9051c98f8171277f53e10f839da6f61a9e8ac95ab15de152539c2fdc101d",
+    "examples/archives/jsonl-zstd/a/news/complete/00000000000000000003.json": "2604622792700d47434d0461750ede04e4afd6074041f00b4caaebe149e086ec",
+    "examples/archives/jsonl-zstd/a/news/objects/8d/8d52c0481af0fd580aef774026dea7be3085770aeef582b4b027205b55e4c80f": "8d52c0481af0fd580aef774026dea7be3085770aeef582b4b027205b55e4c80f",
+    "examples/archives/jsonl-zstd/a/news/objects/9d/9d0f10e8839f899f0c185fe5ff9f759f48460d90acc16af784271c690c6eb7aa": "9d0f10e8839f899f0c185fe5ff9f759f48460d90acc16af784271c690c6eb7aa",
+    "examples/archives/jsonl-zstd/a/news/objects/b4/b41bb2c1fd457192778213a16761885028278e1f703dd2815319aa162f653757": "b41bb2c1fd457192778213a16761885028278e1f703dd2815319aa162f653757",
+    "examples/archives/jsonl-zstd/a/news/objects/dc/dcc66ee35084d36e195c1b3bfa45ba55d67b59b16b920c814cb7da8c2ec01c2c": "dcc66ee35084d36e195c1b3bfa45ba55d67b59b16b920c814cb7da8c2ec01c2c",
+    "examples/archives/jsonl-zstd/a/news/objects/f0/f098a2c3a51db45f803e7ad3fba6359f9db43b55c6931464b3601b33fae503fe": "f098a2c3a51db45f803e7ad3fba6359f9db43b55c6931464b3601b33fae503fe",
+    "examples/archives/jsonl-zstd/a/news/objects/f9/f929fc86319f173b2c856c67b77b41f73e55251ef9f0933d304df08e153bfc82": "f929fc86319f173b2c856c67b77b41f73e55251ef9f0933d304df08e153bfc82",
+    "examples/archives/jsonl-zstd/a/news/producer.json": "b8f70649488d6436985fe9f352fc52b0b0f2cb63f33238d7bd188313520ef923",
+    "examples/archives/parquet-zstd/a/news/archive/v1/complete/47758f07494c6a29a963baf7d06b1316e927657393c59b0a6fb6f46b1a1acb57.json": "47758f07494c6a29a963baf7d06b1316e927657393c59b0a6fb6f46b1a1acb57",
+    "examples/archives/parquet-zstd/a/news/archive/v1/tables/b1291b28fe96841cda127a70a0934a74b98e3f01891c65360b3f2c122201d02d.parquet": "b1291b28fe96841cda127a70a0934a74b98e3f01891c65360b3f2c122201d02d",
+    "examples/archives/parquet-zstd/a/news/complete/00000000000000000001.json": "b0aee384da0c9a408c6ca6d60de52082931bc9587823148f2cf69b719f9d5910",
+    "examples/archives/parquet-zstd/a/news/complete/00000000000000000002.json": "0e2a09533d0e41067951fdbd2b89629e7b26f8ea6e8d2ad83fd844b0ba94b725",
+    "examples/archives/parquet-zstd/a/news/complete/00000000000000000003.json": "180f4fb3ebc65ff3bb8209d7240f90611a285ce61ff2b1a275faddbe715dad02",
+    "examples/archives/parquet-zstd/a/news/objects/26/26c263a1528bf1d586be0df6420ea63f0b89e81529d814ee3670f3b0705407ea": "26c263a1528bf1d586be0df6420ea63f0b89e81529d814ee3670f3b0705407ea",
+    "examples/archives/parquet-zstd/a/news/objects/9f/9fa9765e680a28847ea0eac822bcc15e2480083e36477bada32fec197ad910f2": "9fa9765e680a28847ea0eac822bcc15e2480083e36477bada32fec197ad910f2",
+    "examples/archives/parquet-zstd/a/news/objects/b4/b41bb2c1fd457192778213a16761885028278e1f703dd2815319aa162f653757": "b41bb2c1fd457192778213a16761885028278e1f703dd2815319aa162f653757",
+    "examples/archives/parquet-zstd/a/news/objects/dc/dcc66ee35084d36e195c1b3bfa45ba55d67b59b16b920c814cb7da8c2ec01c2c": "dcc66ee35084d36e195c1b3bfa45ba55d67b59b16b920c814cb7da8c2ec01c2c",
+    "examples/archives/parquet-zstd/a/news/objects/f0/f098a2c3a51db45f803e7ad3fba6359f9db43b55c6931464b3601b33fae503fe": "f098a2c3a51db45f803e7ad3fba6359f9db43b55c6931464b3601b33fae503fe",
+    "examples/archives/parquet-zstd/a/news/objects/fb/fbec9931c16884cab27c10a461474111cfb52a344f41bcf21d3aa4ae4f99732e": "fbec9931c16884cab27c10a461474111cfb52a344f41bcf21d3aa4ae4f99732e",
+    "examples/archives/parquet-zstd/a/news/producer.json": "f723b563741fcf466b5bd565f0a73b6c454911a0f07712c96c7c06d35d195652",
+    "examples/archives/publication.json": "68298d8ce02ee6b26411339c296efc489b6c141cef536c9a5c0143d9b3c96369",
+    "examples/watches/harbour.toml": "d4246fb795f287dc97827ac2b0f549b6aa6b12929c5c4b851448d9beb0e066c6",
+    "examples/watches/journal.toml": "3d5fbc63312896d352b30ccbbbc06ee5232ec3ad43e936ad6d6cb751f6427bf8",
+    "examples/watches/owner-post.toml": "9b9c8f3a7185906442906a8bbe99ec10386e6ecebb5ce57f9da306a28e28efbf",
+    "ghimera-1.0.0-rc.1-linux-aarch64-debian13-archive.tar.gz": "f58e546ce7c4d4e14caf368864313e59cef32650b6b5806acca27582e25237cb",
+    "ghimera-1.0.0-rc.1-linux-aarch64-debian13-core.tar.gz": "f4ac3be9ffd51e6b84976172a63526e179171257dca0aa1a9b2f80e0d82a3b7c",
+    "ghimera-1.0.0-rc.1-linux-aarch64-fedora45-archive.tar.gz": "8794627e94165c84582bf80a1a1b4eac14c0231f2bbaea7fb12be05cd3f09e09",
+    "ghimera-1.0.0-rc.1-linux-aarch64-fedora45-core.tar.gz": "6fabd445c7a3e5b6b95b3e8f78cf9358f0c25183db4138c82325557241c0cb7d",
+    "ghimera-1.0.0-rc.1-linux-x86_64-fedora45-archive.tar.gz": "2ec3ed9f6ba0ea3de8837dd22328dbfb53ed0f5426ce759e0aa08e2bb7db77fb",
+    "ghimera-1.0.0-rc.1-linux-x86_64-fedora45-core.tar.gz": "ed19adec9c61177336b87447bafb3b852aedbefeb8569343b33e376c5eae1de9",
+    "ghimera-1.0.0rc1-py3-none-any.whl": "e821e52bcf09b233b0e20c05d4b02b18a2e60642818b390d67ebb0c9410a7cd2",
+    "ghimera-1.0.0rc1.tar.gz": "d3f945afb9916be18bb04100067c757c46932dc81998775846232acb6459baa6",
+    "inputs/debian13-arm64.tsv": "8db7eef2b73bd791e5b2bd476d4875695b6442e3298e6e35d8e61015f39a5db6",
+    "inputs/fedora45-guest.sha256": "dacb4084a0e11a67dbb5c4837967fffe0212025030b3c116228a35400fc4c126",
+    "inputs/fedora45-x86_64.sha256": "32662c77bbec9a23f33dba83a65e1ddc92b401459cbc0008514f76b40d3e7481",
+    "notices/LICENSE": "490d25b3cb4427b5947a8a88e604da1882485e673ab31d570b2d0bfb51f6850c",
+    "notices/minizip-debian-13.txt": "9e5b96d63773a5d177ba264254390f792be07e41748ebd94730981c6cac31cc6",
+    "notices/minizip-ng-4.1.0.txt": "675181c03fc1302a1c8554c00f7be9bb420c5dbc9dcc2013433cec144413de03",
+    "notices/tomlplusplus-3.4.0.txt": "529bc3900a9571e49db285b0df432397e70b881cc3bf48de6667ae74ff4b06d8",
+    "verification/check-network.sh": "4597cdbe3d0b4b3c5668c9fb1af8478fc9e130840ab3336a35603d42104400a6",
+    "verification/check-offline.py": "a0586e904b2fb87f1e88b54b935d19ce20e5f407456d6aa6974727962a32a6af",
+    "verification/check-steps.py": "719e1e9fbc6a69418db9ffdc63c3a98d3165ab804040707bca35b4f94c1676a2",
+    "verification/examples.json": "5133b26e2c4820c0003a1fc9f7bf53d4f25e5c02c8aa9e4b0f6f546014d3019b"
+  },
+  "watch_examples": {
+    "harbour": {
+      "sha256": "d4246fb795f287dc97827ac2b0f549b6aa6b12929c5c4b851448d9beb0e066c6",
+      "effective_sha256": "aded56a1a9bcea5780d651d97253ac5eff19dcc22943f4e7e101d83f455c2ade",
+      "canonical_schema": "ghimera.watch/2",
+      "sites": [
+        "harbour.daily"
+      ]
+    },
+    "journal": {
+      "sha256": "3d5fbc63312896d352b30ccbbbc06ee5232ec3ad43e936ad6d6cb751f6427bf8",
+      "effective_sha256": "0d97ae9a67263051fcabeaefb7cd9c460dd831e93ece489332ed8dd2a62bc2dd",
+      "canonical_schema": "ghimera.watch/2",
+      "sites": [
+        "journal"
+      ]
+    },
+    "owner-post": {
+      "sha256": "9b9c8f3a7185906442906a8bbe99ec10386e6ecebb5ce57f9da306a28e28efbf",
+      "effective_sha256": "8f8c9482bc93a81a5a8430675bb21bace7954e2f716a4101e9b16084d8013655",
+      "canonical_schema": "ghimera.watch/2",
+      "sites": [
+        "section"
+      ]
+    }
+  },
+  "operator_examples": {
+    "polars": "1.37.1",
+    "zstandard": "*** Zstandard CLI (64-bit) v1.6.0, by Yann Collet ***",
+    "streams": {
+      "jsonl-zstd/a/news": {
+        "seal": "8853665568041909c37d194b2e3b274fbbe57d62f653652b1223e0a3f48462f5",
+        "installation": "3381070c4cbd2c524eb7a0fce482ed377d895dd96e2328fe4bb13e454939ff07",
+        "rows": 3,
+        "originals": 3,
+        "json_sha256": "194a00aa5c43e1acd10110cf7ba2632d0d937879049f8fb5abd56bbf86815933",
+        "expanded_bytes": 4820
+      },
+      "parquet-zstd/a/news": {
+        "seal": "47758f07494c6a29a963baf7d06b1316e927657393c59b0a6fb6f46b1a1acb57",
+        "installation": "fbd702b5fa9de3d42bcbc70548eaf0ed4031207207987a0f1d0f2d9aa91ede37",
+        "rows": 3,
+        "originals": 3,
+        "json_sha256": "a710a9ec689cb675a7bc5f0bf1e3507ed15f587f3f3323e609ac233348ae347b",
+        "expanded_bytes": 4820
+      }
+    }
+  }
+}

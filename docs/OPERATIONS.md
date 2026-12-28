@@ -817,6 +817,53 @@ has compatible payloads. Check the reader tables below as well. Keep all evidenc
 permissions through the [rollback procedure](PRODUCTION.md). Never submit a
 replacement job to clear an existing reservation.
 
+## Upgrade an existing installation with private delivery
+
+Verify the service account, the actual command and its recorded approval
+digests. Keep the prior executable and service file. Use a versioned
+installation directory and a reversible service override per writer.
+Preflight every existing watch with the same names, source allowlist,
+worker binding and private origin policy. Preserve source names in saved
+state even when the [reader type](READERS.md) has a more general name.
+
+A receiver that validates a private record schema may still require its
+existing shipper. Preserve that contract and its current receipt locations
+until an independently approved [migration](PUBLICATION.md) succeeds.
+Do not run a second sender on that spool. Keep rejected batches under
+their original keys with the refusal and receipt available for review.
+An individual rejected batch and a healthy controller can coexist.
+Check sender outcomes as well as controller health.
+
+On RC1 also inspect extraction refusals on completed runs. For board
+articles, a whitespace-only nickname may cause an entire conversation
+to be refused at `author.name`. Preserve the refusal for recovery under
+the existing approvals. See the [board extraction finding](MILESTONE-14A.md#board-extraction-finding).
+For a recipient refusal at `watch.links`, check for [Unicode whitespace](MILESTONE-14A.md#link-validation-finding)
+in the hostname. Do not modify a sealed batch to make it validate.
+
+For a file-based inbox, compare the configured allowlist, recorded terms
+and host coverage for on-demand requests. A robots decision alone cannot
+supply native terms coverage. If the deployment relies on a Python
+interface, install its matching [compatibility distribution](PRODUCTION.md#python-compatibility-distribution)
+separately. Compare worker operations before activation. Do not import
+neighboring collector grants to make a preflight pass.
+
+Follow [upgrade and rollback](PRODUCTION.md#upgrade-and-roll-back) one
+service at a time. Rehearse on an isolated copy. Drain and pause the
+matching sender, checkpoint the old writer, verify the quiescent backup
+and start a single writer. Verify the executable digest, watch states,
+revisions and any resumed job IDs. Use the service's private socket.
+
+```sh
+curl -q --noproxy '*' -fsS --unix-socket "$socket" http://localhost/health
+ghimera-native profiles api "$socket" /v1/operations
+```
+
+Restore the original sender schedule. Match the next receipt, byte count
+and digest to a confirmed delivery. Verify restart settings and ownership
+before switching another service. On rollback, account for every effect
+since the snapshot. Keep the older writer fenced through the checks below.
+
 ## Roll back reader state
 
 The native writer upgrades the five owner-post and channel queue tables in

@@ -66,11 +66,12 @@ A receiving system can verify approved batches offline without collector
 SQLite files. Database design and enrichment belong to that platform.
 
 [Milestone 14](docs/COLLECTION-COVERAGE-PLAN.md#milestone-14--qualify-sustained-delivery-on-deployment-hardware)
-is the last stage of the current roadmap. Follow the
-[14A engineering goal](docs/MILESTONE-14A-GOAL.md) to finish the software.
-Once the [engineering criteria](docs/COLLECTION-COVERAGE-PLAN.md#how-to-finish-the-modernization)
-pass, designate the tested packages **Ghimera 1.0.0 RC1** locally.
-Use the same packages for [live qualification in 14B](docs/COLLECTION-COVERAGE-PLAN.md#live-qualification-of-ghimera-100-rc1).
+is the last stage of the current roadmap. The
+[14A assessment](docs/MILESTONE-14A.md) records the engineering checks
+for **Ghimera 1.0.0 RC1**. Match the retained packages against the
+[local manifest](docs/MILESTONE-14A-RC1.json). Only the tested bytes
+are candidates for [live qualification in 14B](docs/MILESTONE-14B.md).
+That trial requires separate approval.
 Use the [archive runbook](docs/ARCHIVE.md) to configure native Zstandard
 JSON Lines or Parquet and verified local deletion. Keep
 original files byte-exact. Bound the working set on every collector and
@@ -350,7 +351,8 @@ service, endurance tests, recovery, regression budgets and sanitizers. The
 [Milestone 6 assessment](docs/MILESTONE-6.md) explains the optional native integrations.
 The [Milestone 12 reference](docs/MILESTONE-12-RESULTS.json) and
 [Milestone 13 measurements](docs/MILESTONE-13-RESULTS.json) pin the tested
-binaries and inventories. Read measured durations separately from projections.
+binaries and inventories. The [14A results](docs/MILESTONE-14A-RESULTS.json)
+identify the candidate and report short trials separately from projections.
 
 ## The 192 capabilities
 

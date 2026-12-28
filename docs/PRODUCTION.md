@@ -141,7 +141,11 @@ To build the archive variant, also export `GHIMERA_X86_ARROW` pointing
 at the matching x86-64 SDK and `GHIMERA_ARROW_NOTICES` as above. Keep
 host and target libraries separate. On a host with high 48-bit mappings
 the emulation launcher chooses a guest base to keep addresses within the
-x86-64 user range. This affects only the test harness.
+x86-64 user range. When checking an extracted tarball outside the
+launcher, repeat the host check in [the cross-build script](../native/tools/build-x86_64.sh).
+Use its `QEMU_GUEST_BASE=0x800000000000` setting for that user-mode
+emulator when the check matches. This setting is unnecessary on native
+x86-64 Linux and in a full-system guest.
 
 The target archive is `gate-work/check-x86/package.tar.gz`. It contains
 the installed x86-64 executable, target libraries, settings, units, schemas
