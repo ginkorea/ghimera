@@ -47,6 +47,7 @@ struct Got;
 struct Conversation;
 struct EventRecord;
 struct PublisherCommentPage;
+struct PageFrontier;
 struct Extracted;
 struct CopyMatch;
 struct OwnerPostLead;
@@ -159,8 +160,8 @@ private:
     using RobotsEntry = RobotsCache::Entry;
     static std::pair<std::string, std::string> robots_record(const Site& site, const Got& got);
     void site(Run& run, const Site& site);
-    void discover_publisher_site(Run& run, const Site& site);
-    bool reserve_publisher_request(Run& run, const Site& site, bool discovery);
+    PageFrontier discover_pages(Run&, const Site&, const ForumAdapter*, bool discovery_only = false);
+    bool reserve_page_request(Run& run, const Site& site, bool discovery);
     bool reserve_request_item(const std::string& run_id, const std::string& key);
     json::Value ground_site(Run& run, const Site& site, const std::string& trigger);
     void flush(Run& run);
@@ -195,7 +196,7 @@ private:
     void name_copy(Run& run, const CopyMatch& copy, const std::string& url);
     void queue_linked(Run& run, const Site& site, const std::string& key, const std::string& url,
                       const std::vector<std::string>& links);
-    int discover_publisher_sitemaps(Run& run, const Site& site, const std::vector<std::string>& roots, int page_limit);
+    int discover_sitemaps(Run& run, const Site& site, const std::vector<std::string>& roots, int page_limit);
     Got get(Run& run, const Site& site, const std::string& url,
             const std::vector<std::pair<std::string, std::string>>& headers, bool cited = false,
             std::FILE* output = nullptr, long long media_cap = 0, ResponseBodySink* body_sink = nullptr,

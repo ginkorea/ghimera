@@ -369,7 +369,7 @@ void Comments::read_publisher_comment_pages(Run& run, const Site& site, int& ite
             postpone();
             continue;
         }
-        if (!engine_.reserve_publisher_request(run, site, false)) return;
+        if (!engine_.reserve_page_request(run, site, false)) return;
         engine_.state_.control_set("publisher_comment_turn:" + spec.watch_id, site.site_id, "article");
         ++requested;
         --page_room;

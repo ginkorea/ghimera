@@ -41,6 +41,7 @@
 #include "comments.hpp"
 #include "page_collector.hpp"
 #include "page_reader.hpp"
+#include "page_frontier.hpp"
 #include "revisit.hpp"
 #include "page_revisits.hpp"
 #include "ability_context.hpp"
@@ -157,7 +158,7 @@ std::pair<std::string, std::string> Runner::robots_record(const Site& site, cons
     return {"allowed", ""};
 }
 
-bool Runner::reserve_publisher_request(Run& run, const Site& site, bool discovery) {
+bool Runner::reserve_page_request(Run& run, const Site& site, bool discovery) {
     auto& phase = discovery ? run.discovery : run.articles;
     if (!phase.limit) return true;
     std::lock_guard<std::mutex> guard(phase.mu);
@@ -1070,94 +1071,10 @@ void Runner::site(Run& run, const Site& site) {
     const auto* forum = described ? described.get() :
         site.conversation ? &forum_adapter(site.conversation->dialect) : nullptr;
     const Spec& spec = run.spec;
-    std::vector<std::function<void()>> checkpoints;
-    bool complete = true;
-    std::vector<State::PublisherLead> cands;
-    const bool has_index = std::any_of(site.seeds.begin(), site.seeds.end(),
-                                      [](const auto& seed) { return seed.kind == "index"; });
-    const bool mixed_index = has_index && std::any_of(site.seeds.begin(), site.seeds.end(),
-        [](const auto& seed) { return seed.kind == "item" || seed.kind == "list" || seed.lists_entries(); });
-    const bool article_feeds = !forum && !site.message_rows &&
-        std::any_of(site.seeds.begin(), site.seeds.end(), [](const auto& seed) { return seed.lists_entries(); });
-    const bool forum_board = forum &&
-        std::any_of(site.seeds.begin(), site.seeds.end(), [](const auto& seed) { return seed.kind == "list"; });
-    const auto seeded = [&](const char* kind) {
-        return std::any_of(site.seeds.begin(), site.seeds.end(), [&](const auto& seed) { return seed.kind == kind; });
-    };
-    const bool sitemaps = !spec.publisher_articles && seeded("sitemap");
-    const bool durable_discovery = !spec.publisher_articles &&
-        (site.dynamic || site.discovery_depth || mixed_index || article_feeds || forum_board || sitemaps || seeded("search") || !site.read_linked.empty() || site.references);
-    const std::optional<bool> index_first = mixed_index ?
-        std::optional(state_.index_first(spec.watch_id, site.site_id)) : std::nullopt;
-    if (spec.publisher_articles) {
-        if (!spec.publisher_limits) discover_publisher_site(run, site);
-        else {
-            std::vector<State::PublisherLead> direct;
-            for (const auto& seed : site.seeds)
-                if (seed.kind == "item") {
-                    auto url = publisher_url(seed.url);
-                    if (!url.empty()) direct.emplace_back(std::move(url), "", "");
-                }
-            if (!state_.queue_publisher_leads(spec.watch_id, site.site_id, direct))
-                run.refuse(site.seeds.front().url, "publisher_frontier_full", "draining the saved article frontier");
-        }
-        cands = state_.publisher_leads(spec.watch_id, site.site_id, site.max_items_per_run);
-    } else {
-        int page_limit = site.max_pages_per_run;
-        if (sitemaps && !state_.watch_frontier_full(spec.watch_id, site.site_id)) {
-            std::vector<std::string> roots;
-            for (const auto& seed : site.seeds) if (seed.kind == "sitemap") roots.push_back(publisher_url(seed.url));
-            const bool also_lists = seeded("list") || seeded("feed");
-            int allowance = also_lists ? std::max(1, page_limit / 2) : page_limit;
-            if (site.discovery_depth && page_limit == 1 && also_lists) {
-                const auto scope = "sitemap_turn:" + spec.watch_id;
-                if (state_.control_get(scope, site.site_id) != "sitemap") allowance = 0;
-                state_.control_set(scope, site.site_id, allowance ? "listing" : "sitemap");
-            }
-            page_limit -= discover_publisher_sitemaps(run, site, roots, allowance);
-        }
-        cands = candidates(run, site, checkpoints, complete, page_limit, durable_discovery, index_first, forum);
-        if (durable_discovery) {
-            // A rolling feed or board cannot remove leads after the discovery checkpoint advances.
-            if (complete && !checkpoints.empty() && !(options_.cancelled && options_.cancelled()))
-                state_.transaction([&] { for (const auto& checkpoint : checkpoints) checkpoint(); });
-            checkpoints.clear();
-            // Known discoveries may be acknowledged without spending an article request.
-            const auto limit = mixed_index ? site.max_items_per_run : std::max(500, site.max_items_per_run);
-            cands = discovery_order(state_, spec, site, std::move(cands), limit);
-        }
-    }
-    std::map<std::string, IndexLink> indexed;
-    std::map<std::string, size_t> discovered;
-    if (durable_discovery || has_index)
-        for (size_t i = 0; i < cands.size(); ++i) discovered.emplace(std::get<0>(cands[i]), i);
-    if (has_index) {
-        read_indexes(run, site, forum);
-        if (options_.cancelled && options_.cancelled()) {
-            run.count(site, "index_links_pending", state_.pending_index_count(spec.watch_id, site.site_id, INT_MAX));
-            return;
-        }
-        auto links = state_.pending_index_links(spec.watch_id, site.site_id, site.max_items_per_run);
-        std::vector<std::tuple<std::string, std::string, std::string>> merged;
-        merged.reserve(cands.size() + links.size());
-        const bool prefer_index = index_first.value_or(false);
-        const auto append_ordinary = [&](size_t i) {
-            if (i < cands.size() && !indexed.count(std::get<0>(cands[i]))) merged.push_back(cands[i]);
-        };
-        for (size_t i = 0; i < std::max(cands.size(), links.size()); ++i) {
-            if (!prefer_index) append_ordinary(i);
-            if (i < links.size()) {
-                std::string url = links[i].url;
-                const auto ordinary = discovered.find(url);
-                if (ordinary == discovered.end()) merged.emplace_back(url, "", "");
-                else if (ordinary->second > i || (prefer_index && ordinary->second == i))
-                    merged.push_back(cands[ordinary->second]);
-                indexed.emplace(std::move(url), std::move(links[i]));
-            }
-            if (prefer_index) append_ordinary(i);
-        }
-        cands = std::move(merged);
-    }
+    auto frontier = discover_pages(run, site, forum);
+    if (frontier.interrupted) return;
+    auto& cands = frontier.leads;
+    auto& complete = frontier.complete;
     const auto pending_comments = Comments(*this).resume(visit, cands);
     PageRevisits revisits(visit, forum != nullptr, cands);
     apply_abilities(site, Discovery{visit, cands, revisits});
@@ -1208,7 +1125,7 @@ void Runner::site(Run& run, const Site& site) {
     const auto publisher_delivery = spec.record_source + "_delivery:" + spec.watch_id;
     const bool plain_articles = plain_article_source(spec) && !forum && !site.message_rows;
     const auto article_validators = "article_validators:" + spec.watch_id;
-    const bool publication_hints = spec.publisher_articles || article_feeds;
+    const bool publication_hints = frontier.publication_hints;
     const auto date_scope = publication_discovery_scope(spec);
     const auto parse_hint = [&](const std::string& hint) {
         return spec.publisher_articles ? publisher_date(hint) : parse_date(hint, site.extraction.timezone);
@@ -1223,15 +1140,11 @@ void Runner::site(Run& run, const Site& site) {
     double now = pacer_.now();
     std::set<std::string> done_keys;
     for (const auto& [raw_url, link_text, date_text] : cands) {
-        const auto origin = indexed.find(raw_url);
-        const auto* index = origin == indexed.end() ? nullptr : &origin->second;
-        const bool watch_lead = durable_discovery && discovered.count(raw_url);
+        const auto origin = frontier.indexed.find(raw_url);
+        const auto* index = origin == frontier.indexed.end() ? nullptr : &origin->second;
+        const bool watch_lead = frontier.tracked(raw_url);
         if (watch_lead && site.discovery_depth) restore_origin(state_, spec, site, raw_url, run.coverage);
-        auto finish_lead = [&] {
-            if (index) state_.finish_index_link(spec.watch_id, site.site_id, raw_url);
-            if (watch_lead) finish_discovery(state_, spec, site, raw_url);
-            if (spec.publisher_articles) state_.finish_publisher_lead(spec.watch_id, site.site_id, raw_url);
-        };
+        const auto finish_lead = [&] { frontier.finish(state_, spec, site, raw_url); };
         std::string url = forum ? forum->thread_url(raw_url) : raw_url;
         std::string key = page_item_key(spec, site, url);
         run.coverage.mark(raw_url, "discovered");
@@ -1327,7 +1240,7 @@ void Runner::site(Run& run, const Site& site) {
             if (!known->etag.empty()) headers.emplace_back("If-None-Match", known->etag);
             if (!known->last_modified.empty()) headers.emplace_back("If-Modified-Since", known->last_modified);
         }
-        if (!reserve_publisher_request(run, site, false)) break;
+        if (!reserve_page_request(run, site, false)) break;
         if (paginated_comments) state_.control_set(publisher_comment_turn, site.site_id, "comments");
         ++fetched;
         if (growth != grown.end()) {
@@ -1404,7 +1317,7 @@ void Runner::site(Run& run, const Site& site) {
             } else emit_page(run, site, key, known, revisit, url, link_text, got.response, got, index, nullptr,
                              date_text, publisher_link_refresh, &publisher_comments_room);
             // The item's state and outbox have committed before the frontier is acknowledged.
-            if (!spec.publisher_articles) finish_lead();
+            if (!frontier.settled_with_item()) finish_lead();
         } catch (const BlockedPage&) {
             complete = false;
             ending.refused = "blocked";
@@ -1423,13 +1336,9 @@ void Runner::site(Run& run, const Site& site) {
     if (paginated_comments)
         Comments(*this).read_publisher_comment_pages(run, site, publisher_comments_room, publisher_comment_pages_room,
                                      fetched, publisher_comment_pages_room);
-    if (has_index)
+    if (frontier.has_index)
         run.count(site, "index_links_pending", state_.pending_index_count(spec.watch_id, site.site_id, INT_MAX));
-    if (!(options_.cancelled && options_.cancelled())) {
-        if (!checkpoints.empty() && complete)
-            state_.transaction([&] { for (const auto& checkpoint : checkpoints) checkpoint(); });
-        if (index_first) state_.set_index_first(spec.watch_id, site.site_id, !*index_first);
-    }
+    if (!(options_.cancelled && options_.cancelled())) frontier.commit(state_, spec, site);
     visit.read_seeds();
 }
 
@@ -2166,7 +2075,7 @@ RunResult Runner::run(const Spec& spec, const std::string& run_id) {
                     state_.control_set(phase.kind, spec.watch_id, json::dump(phase.checkpoint(run_id, phase.used.load())));
             });
         };
-        run_phase(run.discovery, [&](const Site& selected) { discover_publisher_site(run, selected); }, false);
+        run_phase(run.discovery, [&](const Site& selected) { discover_pages(run, selected, nullptr, true); }, false);
         run_phase(run.articles, collect, true);
     } else {
         std::atomic<size_t> next{0};

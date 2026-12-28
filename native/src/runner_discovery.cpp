@@ -207,7 +207,7 @@ Runner::candidates(Run& run, const Site& site, std::vector<std::function<void()>
             if (!held->etag.empty()) headers.emplace_back("If-None-Match", held->etag);
             if (!held->last_modified.empty()) headers.emplace_back("If-Modified-Since", held->last_modified);
         }
-        if (!reserve_publisher_request(run, site, true)) break;
+        if (!reserve_page_request(run, site, true)) break;
         if (!q.next_seed.empty()) {
             if (query_pagination) {
                 // Scheduling advances even after a refusal. The retained archive cursor advances only on success.
@@ -520,8 +520,7 @@ void Runner::emit_listing(Run& run, const Site& site, const Seed& seed, const st
     }
 }
 
-int Runner::discover_publisher_sitemaps(Run& run, const Site& site, const std::vector<std::string>& roots,
-                                        int page_limit) {
+int Runner::discover_sitemaps(Run& run, const Site& site, const std::vector<std::string>& roots, int page_limit) {
     if (roots.empty() || !page_limit) return 0;
     const auto& spec = run.spec;
     const auto pass = state_.begin_publisher_sitemaps(spec.watch_id, site.site_id, roots);
@@ -562,7 +561,7 @@ int Runner::discover_publisher_sitemaps(Run& run, const Site& site, const std::v
             if (!work->etag.empty()) headers.emplace_back("If-None-Match", work->etag);
             if (!work->last_modified.empty()) headers.emplace_back("If-Modified-Since", work->last_modified);
         }
-        if (!reserve_publisher_request(run, site, true)) break;
+        if (!reserve_page_request(run, site, true)) break;
         ++attempted;
         run.coverage.mark(work->url, "reader_sitemap");
         auto got = get(run, site, work->url, headers);
@@ -806,44 +805,6 @@ void Runner::read_indexes(Run& run, const Site& site, const ForumAdapter* forum)
             break;
         run.count(site, "index_files_read");
     }
-}
-
-void Runner::discover_publisher_site(Run& run, const Site& site) {
-    const Spec& spec = run.spec;
-    std::vector<std::function<void()>> checkpoints;
-    bool complete = true;
-    int page_limit = site.max_pages_per_run;
-    if (run.discovery.limit) {
-        std::lock_guard<std::mutex> guard(run.discovery.mu);
-        page_limit = std::min(page_limit, run.discovery.allowance.at(site.site_id));
-    }
-    std::vector<std::string> roots;
-    for (const auto& seed : site.seeds)
-        if (seed.kind == "sitemap") roots.push_back(publisher_url(seed.url));
-    std::string next_turn;
-    const auto turn_scope = "publisher_discovery_turn:" + spec.watch_id;
-    if (!roots.empty()) {
-        const bool mixed = std::any_of(site.seeds.begin(), site.seeds.end(), [&](const Seed& seed) {
-            return seed.kind == "list" || seed.kind == "feed" || (seed.kind == "item" && !spec.publisher_limits);
-        });
-        int map_limit = mixed ? page_limit / 2 : page_limit;
-        if (mixed && page_limit == 1) {
-            map_limit = state_.control_get(turn_scope, site.site_id) == "list" ? 0 : 1;
-            next_turn = map_limit ? "list" : "sitemap";
-        }
-        page_limit -= discover_publisher_sitemaps(run, site, roots, map_limit);
-    }
-    auto cands = candidates(run, site, checkpoints, complete, page_limit);
-    const bool saved = state_.queue_publisher_leads(spec.watch_id, site.site_id, cands);
-    if (!saved)
-        run.refuse(site.seeds.front().url, "publisher_frontier_full", "draining the saved article frontier");
-    else if (complete && !(options_.cancelled && options_.cancelled()))
-        state_.transaction([&] {
-            for (const auto& checkpoint : checkpoints)
-                checkpoint();
-        });
-    if (!next_turn.empty() && !(options_.cancelled && options_.cancelled()))
-        state_.control_set(turn_scope, site.site_id, next_turn);
 }
 
 }  // namespace ghn
