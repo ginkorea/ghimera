@@ -6,7 +6,8 @@ python=${GHIMERA_GATE_PYTHON:-$PWD/.venv/bin/python}
 formatter=${CLANG_FORMAT:-clang-format}
 git diff --check "${1:-HEAD}" --
 modules=(
-    scripts/qualify_guest.py scripts/qualify_arm64.py native/tests/guest/arm64_trial.py scripts/verify_native_image.py native/tests/guest_{trial,quota,units}.py
+    scripts/qualify_guest.py scripts/qualify_arm64.py scripts/arm64_window.py native/tests/guest/arm64_{trial,sustained}.py
+    scripts/verify_native_image.py native/tests/guest_{trial,quota,units}.py
     scripts/{capabilities,evidence_pressure,inode_pressure,qualification_portable,qualification_report,recovery_trial,verify_install}.py
     scripts/{sustained,compare_sustained,verify_sustained_inventory,sustained_report,profile_sustained,profile_publication,profile_target,check_sustained_report}.py
     scripts/benchmark_{archive,arrivals,artifacts,audit,confirmation,contention,delegation,handoff,health,history,interleaved,metadata,retained,scheduled,service,storage,turnover,windows,writes}.py

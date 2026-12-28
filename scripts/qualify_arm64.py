@@ -39,26 +39,25 @@ def kernel(source, image):
     image.write_bytes(body)
 
 
-def install_dependencies(root, stages):
+def install_dependencies(root, stages, extra=()):
     def copy(path):
         target = root / path.relative_to("/")
         target.parent.mkdir(exist_ok=True, parents=True)
         shutil.copyfile(path, target)
         target.chmod(0o755)
 
-    tools = [Path("/usr/bin") / name for name in SYSTEM]
+    tools = [Path("/usr/bin") / name for name in SYSTEM + extra]
     stdlib = Path(
         subprocess.check_output(
             [tools[0], "-IS", "-c", 'import sysconfig; print(sysconfig.get_path("stdlib"))'],
             text=True,
         ).strip()
     )
+    # Some distributions ship parts of the standard library only as .pyc files.
     shutil.copytree(
         stdlib,
         root / stdlib.relative_to("/"),
-        ignore=shutil.ignore_patterns(
-            "__pycache__", "site-packages", "tests", "test", "*.a", "*.pyc"
-        ),
+        ignore=shutil.ignore_patterns("__pycache__", "site-packages", "tests", "test", "*.a"),
     )
     for item in tools:
         copy(item)
@@ -104,7 +103,12 @@ def build(work, stages, args):
         for child in ("bin", "lib"):
             shutil.copytree(stage / child, root / name / child)
     kernel(args.kernel, work / "Image")
-    install_dependencies(root, stages)
+    extra = ()
+    if args.window:
+        import arm64_window
+
+        extra = arm64_window.TOOLS
+    install_dependencies(root, stages, extra)
     for folder in ("scripts", "native/tests"):
         target = root / folder
         target.mkdir(parents=True)
@@ -120,6 +124,7 @@ def build(work, stages, args):
     plan = dict(
         schema="ghimera.qualification-arm64/1",
         emulated=True,
+        accelerator=args.accel,
         profile=args.profile,
         kernel_sha256=digest(work / "Image"),
         filesystem=args.filesystem,
@@ -136,8 +141,21 @@ def build(work, stages, args):
             )
         },
     )
+    if args.window:
+        plan["window"] = arm64_window.stage(root, args.window, args.pilot)
+        plan["cycles"] = plan["pairs"] = 0
+        guest = "scripts/arm64_sustained.py"
+        shutil.copyfile(INIT.with_name("arm64_sustained.py"), root / guest)
+        for name in (
+            guest,
+            "scripts/verify_sustained_inventory.py",
+            arm64_window.GATE,
+            arm64_window.PAIR,
+        ):
+            plan["fixtures"][name] = digest(root / name)
     (root / "ghimera-arm64.json").write_text(json.dumps(plan))
-    for drive, size in (("system", 1024), ("data", 2048)):
+    data_mib = arm64_window.PROFILES["data_mib"] if args.window else 2048
+    for drive, size in (("system", 1024), ("data", data_mib)):
         with (work / drive).open("xb") as out:
             out.truncate(size << 20)
     subprocess.run(["mkfs.ext4", "-q", "-m", "0", "-d", root, work / "system"], check=True)
@@ -163,9 +181,9 @@ def run(work, plan):
         "-machine",
         "virt,gic-version=3",
         "-accel",
-        "tcg,thread=multi",
+        "kvm" if plan["accelerator"] == "kvm" else "tcg,thread=multi",
         "-cpu",
-        "cortex-a76",
+        "host" if plan["accelerator"] == "kvm" else "cortex-a76",
         "-smp",
         str(cpus),
         "-m",
@@ -210,7 +228,11 @@ def run(work, plan):
             errors="replace",
         ) as process,
     ):
-        signal.alarm(3600 * max(1, plan["pairs"]))
+        signal.alarm(
+            (plan["window"]["seconds"] + 3600)
+            if "window" in plan
+            else (3600 * max(1, plan["pairs"]))
+        )
         try:
             for line in process.stdout:
                 log.write(line)
@@ -237,6 +259,11 @@ def verify(work):
     root = work / "root"
     assert plan["schema"] == "ghimera.qualification-arm64/1" and plan["emulated"] is True
     assert PROFILES[plan["profile"]] == (plan["cpus"], plan["memory_mib"])
+    command = plan["command"]
+    accelerator = plan.get("accelerator", "tcg")
+    assert accelerator in ("tcg", "kvm")
+    assert command[command.index("-accel") + 1].split(",")[0] == accelerator
+    assert command[command.index("-cpu") + 1] == ("host" if accelerator == "kvm" else "cortex-a76")
     built = json.loads((root / "ghimera-arm64.json").read_bytes())
     assert all(plan.get(k) == v for k, v in built.items())
     assert all(digest(root / k) == v for k, v in plan["fixtures"].items())
@@ -249,12 +276,25 @@ def verify(work):
         for row in log
         if row.startswith("GHIMERA_ARM ")
     ]
-    boot, *pairs, shared = rows
+    boot, *observations = rows
     assert boot["event"] == "boot" and boot["cpus"] == plan["cpus"]
     assert plan["memory_mib"] * 910 < boot["memory_kib"] <= plan["memory_mib"] * 1024
     mounts = {path: (device, kind, opts.split(",")) for device, path, kind, opts in boot["mounts"]}
     assert mounts["/"][1] == "ext4" and "ro" in mounts["/"][2]
     assert mounts["/data"][:2] == ("/dev/vdb", plan["filesystem"]) and "rw" in mounts["/data"][2]
+    if "window" in plan:
+        import arm64_window
+
+        (event,) = observations
+        arm64_window.verify(work, plan, event)
+        (work / "results.json").write_text(json.dumps(dict(plan=plan, rows=rows), indent=2) + "\n")
+        print(
+            "Verified ARM64",
+            plan["window"]["role"],
+            "pilot" if plan["window"]["pilot"] else "four-hour window",
+        )
+        return
+    *pairs, shared = observations
     assert len(pairs) == 2 * plan["pairs"]
     for i, row in enumerate(pairs):
         assert row["event"] == "pair" and row["index"] == i // 2
@@ -296,9 +336,24 @@ def main():
     parser.add_argument("--after", type=Path)
     parser.add_argument("--profile", choices=PROFILES, default="pi5-class")
     parser.add_argument("--filesystem", choices=("ext4", "btrfs"), default="ext4")
+    parser.add_argument(
+        "--accel", choices=("tcg", "kvm"), default="tcg", help="use kvm for host CPU virtualization"
+    )
     parser.add_argument("--cycles", type=int, default=8)
     parser.add_argument("--pairs", type=int, default=3)
+    parser.add_argument(
+        "--window", choices=("before", "after"), help="one frozen four-hour KVM window"
+    )
+    parser.add_argument("--pilot", action="store_true", help="short infrastructure test only")
     args = parser.parse_args()
+    if args.pilot and not args.window:
+        parser.error("--pilot needs --window")
+    if args.window:
+        reader = "debugfs" if args.filesystem == "ext4" else "btrfs"
+        if args.profile != "pi5-class" or args.accel != "kvm" or not shutil.which(reader):
+            parser.error(
+                f"guest windows require pi5-class, --accel kvm and the host {reader} utility"
+            )
     work = args.work.resolve()
     if not __debug__:
         parser.error("verification requires Python assertions")

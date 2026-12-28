@@ -962,6 +962,78 @@ Inspect `trials/summary.json` and the individual serial logs. A clean
 emulator exit alone does not establish guest success. Keep these results
 separate from physical runtime, power-interruption and hardware tests.
 
+## Offline ARM64 filesystem comparison
+
+Run these **simulations** as an ordinary user on a separate ARM64 Linux
+test host. Use two trusted native packages and a local kernel with
+virtio PCI, devtmpfs and ext4 built in. The short Btrfs test also needs
+built-in Btrfs. On Fedora 45 use an uncompressed ARM64 Image or zstd
+zboot kernel, QEMU system emulation, e2fsprogs, btrfs-progs, zstd,
+Python, ldd, mount, umount and ip. Use a new private directory for each
+trial. No host device is mounted or passed through. QEMU has no external
+network interface. The guest enables loopback for synthetic fixtures.
+
+Set `old_pkg` and `new_pkg` to the two staged package roots, `kernel`
+to a readable kernel image and `work` to an empty private workspace.
+In Bash, from the project root, run the short comparisons first.
+
+```bash
+set -euo pipefail
+umask 077
+test_arm=(python scripts/qualify_arm64.py)
+inputs=(--kernel "$kernel" --before "$old_pkg" --after "$new_pkg")
+"${test_arm[@]}" "$work/pi-ext4" "${inputs[@]}"
+"${test_arm[@]}" "$work/pi-btrfs" "${inputs[@]}" --filesystem btrfs
+"${test_arm[@]}" "$work/small" "${inputs[@]}" --profile constrained
+"${test_arm[@]}" "$work/pi-ext4" --verify
+```
+
+The default profile uses four emulated Cortex-A76 cores, 8 GiB memory
+and separate system and data images. The constrained profile uses two
+cores and 2 GiB. Each short test runs three alternating pairs of eight
+cycles with native-only selection, followed by shared delivery readback.
+`results.json` includes Linux process counters and virtual disk traffic
+through sync. Guest disk writes include fixture activity. Neither counter
+measures flash wear on physical media.
+
+For the independent four-hour windows use the original reference
+package recorded in [portable.json](../native/tests/fixtures/portable.json).
+The [guest plan](../native/tests/fixtures/portable-arm-window.json) pins
+the harness to the local Milestone 12 Git object. The guest has a
+read-only ext4 system image and a separate 8 GiB data image.
+The [filesystem comparison](../native/tests/fixtures/portable-arm-pair.json)
+uses KVM with the host CPU model and four virtual cores. An emulated
+CPU can exceed the original watch deadlines during the interrupt tests.
+Keep the original time limits. Use a local test host with access to
+`/dev/kvm` for this comparison. Allow 20 GiB free per arm. The host
+also needs Git, Bash, env, realpath, dirname, pgrep, bwrap and debugfs.
+The fixture drivers and fault injection tools run outside the installed
+collector. Use the short pilot to check the image first. Pilot results
+cannot qualify a four-hour window.
+
+```bash
+for fs in ext4 btrfs; do
+    profile=(--accel kvm --filesystem "$fs")
+    "${test_arm[@]}" "$work/$fs-pilot" "${inputs[@]}" "${profile[@]}" --window before --pilot
+    for role in before after; do
+        trial="$work/$fs-$role"
+        "${test_arm[@]}" "$trial" "${inputs[@]}" "${profile[@]}" --window "$role"
+        "${test_arm[@]}" "$trial" --verify
+    done
+    python scripts/compare_sustained.py "$work/$fs-before/root/frozen" \
+        "$work/$fs-before/window" "$old_pkg/bin/ghimera-native" \
+        "$work/$fs-after/window" "$new_pkg/bin/ghimera-native" > "$work/$fs-pair.json"
+done
+```
+
+Keep `plan.json`, `serial.log`, the disk images, both staged roots and
+`window/` together for verification. Readback uses debugfs or
+`btrfs restore` on the stopped guest. It checks file hashes against
+the final console record and rechecks the measured workload. If either arm fails
+or completed work differs, report the individual trials and retain the
+logs. Use only an equivalent pair for a direct comparison. These runs
+cannot satisfy the physical deployment gate below.
+
 ## Continuous qualification
 
 Use only the synthetic development environment. Prepare a staged native

@@ -71,6 +71,27 @@ def experiment():
     )
     for role, sha in plan["binaries"].items():
         assert hashlib.sha256(Path(f"/{role}/bin/ghimera-native").read_bytes()).hexdigest() == sha
+    if "window" in plan:
+        from arm64_sustained import trial
+
+        os.sync()
+        before = {name: disk(name) for name in ("vda", "vdb")}
+        digests = trial(plan["window"])
+        emit(
+            event="window", role=plan["window"]["role"], digests=digests, guest_disks=delta(before)
+        )
+    else:
+        pairs(plan, measure, shared)
+    os.sync()
+    run("/usr/bin/umount", "-n", "/tmp", "/data")
+
+
+def delta(before):
+    os.sync()
+    return {name: {k: v - before[name][k] for k, v in disk(name).items()} for name in before}
+
+
+def pairs(plan, measure, shared):
     for index in range(plan["pairs"]):
         for role in ("before", "after") if index % 2 == 0 else ("after", "before"):
             for key in ("GHIMERA_JOURNAL_STORAGE", "GHIMERA_OUTBOX_STORAGE"):
@@ -81,10 +102,7 @@ def experiment():
             result = measure(
                 Path(f"/{role}/bin/ghimera-native"), plan["cycles"], None, native_only=True
             )
-            os.sync()
-            changes = {
-                name: {k: v - before[name][k] for k, v in disk(name).items()} for name in before
-            }
+            changes = delta(before)
             emit(
                 event="pair",
                 index=index,
@@ -94,8 +112,6 @@ def experiment():
                 guest_disks=changes,
             )
     emit(event="shared", inventory=shared("/after/bin/ghimera-native"))
-    os.sync()
-    run("/usr/bin/umount", "-n", "/tmp", "/data")
 
 
 try:
