@@ -9,7 +9,7 @@ from pathlib import Path
 
 from archive_retirement import audit
 from archive_samples import TURN
-from archive_trial import apply, installation, options, stream_at
+from archive_trial import apply, expect, installation, options, stream_at
 from archive_volume import policy as settings
 from portable_trial import deliver, enable, policy, watch_grant, watches
 
@@ -32,6 +32,45 @@ def shared():
         assert not list((b.root / "out").rglob("*.gz"))
         assert audit(b)["archive"]["retired"] == 3
         assert b.call("publish", "verify", stream_at(folder))[0]["records"] == 3
+
+
+def shared_with_pending():
+    with tempfile.TemporaryDirectory() as folder, watches.bench() as b:
+        first, second = b.watch("harbour"), b.watch("inland")
+        destinations = [
+            dict(id=name, directory=folder, prefix="approved/") for name in ("news", "inland")
+        ]
+        grants = [watch_grant(b, first), watch_grant(b, second, "inland")]
+        ids = [grant["id"] for grant in grants]
+        archive = dict(
+            encoding="parquet-zstd", grants=ids, retire=dict(grants=ids, min_age_seconds=0)
+        )
+        config = enable(b, policy(b.root, "a", destinations, grants, archive=archive))
+        deliver(b, config, first, "first", "A")
+        b.call("publish", "run", config)
+        apply(b, config)
+        command = ("publish", "retire", config, "news", 0)
+        before = b.call(*command)[0]
+        assert before["entries"][0]["shared_originals"] == 0
+
+        # A new reference appears after review and must survive until its own confirmation.
+        deliver(b, config, second, "later", "A")
+        (raw,) = (b.root / "out/external/raw").rglob("*.gz")
+        saved = raw.read_bytes()
+        expect(b, "stale_review", *command[1:], "--apply", before["review_sha256"])
+        revised = b.call(*command)[0]
+        assert revised["entries"][0]["shared_originals"] == 1
+        b.call(*command, "--apply", revised["review_sha256"])
+        assert raw.read_bytes() == saved
+        assert b.call("publish", "run", config)[0]["verified"] == 1
+        for action in ("archive", "retire"):
+            command = ("publish", action, config, "inland", 0)
+            preview = b.call(*command)[0]
+            assert b.call(*command, "--apply", preview["review_sha256"])[0]["applied"]
+        assert not raw.exists() and audit(b)["archive"]["retired"] == 2
+        for dest in ("news", "inland"):
+            stream = stream_at(folder).parent / dest
+            assert b.call("publish", "verify", stream)[0]["originals"] == 1
 
 
 def writes(pid):
@@ -108,4 +147,5 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     watches.BINARY = parser.parse_args().binary.resolve()
     shared()
+    shared_with_pending()
     serve()

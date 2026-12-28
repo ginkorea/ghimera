@@ -13,6 +13,7 @@ import portable_s3
 import portable_service
 import portable_trial
 from archive_samples import ARCHIVE
+from archive_trial import expect
 from portable_trial import deliver, enable, policy, watch_grant, watches, write_policy
 
 
@@ -44,8 +45,18 @@ def backfill(binary, encoding, config):
     data["archive"] = dict(
         encoding=encoding, grants=[v["id"] for v in data["grants"]], max_entries=1
     )
-    write_policy(config, data)
     with watches.bench() as b:
+        # Even a separate deletion opt-in cannot make a protected grant eligible.
+        for grant in data["grants"]:
+            if (
+                grant["mode"] in ("mission", "research")
+                or grant["originals"] != "required"
+                or grant.get("protected_data")
+            ):
+                retire = dict(grants=[grant["id"]], min_age_seconds=0, automatic=True)
+                write_policy(config, dict(data, archive=dict(data["archive"], retire=retire)))
+                expect(b, "retirement_replay_required", "prepare", config)
+        write_policy(config, data)
         review = b.call("publish", "prepare", config)[0]
         b.call("publish", "approve", config, review["review_sha256"])
         for dest in data["destinations"]:
@@ -61,6 +72,7 @@ def backfill(binary, encoding, config):
                 assert not b.call("publish", "archive", config, name, 0)[0]["rows"]
                 continue
             plans = []
+            expect(b, "retirement_disabled", "retire", config, name, 0)
             args = ("publish", "archive", config, name, 0)
             for _ in range(len(list((stream / "complete").glob("*.json")))):
                 plan = b.call(*args)[0]
@@ -69,6 +81,7 @@ def backfill(binary, encoding, config):
                 assert applied == dict(plan, applied=True)
                 plans.append(plan["archive_sha256"])
             assert b.call(*args)[0]["rows"] == 0
+            expect(b, "retirement_disabled", "retire", config, name, 0)
             receipts = b.call("publish", "archive-receipts", config, name, 0)[0]["batches"]
             assert plans and plans == [row["archive_sha256"] for row in receipts]
             print(
