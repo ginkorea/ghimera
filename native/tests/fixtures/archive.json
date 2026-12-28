@@ -1,0 +1,44 @@
+{
+  "schema": "ghimera.archive-trial/1",
+  "reference": {
+    "revision": "c4a041a8f12d02496682963964711bb2025ebbeb",
+    "binary_sha256": "427d4ace018ab18752807285a089a45bac1b413dd7b33f2b1b2cf71295583f26",
+    "package_sha256": "5a4327069e3a3495efe8e39d4e3b6ea0d975d06604b0c144b3d489554c29aec9",
+    "portable.json": "0064a7d76ff59899a0b557660c6e862cb5bc1b685615d091f5eb51ab2ebfbba6",
+    "portable-load.json": "b7f623f2fd7a1a9313d6c17f141da379bd53984e38309ebdf51134c94455d1f4",
+    "resilience.json": "d94a3f75f77a6430d0678ddc6e4fc13cbccddd7efccab047d055beca630d945d"
+  },
+  "turnover": {
+    "warmup": 1, "windows": 10, "editions_per_window": 5,
+    "watch": "harbour", "source": "outlet_fetch", "grant": "news-standing",
+    "producer": "a", "destination": "news", "url": "https://one.test/a",
+    "item": "outlet_fetch.harbour.5059e3ccd2a78cdb5857f1834967ba10",
+    "title": "Port notice", "text": "Notice {edition}",
+    "run": "edition-{edition}", "source_entropy_bytes": 589824,
+    "source_bytes": 43256776,
+    "concatenated_sha256": {
+      "edition": "2ca5337688e1e87644749102c44eee28bf66b338f8deb406c89d820415d6d4af",
+      "holdout": "0daca18ec0a17f714e9deef613378600109434a5cd2307aefa465538454344d0"
+    },
+    "first_version": 1, "last_version": 55,
+    "expected": {"distinct_items": 1, "versions": 55, "admissions": 55, "observations": 55, "receipts": 55, "original_links": 55, "delivery_keys": 55, "paid_operations": 0},
+    "max_allocated_after_drain": 8388608, "max_files_after_drain": 64,
+    "min_free_bytes": 16777216, "min_free_inodes": 64, "workspace_bytes": 33554432,
+    "max_rows": 1024, "max_deliveries_per_pass": 8, "max_file_bytes": 16777216,
+    "max_fds": 128, "max_rss_kib": 262144
+  },
+  "structured": [
+    "{\"i\":9007199254740993,\"n\":null,\"x\":[0,0,1],\"at\":\"2013-03-02T12:15:18.123456789+05:45\"}",
+    "{ \"i\":-9223372036854775808,\"x\":[],\"y\":-0.00,\"z\":1.234567890123456789e-77 }",
+    "{\"i\":0,\"n\":\"\",\"x\":[{\"a\":null},{},{}],\"s\":\"Σ 서울\"}"
+  ],
+  "inherited": {
+    "portable.json": ["shared", "routes", "destinations", "migration", "faults", "backlog", "overload"],
+    "artifacts/inventory.json": {"occurrences_per_mode": 4688, "modes": ["standing", "bounded", "research"]}
+  },
+  "encodings": ["parquet-zstd", "jsonl-zstd"],
+  "interrupt": ["member", "seal", "manifest", "readback", "ack", "intent", "unlink", "sync", "settle", "restore"],
+  "protect": ["pending", "unknown", "shared", "hard_link", "local_replay", "expired", "revoked", "replaced_volume", "stale_plan", "hold", "restricted", "unapproved"],
+  "pressure": ["outage", "read_only", "no_space", "no_inodes", "writer_contention", "corrupt_object", "changed_schema", "missing_key", "wrong_owner", "wrong_sequence"],
+  "replay": {"new_admissions": 0, "extra_debits": 0, "duplicate_deliveries": 0, "unauthorized_disclosures": 0, "missing_evidence": 0}
+}
