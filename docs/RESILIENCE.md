@@ -1121,6 +1121,9 @@ cannot satisfy the physical deployment gate below.
 
 ## Continuous qualification
 
+This test uses a controlled synthetic workload. For a separately approved
+service trial use the [native window recorder and offline verifier](QUALIFICATION-WINDOW.md).
+
 Use only the synthetic development environment. Prepare a staged native
 package and isolate the test volume from live data. Use a short absolute
 scratch path with enough free space and inodes. Run a complete trial on each

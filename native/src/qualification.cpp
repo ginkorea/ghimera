@@ -55,6 +55,9 @@ Value capture(const Profile& profile, const fs::path& log, const std::string& ex
     const auto end = first + 1000 * profile.seconds;
     const auto deadline = end + 1000 * profile.drain;
     const auto interval = 1000 * profile.interval;
+    for (const auto key : {"queued", "running", "research_active", "research_queued", "pending", "outbox"})
+        check(!counter(reading.sample, key), "unsettled_boundary");
+    check(!field(reading.sample, "drained").as_bool(), "invalid_drain_boundary");
     Descriptor sink(::open(log.c_str(), O_WRONLY | O_EXCL | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600));
     check(static_cast<bool>(sink), "new_log_required");
     Sha256 digest;
@@ -105,6 +108,8 @@ Value capture(const Profile& profile, const fs::path& log, const std::string& ex
                            {"kind", profile.kind},
                            {"plan_sha256", expected},
                            {"log_sha256", sha},
+                           {"log_bytes", total},
+                           {"recorder", recorder_cost()},
                            {"samples", seq},
                            {"elapsed_ms", now - first},
                            {"offline_verification_required", true}});

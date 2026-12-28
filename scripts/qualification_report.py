@@ -75,6 +75,7 @@ def inputs(baseline):
         *sorted(FIXTURES.glob("resilience*.json")),
         *sorted(FIXTURES.glob("portable*.json")),
         *sorted(FIXTURES.glob("archive*.json")),
+        ROOT / "examples/qualification-window.json",
         FIXTURES / "artifacts/inventory.json",
         FIXTURES / "delegation.json",
         FIXTURES / "retention.hosts",
@@ -164,6 +165,15 @@ def rehearsal(work, binary):
     report = result["verified"]
     plan = report["plan"]
     build = plan["build"]
+    capture = result["capture"]
+    require(
+        capture["log_sha256"] == report["log_sha256"]
+        and capture["plan_sha256"] == report["plan_sha256"]
+        and capture["elapsed_ms"] == report["elapsed_ms"]
+        and capture["recorder"]["wchar"] >= capture["log_bytes"] > 0
+        and capture["recorder"]["peak_rss_kib"] > 0,
+        "missing recorder costs",
+    )
     require(
         late["reason"] == "insufficient_load"
         and report["kind"] == plan["limits"]["kind"] == "rehearsal"
@@ -199,6 +209,7 @@ def rehearsal(work, binary):
             "reserve_breached",
             "counter_regressed",
             "recipient_verification_failed",
+            "recipient_checkpoint_mismatch",
             "incomplete_local_audit",
             "changed_authorization",
         }.issubset(result["refused"]),

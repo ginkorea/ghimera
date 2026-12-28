@@ -84,7 +84,7 @@ def configure(f, server, base):
     )
 
 
-def issue(f, study, *, after=None):
+def issue(f, study, after):
     config = request(f.sock, "configurations", dict(id="watch", mode="standing", recipe="one"), 201)
     request(
         f.sock,
@@ -98,8 +98,7 @@ def issue(f, study, *, after=None):
         202,
     )
     f.reach(f.mission("one"), "completed")
-    if after:
-        wait_until(after, bool)
+    wait_until(after, bool)
     job = request(
         f.sock,
         "profiles/study/start",
@@ -184,6 +183,18 @@ def negative_checks(binary, profile, token, log, sha, stream, root):
         refuse("recipient_verification_failed")
     finally:
         member.write_bytes(wire)
+    # Even a consistent last head cannot cover a false intermediate readback.
+    rows = [json.loads(line) for line in data.splitlines()]
+    found = False
+    for row in rows:
+        for tip in row["sample"]["streams"].values():
+            if tip["through"] == 2:
+                tip["last_manifest_sha256"] = "7" * 64
+                found = True
+    assert found
+    path = log.parent / "wrong-intermediate"
+    path.write_bytes(altered_series(rows))
+    refuse("recipient_checkpoint_mismatch", path, digest(path.read_bytes()))
     # A valid earlier or later local database cannot replace the recorded stream.
     rows = [json.loads(line) for line in data.splitlines()]
     for row in rows:
@@ -233,24 +244,22 @@ def trial(package, *, late=False):
         profile = f.root / "trial.json"
         log = f.root / "samples"
         with native_service(f, options), running(binary, "publish", "serve", config) as worker:
-            plan = dict(
-                schema="ghimera.qualification-profile/1",
-                kind="rehearsal",
+            example = Path(__file__).resolve().parents[2] / "examples/qualification-window.json"
+            plan = json.loads(example.read_bytes())
+            plan.update(
                 package=str(package),
                 artifact=str(package) + ".tar.gz",
                 socket=str(f.sock),
                 bundle=str(f.root / "installation"),
                 publisher_pid=worker.pid,
-                seconds=5 if late else 15,
-                drain_seconds=35,
-                interval_seconds=1,
                 reserve_bytes=1 << 20,
                 reserve_inodes=16,
-                minimum=dict(standing=1, mission=1, research=1),
                 inputs=list(map(str, inputs)),
                 publication=str(config),
                 recipients=dict(receiver=str(stream)),
             )
+            if late:
+                plan.update(seconds=5, load_period_seconds=5)
             write_policy(profile, plan)
             approval = command(binary, "plan", profile)
             token = approval["plan_sha256"]
@@ -260,10 +269,10 @@ def trial(package, *, late=False):
                 wait_until(lambda: log.exists() or observer.poll() is not None, bool)
                 if not log.exists():
                     raise AssertionError(observer.communicate())
-                late_start = (
-                    (lambda: len(log.read_bytes().splitlines()) > plan["seconds"]) if late else None
-                )
-                issue(f, study, after=late_start)
+                # Separate the first two deliveries from the last to verify an
+                # intermediate head. In the late case research starts in drain.
+                target = plan["seconds"] + 1 if late else 3
+                issue(f, study, lambda: log.read_bytes().count(b"\n") >= target)
                 output, err = observer.communicate(timeout=45)
                 assert observer.returncode == 0 and not err, (output, err)
                 capture = checked(output)
@@ -281,6 +290,8 @@ def trial(package, *, late=False):
         assert counts[plan["seconds"]] == (2 if late else 3), counts
         sha = capture["log_sha256"]
         assert digest(log.read_bytes()) == sha
+        assert capture["recorder"]["wchar"] >= capture["log_bytes"] == log.stat().st_size
+        assert capture["recorder"]["peak_rss_kib"] > 0
         with fenced(f) as root:
             report = command(binary, "verify", profile, token, log, sha, refuse=late)
             if late:
@@ -296,7 +307,7 @@ def trial(package, *, late=False):
             assert modes["research"]["citations"] == 3
             refused = negative_checks(binary, profile, token, log, sha, stream, root)
             assert command(binary, "verify", profile, token, log, sha) == report
-            return dict(verified=report, refused=refused)
+            return dict(verified=report, capture=capture, refused=refused)
 
 
 if __name__ == "__main__":

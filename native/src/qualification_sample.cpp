@@ -11,6 +11,7 @@
 #include <fstream>
 #include <sstream>
 
+#include "operations.hpp"
 #include "record_json.hpp"
 #include "running_api.hpp"
 
@@ -66,6 +67,19 @@ Value group(const fs::path& proc) {
                    {"memory_bytes", number(py_strip(read_kernel(root / "memory.current")))}});
 }
 
+void process_io(const fs::path& proc, Value& out) {
+    std::istringstream io(read_kernel(proc / "io"));
+    std::string name, value;
+    while (io >> name >> value)
+        if (name == "wchar:" || name == "write_bytes:" || name == "read_bytes:")
+            out.set(name.substr(0, name.size() - 1), number(value));
+    check(out.has("wchar") && out.has("write_bytes") && out.has("read_bytes"), "missing_process_io");
+    long long descriptors = 0;
+    for ([[maybe_unused]] const auto& fd : fs::directory_iterator(proc / "fd"))
+        ++descriptors;
+    out.set("descriptors", descriptors);
+}
+
 Value process(const Profile& profile, long long pid, bool publisher, Value& identity) {
     const auto proc = fs::path("/proc") / std::to_string(pid);
     check(pid > 1 && fs::equivalent(profile.package / "bin/ghimera-native", proc / "exe"), "changed_running_build");
@@ -95,20 +109,11 @@ Value process(const Profile& profile, long long pid, bool publisher, Value& iden
     identity.set(
         publisher ? "publisher_sha256" : "collector_sha256",
         hash(json::Array{pid, number(data[19]), sha256_hex(command), sha256_hex(read_kernel(proc / "cgroup"))}));
-    std::istringstream io(read_kernel(proc / "io"));
     auto out = fields({{"user_ticks", number(data[11])},
                        {"system_ticks", number(data[12])},
                        {"rss_pages", number(data[21])},
                        {"unit", group(proc)}});
-    std::string name, value;
-    while (io >> name >> value)
-        if (name == "wchar:" || name == "write_bytes:" || name == "read_bytes:")
-            out.set(name.substr(0, name.size() - 1), number(value));
-    check(out.has("wchar") && out.has("write_bytes") && out.has("read_bytes"), "missing_process_io");
-    long long descriptors = 0;
-    for ([[maybe_unused]] const auto& fd : fs::directory_iterator(proc / "fd"))
-        ++descriptors;
-    out.set("descriptors", descriptors);
+    process_io(proc, out);
     return out;
 }
 
@@ -175,6 +180,13 @@ Value workload(const Value& state, const Value& progress) {
     check(!pending.integer("uncertain") && !pending.integer("held") && !missions.integer("held") &&
               !studies.integer("held"),
           "reconciliation_required");
+    long long pressured = 0;
+    if (const auto* volumes = publications.find("volumes"))
+        for (const auto& volume : volumes->as_array()) {
+            const auto reason = volume.str("reason");
+            check(reason != "storage_reserve" && reason != "storage_inodes", "reserve_breached");
+            pressured += field(volume, "pressure").as_bool();
+        }
     const auto waiting = counter(runs, "queued");
     const auto active = counter(runs, "running");
     const auto queued = counter(outbox, "entries");
@@ -188,6 +200,7 @@ Value workload(const Value& state, const Value& progress) {
                    {"research_queued", studies.integer("queued")},
                    {"research_failures", studies.integer("failed")},
                    {"queued", waiting},
+                   {"volumes_in_pressure", pressured},
                    {"running", active},
                    {"outbox", queued},
                    {"pending", counter(publications, "pending")},
@@ -198,6 +211,12 @@ Value workload(const Value& state, const Value& progress) {
 }
 }  // namespace
 
+Value recorder_cost() {
+    auto out = ops::resources();
+    process_io("/proc/self", out);
+    return out;
+}
+
 Observation observe(const Profile& profile) {
     check(profile.input_digest() == profile.pin.str("inputs_sha256"), "changed_inputs");
     RunningApi service(profile.socket, "");
@@ -207,7 +226,11 @@ Observation observe(const Profile& profile) {
     const auto& catalog = field(state, "catalog");
     check(!field(catalog, "drift").as_bool(), "catalog_drift");
     const auto& process_info = field(field(state, "metrics"), "process");
-    const auto& approvals = progress.str("approval_sha256");
+    for (const auto& grant : profile.policy.grants) {
+        const auto expires = parse_instant(grant.approval.expires_at);
+        check(expires && *expires > now_seconds(), "grant_expired");
+    }
+    const auto approvals = progress.str("approval_sha256");
     check(approvals == profile.policy.approval_digest() &&
               progress.str("installation_sha256") == sha256_hex(profile.policy.installation()),
           "changed_authorization");

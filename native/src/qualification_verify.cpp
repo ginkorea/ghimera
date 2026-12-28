@@ -88,7 +88,7 @@ struct Window {
                 lowest.set(key, std::min(counter(disk, key), static_cast<long long>(lowest.integer(key, INT64_MAX))));
         }
         for (const auto key : {"queued", "running", "outbox", "pending", "pending_bytes", "alerts", "research_active",
-                               "research_queued", "research_failures"})
+                               "research_queued", "research_failures", "volumes_in_pressure"})
             peak(key, counter(input, key));
         for (std::string actor : {"collector", "publisher"}) {
             const auto& values = field(input, actor);

@@ -49,6 +49,7 @@ inline constexpr long long max_sample_bytes = 128LL << 10;
 struct Observation {
     Value identity, sample;
 };
+Value recorder_cost();
 Observation observe(const Profile&);
 Value capture(const Profile&, const fs::path& log, const std::string& expected, const std::atomic<bool>& stop);
 Value verify(const Profile&, const fs::path& log, const std::string& expected, const std::string& log_sha);

@@ -282,6 +282,9 @@ a delivery. Hold uncertain outcomes for independent receipt reconciliation.
 
 ## Qualification
 
+For an approved RC trial, follow [continuous service verification](QUALIFICATION-WINDOW.md).
+The software qualification below exercises its synthetic rehearsal.
+
 Start from a clean local revision with the [fixture dependencies](FINISHING.md),
 Clang Format, CMake, Ninja, systemd-analyze, bubblewrap, Linux user namespaces
 and `/usr/bin/python3` 3.11 or newer. Set `CLANG_FORMAT` if the formatter

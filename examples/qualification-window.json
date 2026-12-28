@@ -1,0 +1,28 @@
+{
+  "schema": "ghimera.qualification-profile/1",
+  "kind": "rehearsal",
+  "package": "/opt/ghimera/1.0.0-rc.1",
+  "artifact": "/srv/qualification/packages/ghimera-1.0.0-rc.1-linux-aarch64.tar.gz",
+  "socket": "/run/ghimera-edge01/api.sock",
+  "bundle": "/var/lib/ghimera-edge01",
+  "publisher_pid": 12345,
+  "publication": "/etc/ghimera/edge01/publication.json",
+  "inputs": [
+    "/etc/ghimera/edge01/service.toml",
+    "/etc/ghimera/edge01/decisions.toml",
+    "/etc/ghimera/edge01/specs/profiles/catalog.json",
+    "/etc/ghimera/edge01/research.recipe"
+  ],
+  "recipients": {
+    "archive": "/srv/ghimera/edge01/approved/portable/v1/edge01/archive"
+  },
+  "seconds": 15,
+  "interval_seconds": 1,
+  "max_gap_seconds": 2,
+  "load_period_seconds": 15,
+  "drain_seconds": 35,
+  "minimum": {"standing": 1, "mission": 1, "research": 1},
+  "reserve_bytes": 536870912,
+  "reserve_inodes": 4096,
+  "sensors": {}
+}
