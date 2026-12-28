@@ -4,11 +4,11 @@ import json
 from pathlib import Path
 
 import pytest
+from pydantic import SecretStr
+
 from ghimera.ahmia import AhmiaIndexSearch
 from ghimera.ahmia_config import AhmiaConfig
 from ghimera.ahmia_wire import AhmiaHitEvidence, decode_ahmia
-from pydantic import SecretStr
-
 from ghimera.collector import Collector
 from ghimera.onion_index import OnionIndexSearch
 from ghimera.onion_index_config import OnionIndexConfig
