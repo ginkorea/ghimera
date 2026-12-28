@@ -137,7 +137,7 @@ def idle_publisher(binary):
             assert proof[key] == plan[key]
 
 
-def watch_and_mission(binary, sample=None, *, split=False):
+def watch_and_mission(binary, sample=None, *, split=False, archive=None):
     requires_native_helper(binary)
     storage_settings(binary)
     watches.BINARY = binary
@@ -253,6 +253,8 @@ def watch_and_mission(binary, sample=None, *, split=False):
                 assert not news["pressure"] and news["pending"] == news["pending_bytes"] == 0
             (online,) = b.call("publish", "status", config)
             assert online["publication"] == settled
+        if archive:
+            archive(config)
         published = {}
         for auth in public, private:
             stream = target / "portable/v1/primary" / auth["destination"]

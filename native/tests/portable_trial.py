@@ -185,7 +185,7 @@ def consume(root, previous):
     return counts
 
 
-def shared(binary, sample=None):
+def shared(binary, sample=None, *, archive=None):
     ids = {}
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
@@ -222,6 +222,11 @@ def shared(binary, sample=None):
                 assert (
                     process.returncode == 0 and json.loads(data)["publication"]["pending"] == 0
                 ), data
+            if archive:
+                from concurrent.futures import ThreadPoolExecutor
+
+                with ThreadPoolExecutor(3) as pool:
+                    list(pool.map(archive, [node[1] for node in nodes.values()]))
             a, config = nodes["a"]
             a.call("publish", "reconcile", config, ids["a2"])
             for node, config in nodes.values():
@@ -409,7 +414,7 @@ def protected_response():
                 assert b"private-token" not in gzip.decompress(payload)
 
 
-def metadata_only(sample=None):
+def metadata_only(sample=None, *, archive=None):
     with watches.bench() as b:
         d = b.root / "decisions.toml"
         d.write_text(d.read_text().replace('"obey"', '"api_terms"').replace('["*"]', '["discord"]'))
@@ -474,6 +479,8 @@ require = ["title", "text"]
             assert r["feed"]["written"] == 1
         (drained,) = b.call("publish", "run", c)
         assert drained["verified"] == 3
+        if archive:
+            archive(c)
         stream = target / "portable/v1/timeline/news"
         (offline,) = b.call("publish", "verify", stream)
         assert offline["records"] == 3 and offline["originals"] == offline["media"] == 0
@@ -531,7 +538,7 @@ require = ["title", "text"]
         assert failure["reason"] == "metadata_scope", failure
 
 
-def media(sample=None):
+def media(sample=None, *, archive=None):
     from base64 import b64decode
     from datetime import datetime, timedelta
 
@@ -610,6 +617,8 @@ min_body_chars = 1
         assert before["feed"]["written"] == after["feed"]["written"] == 1
         (sent,) = b.call("publish", "run", config)
         assert sent["verified"] == 2
+        if archive:
+            archive(config)
         stream = target / "portable/v1/photographer/news"
         (report,) = b.call("publish", "verify", stream)
         assert report["bindings"] == report["records"] == 2 and report["media"] == 1
@@ -636,7 +645,7 @@ min_body_chars = 1
         b.call("publish", "verify", stream)
 
 
-def request_scope(sample=None):
+def request_scope(sample=None, *, archive=None):
     with watches.bench() as b:
         target = b.root / "receiver"
         target.mkdir(mode=0o700)
@@ -674,6 +683,8 @@ def request_scope(sample=None):
         assert bad["what"] == "missing_request_binding", bad
         (report,) = b.call("publish", "run", config)
         assert report["verified"] == 1
+        if archive:
+            archive(config)
         stream = target / "portable/v1/requests"
         assert not (stream / "news").exists()
         manifest = json.loads(next((stream / "responses/complete").glob("*.json")).read_bytes())

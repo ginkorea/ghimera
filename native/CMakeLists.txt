@@ -204,6 +204,8 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME ghn_service_command COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_service_command.py
     $<TARGET_FILE:ghimera-native>)
   if(GHN_PARQUET)
+    add_test(NAME ghn_archive_modes COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/archive_modes.py
+      $<TARGET_FILE:ghimera-native>)
     add_test(NAME ghn_archive_retirement COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/archive_retirement.py
       $<TARGET_FILE:ghimera-native>)
     add_test(NAME ghn_archive COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/archive_trial.py

@@ -113,7 +113,7 @@ def verify_substitution(binary, stream, manifest, evidence, mutate, expected):
         (stream / key).unlink()
 
 
-def direct(binary, root):
+def direct(binary, root, *, archive=None):
     """Return a research result without delegated acquisition to an independent reader."""
     with research_fixture(binary) as (f, server, base):
         catalog, file, options = setup(f, server, base)
@@ -154,6 +154,8 @@ def direct(binary, root):
             )
             assert publish(binary, "run", config)["verified"] == 1
         server.shutdown()
+        if archive:
+            archive(config)
         original = server.page.encode()
     stream = root / "portable/v1/research2/results"
     report = publish(binary, "verify", stream)
@@ -177,7 +179,7 @@ def direct(binary, root):
     return report
 
 
-def research(binary, root):
+def research(binary, root, *, archive=None):
     with (
         research_fixture(binary) as (f, server, base),
         patch.dict(os.environ, GHIMERA_TEST_API_KEY="synthetic-api-secret"),
@@ -251,6 +253,8 @@ def research(binary, root):
             assert request(f.sock, start, submission, 202)["run_id"] == run
             assert not publish(binary, "run", config)["verified"]
             seal = digest((f.root / "research" / (run + ".output") / "result.json").read_bytes())
+        if archive:
+            archive(config)
         args = ("reclaim", config, "results", "0")
         blocked = publish(binary, *args)
         assert (
