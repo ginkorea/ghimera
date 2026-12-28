@@ -42,13 +42,28 @@ directory for offline rebuilds. Keep the signed RPM set and verify its
 checksum manifest independently. This procedure extracts a separate sysroot,
 runs selected tests under QEMU user emulation and exercises the service,
 scheduled recovery, delegated acquisition, research restart and settlement.
+
+The target archive is `gate-work/check-x86/package.tar.gz`. It contains
+the installed x86-64 executable, target libraries, settings, units, schemas
+and checksums. The launcher in `stage/bin` and the simulator are test
+tools that stay on the build host. The package step resolves library
+names with the target loader and runs the installed binary under QEMU.
+A fresh guest image verifies the package checksums before copying those
+files. Check reproducibility with a second empty build using the same
+RPM cache, compiler and source revision.
+
+```sh
+native/tools/build-x86_64.sh gate-work/check-x86-again gate-work/check-x86/packages
+cmp gate-work/check-x86/package.tar.gz gate-work/check-x86-again/package.tar.gz
+```
+
 To check a relocated archive in both architectures on this machine, use
 the [isolated restore drill](RESILIENCE.md#backup-and-restore) with
 
 ```sh
 cross=gate-work/check-x86
 python native/tests/control_upgrade.py STAGE/bin/ghimera-native PREVIOUS/ghimera-native \
-  --isolated --alternate "$cross/build/ghimera-native" \
+  --isolated --alternate "$cross/package/bin/ghimera-native" \
   "$cross/tools/usr/bin/qemu-x86_64-static" "$cross/sysroot"
 ```
 

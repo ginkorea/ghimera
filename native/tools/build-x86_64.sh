@@ -61,11 +61,15 @@ done
 
 # The Python driver stays on the host. Execute every service and maintenance
 # process through the same emulator with the target sysroot.
-mkdir -p stage/bin stage/deploy/schemas
-cp -r "$src/deploy/." stage/deploy/
-cp "$src"/../docs/schemas/{publication-1,publication-config-1,publication-rows-1,research-evidence-1}.json stage/deploy/schemas/
-printf '#!/bin/bash\nexec %q -L %q %q "$@"\n' "${emulate[0]}" "$GHN_SYSROOT" \
-    "$work/build/ghimera-native" > stage/bin/ghimera-native
+"$src/../scripts/package-native.sh" "$work/build" "$work/package" --cross-x86-64
+mkdir -p stage/bin
+cp -r package/deploy stage/
+cat >stage/bin/ghimera-native <<'LAUNCHER'
+#!/bin/bash
+set -eu
+base=$(cd "${BASH_SOURCE[0]%/*}/../.." && pwd -P)
+exec "$base/tools/usr/bin/qemu-x86_64-static" -L "$base/sysroot" "$base/package/bin/ghimera-native" "$@"
+LAUNCHER
 chmod 755 stage/bin/ghimera-native
 (cd stage && find bin deploy -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS)
 python3 "$src/../scripts/verify_install.py" "$work/stage"

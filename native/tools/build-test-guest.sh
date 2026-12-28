@@ -46,8 +46,14 @@ cp -a --reflink=auto "$cross/sysroot/usr/lib64/." root/usr/lib64/
 cp "$cross/sysroot/usr/bin/ldconfig" root/usr/bin/
 (cd "$src" && git ls-files -z native/tests scripts examples | tar -cf - --null -T -) | tar -xf - -C root
 install -m 755 "$src/native/tests/guest/init" root/init
-cp -a "$cross/stage/deploy" root/opt/ghimera/current/
-cp "$cross/build/ghimera-native" root/opt/ghimera/current/bin/
+if [[ -d "$cross/package" ]]; then
+    (cd "$cross/package" && sha256sum --check SHA256SUMS)
+    cp -a "$cross/package/." root/opt/ghimera/current/
+else
+    # Older cross-builds predate the installed target package.
+    cp -a "$cross/stage/deploy" root/opt/ghimera/current/
+    cp "$cross/build/ghimera-native" root/opt/ghimera/current/bin/
+fi
 cp root/opt/ghimera/current/deploy/{decisions,service}.toml root/etc/ghimera/
 mkdir -p root/etc/systemd/system
 cp root/opt/ghimera/current/deploy/*.service root/etc/systemd/system/

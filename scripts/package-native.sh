@@ -4,6 +4,21 @@ set -euo pipefail
 build=$(realpath "${1:?supply build directory and new staging path}")
 target=$(realpath -m "${2:?supply new staging path}")
 cd "$(dirname "$0")/.."
+# Cross-check the packaged x86-64 binary using its own signed toolchain.
+# Neither the emulator nor a host launcher goes into the archive.
+runner=()
+lookup=(ldd)
+sysroot=
+if [[ $# == 3 && $3 == --cross-x86-64 ]]; then
+    tools=$(dirname "$build")
+    sysroot="$tools/sysroot"
+    runner=("$tools/tools/usr/bin/qemu-x86_64-static" -L "$sysroot")
+    lookup=("${runner[@]}" "$sysroot/usr/lib64/ld-linux-x86-64.so.2" --list)
+    unset LD_LIBRARY_PATH LD_PRELOAD
+elif [[ $# != 2 ]]; then
+    echo "Usage: scripts/package-native.sh BUILD STAGE [--cross-x86-64]" >&2
+    exit 2
+fi
 case "$(uname -m)" in aarch64|x86_64) ;; *) echo 'Use a supported Linux build host' >&2; exit 1 ;; esac
 if [[ -e "$target" || -e "$target.tar.gz" ]]; then echo "Staging path already in use" >&2; exit 1; fi
 mkdir -m 755 "$target"
@@ -16,13 +31,19 @@ install -d -m 0755 "$target/deploy/schemas"
 install -m 0644 docs/schemas/{publication-1,publication-config-1,publication-rows-1,research-evidence-1}.json "$target/deploy/schemas/"
 install -m 644 native/deploy/{ghimera.service,ghimera@.service,ghimera-publisher@.service,publication.json,service.toml,server.toml,decisions.toml} "$target/deploy/"
 # Use host platform libraries except the two libraries that may be private to the build.
-ldd "$build/ghimera-native" | awk '$1 ~ /^lib(minizip|curl-impersonate)\.so\./ {print $1,$3}' |
+"${lookup[@]}" "$build/ghimera-native" | awk '$1 ~ /^lib(minizip|curl-impersonate)\.so\./ {print $1,$3}' |
 while read -r soname library; do
+    if [[ -n "$sysroot" ]]; then
+        case "$library" in
+            /lib64/*|/usr/lib64/*) library="$sysroot$library" ;;
+            *) echo "Unexpected target library location for $soname" >&2; exit 1 ;;
+        esac
+    fi
     install -m 644 "$library" "$target/lib/$soname"
 done
 (
     cd "$target"
-    env -u LD_LIBRARY_PATH -u LD_PRELOAD PATH=/nonexistent ./bin/ghimera-native version
+    env -u LD_LIBRARY_PATH -u LD_PRELOAD PATH=/nonexistent "${runner[@]}" ./bin/ghimera-native version
     export LC_ALL=C
     find bin lib deploy -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
     chmod 0644 SHA256SUMS
