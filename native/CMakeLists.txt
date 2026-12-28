@@ -36,7 +36,7 @@ add_library(ghn_core STATIC
   src/sink.cpp src/media.cpp src/movement.cpp src/pageviews.cpp src/ranking.cpp src/sse.cpp src/runner.cpp src/runner_discovery.cpp src/reader.cpp src/picture_ability.cpp src/page_revisits.cpp
   src/reader_policy.cpp src/forum_reader.cpp src/item_evidence.cpp
   src/alerts_reader.cpp src/naver_reader.cpp src/messages_reader.cpp src/ranking_reader.cpp src/channel_reader.cpp src/stream_reader.cpp src/video_reader.cpp
-  src/comments.cpp src/article_comments.cpp src/thread_comments.cpp src/video_comments.cpp src/artifact_reader.cpp src/artifact_cache.cpp src/artifact_policy.cpp src/warc.cpp src/bulk.cpp src/artifact_store.cpp src/structured.cpp src/published_media.cpp src/rows_reader.cpp src/try.cpp src/extraction_review.cpp src/site_discovery.cpp src/discovery_links.cpp src/discovery_frontier.cpp src/coverage.cpp src/run_reports.cpp src/golive.cpp src/running_api.cpp src/profiles.cpp src/delegation.cpp src/delegated_jobs.cpp src/delegated_evidence.cpp src/triggers.cpp src/maintenance.cpp src/compaction.cpp src/recovery_bundle.cpp src/recovery_witness.cpp src/operations.cpp src/control.cpp src/worker.cpp src/gateway.cpp src/service.cpp src/search.cpp src/standing.cpp src/decision_book.cpp src/watch_files.cpp src/listing.cpp src/tor.cpp src/nfkc.cpp src/reading.cpp src/sealed.cpp src/pages.cpp src/page_collector.cpp src/language.cpp src/copies.cpp src/pictures.cpp
+  src/comments.cpp src/article_comments.cpp src/thread_comments.cpp src/video_comments.cpp src/artifact_reader.cpp src/artifact_cache.cpp src/artifact_policy.cpp src/warc.cpp src/bulk.cpp src/artifact_store.cpp src/structured.cpp src/published_media.cpp src/rows_reader.cpp src/try.cpp src/extraction_review.cpp src/site_discovery.cpp src/discovery_links.cpp src/discovery_frontier.cpp src/coverage.cpp src/run_reports.cpp src/golive.cpp src/running_api.cpp src/profiles.cpp src/delegation.cpp src/delegated_jobs.cpp src/delegated_evidence.cpp src/triggers.cpp src/maintenance.cpp src/compaction.cpp src/recovery_bundle.cpp src/recovery_archive.cpp src/recovery_witness.cpp src/operations.cpp src/control.cpp src/worker.cpp src/gateway.cpp src/service.cpp src/search.cpp src/standing.cpp src/decision_book.cpp src/watch_files.cpp src/listing.cpp src/tor.cpp src/nfkc.cpp src/reading.cpp src/sealed.cpp src/pages.cpp src/page_collector.cpp src/language.cpp src/copies.cpp src/pictures.cpp
   src/retrieval.cpp src/rerank.cpp src/local_rerank.cpp src/corpus_records.cpp src/corpus.cpp src/rerank_run.cpp src/recall.cpp src/store_command.cpp
   src/private_store.cpp src/record_shapes.cpp src/run_journal.cpp src/model_log.cpp src/search_history.cpp src/source_work.cpp src/source_versions.cpp src/run_log.cpp src/records_command.cpp
   src/deployment.cpp
@@ -168,6 +168,8 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME ghn_portable_examples COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/portable_examples.py
     $<TARGET_FILE:ghimera-native>)
   add_test(NAME ghn_portable_recovery COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/portable_recovery.py
+    $<TARGET_FILE:ghimera-native>)
+  add_test(NAME ghn_portable_archive COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/portable_archive.py
     $<TARGET_FILE:ghimera-native>)
   add_test(NAME ghn_portable_compaction COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/portable_compaction.py
     $<TARGET_FILE:ghimera-native>)

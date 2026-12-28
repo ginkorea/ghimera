@@ -221,6 +221,81 @@ builds that do not understand pending returns, retired manifests or newer
 checkpoints must stay off the current state. Revert only to a compatible,
 verified recovery point after accounting for later approvals and effects.
 
+### Packed private backups
+
+Use `archive` to avoid creating a second tree of individually synchronized
+small files on the backup volume. It produces a new private directory with
+one `snapshot.gz` file. It contains **all local stores including private
+evidence and approvals**. Keep it under the same protection as the
+installation. Only the [approved publication stream](PORTABLE-EVIDENCE.md)
+belongs at a data recipient.
+
+Start with the same stop, audit, ownership and isolation checks as a
+directory backup. Review the workspace estimate and free capacity on the
+backup volume. Give the backup and report separate, new paths.
+
+```sh
+umask 077
+packed=/backup/ghimera/packed-001
+report=/backup/ghimera/packed-001-report
+"$bin" maintenance bundle archive "$root" "$packed" > "$report.plan"
+"$bin" maintenance bundle archive "$root" "$packed" --apply > "$report.created"
+tree=$(jq -er '.sha256' "$report.created")
+stream=$(jq -er '.archive.sha256' "$report.created")
+"$bin" maintenance bundle verify "$packed" "$tree" --archive "$stream"
+```
+
+Retain **both** hashes in a trusted location independent of the backup.
+The tree hash is the ordinary directory snapshot identity. The stream
+hash pins every stored byte. Verification checks the pin before expansion
+and again during bounded, sequential decoding. It recomputes the tree
+identity without unpacking to disk. Creation audits the original stores,
+checks the staged stream, rechecks the source and publishes atomically.
+Verification of a stream alone cannot establish that its authority remains
+current.
+
+Use the two trusted hashes, a fresh destination and the standard fenced
+restore procedure. Preview the exact command before approving it.
+
+```sh
+"$bin" maintenance bundle restore "$packed" "$dest" "$tree" --archive "$stream" \
+  --current "$root" > "$report.review"
+```
+
+Check `current_matches`, review outstanding operations as above and confirm
+adequate space and inodes. `archive.estimated_restore_bytes` rounds each
+file and directory to 4 KiB. Allow filesystem overhead and any later
+writes. After reconciling the review, run
+
+```sh
+review=$(jq -er '.review_digest' "$report.review")
+"$bin" maintenance bundle restore "$packed" "$dest" "$tree" --archive "$stream" \
+  --current "$root" --reconciled "$review" --apply
+"$bin" maintenance bundle audit "$dest"
+```
+
+For [cold handover](#cold-handover-with-a-one-use-witness), replace
+`--current "$root"` with the same `--witness "$vault" "$witness"` in
+both calls. The review binds the stream digest too. The restore writes a
+new staged tree and rechecks its database, originals, receipts and sealed
+research before activation. After a lost reply inspect the target and
+witness before retrying. Keep an interrupted staging directory isolated
+until pending restoration and witness claims have been reconciled. Never
+serve an unverified staging directory. Restore with a build supporting
+this encoding before rehearsing rollback to an older compatible build.
+
+The private format `ghimera.private-archive/1` uses one gzip member.
+The decompressed stream begins with the format name and LF. Entries
+follow in byte-sorted order within each directory. `D` and a NUL-terminated
+component enter a directory and `E` closes it. `F`, a NUL-terminated
+component, a NUL-terminated canonical decimal length and exactly that
+many bytes encode a regular file. `Z` closes the root. Duplicate names,
+special files, path separators, dot components, trailing data and extra
+gzip members are refused. Maximums are 255 bytes per name, 64 nested
+directories and 1 PiB for each of the stored and expanded streams. A
+directory backup remains available for larger installations. No private
+archive format changes the recipient's wire contract.
+
 For an isolated synthetic drill, from the configured development checkout run
 
 ```sh

@@ -102,12 +102,36 @@ def processing():
     assert len(expected) == spec["expected"]["recovered"] + len(spec["edges"])
 
 
+def archives():
+    import portable_archive
+
+    portable_archive.watches.BINARY = CLI
+    plan = portable_archive.PLAN
+    expected = set()
+    for operation in plan["operations"]:
+        for name in plan["points"]:
+            for edge in plan["edges"]:
+                point = f"{edge}-{name}"
+                portable_archive.trial(FAULT, operation, point)
+                key = f"{edge}-{operation}-{name}"
+                assert key not in expected
+                (PROOF / point).rename(PROOF / key)
+                expected.add(key)
+                print(json.dumps(dict(exhausted_and_recovered=key)), flush=True)
+    assert {p.name for p in PROOF.iterdir()} == expected
+    assert len(expected) == plan["expected"]["recovered"]
+
+
 def main():
     root = Path("/trials")
     info = os.statvfs(root)
     assert Path(tempfile.gettempdir()) == root and root.is_mount() and PROOF.is_mount()
     assert root.stat().st_dev != PROOF.stat().st_dev and not list(PROOF.iterdir())
     assert info.f_blocks * info.f_frsize == SPEC["volume_bytes"]
+    if sys.argv[1:] == ["--archive"]:
+        archives()
+        assert not list(root.iterdir()), "unexpected retained test files"
+        return
     if sys.argv[1:] == ["--processing"]:
         processing()
         assert not list(root.iterdir()), "unexpected retained test files"

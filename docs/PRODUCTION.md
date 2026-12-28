@@ -171,7 +171,7 @@ filesystem at admission. It cannot reserve future writes or space on another vol
 ### Offline audit and backup
 
 For a service with private originals, research archives or multiple stores
-use [bundle maintenance](RESILIENCE.md#backup-and-restore). It requires a
+use [bundle maintenance](RESILIENCE.md#backup-and-restore). A [packed private backup](RESILIENCE.md#packed-private-backups) can reduce backup writes on installations with many small files. Restoration requires a
 fenced current installation for restoration. The following single-tree
 procedure remains available for standalone collector state. It cannot
 verify archives and evidence held in other trees.

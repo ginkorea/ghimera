@@ -17,10 +17,12 @@
 #include "private_store.hpp"
 #include "publication_queue.hpp"
 #include "publication_io.hpp"
+#include "recovery_archive.hpp"
 #include "recovery_bundle.hpp"
 #include "recovery_witness.hpp"
 #include "record_json.hpp"
 #include "repack.hpp"
+#include "retained.hpp"
 #include "util.hpp"
 
 namespace ghn::ops {
@@ -231,11 +233,13 @@ void verify_original(int fd, const std::string& digest) {
 struct Inventory {
     Bundle* bundle = nullptr;
     Repack* repack = nullptr;
+    ArchiveWriter* archive = nullptr;
     const RecoveryWitness* fence = nullptr;
     bool originals = false;
     long long checked = 0;
     long long bytes = 0, files = 0, allocated = 0;
     long long staging_files = 0, staging_bytes = 0;
+    long long framing = 64;
     Sha256 hash;
     void visit(const fs::path& dir, const fs::path& dest = {}) {
         std::set<fs::path> entries;
@@ -245,12 +249,15 @@ struct Inventory {
             if (fence && fence->marker(path)) continue;
             const auto type = fs::symlink_status(path);
             const auto key = name.string();
+            framing += key.size() + 24;
             require(hash.update(std::to_string(key.size()) + ":" + key), "snapshot digest failure");
             if (fs::is_directory(type)) {
                 if (repack && !dest.empty()) State::prepare_directory(dest / name, true, "staged directory");
                 else if (!dest.empty()) require(::mkdir((dest / name).c_str(), 0700) == 0, "cannot create snapshot directory");
                 require(hash.update("D"), "snapshot digest failure");
+                if (archive) archive->enter(key);
                 visit(path, dest.empty() ? dest : dest / name);
+                if (archive) archive->leave();
                 require(hash.update("E"), "snapshot digest failure");
                 continue;
             }
@@ -268,9 +275,9 @@ struct Inventory {
                 seek_file(file.get(), 0);
                 ++checked;
             }
-            const auto digest = !repack && !dest.empty()
-                                    ? stage_snapshot_file((dest / name).string(), file.get(), st.st_size)
-                                    : sha256_file(file.get(), st.st_size);
+            const auto digest = archive ? archive->file(key, file.get(), st.st_size)
+                : !repack && !dest.empty() ? stage_snapshot_file((dest / name).string(), file.get(), st.st_size)
+                                            : sha256_file(file.get(), st.st_size);
             allocated += st.st_blocks * 512;
             if (bundle) bundle->file(path, digest, st.st_size, st.st_blocks, fd);
             require(hash.update("F" + digest), "snapshot digest failure");
@@ -310,7 +317,8 @@ Value maintenance(const std::vector<std::string>& command) {
         return RecoveryWitness(args[1], args[2]).revoke(args.size() == 4);
     }
     const bool fencing = bundled && action == "fence", releasing = bundled && action == "release";
-    const bool backup = action == "backup", restoring = action == "restore", verify = action == "verify";
+    const bool archiving = bundled && action == "archive";
+    const bool backup = action == "backup" || archiving, restoring = action == "restore", verify = action == "verify";
     const bool reclaim = bundled && action == "reclaim";
     const bool compact = action == "compact";
     const bool unpack = action == "unpack-outbox";
@@ -321,9 +329,11 @@ Value maintenance(const std::vector<std::string>& command) {
     if (compare || backup || verify || fencing) count = 3;
     if (restoring || repacking || releasing) count = 4;
     if (compact) count = 5;
-    const bool current = restoring && args.size() >= count + 2 && args[count] == "--current";
-    const bool detached = bundled && restoring && args.size() >= count + 3 && args[count] == "--witness";
-    const size_t options = count + (current ? 2 : detached ? 3 : 0);
+    const bool packed = bundled && (verify || restoring) && args.size() >= count + 2 && args[count] == "--archive";
+    const size_t proof_at = count + (packed ? 2 : 0);
+    const bool current = restoring && args.size() >= proof_at + 2 && args[proof_at] == "--current";
+    const bool detached = bundled && restoring && args.size() >= proof_at + 3 && args[proof_at] == "--witness";
+    const size_t options = proof_at + (current ? 2 : detached ? 3 : 0);
     bool apply = false;
     if (args.size() > options && args.back() == "--apply") {
         if (restoring)
@@ -337,7 +347,8 @@ Value maintenance(const std::vector<std::string>& command) {
     require(supported && (apply || args.size() == options),
             "use maintenance audit STATE [PREVIOUS_REPORT] | unpack-outbox STATE [REVIEW --apply] | "
             "compact STATE reuse|incremental|full MIN_BYTES WRITE_ESTIMATE_LIMIT [REVIEW --apply] | "
-            "backup STATE DEST [--apply] | verify SNAPSHOT DIGEST | restore SNAPSHOT DEST DIGEST "
+            "backup STATE DEST [--apply] | bundle archive ROOT DEST [--apply] | "
+            "verify SNAPSHOT DIGEST [--archive STREAM_SHA256] | restore SNAPSHOT DEST DIGEST [--archive STREAM_SHA256] "
             "[--current STATE | --witness VAULT WITNESS_SHA256] [--reconciled REVIEW --apply] | "
             "bundle fence ROOT VAULT [REVIEW --apply] | bundle release ROOT VAULT WITNESS_SHA256 [--apply]");
     State::prepare_directory(args[1], false);
@@ -356,14 +367,14 @@ Value maintenance(const std::vector<std::string>& command) {
         }
     };
     if (bundled) {
-        bundle.validate_layout();
+        if (!packed) bundle.validate_layout();
         require(!restoring || current || detached, "bundle restore requires --current or --witness and a fenced installation");
     }
     auto report = fields({{"schema", "ghimera.maintenance/1"}, {"operation", action}, {"applied", false}});
     std::optional<RecoveryWitness> witness;
     if (detached) {
-        require(!args[count + 2].empty(), "supply the trusted witness digest");
-        witness.emplace(args[count + 1], args[count + 2]);
+        require(!args[proof_at + 2].empty(), "supply the trusted witness digest");
+        witness.emplace(args[proof_at + 1], args[proof_at + 2]);
         witness->separate(root);
         require(witness->matches(args[count - 1]), "current state differs, obtain a current snapshot");
     }
@@ -379,8 +390,8 @@ Value maintenance(const std::vector<std::string>& command) {
     }
     fs::path target, latest, resume;
     if (current) {
-        State::prepare_directory(args[count + 1], false);
-        latest = fs::canonical(args[count + 1]);
+        State::prepare_directory(args[proof_at + 1], false);
+        latest = fs::canonical(args[proof_at + 1]);
         require(latest != root && !latest.string().starts_with(root.string() + "/") &&
                 !root.string().starts_with(latest.string() + "/"), "use a separate quiescent state root");
         acquire(latest);
@@ -402,10 +413,11 @@ Value maintenance(const std::vector<std::string>& command) {
             if (detached) {
                 witness->separate(target);
                 review.set("schema", "ghimera.restore-review/2");
-                review.set("witness", args[count + 2]);
+                review.set("witness", args[proof_at + 2]);
                 report.set("witness", witness->status());
                 report.set("current_matches", true);
             }
+            if (packed) review.set("archive_sha256", args[count + 1]);
             const auto token = ai::content_digest_of(review);
             if (detached && witness->claimed()) {
                 resume = witness->resume(target, token);
@@ -427,14 +439,35 @@ Value maintenance(const std::vector<std::string>& command) {
     if (fencing) inventory.fence = &*witness;
     inventory.originals = bundled || !verify;
     inventory.bundle = bundled ? &bundle : nullptr;
-    inventory.visit(root, stage.dir);
-    if (bundled) bundle.report(report);
-    report.set("checked_originals", inventory.checked);
+    std::unique_ptr<ArchiveWriter> writer;
+    if (archiving && apply) {
+        writer = std::make_unique<ArchiveWriter>(stage.dir);
+        inventory.archive = writer.get();
+    }
+    std::string digest;
+    auto archive_info = [&](const fs::path& directory, const std::string& expected) {
+        const auto proof = read_archive(directory, expected);
+        report.set("archive", fields({{"schema", "ghimera.private-archive/1"}, {"sha256", expected},
+                                     {"bytes", proof.stored}, {"allocated_bytes", proof.allocated},
+                                     {"estimated_restore_bytes", proof.restore_bytes}}));
+        return proof;
+    };
+    if (packed) {
+        const auto proof = archive_info(root, args[count + 1]);
+        digest = proof.tree_sha256;
+        inventory.files = proof.files;
+        inventory.bytes = proof.bytes;
+        inventory.allocated = proof.allocated;
+    } else {
+        inventory.visit(root, archiving ? fs::path{} : stage.dir);
+        if (bundled) bundle.report(report);
+        report.set("checked_originals", inventory.checked);
+        digest = inventory.hash.finish();
+    }
     if (inventory.staging_files) {
         report.set("staging_files", inventory.staging_files);
         report.set("staging_bytes", inventory.staging_bytes);
     }
-    const auto digest = inventory.hash.finish();
     if (restoring || verify) require(digest == args[count - 1], "snapshot digest mismatch");
     if (current) {
         // Be conservative, even a newly written checkpoint can represent a
@@ -453,6 +486,12 @@ Value maintenance(const std::vector<std::string>& command) {
     report.set("files", inventory.files);
     report.set("bytes", inventory.bytes);
     report.set("allocated_bytes", inventory.allocated);
+    if (archiving) {
+        const auto estimate = retained::storage_limit(inventory.bytes + inventory.framing);
+        report.set("estimated_workspace_bytes", estimate);
+        report.set("destination_available_bytes", static_cast<long long>(fs::space(target.parent_path()).available));
+    }
+    if (packed) report.set("archive_verification", apply ? "expanded_and_audited" : "stream_and_inventory");
     if (fencing) {
         witness->issue(report, apply ? args[3] : "", [&] {
             Inventory after;
@@ -538,17 +577,36 @@ Value maintenance(const std::vector<std::string>& command) {
     }
     if (apply) {
         const auto copy_root = resume.empty() ? stage.dir : resume;
-        Inventory copy;
-        copy.visit(copy_root);
-        require(copy.hash.finish() == digest, "snapshot copy mismatch");
-        if (restoring) {
-            if (bundled) {
-                Bundle restored(copy_root);
-                check_db(copy_root / "state", report, &restored);
-                restored.verify_required(bundle);
-            } else check_db(stage.dir, report);
+        if (archiving) {
+            const auto proof = archive_info(stage.dir, writer->finish());
+            require(proof.tree_sha256 == digest && proof.files == inventory.files && proof.bytes == inventory.bytes,
+                    "archive copy mismatch");
+        } else if (packed) {
+            if (resume.empty())
+                require(read_archive(root, args[count + 1], stage.dir).tree_sha256 == digest, "archive changed");
+            Bundle restored(copy_root);
+            restored.validate_layout();
+            Inventory copy;
+            copy.bundle = &restored;
+            copy.originals = true;
+            copy.visit(copy_root);
+            require(copy.hash.finish() == digest, "expanded snapshot mismatch");
+            check_db(copy_root / "state", report, &restored);
+            restored.report(report);
+            report.set("checked_originals", copy.checked);
+        } else {
+            Inventory copy;
+            copy.visit(copy_root);
+            require(copy.hash.finish() == digest, "snapshot copy mismatch");
+            if (restoring) {
+                if (bundled) {
+                    Bundle restored(copy_root);
+                    check_db(copy_root / "state", report, &restored);
+                    restored.verify_required(bundle);
+                } else check_db(stage.dir, report);
+            }
         }
-        else {
+        if (!restoring) {
             Inventory after;
             after.visit(root);
             require(after.hash.finish() == digest, "source changed during snapshot");

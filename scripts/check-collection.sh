@@ -9,7 +9,7 @@ modules=(
     scripts/qualify_guest.py scripts/qualify_arm64.py native/tests/guest/arm64_trial.py scripts/verify_native_image.py native/tests/guest_{trial,quota,units}.py
     scripts/{capabilities,evidence_pressure,inode_pressure,qualification_portable,qualification_report,recovery_trial,verify_install}.py
     scripts/{sustained,verify_sustained_inventory,sustained_report,profile_sustained,profile_publication,profile_target,check_sustained_report}.py
-    scripts/benchmark_{arrivals,artifacts,audit,confirmation,contention,delegation,handoff,health,history,interleaved,metadata,retained,scheduled,service,storage,turnover,windows,writes}.py
+    scripts/benchmark_{archive,arrivals,artifacts,audit,confirmation,contention,delegation,handoff,health,history,interleaved,metadata,retained,scheduled,service,storage,turnover,windows,writes}.py
     scripts/handoff_{receiver,watch}.py native/tests/portable_*.py
     src/ghimera/{continuation,journal,retained,result_archive}.py tests/test_retained.py
     native/tests/{artifact,resilience}_samples.py native/tests/relocated_{bundle,bursts,history}.py
@@ -34,6 +34,6 @@ sh -n native/tests/guest/init
     native/src/{discovery_links,discovery_frontier,extraction_review,api_page,dynamic}.{cpp,hpp} native/src/runner_discovery.cpp \
     native/src/gzip_stream.hpp native/src/{compaction,retained,repack,outbox_codec}.{cpp,hpp} native/src/commit_group.cpp native/src/research_executor.cpp native/src/deployment.{cpp,hpp} native/src/publication_*.{cpp,hpp} native/tests/test_publication.cpp \
     native/src/{delegation,delegated_evidence,delegated_jobs}.{cpp,hpp} \
-    native/src/{artifact_reader,artifact_policy,artifact_cache,recovery_bundle,recovery_witness}.{cpp,hpp} native/src/transfer_prefix.hpp native/src/csv_rows.hpp \
+    native/src/{artifact_reader,artifact_policy,artifact_cache,recovery_archive,recovery_bundle,recovery_witness}.{cpp,hpp} native/src/transfer_prefix.hpp native/src/csv_rows.hpp \
     native/src/{artifact_store,bulk,published_media,structured,warc}.cpp native/tests/{storage_faults.cpp,write_profile.cpp,commit_trial.cpp,encoding_trial.cpp,runner_fixture.hpp,test_artifacts.cpp}
 "$python" scripts/capabilities.py >/dev/null

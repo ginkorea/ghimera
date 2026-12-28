@@ -34,7 +34,7 @@ for check in upgrade outbox; do
     "$python" "native/tests/portable_$check.py" "$binary" "$previous" "$injected" \
         | tee "$work/portable-$check.log"
 done
-for check in publication recovery processing; do
+for check in publication recovery processing archive; do
     scripts/check-pressure-cuts.sh "$stage" "$injected" "$previous" "--$check" \
         | tee "$work/$check-cuts.log"
 done

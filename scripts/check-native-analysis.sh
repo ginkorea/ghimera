@@ -9,7 +9,7 @@ umask 077
 build=${1:-"$PWD/gate-work/tsan"}
 mkdir -p "$build"
 read -ra xml_flags <<< "$(pkg-config --cflags libxml-2.0)"
-for name in resources operations maintenance recovery_bundle recovery_witness run_reports forum_growth worker \
+for name in resources operations maintenance recovery_bundle recovery_archive recovery_witness run_reports forum_growth worker \
             delivery delivery_command state research_service research_command research_check \
             triggers delegated_jobs delegated_evidence artifact_store artifact_reader artifact_policy \
             bulk warc published_media control runner commit_group compaction deployment \

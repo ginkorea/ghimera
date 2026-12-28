@@ -15,6 +15,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE / "native/tests"))
 
+import portable_archive  # noqa: E402
 import portable_mixed as upgrade  # noqa: E402
 import portable_research as study  # noqa: E402
 import portable_s3  # noqa: E402
@@ -186,6 +187,7 @@ def qualify(stage, previous, first, second, full):
                 return
             mixed = upgrade.mixed(candidate, older, *volumes)
             portable_trial.watches.BINARY = candidate
+            private_controls = portable_archive.trial()
             portable_trial.request_scope()
             shared = portable_trial.shared(candidate)
             portable_service.watch_and_mission(candidate)
@@ -213,6 +215,7 @@ def qualify(stage, previous, first, second, full):
             process_starts=processes,
             backup=True,
             rollback=True,
+            private_archive_refusals=private_controls,
             mixed=mixed,
             shared=shared,
             publication=shipping,

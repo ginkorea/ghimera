@@ -15,6 +15,7 @@ SUITES = {
     "ghn_portable_research",
     "ghn_portable_retention",
     "ghn_portable_compaction",
+    "ghn_portable_archive",
     "ghn_portable_recovery",
 }
 
@@ -79,6 +80,11 @@ def qualify(work, binary):
     pressure = fixture("-pressure")
     recovery = fixture("-recovery")
     processing = fixture("-processing")
+    archive = fixture("-archive")
+    require(
+        image["private_archive_refusals"] == len(archive["invalid"]),
+        "missing private archive controls",
+    )
     upgrade = json.loads((work / "portable-upgrade.log").read_bytes())
     require(
         upgrade["upgrade_cuts"] == pressure["events"]["upgrade"]
@@ -103,10 +109,17 @@ def qualify(work, binary):
             edges,
         ),
         processing=interruptions(work, "processing", processing["events"], processing["edges"]),
+        archive=interruptions(
+            work,
+            "archive",
+            (f"{op}-{name}" for op in archive["operations"] for name in archive["points"]),
+            archive["edges"],
+        ),
     )
     require(
         cuts["publication"] == pressure["expected"]["recovered"]
-        and cuts["processing"] == processing["expected"]["recovered"],
+        and cuts["processing"] == processing["expected"]["recovered"]
+        and cuts["archive"] == archive["expected"]["recovered"],
         "unaccounted portable recoveries",
     )
     return dict(image=image, upgrade=upgrade, pressure=cuts)
