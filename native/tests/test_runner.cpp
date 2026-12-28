@@ -1257,6 +1257,34 @@ TEST(bbs_articles_on_a_new_watch_use_local_author_scope_and_keep_versions) {
     CHECK(h.run(load_spec_toml(text), true).items.empty());
 }
 
+TEST(board_conversation_and_posts_record_the_user_agent_that_was_sent) {
+    Harness h;
+    h.decisions = Decisions{};
+    h.decisions.load_toml(R"(schema = "ghimera.decisions/1"
+[[decision]]
+id = "test.ptt"
+sources = ["ptt"]
+hosts = ["forum.ptt.test"]
+decision = "collect"
+robots = "obey"
+ua = "declared"
+)");
+    h.net.page("https://forum.ptt.test/robots.txt", "", "text/plain", 404);
+    h.net.page("https://forum.ptt.test/bbs/FixtureBoard/index.html", read_file(kFix + "/ptt_index.html"));
+    h.net.page("https://forum.ptt.test/bbs/FixtureBoard/M.1798000000.A.ABC.html", read_file(kFix + "/ptt_article.html"));
+    const auto spec = load_spec_toml(replace_all(read_file(kFix + "/ptt_v2.toml"), "[[sites]]",
+                                                 "[[sites]]\nuser_agent = \"Overridden in recorded decision\""));
+    const auto result = h.run(spec);
+    CHECK_EQ(result.items.size(), size_t(5));
+    CHECK(!h.net.requests.empty());
+    CHECK(h.net.requests.back().declared_ua);
+    for (const auto& item : result.items) {
+        CHECK_EQ(item.find("provenance")->str("user_agent"), declared_user_agent());
+        CHECK_EQ(item.find("watch")->str("impersonation"), std::string("none"));
+        CHECK_EQ(item.find("provenance")->str("terms_decision_id"), std::string("test.ptt"));
+    }
+}
+
 TEST(a_ptt_conversation_on_the_native_core) {
     Harness h;
     h.net.page("https://forum.ptt.test/robots.txt", "", "text/plain", 404);

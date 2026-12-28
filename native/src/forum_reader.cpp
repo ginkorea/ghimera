@@ -447,13 +447,6 @@ void SourceReaders::emit_conversation(Run& run, const Site& site, const ForumAda
         snapshot = kept;
     }
     const bool complete = omitted == 0 && contiguous;
-    const auto [robots, robots_reason] = engine_.robots_record(site, got);
-    std::string impersonation = engine_.transport_.impersonation(spec.impersonation_profile);
-    std::string ua = !site.user_agent.empty()  ? site.user_agent
-                     : impersonation == "none" ? browser_user_agent()
-                                               : "impersonate:" + impersonation;
-    std::string terms_id = got.gate.decision ? got.gate.decision->id : "";
-    json::Value prov = provenance(spec, site, ua, robots, terms_id, now);
     json::Value community = json::Value::object();
     community.set("id", site.site_id);
     community.set("name", c.board);
@@ -565,8 +558,18 @@ void SourceReaders::emit_conversation(Run& run, const Site& site, const ForumAda
     thread.set("root_id", thread_root);
     item.set("thread", thread);
     item.set("community", community);
-    item.set("provenance", prov);
     const auto body_sha = sha256_hex(response.body);
+    auto [prov, w] = source_origin(run, site, got, engine_.transport_, now,
+                                   {.kind = site.item_kind,
+                                    .version = version,
+                                    .withdrawn = false,
+                                    .digest = digest,
+                                    .body_sha = body_sha,
+                                    .method = "conversation",
+                                    .language_source = told.language_source,
+                                    .published_raw = c.published_raw,
+                                    .precision = published_at.empty() ? "none" : "second"});
+    item.set("provenance", prov);
     json::Value provider = http_record(response, charset, body_sha, index);
     auto thread_origin = json::Value::array();
     if (!origin_by_post.empty())
@@ -578,26 +581,6 @@ void SourceReaders::emit_conversation(Run& run, const Site& site, const ForumAda
         provider.set("language_check", told.language_check);
     if (!pages.sources.empty()) provider.set("pages_read", static_cast<long long>(pages.count));
     item.set("provider_record", std::move(provider));
-    json::Value w = json::Value::object();
-    w.set("watch_id", spec.watch_id);
-    w.set("spec_sha256", spec.digest);
-    w.set("site_id", site.site_id);
-    w.set("item_kind", site.item_kind);
-    w.set("run_id", run.run_id);
-    w.set("change", version > 1 ? "changed" : "new");
-    w.set("final_url", response.final_url);
-    w.set("http_status", response.status);
-    w.set("content_type", response.content_type());
-    w.set("content_sha256", digest);
-    w.set("body_sha256", body_sha);
-    w.set("extraction", "conversation");
-    w.set("language_source", told.language_source);
-    w.set("published_raw", c.published_raw);
-    w.set("published_precision", published_at.empty() ? "none" : "second");
-    w.set("egress", site.via_tor ? "tor" : run.egress);
-    w.set("robots_reason", robots_reason);
-    w.set("content_signal", got.robots ? got.robots->rules.content_signal() : "");
-    w.set("impersonation", impersonation);
     if (has_opening) {
         if (const auto* authored = opener.find("links")) w.set("links", *authored);
     }

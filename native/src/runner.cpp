@@ -148,16 +148,6 @@ std::string content_digest(const std::string& title, const std::string& publishe
     return sha256_hex(collapse(title) + "\n" + published_at + "\n" + collapse(body));
 }
 
-// How robots rules were treated, and why: the item's provenance label and its reason.
-std::pair<std::string, std::string> Runner::robots_record(const Site& site, const Got& got) {
-    if (got.gate.api_terms) return {"api_terms", ""};
-    if (site.robots.mode == "override")
-        return {got.gate.override_label.empty() ? recipe_override_label(site.robots.decided_by) : got.gate.override_label,
-                site.robots.reason};
-    if (got.overridden) return {got.gate.override_label, got.gate.override_reason};
-    return {"allowed", ""};
-}
-
 bool Runner::reserve_page_request(Run& run, const Site& site, bool discovery) {
     auto& phase = discovery ? run.discovery : run.articles;
     if (!phase.limit) return true;
@@ -1576,7 +1566,7 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
     }
     if (reserve_delivery && !reserve_delivery()) return false;
     int version = known ? known->version + 1 : 1;
-    const auto [robots, robots_reason] = robots_record(site, got);
+
     json::Value item = json::Value::object();
     item.set("schema", item_schema());
     item.set("record_source", spec.record_source);
@@ -1612,11 +1602,14 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
     }
     if (event && !event->place.is_null()) item.set("place", event->place);
     if (event && !event->collected_via.empty()) item.set("collected_via", event->collected_via);
-    const bool declared = got.declared_ua || (got.gate.decision && got.gate.decision->ua == "declared");
-    std::string impersonation = declared ? "none" : transport_.impersonation(spec.impersonation_profile);
-    std::string ua = declared ? declared_user_agent() : !site.user_agent.empty() ? site.user_agent :
-                     impersonation == "none" ? browser_user_agent() : "impersonate:" + impersonation;
-    item.set("provenance", provenance(spec, site, ua, robots, got.gate.decision ? got.gate.decision->id : "", fetched_at));
+    auto origin = source_origin(run, site, got, transport_, fetched_at,
+        {.kind = event && !event->item_kind.empty() ? event->item_kind : site.item_kind,
+         .version = version, .withdrawn = withdrawn, .digest = digest, .body_sha = raw.sha256,
+         .method = ex.method, .language_source = ex.language_source,
+         .published_raw = ex.published ? ex.published->raw : "",
+         .precision = ex.published ? ex.published->precision : "none",
+         .link_text = &link_text, .links = std::move(links)});
+    item.set("provenance", std::move(origin.provenance));
     auto provider = http_record(response, charset, raw.sha256, index);
     if (event && event->provider.is_object())
         for (const auto& [name, value] : event->provider.members()) provider.set(name, value);
@@ -1640,29 +1633,7 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
     if (std::any_of(site.seeds.begin(), site.seeds.end(), [](const Seed& seed) { return seed.kind == "json"; }))
         if (auto relations = state_.control_get("api_relations:" + spec.watch_id, key)) provider.set("api_relations", json::parse(*relations));
     item.set("provider_record", std::move(provider));
-    json::Value w = json::Value::object();
-    w.set("watch_id", spec.watch_id);
-    w.set("spec_sha256", spec.digest);
-    w.set("site_id", site.site_id);
-    w.set("item_kind", event && !event->item_kind.empty() ? event->item_kind : site.item_kind);
-    w.set("run_id", run.run_id);
-    w.set("change", withdrawn ? "withdrawn" : (version > 1 ? "changed" : "new"));
-    w.set("final_url", response.final_url);
-    w.set("http_status", response.status);
-    w.set("content_type", response.content_type());
-    w.set("content_sha256", digest);
-    w.set("body_sha256", raw.sha256);
-    w.set("extraction", ex.method);
-    w.set("language_source", ex.language_source);
-    w.set("published_raw", ex.published ? ex.published->raw : "");
-    w.set("published_precision", ex.published ? ex.published->precision : "none");
-    w.set("link_text", link_text);
-    w.set("links", links);
-    w.set("egress", site.via_tor ? "tor" : run.egress);
-    w.set("robots_reason", robots_reason);
-    w.set("content_signal", got.robots ? got.robots->rules.content_signal() : "");
-    w.set("impersonation", impersonation);
-    item.set("watch", w);
+    item.set("watch", std::move(origin.watch));
     if (refs.size()) item.set("media_refs", std::move(refs));
     if (grounding) {
         auto origin = json::Value::object();

@@ -158,7 +158,6 @@ private:
     struct GroundedPage;
     struct RenderedPage;
     using RobotsEntry = RobotsCache::Entry;
-    static std::pair<std::string, std::string> robots_record(const Site& site, const Got& got);
     void site(Run& run, const Site& site);
     PageFrontier discover_pages(Run&, const Site&, const ForumAdapter*, bool discovery_only = false);
     bool reserve_page_request(Run& run, const Site& site, bool discovery);
