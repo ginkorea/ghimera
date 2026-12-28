@@ -76,6 +76,7 @@ def test_real_generic_pdf_keeps_original_mime_and_ignores_filename(tmp_path):
         ("binary/octet-stream", native_pdf()),
         ("text/html", native_pdf()),
     ],
+    ids=["html", "executable", "padded-pdf", "docx", "pdf-as-binary", "pdf-as-html"],
 )
 def test_unapproved_or_non_pdf_downloads_refuse_before_worker(tmp_path, mime, body):
     with pytest.raises(GhimeraRefused, match="content_type_unwanted"):
