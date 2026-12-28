@@ -35,7 +35,7 @@ sh -n native/tests/guest/init
 "$python" -m ruff format --check "${modules[@]}"
 "$python" -m ruff check --select F,I native/tests/test_{control,records_python,service_command,golive_api,watch_command}.py
 "$formatter" --dry-run --Werror native/src/{forum,forum_markup}.{cpp,hpp} native/src/{event_format,first_alert}.{cpp,hpp} native/src/{alerts_reader,first_alert_state}.cpp \
-    native/src/{message_policy,messages_reader,bbs_article,numbered_board,forum_reader}.cpp \
+    native/src/{atproto_stream,atproto_config,atproto_import}.{cpp,hpp} native/src/stream_reader.cpp native/src/{message_policy,messages_reader,bbs_article,numbered_board,forum_reader}.cpp \
     native/src/{delivery_plan,delivery_checkpoint,record_contract,coverage,site_discovery,page_collector,profile_reader,run_reports}.{cpp,hpp} \
     native/src/{discovery_links,discovery_frontier,extraction_review,api_page,dynamic}.{cpp,hpp} native/src/runner_discovery.cpp \
     native/src/gzip_stream.hpp native/src/{thread_comments,video_reader,video_comments}.cpp native/src/{api_config,video_config,video_channel,video_import}.{cpp,hpp} \

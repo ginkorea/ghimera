@@ -3,6 +3,7 @@
 #pragma once
 #include "owner_post_config.hpp"
 #include "video_config.hpp"
+#include "atproto_config.hpp"
 #include <map>
 #include <optional>
 #include <string>
@@ -48,15 +49,6 @@ struct RankedChartMapping {
     int min_rows = 1;
 };
 
-struct JetstreamRecipe {
-    std::string profile_url, profile_terms_decision, canonical_origin;
-    std::vector<std::string> actors, languages, body_patterns, keywords;
-    int lookback_seconds, events_per_run, duration_seconds, idle_seconds;
-    std::optional<int> daily_cap;  // independent UTC allowance for a standing shard
-    bool allow_unfiltered = false;
-    bool require_reported_place = false;
-};
-
 struct TelegramRecipe {
     std::string binding, canonical_origin;
     std::vector<std::string> channels;
@@ -93,7 +85,7 @@ struct Seed {
     std::optional<RankedChartMapping> ranked_chart;
     std::optional<ApiRecipe> api;
     std::optional<VideoChannelRecipe> video_channel;
-    std::optional<JetstreamRecipe> jetstream;
+    std::optional<AtprotoRecipe> atproto_stream;
     std::optional<TelegramRecipe> telegram;
     std::vector<ApiLinks> links;  // json
     std::string title;            // json: what the kept document is called
@@ -373,7 +365,7 @@ struct Spec {
     long long max_body_bytes = 16LL * 1024 * 1024;
     long long max_header_bytes = 0;  // 0: libcurl's own limit
     int max_redirects = 5;
-    bool jetstream_shards = false;
+    bool stream_shards = false;
     bool publisher_articles = false;
     std::optional<PublisherRunLimits> publisher_limits;
     int owner_post_max_items = 0;

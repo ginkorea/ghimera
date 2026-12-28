@@ -17,7 +17,6 @@
 #include <sstream>
 
 #include "../third_party/tomlplusplus/toml.hpp"
-#include "bluesky.hpp"
 #include "forum.hpp"
 #include "html.hpp"
 #include "rx.hpp"
@@ -247,59 +246,7 @@ Seed read_seed(const json::Value& raw, const std::string& where, json::Value& ou
     if (s.kind == "api" && (!s.api || s.records->format == "csv"))
         refuse(where, "API seeds require API settings and a JSON records mapping");
     read_channel_feed(m, s, v2);
-    if (const auto* raw_stream = m.get("jetstream")) {
-        if (!v2 || s.kind != "jetstream") refuse(where, "Jetstream requires a ghimera.watch/2 jetstream seed");
-        Model stream(*raw_stream, where + ".jetstream");
-        JetstreamRecipe recipe;
-        recipe.profile_url = stream.str("profile_url", "", true);
-        recipe.profile_terms_decision = stream.str("profile_terms_decision", "", true);
-        recipe.canonical_origin = stream.str("canonical_origin", "", true);
-        recipe.actors = stream.strs("actors");
-        recipe.languages = stream.strs("languages");
-        recipe.body_patterns = stream.strs("body_patterns");
-        recipe.keywords = stream.strs("keywords", false);
-        std::erase(recipe.keywords, "");
-        for (auto& keyword : recipe.keywords) keyword = utf8_casefold(keyword);
-        if (stream.get("require_reported_place"))
-            recipe.require_reported_place = stream.boolean("require_reported_place", false);
-        recipe.allow_unfiltered = stream.boolean("allow_unfiltered", false);
-        recipe.lookback_seconds = stream.integer("lookback_seconds", 300, 0, 86400);
-        recipe.events_per_run = stream.integer("events_per_run", 1000, 1, 10000);
-        recipe.duration_seconds = stream.integer("duration_seconds", 20, 1, 300);
-        recipe.idle_seconds = stream.integer("idle_seconds", 5, 1, recipe.duration_seconds);
-        if (stream.get("daily_cap")) recipe.daily_cap = stream.integer("daily_cap", 10000, 1, 1000000000);
-        for (const auto* endpoint : {&s.url, &recipe.profile_url, &recipe.canonical_origin}) {
-            const auto parsed = url_split(*endpoint);
-            if (parsed.scheme != "https" || public_http_host(*endpoint).empty() || parsed.has_query ||
-                parsed.has_fragment || std::any_of(endpoint->begin(), endpoint->end(), [](unsigned char ch) { return ch <= 32 || ch == 127; }))
-                refuse(stream.where(), "requires HTTPS URLs without credentials, queries or fragments");
-            if (endpoint == &recipe.canonical_origin && !parsed.path.empty() && parsed.path != "/")
-                refuse(stream.where(), "the canonical URL must be an origin");
-        }
-        if (recipe.actors.empty() && recipe.languages.empty() && recipe.body_patterns.empty() &&
-            recipe.keywords.empty() && !recipe.require_reported_place && !recipe.allow_unfiltered)
-            refuse(stream.where(), "set a selector or explicitly allow an unfiltered post subscription");
-        if (recipe.actors.size() > 200 || recipe.languages.size() > 100 ||
-            recipe.body_patterns.size() > 100 || recipe.keywords.size() > 100)
-            refuse(stream.where(), "too many selectors for one shard");
-        for (auto& actor : recipe.actors) {
-            actor = py_strip(actor);
-            actor.erase(0, actor.find_first_not_of('@'));
-            if (!bluesky_actor(actor)) refuse(stream.where(), "invalid actor handle or DID");
-            if (!bluesky_did(actor)) actor = ascii_lower(actor);
-        }
-        static const Regex language("\\A[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*\\z");
-        for (auto& lang : recipe.languages) {
-            if (!language.search(lang)) refuse(stream.where(), "invalid language tag");
-            lang = ascii_lower(lang.substr(0, lang.find('-')));
-        }
-        check_patterns(recipe.body_patterns, stream.where() + ".body_patterns");
-        if (recipe.profile_terms_decision.empty()) refuse(stream.where(), "profile terms decision is empty");
-        stream.finish();
-        m.put("jetstream", stream.out());
-        s.jetstream = std::move(recipe);
-    }
-    if (s.kind == "jetstream" && !s.jetstream) refuse(where, "missing Jetstream settings");
+    read_stream(m, s, v2);
     if (const auto* raw_telegram = m.get("telegram")) {
         if (!v2 || s.kind != "telegram") refuse(where, "Telegram requires a ghimera.watch/2 telegram seed");
         Model telegram(*raw_telegram, where + ".telegram");
@@ -842,9 +789,7 @@ Site read_site(const json::Value& raw, const std::string& where, bool v2, bool p
         if (seed.kind == "sitemap" && ((!publisher && !v2) || !s.allows(url_host(seed.url))))
             refuse(w, "sitemaps require ghimera.watch/2 and a declared seed host");
         if (seed.kind == "sitemap" && !publisher) needs_follow = true;
-        if (seed.jetstream && (!s.allows(url_host(seed.url)) || !s.allows(url_host(seed.jetstream->profile_url)) ||
-                               s.terms_decision.empty() || !s.cookies.empty()))
-            refuse(w, "Jetstream requires listed endpoint hosts, a stream terms decision and no site cookies");
+        check_stream_endpoints(s, seed, w);
         if (seed.telegram && (!s.allows(url_host(seed.url)) || s.terms_decision.empty() || !s.cookies.empty()))
             refuse(w, "Telegram requires a listed policy origin, a terms decision and no site cookies");
         check_video_endpoints(s, seed, w);
@@ -933,8 +878,8 @@ Spec spec_from_value(const json::Value& raw, const std::string& path) {
         spec.owner_post_max_items = static_cast<int>(m.integer(compat::posts::max_items, 0, 1, 1'000'000));
     }
     if (m.get("jetstream_shards")) {
-        if (!v2 || output.extension != RecordExtension::change_stream) refuse("spec.jetstream_shards", "requires a bluesky watch/2 recipe");
-        spec.jetstream_shards = m.boolean("jetstream_shards", false);
+        if (!v2 || output.extension != RecordExtension::change_stream) refuse("spec.jetstream_shards", "requires an AT Protocol watch/2 recipe");
+        spec.stream_shards = m.boolean("jetstream_shards", false);
     }
     if (m.get("publisher_articles")) {
         if (!v2 || !output.published_articles())
@@ -992,7 +937,7 @@ Spec spec_from_value(const json::Value& raw, const std::string& path) {
         json::Value arr = json::Value::array();
         std::set<std::string> ids;
         std::set<std::string> video_channels;
-        bool jetstream = false;
+        bool atproto_stream = false;
         bool telegram = false;
         std::set<std::string> owner_post_kinds;
         int i = 0;
@@ -1027,8 +972,8 @@ Spec spec_from_value(const json::Value& raw, const std::string& path) {
             if (spec.publisher_articles && (configured.conversation || configured.grounding || configured.media.capture ||
                                             !configured.item_id_pattern.empty()))
                 refuse("spec.sites", "publisher article routes have URL identity and source-scoped discovery");
-            if (spec.jetstream_shards && (configured.seeds.size() != 1 || !configured.seeds.front().jetstream ||
-                                          !configured.seeds.front().jetstream->daily_cap))
+            if (spec.stream_shards && (configured.seeds.size() != 1 || !configured.seeds.front().atproto_stream ||
+                                          !configured.seeds.front().atproto_stream->daily_cap))
                 refuse("spec.sites", "each Jetstream shard requires one seed and an independent daily cap");
             for (const auto& seed : configured.seeds) {
                 if ((output.pages == PageContract::ranked_table) != seed.ranked_chart.has_value())
@@ -1050,11 +995,11 @@ Spec spec_from_value(const json::Value& raw, const std::string& path) {
                         refuse("spec.sites", "one Telegram session seed per telegram watch");
                     telegram = true;
                 }
-                if (seed.jetstream) {
-                    if (output.extension != RecordExtension::change_stream || (jetstream && !spec.jetstream_shards))
-                        refuse("spec.sites", "multiple Jetstream shards require jetstream_shards = true on a bluesky watch");
-                    jetstream = true;
-                    if (seed.jetstream->daily_cap && !spec.jetstream_shards &&
+                if (seed.atproto_stream) {
+                    if (output.extension != RecordExtension::change_stream || (atproto_stream && !spec.stream_shards))
+                        refuse("spec.sites", "multiple Jetstream shards require jetstream_shards = true on an AT Protocol watch");
+                    atproto_stream = true;
+                    if (seed.atproto_stream->daily_cap && !spec.stream_shards &&
                         (sites->size() != 1 || configured.seeds.size() != 1))
                         refuse("spec.sites", "an independent Jetstream daily cap requires a dedicated watch");
                 }

@@ -34,7 +34,7 @@ public:
     void emit_maritime(Run& run, const Site& site);
     bool publish_movement(Run& run, const Site& site, const Got& got, const RawBody& digest,
                           double observed, const std::vector<MovementAlert>& alerts);
-    void emit_jetstream(Run& run, const Site& site, const Seed& seed);
+    void emit_atproto_stream(Run& run, const Site& site, const Seed& seed);
     void emit_telegram(Run& run, const Site& site, const Seed& seed);
     void emit_channel_feed(Run& run, const Site& site, const Seed& seed, int& emitted, int& video_batches);
     void emit_channel_backlog(Run& run, const Site& site, const VideoChannelRecipe& recipe, int& emitted, int& video_batches);

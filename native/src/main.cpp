@@ -96,7 +96,7 @@
 #include "assistance.hpp"
 #include "attended.hpp"
 #include "gateway.hpp"
-#include "bluesky.hpp"
+#include "atproto_stream.hpp"
 #include "control.hpp"
 #include "credentials.hpp"
 #include "dates.hpp"
@@ -928,7 +928,7 @@ int cmd_check(const std::vector<std::string>& arguments) {
             line.set("site_ids", std::move(ids));
             line.set("next_run", utc_iso(next_run_after(s, now)));
             if (own.size()) line.set("site_next_runs", std::move(own));
-            if (s.jetstream_shards) line.set("jetstream_shared_preflight", true);
+            if (s.stream_shards) line.set("jetstream_shared_preflight", true);
             json::Value native = json::Value::array();
             for (const auto& site : s.sites)
                 for (const auto& seed : site.seeds)
@@ -1255,7 +1255,7 @@ RecipeRouteChecks check_recipe_routes(const Spec& spec, const Decisions& decisio
                 if (!read_api_secret(binding)) refuse(result.credential_refusals, target, "api_credential_unavailable");
             };
             const bool credentialed_feed = site.first_alert && !site.first_alert->credential_env.empty();
-            check(seed.url, site.terms_decision, "seed", seed.api || seed.jetstream || seed.telegram || credentialed_feed);
+            check(seed.url, site.terms_decision, "seed", seed.api || seed.atproto_stream || seed.telegram || credentialed_feed);
             if (site.publisher_comments && site.publisher_comments->json) {
                 const auto& comments = *site.publisher_comments->json;
                 if ((i == 0 && !comments.host.empty()) || (comments.host.empty() && !comments.terms_decision.empty()))
@@ -1265,8 +1265,8 @@ RecipeRouteChecks check_recipe_routes(const Spec& spec, const Decisions& decisio
             }
             if (seed.api) credential(seed.api->credential_env, "seed");
             if (credentialed_feed) credential(site.first_alert->credential_env, "seed");
-            if (seed.jetstream)
-                check(seed.jetstream->profile_url, seed.jetstream->profile_terms_decision, "profile", true);
+            if (seed.atproto_stream)
+                check(seed.atproto_stream->profile_url, seed.atproto_stream->profile_terms_decision, "profile", true);
             if (!seed.video_channel) continue;
             const auto& atom = *seed.video_channel;
             if (const auto& comments = atom.comments) {

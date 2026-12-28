@@ -315,7 +315,7 @@ bool compatible(const Spec& before, const Spec& after) {
             for (auto key : {"extraction", "max_items_per_run", "max_pages_per_run"}) site.erase(key);
         return routes;
     };
-    return before.publisher_articles == after.publisher_articles && before.jetstream_shards == after.jetstream_shards &&
+    return before.publisher_articles == after.publisher_articles && before.stream_shards == after.stream_shards &&
            stripped(before) == stripped(after);
 }
 

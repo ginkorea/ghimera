@@ -281,7 +281,7 @@ bool native_stream_watch(const Spec& spec) {
             site.conversation || site.media.capture || !site.cookies.empty()) return false;
         if (site.first_alert) return site.first_alert->edit_stream.has_value();
         return !site.seeds.empty() && std::all_of(site.seeds.begin(), site.seeds.end(), [](const Seed& seed) {
-            return seed.jetstream.has_value();
+            return seed.atproto_stream.has_value();
         });
     });
 }
@@ -357,7 +357,7 @@ MissionLeadScope mission_lead_scope(const Spec& spec, const std::string& site_id
 
 // Schedule, pacing and presentation can change. Source and cursor identity stay exact.
 bool standing_revision_allowed(const Spec& previous_spec, const Spec& spec) {
-    if (previous_spec.jetstream_shards != spec.jetstream_shards ||
+    if (previous_spec.stream_shards != spec.stream_shards ||
         previous_spec.publisher_articles != spec.publisher_articles)
         return false;
     auto prior_sites = *previous_spec.canonical_value.find("sites");
@@ -422,7 +422,7 @@ const char* recipe_capability_refusal(const Spec& spec, const Value& capabilitie
             if (!seed_kind_native(seed.kind)) return "recipe_requires_legacy_seed";
             if (seed.kind == "search" && !flag(capabilities, "search_seeds")) return "recipe_requires_search_worker";
             if (live_directory && seed.api) return compat::messages::replay_only;
-            if (seed.jetstream && !flag(capabilities, "jetstream")) return "recipe_requires_websocket_transport";
+            if (seed.atproto_stream && !flag(capabilities, "jetstream")) return "recipe_requires_websocket_transport";
             if (seed.telegram && !flag(capabilities, "telegram")) return "recipe_requires_telegram_worker";
         }
         if (live_directory && !std::all_of(site.hosts.begin(), site.hosts.end(), directory_host))

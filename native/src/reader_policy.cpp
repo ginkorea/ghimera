@@ -1,3 +1,4 @@
+#include "compat/streams.hpp"
 #include "compat/video.hpp"
 #include "compat/messages.hpp"
 #include "reader_policy.hpp"
@@ -5,7 +6,7 @@
 
 #include <algorithm>
 
-#include "bluesky.hpp"
+#include "atproto_stream.hpp"
 #include "publisher.hpp"
 #include "publisher_state.hpp"
 #include "rx.hpp"
@@ -69,16 +70,16 @@ bool matches_legacy_item(const Spec& spec, const Extracted& ex, const EventRecor
     const bool matches_channel_video = event && spec.output().extension == RecordExtension::channel_feed &&
         (starts_with(known.content_sha256, compat::video::legacy_comment) || starts_with(known.content_sha256, compat::video::legacy_video)) &&
         (!event->item_id.empty() && known.content_sha256 == video_legacy_fingerprint(*event));
-    const bool matches_bluesky = event && ex.method == "jetstream" &&
-        starts_with(known.content_sha256, "bluesky:") &&
-        known.content_sha256 == "bluesky:" + bluesky_writer_digest(*event);
+    const bool matches_atproto = event && ex.method == "jetstream" &&
+        starts_with(known.content_sha256, compat::streams::item_key) &&
+        known.content_sha256 == compat::streams::item_key + atproto_writer_digest(*event);
     const bool matches_telegram = event && ex.method == "telegram" &&
         known.content_sha256 == "telegram:" + event->revision;
-    return matches_channel_video || matches_bluesky || matches_telegram;
+    return matches_channel_video || matches_atproto || matches_telegram;
 }
 
 std::string observation_scope(const Spec& spec, const Site& site, const Extracted& ex) {
-    if (ex.method == "jetstream") return bluesky_state_watch(spec, site);
+    if (ex.method == "jetstream") return atproto_state_watch(spec, site);
     if (publisher_comment_method(ex.method)) return publisher_comment_state_watch(spec.watch_id);
     return spec.watch_id;
 }

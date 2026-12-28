@@ -169,7 +169,7 @@ void Visit::messages(const Seed&) { SourceReaders(runner_).read_message_pages(ru
 void Visit::ranked(const Seed& seed) { SourceReaders(runner_).emit_ranked_chart(run_, site, seed); }
 void Visit::alerts(const Seed&) { SourceReaders(runner_).emit_first_alert(run_, site); }
 void Visit::owner_post(const Seed&) { SourceReaders(runner_).emit_owner_post(run_, site); }
-void Visit::stream(const Seed& seed) { SourceReaders(runner_).emit_jetstream(run_, site, seed); }
+void Visit::stream(const Seed& seed) { SourceReaders(runner_).emit_atproto_stream(run_, site, seed); }
 void Visit::channel(const Seed& seed) { SourceReaders(runner_).emit_telegram(run_, site, seed); }
 void Visit::video_channel(const Seed& seed) {
     int emitted = 0;

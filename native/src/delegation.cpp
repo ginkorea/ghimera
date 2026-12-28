@@ -36,7 +36,8 @@ Value validate(const profiles::Catalog& catalog, const std::string& name, const 
     const bool channel = seed.video_channel && !seed.video_channel->enrichment && !seed.video_channel->comments;
     if (site.hosts.empty() || site.grounding || seed.elsewhere || site.render_html || site.media.capture ||
         (seed.api && spec.output().replay_only_api()) || site.references || !site.read_linked.empty() ||
-        !(seed.api || seed.jetstream || channel || seed.telegram || artifact || comments || messages || owner_pages))
+        !(seed.api || seed.atproto_stream || channel || seed.telegram || artifact || comments || messages ||
+          owner_pages))
         refuse(m.where(), "select one fixed API, stream, channel feed, session channel or separate discussion endpoint "
                           "or approved archive or owner-post page");
     if (m.boolean("enabled", false) && (!target.enabled || !caller.enabled))
@@ -49,7 +50,7 @@ Value validate(const profiles::Catalog& catalog, const std::string& name, const 
             refuse(m.where(), "use observed time for original files or captured time for archive records");
     } else if (clock == "captured")
         refuse(m.where(), "captured time needs an archive");
-    if (clock == "event" && !seed.jetstream) refuse(m.where(), "event time needs a stream timestamp");
+    if (clock == "event" && !seed.atproto_stream) refuse(m.where(), "event time needs a stream timestamp");
     if (m.get("lookback_seconds"))
         m.integer("lookback_seconds", 0, 1, 31536000);
     else {

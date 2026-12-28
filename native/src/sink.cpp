@@ -6,7 +6,7 @@
 #include "record_contract.hpp"
 #include "coverage.hpp"
 #include "durable_links.hpp"
-#include "bluesky.hpp"
+#include "atproto_stream.hpp"
 
 #include <curl/curl.h>
 #include <fcntl.h>
@@ -410,13 +410,13 @@ json::Value FeedSink::put_batch(const std::string& source, const std::vector<jso
 std::string FeedSink::destination(bool comments) const {
     json::Array parts{store_.identity(), config_.prefix, config_.collector};
     if (comments) parts.emplace_back(compat::video::comment_read);
-    if (!config_.stream_watch.empty()) parts.emplace_back(bluesky_shard_counter(config_.stream_watch));
+    if (!config_.stream_watch.empty()) parts.emplace_back(atproto_shard_counter(config_.stream_watch));
     if (!config_.outbox_shard.empty()) parts.emplace_back(config_.outbox_shard);
     return sha256_hex(json::dump(parts));
 }
 
 std::string FeedSink::quota_counter(bool comments) const {
-    if (!config_.stream_watch.empty()) return bluesky_shard_counter(config_.stream_watch);
+    if (!config_.stream_watch.empty()) return atproto_shard_counter(config_.stream_watch);
     const auto& base = config_.quota_scope.empty() ? config_.collector : config_.quota_scope;
     return comments ? base + kVideoCommentQuotaSuffix : base;
 }

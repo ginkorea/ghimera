@@ -1,0 +1,11 @@
+{
+  "item_key": "bluesky:",
+  "ledger": "bluesky_delivery:",
+  "imports": "bluesky_imports",
+  "handoff": "ghimera.bluesky-state-import/1",
+  "pending_rollback": "settle the Bluesky outbox before exporting rollback state",
+  "post_collection": "app.bsky.feed.post",
+  "post_path": "/app.bsky.feed.post/",
+  "embedded_record": "app.bsky.embed.recordWithMedia",
+  "link": "app.bsky.richtext.facet#link"
+}

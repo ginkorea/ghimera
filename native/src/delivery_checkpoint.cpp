@@ -1,6 +1,6 @@
 #include "delivery_checkpoint.hpp"
 
-#include "bluesky.hpp"
+#include "atproto_stream.hpp"
 #include "first_alert.hpp"
 #include "item.hpp"
 #include "owner_post.hpp"
@@ -68,7 +68,7 @@ struct Rule {
 const Rule article{position<official_watch_delivery_checkpoint>};
 const Rule conversation{position<forum_delivery_checkpoint>};
 const Rule video{position<video_delivery_checkpoint>};
-const Rule stream{position<bluesky_delivery_checkpoint>, nullptr, Scope::shard};
+const Rule stream{position<atproto_delivery_checkpoint>, nullptr, Scope::shard};
 const Rule channel{position<telegram_delivery_checkpoint>, telegram_delivery_counter};
 const Rule activity{position<first_alert_delivery_checkpoint>, activity_counter, Scope::activity};
 const Rule owner_post{owner_post_delivery_checkpoint, owner_post_delivery_counter};

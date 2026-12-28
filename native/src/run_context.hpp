@@ -44,7 +44,7 @@ struct Runner::RenderedPage {
 };
 
 struct Runner::Run {
-    struct JetstreamPreflight {
+    struct AtprotoPreflight {
         std::mutex mu;
         bool accepted = false;
     };
@@ -94,7 +94,7 @@ struct Runner::Run {
     std::map<std::string, WorkerCalls> worker_calls;
     std::atomic<int> gateway_attempts{0};
     json::Array gateway_checks;
-    std::map<std::pair<std::string, std::string>, JetstreamPreflight> jetstream_preflights;
+    std::map<std::pair<std::string, std::string>, AtprotoPreflight> atproto_stream_preflights;
     std::map<std::string, int> overridden;
     std::map<std::string, int> conversations;  // posts read, conversations, post items
     int emitted_new = 0, emitted_changed = 0;
@@ -165,9 +165,9 @@ struct Runner::Run {
         std::lock_guard<std::mutex> g(mu);
         sites[site.site_id][key] += n;
     }
-    JetstreamPreflight& jetstream_preflight(const std::string& url, const std::string& decision) {
+    AtprotoPreflight& atproto_stream_preflight(const std::string& url, const std::string& decision) {
         std::lock_guard<std::mutex> g(mu);
-        return jetstream_preflights[{url, decision}];
+        return atproto_stream_preflights[{url, decision}];
     }
     json::Value call_worker(Worker& worker, const std::string& op, json::Value args, double timeout,
                             const std::function<bool()>& cancelled,

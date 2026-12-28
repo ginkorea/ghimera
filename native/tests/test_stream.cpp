@@ -9,7 +9,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-#include "bluesky.hpp"
+#include "atproto_stream.hpp"
 #include "fetch.hpp"
 #include "pageviews.hpp"
 #include "sse.hpp"
@@ -228,23 +228,23 @@ TEST(jetstream_keyword_minimization_matches_incumbent_casefold_and_place_rules) 
             "record": {"text":"Die Straße neben dem Amt", "langs":["de-AT"], "createdAt":"2026-12-03T01:02:03Z"}
         }
     })json");
-    JetstreamRecipe recipe{};
+    AtprotoRecipe recipe{};
     recipe.canonical_origin = "https://posts.example.test";
     recipe.languages = {"de"};
     recipe.keywords = {utf8_casefold("STRASSE"), utf8_casefold("不存在")};
-    CHECK(bluesky_post(event, recipe, {}).has_value());
+    CHECK(atproto_post(event, recipe, {}).has_value());
     std::vector<Regex> wrong;
     wrong.emplace_back("MISSING");
-    CHECK(!bluesky_post(event, recipe, wrong));
+    CHECK(!atproto_post(event, recipe, wrong));
     recipe.require_reported_place = true;
-    CHECK(!bluesky_post(event, recipe, {}));
+    CHECK(!atproto_post(event, recipe, {}));
     recipe.require_reported_place = false;
     recipe.keywords = {"strasse.*"};
-    CHECK(!bluesky_post(event, recipe, {}));
+    CHECK(!atproto_post(event, recipe, {}));
     recipe.keywords = {"\ndie"};
-    CHECK(bluesky_post(event, recipe, {}).has_value());
-    CHECK(bluesky_did("did:web:example.test%3A443:user"));
-    CHECK_EQ(bluesky_subscription("https://stream.example.test/subscribe", {"did:web:example.test%3A443:user"}, 6),
+    CHECK(atproto_post(event, recipe, {}).has_value());
+    CHECK(atproto_did("did:web:example.test%3A443:user"));
+    CHECK_EQ(atproto_subscription("https://stream.example.test/subscribe", {"did:web:example.test%3A443:user"}, 6),
              "https://stream.example.test/subscribe?wantedCollections=app.bsky.feed.post"
              "&wantedDids=did:web:example.test%253A443:user&cursor=6");
 }

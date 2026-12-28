@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <utility>
 
-#include "bluesky.hpp"
+#include "atproto_stream.hpp"
 #include "first_alert.hpp"
 #include "spec.hpp"
 
@@ -35,7 +35,7 @@ Plan configure(SinkConfig& sink, const Spec& spec, State& state, int comment_cap
                    std::ranges::any_of(site.seeds, [](const Seed& seed) { return seed.telegram.has_value(); });
         });
     plan.check_first = format.extension == RecordExtension::change_stream;
-    plan.site_receipts = spec.jetstream_shards;
+    plan.site_receipts = spec.stream_shards;
     if (!sink.mission_evidence && format.extension == RecordExtension::channel_feed)
         sink.video_comment_daily_cap = comment_cap;
     const auto* feed = provider_feed(spec);
@@ -56,7 +56,7 @@ Plan configure(SinkConfig& sink, const Spec& spec, State& state, int comment_cap
 
 std::map<std::string, SinkConfig> partitions(const Spec& spec, const SinkConfig& sink, bool resumable) {
     std::map<std::string, SinkConfig> queues;
-    if (sink.mission_evidence && spec.jetstream_shards) {
+    if (sink.mission_evidence && spec.stream_shards) {
         // Lead rounds can replace the active sites. Drain every pinned partition.
         for (const auto& site : spec.canonical_value.find("sites")->as_array()) {
             const auto id = site.str("site_id");
@@ -67,12 +67,12 @@ std::map<std::string, SinkConfig> partitions(const Spec& spec, const SinkConfig&
     } else if (!sink.mission_evidence) {
         for (const auto& site : spec.sites) {
             if (site.seeds.size() != 1) continue;
-            const auto& stream = site.seeds.front().jetstream;
+            const auto& stream = site.seeds.front().atproto_stream;
             if (!stream || !stream->daily_cap) continue;
             auto& shard = queues.try_emplace(site.site_id, sink).first->second;
-            shard.stream_watch = bluesky_state_watch(spec, site);
+            shard.stream_watch = atproto_state_watch(spec, site);
             shard.daily_cap = *stream->daily_cap;
-            if (resumable && spec.jetstream_shards) shard.receipt_site_id = site.site_id;
+            if (resumable && spec.stream_shards) shard.receipt_site_id = site.site_id;
         }
     }
     return queues;
