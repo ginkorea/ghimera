@@ -60,6 +60,24 @@ store the actual library versions with the package hashes. Both packages
 ship with retirement off. Keep the synthetic `deploy/qualification-window.json`
 separate from the service configuration.
 
+### Python compatibility distribution
+
+From a clean checkout with a populated offline uv cache for the lockfile
+and Hatchling, use a new output directory. This development command needs
+Git, Python 3.11 or newer, uv and tar.
+
+```sh
+python3 scripts/package_python.py gate-work/python-distribution >gate-work/python-build.json
+```
+
+The command exports the current commit twice, uses its timestamp for both
+builds, compares source and wheel hashes and checks every file against the
+export. It installs the base wheel and locked dependencies into an empty
+temporary environment. It checks the four console commands, legacy imports,
+native worker interface, configuration loading and example watch without
+contacting a source. Install this separate distribution only for Python
+interfaces or explicitly selected workers.
+
 ### Cross-build on ARM64
 
 For an emulated x86-64 compatibility check on Fedora 45 ARM64, use
