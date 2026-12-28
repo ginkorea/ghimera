@@ -215,11 +215,11 @@ TEST(pictures_that_matter_are_read_stated_by_region_and_checked) {
     const auto kept = stage.pictures(page, "utf-8", ports);
     CHECK_EQ(join(fetched, " "), std::string("https://example.org/chart.png"));
     CHECK_EQ(kept.size(), 1u);
-    CHECK_EQ(kept[0].find("candidate")->integer("element_index"), 2);
-    CHECK_EQ(kept[0].find("interpretation")->find("claims")->as_array()[0].str("text"), std::string("Capacity is 42"));
-    CHECK_EQ(record::unpack(kept[0].str("raw")), chart);
+    CHECK_EQ(kept.at(0).find("candidate")->integer("element_index"), 2);
+    CHECK_EQ(kept.at(0).find("interpretation")->find("claims")->as_array().at(0).str("text"), std::string("Capacity is 42"));
+    CHECK_EQ(record::unpack(kept.at(0).str("raw")), chart);
     CHECK_EQ(spend.judge_calls.load(), 2);
-    const auto reading = graph::image_reading(kept[0]);
+    const auto reading = graph::image_reading(kept.at(0));
     CHECK(reading.str("text").find("Capacity is 42") != std::string::npos && reading.str("text").find("PORT") != std::string::npos);
 
     // What the second model does not bear out is not kept, nor is a picture sent as something it is not.
