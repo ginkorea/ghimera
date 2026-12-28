@@ -100,18 +100,17 @@ def _checked_file(path: Path, flags: int, limit: int) -> int:
     return fd
 
 
-def _retained_chunks(path: Path, limit: int) -> Iterator[bytes]:
-    observed = Path(retained_files.select(path))
-    gzip = observed.suffix == ".gz"
+def _retained_chunks(selected: Path, limit: int) -> Iterator[bytes]:
+    gzip = selected.suffix == ".gz"
     size = retained_files.storage_limit(limit, gzip)
-    with os.fdopen(_checked_file(observed, os.O_RDONLY | os.O_NONBLOCK, size), "rb") as stream:
+    with os.fdopen(_checked_file(selected, os.O_RDONLY | os.O_NONBLOCK, size), "rb") as stream:
         yield from retained_files.chunks(stream, limit, gzip=gzip)
 
 
 def _journal_lines(path: Path, limit: int, max_record: int) -> Iterator[bytes | None]:
     selected = Path(retained_files.select(path))
     if selected.suffix != ".bgz":
-        yield from retained_files.lines(_retained_chunks(path, limit), max_record)
+        yield from retained_files.lines(_retained_chunks(selected, limit), max_record)
         return
     size = retained_files.storage_limit(limit, True)
     with os.fdopen(_checked_file(selected, os.O_RDONLY | os.O_NONBLOCK, size), "rb") as stream:
@@ -126,12 +125,25 @@ def _read_file(path: Path, limit: int) -> bytes:
         "research-control.json",
         "source-control.json",
     }:
-        return b"".join(_retained_chunks(path, limit))
+        try:
+            selected = Path(retained_files.select(path))
+            return b"".join(_retained_chunks(selected, limit))
+        except ValueError as exc:
+            raise _refuse(str(exc)) from None
     with os.fdopen(_checked_file(path, os.O_RDONLY, limit), "rb") as stream:
         data = stream.read(limit + 1)
     if len(data) > limit:
         raise _refuse()
     return data
+
+
+def _check_snapshot_target(path: Path, limit: int) -> None:
+    """A compatibility writer may replace only the private plain representation."""
+    compressed = path.with_suffix(path.suffix + ".gz")
+    if compressed.is_symlink() or compressed.exists():
+        raise ValueError("resume compressed checkpoints in native mode")
+    if path.is_symlink() or path.exists():
+        _read_file(path, limit)
 
 
 def _write_all(fd: int, data: bytes) -> None:

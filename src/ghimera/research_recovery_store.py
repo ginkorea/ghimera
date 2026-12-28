@@ -128,7 +128,7 @@ class ResearchRecoveryStore:
     def write(
         self, snapshot: ResearchControlSnapshot | ResearchQueryControlSnapshot
     ) -> ResearchRecoveryReceipt:
-        from ghimera.journal import _directory_sync, _read_file, _write_all
+        from ghimera.journal import _check_snapshot_target, _directory_sync, _write_all
 
         snapshot = TypeAdapter(
             ResearchControlSnapshot | ResearchQueryControlSnapshot
@@ -149,8 +149,7 @@ class ResearchRecoveryStore:
             if self._journal(snapshot).rows != report.rows:
                 raise ValueError("journal changed while saving the research control snapshot")
             target = self._path / "research-control.json"
-            if target.exists() or target.is_symlink():
-                _read_file(target, self._maximum)
+            _check_snapshot_target(target, self._maximum)
             os.replace(staging, target)
             _directory_sync(self._path)
         finally:

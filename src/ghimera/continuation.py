@@ -105,7 +105,7 @@ class CheckpointStore:
         _private_directory(self._path)
 
     def write(self, checkpoint: ResearchCheckpoint) -> CheckpointReceipt:
-        from ghimera.journal import _directory_sync, _read_file, _write_all
+        from ghimera.journal import _check_snapshot_target, _directory_sync, _write_all
 
         self._check()
         checkpoint = ResearchCheckpoint.model_validate(checkpoint.model_dump())
@@ -125,11 +125,7 @@ class CheckpointStore:
                 os.close(fd)
             self._check()
             target = self._path / "checkpoint.json"
-            compressed = target.with_suffix(".json.gz")
-            if compressed.exists() or compressed.is_symlink():
-                raise ValueError("resume compressed checkpoints in native mode")
-            if target.exists() or target.is_symlink():
-                _read_file(target, self._maximum)
+            _check_snapshot_target(target, self._maximum)
             os.replace(staging, target)
             _directory_sync(self._path)
         finally:

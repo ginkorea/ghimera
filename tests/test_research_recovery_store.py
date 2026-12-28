@@ -1,6 +1,7 @@
 """Native private storage and model-tail admission, never service acceptance."""
 
 import asyncio
+import gzip
 import hashlib
 import os
 import subprocess
@@ -283,6 +284,25 @@ def test_existing_unsafe_snapshot_is_not_replaced_or_read(opened, tmp_path, unsa
         store.read(pin.sha256)
     assert target.read_bytes() == original
     assert not tuple(target.parent.glob(".research-control-*"))
+
+
+def test_compressed_snapshot_cannot_be_shadowed_by_a_plain_replacement(opened):
+    cfg, _, _, snapshot, store = opened
+    pin = store.write(snapshot)
+    target = cfg.journal.directory / "control" / "research-control.json"
+    compressed = target.with_suffix(".json.gz")
+    original = target.read_bytes()
+    target.rename(compressed)
+    encoded = gzip.compress(original)
+    compressed.write_bytes(encoded)
+    assert store.read(pin.sha256).snapshot == snapshot
+    with pytest.raises(ValueError, match="compressed checkpoints"):
+        store.write(snapshot)
+    assert not target.exists() and compressed.read_bytes() == encoded
+    assert not tuple(target.parent.glob(".research-control-*"))
+    compressed.write_bytes(encoded[:-1])
+    with pytest.raises(GhimeraRefused, match="ledger_sink_failed"):
+        store.read(pin.sha256)
 
 
 def test_atomic_failure_keeps_previous_snapshot_and_cleans_staging(opened, monkeypatch):
