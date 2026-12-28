@@ -14,8 +14,8 @@ namespace ghn {
 
 static Extracted alert_content(EventRecord& event) {
     event.authoritative_revision = true;
-    return {event.title, event.published, "", std::move(event.body), event.language,
-            "declared", std::move(event.links), {}, "first_alert_http"};
+    return {event.title, event.published,        "", std::move(event.body), event.language,
+            "declared",  std::move(event.links), {}, "first_alert_http"};
 }
 
 void SourceReaders::emit_first_alert(Run& run, const Site& site) {

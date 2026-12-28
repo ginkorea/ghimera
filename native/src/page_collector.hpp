@@ -32,6 +32,7 @@ public:
     PageCollector(const Spec& spec, const Site& site, const PageReader& parser)
         : spec_(spec), site_(site), parser_(parser) {}
 
+    std::string cache_prefix(bool durable, const std::string& page_namespace) const;
     FeedRead discover(const Seed& seed, const Response& response, const std::string& rendered) const;
     Extracted article(const Response& response, const std::string* rendered, const std::string& link_text,
                       const std::string& date_hint, bool drifted, const FieldMemory* fields) const;

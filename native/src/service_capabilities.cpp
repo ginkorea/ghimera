@@ -41,6 +41,7 @@ json::Value collection_capabilities(const CollectionOptions& o, bool text_stream
     capabilities.set(compat::records::channel, mtproto);
     capabilities.set("navigation",
                      json::Array{"links", "pagination", "backfill", "revisits", "conversations", "sitemaps"});
+    capabilities.set("message_rows", true);
     capabilities.set(compat::messages::pages, true);
     capabilities.set(compat::messages::messages, true);
     capabilities.set(compat::messages::replies, true);
@@ -113,6 +114,7 @@ json::Value collection_capabilities(const CollectionOptions& o, bool text_stream
     capabilities.set("list_query_pagination", true);
     capabilities.set("publisher_run_limits", true);
     capabilities.set("owner_post", true);
+    capabilities.set("owner_post_comments", true);
     capabilities.set(compat::posts::field, true);
     capabilities.set(compat::posts::comments, true);
     capabilities.set("first_alert_http", true);

@@ -70,6 +70,12 @@ schedule = "0 0 29 2 *"
         recipe.write_text(text)
         (first,) = b.call("run", *b.options(), "--raw-store", recipe)
         assert first["feed"]["written"] == 4, first
+        assert set(first["sites"]) == {"one", "two"}
+        for counters in first["sites"].values():
+            assert counters["owner_post_discovery_pages"] == 1
+            assert counters["owner_post_comment_pages"] == 1
+            assert counters["owner_post_comment_visits"] == 1
+            assert not any(key.startswith("naver_") for key in counters)
         (replay,) = b.call("run", *b.options(), "--raw-store", recipe)
         assert replay["feed"]["written"] == 0, replay
         rows = b.delivered()

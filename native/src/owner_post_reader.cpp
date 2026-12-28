@@ -33,7 +33,7 @@ void SourceReaders::emit_owner_post(Run& run, const Site& site) {
         engine_.state_.transaction([&] {
             if (engine_.state_.fail_owner_post_lead(scope, key, recipe.max_attempts)) {
                 retire(key);
-                run.count(site, compat::posts::abandoned);
+                run.count(site, recipe.diagnostic("abandoned"));
             }
         });
     };
@@ -41,7 +41,7 @@ void SourceReaders::emit_owner_post(Run& run, const Site& site) {
                         ? std::min(site.max_items_per_run, engine_.options_.primary_delivery_room())
                         : site.max_items_per_run;
     if (remaining <= 0) {
-        run.count(site, compat::posts::delivery_deferred);
+        run.count(site, recipe.diagnostic("delivery_deferred"));
         return;
     }
     const auto reserve_article = [&] {
@@ -128,7 +128,7 @@ void SourceReaders::emit_owner_post(Run& run, const Site& site) {
                 if (!page->last_modified.empty()) headers.emplace_back("If-Modified-Since", page->last_modified);
             }
             if (!site.allows(public_http_host(url))) {
-                run.refuse(seed.url, compat::posts::next_out_of_scope);
+                run.refuse(seed.url, recipe.diagnostic("next_out_of_scope"));
                 engine_.state_.control_set(search_scope, seed.url, "");
                 break;
             }
@@ -141,15 +141,15 @@ void SourceReaders::emit_owner_post(Run& run, const Site& site) {
             const bool direct = direct_response(response, url);
             if (response.status == 304) {
                 if (headers.empty() || response.truncated || !direct)
-                    run.refuse(url, compat::posts::discovery_unavailable,
+                    run.refuse(url, recipe.diagnostic("discovery_unavailable"),
                                "HTTP 304 without a completed discovery page for the effective URL");
                 else
-                    run.count(site, compat::posts::discovery_not_modified);
+                    run.count(site, recipe.diagnostic("discovery_not_modified"));
                 if (!stopped()) reschedule();
                 break;
             }
             if (response.status != 200 || response.truncated) {
-                run.refuse(url, compat::posts::discovery_unavailable,
+                run.refuse(url, recipe.diagnostic("discovery_unavailable"),
                            response.truncated ? "response exceeded the byte limit"
                                               : "HTTP " + std::to_string(response.status));
                 if (search && (response.status == 404 || response.status == 410))
@@ -178,7 +178,7 @@ void SourceReaders::emit_owner_post(Run& run, const Site& site) {
                                   !visited_urls.count(found.next) && count + 1 < page_limit &&
                                   site.allows(public_http_host(found.next));
                 if (search && !found.next.empty() && !site.allows(public_http_host(found.next)))
-                    run.refuse(seed.url, compat::posts::next_out_of_scope);
+                    run.refuse(seed.url, recipe.diagnostic("next_out_of_scope"));
                 bool saved = false;
                 engine_.state_.transaction([&] {
                     saved = engine_.state_.queue_owner_post_leads(scope, fresh);
@@ -197,11 +197,11 @@ void SourceReaders::emit_owner_post(Run& run, const Site& site) {
                         reschedule();
                     }
                 });
-                run.count(site, compat::posts::discovery_pages);
+                run.count(site, recipe.diagnostic("discovery_pages"));
                 if (!saved || !more) break;
                 url = found.next;
             } catch (const std::exception& e) {
-                run.refuse(seed.url, compat::posts::discovery_unreadable, e.what());
+                run.refuse(seed.url, recipe.diagnostic("discovery_unreadable"), e.what());
                 reschedule();
                 break;
             }
@@ -229,10 +229,10 @@ void SourceReaders::emit_owner_post(Run& run, const Site& site) {
                 try {
                     reactions = owner_post_reactions(got.response.body);
                 } catch (const std::exception&) {
-                    run.count(site, compat::posts::reactions_failed);
+                    run.count(site, recipe.diagnostic("reactions_failed"));
                 }
             } else
-                run.count(site, compat::posts::reactions_failed);
+                run.count(site, recipe.diagnostic("reactions_failed"));
         }
         for (auto& read : batch) {
             auto& observation = read.observation;
@@ -331,7 +331,7 @@ void SourceReaders::emit_owner_post(Run& run, const Site& site) {
             batch.push_back({key, std::move(*lead), std::move(got), std::move(charset), std::move(*item)});
             if (batch.size() >= 20) deliver();
         } catch (const std::exception& e) {
-            run.refuse(url, compat::posts::article_unreadable, e.what());
+            run.refuse(url, recipe.diagnostic("article_unreadable"), e.what());
             fail(key);
         }
     }

@@ -1257,6 +1257,50 @@ TEST(bbs_articles_on_a_new_watch_use_local_author_scope_and_keep_versions) {
     CHECK(h.run(load_spec_toml(text), true).items.empty());
 }
 
+TEST(public_archive_diagnostics_identify_the_configured_reader) {
+    Harness h;
+    h.decisions = Decisions{};
+    h.decisions.load_toml(R"(schema="ghimera.decisions/1"
+[[decision]]
+id="public"
+sources=["forum_web"]
+hosts=["bulletin.example.test"]
+decision="collect"
+ua="declared"
+robots="obey"
+)");
+    const auto spec = load_spec_toml(R"(schema="ghimera.watch/2"
+watch_id="bulletin"
+title="Bulletin"
+record_source="forum_web"
+schedule="0 * * * *"
+[[sites]]
+site_id="room"
+hosts=["bulletin.example.test"]
+seeds=[{kind="item",url="https://bulletin.example.test/news/one"}]
+item_kind="channel_message"
+terms_decision="public"
+public_paths=["/news"]
+[sites.message_rows]
+row="article"
+id_attribute="data-id"
+body=".body"
+next=".next"
+)");
+    h.net.page("https://bulletin.example.test/robots.txt", "", "text/plain", 404);
+    const std::string page = "https://bulletin.example.test/news/one";
+    const auto refuse = [&](const std::string& body, const std::string& type, const std::string& reason) {
+        h.net.page(page, body, type);
+        const auto result = h.run(spec);
+        CHECK(result.items.empty());
+        const auto& refusals = result.receipt.find("refusals")->as_array();
+        CHECK_EQ(refusals.size(),size_t(1));
+        if (!refusals.empty()) CHECK_EQ(refusals.front().str("reason"),reason);
+    };
+    refuse("{}", "application/json","public_message_html_required");
+    refuse("<html><body>No rows</body></html>", "text/html", "public_message_rows_missing");
+}
+
 TEST(board_conversation_and_posts_record_the_user_agent_that_was_sent) {
     Harness h;
     h.decisions = Decisions{};

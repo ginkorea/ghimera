@@ -1,4 +1,3 @@
-#include "compat/messages.hpp"
 #include "gateway.hpp"
 #include "registry.hpp"
 #include "runner.hpp"
@@ -172,7 +171,7 @@ Runner::RobotsEntry Runner::robots_for(Run& run, const Site& site, const std::st
     }
     Response r;
     auto entry = std::make_shared<RobotsEntry>();
-    const auto robots_limit = ReaderPolicy(run.spec, site).robots_limit;
+    const auto robots_limit = ReaderPolicy(site).robots_limit;
     bool got = paced(run, site, origin + "/robots.txt", {}, r, entry.get(), gate, cited, nullptr, nullptr, robots_limit,
                      nullptr, nullptr, resource_time);
     if (!got || (robots_limit && r.truncated)) {
@@ -393,7 +392,7 @@ bool Runner::paced(Run& run, const Site& site, const std::string& url, const Hea
     req.max_header_bytes = spec.max_header_bytes;
     req.user_agent = site.user_agent;
     // Site stop rules need the destination at the runner's per-hop decision point.
-    const ReaderPolicy policy(spec, site);
+    const ReaderPolicy policy(site);
     req.follow_redirects = !fixed_file && !policy.public_paths && !api_seed && (robots_txt ||
         (!original && !options_.watch_request_max_items && !output && !body_sink && !policy.public_scope && site.stop.empty()));
     req.keep_header_list = original || (site.render_html && !robots_txt);
@@ -705,7 +704,7 @@ Got Runner::get_through(Run& run, const Site& site, const std::string& url, cons
         run.refuse(url, "item_unavailable", "HTTP 304 to a request that asked for the whole page");
         return {};
     }
-    const bool legacy_redirects = !ReaderPolicy(run.spec, site).public_scope &&
+    const bool legacy_redirects = !ReaderPolicy(site).public_scope &&
         !options_.watch_request_max_items && !output && !body_sink;
     const bool plain = legacy_redirects && site.stop.empty();
     std::vector<std::string> hops;
@@ -772,7 +771,7 @@ Got Runner::get_origin(Run& run, const Site& site, const std::string& url, const
                                const std::function<double()>& resource_time, bool item, bool fixed_file) {
     Got got;
     const bool watch_request = options_.watch_request_max_items > 0;
-    const ReaderPolicy policy(run.spec, site);
+    const ReaderPolicy policy(site);
     Visit visit(*this, run, site);
     if (!policy.allows(visit, url)) return got;
     const bool public_scope = policy.public_scope || cited || watch_request || output || body_sink || options_.response_only;
@@ -834,14 +833,15 @@ Got Runner::get_origin(Run& run, const Site& site, const std::string& url, const
                             [path = url_split(got.response.final_url).path](const auto& prefix) { return under_path(path, prefix); }))
                 got.response.session.push_back(header.name);
         got.ok = true;
-        return got;
+    } else {
+        got.ok = paced(run, site, url, headers, got.response, nullptr, got.gate, public_scope, redirect_rules, output,
+                       media_cap, nullptr, body_sink, resource_time, fixed_file);
     }
-    got.ok = paced(run, site, url, headers, got.response, nullptr, got.gate, public_scope, redirect_rules, output, media_cap,
-                   nullptr, body_sink, resource_time, fixed_file);
-    if (policy.public_paths && got.ok && got.response.status == 200 &&
-        got.response.content_type() != "text/html" && got.response.content_type() != "application/xhtml+xml") {
-        run.refuse(url, compat::messages::requires_html);
-        got.ok = false;
+    if (got.ok) {
+        if (const auto* reason = policy.response_refusal(site, got.response)) {
+            run.refuse(url, reason);
+            got.ok = false;
+        }
     }
     return got;
 }

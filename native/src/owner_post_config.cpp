@@ -13,6 +13,10 @@ namespace ghn {
 using strict::Model;
 using strict::refuse;
 
+std::string OwnerPostRecipe::diagnostic(const char* name) const {
+    return std::string(pages() ? "owner_post_" : compat::posts::prefix) + name;
+}
+
 void read_owner_seed(Model& seed, Seed& out) {
     if (out.kind == "owner_post") {
         const auto route = seed.literal("discovery", "section", {"feed", "section", "search"});

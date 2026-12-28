@@ -3,10 +3,22 @@
 #include <algorithm>
 #include <stdexcept>
 
+#include "compat/messages.hpp"
 #include "url.hpp"
 #include "util.hpp"
 
 namespace ghn {
+
+// Preserve existing validator ownership across upgrades, including shared URL caches.
+std::string PageCollector::cache_prefix(bool durable, const std::string& page_namespace) const {
+    if (durable) return "watch discovery " + spec_.watch_id + " " + site_.site_id + " ";
+    if (site_.keeps_discovery_url() || site_.public_archive()) {
+        const auto* prefix = site_.keeps_discovery_url() ? "publisher:" : compat::messages::page_keys;
+        return prefix + spec_.watch_id + ":" + site_.site_id + " discovery ";
+    }
+    if (!site_.document_config_sha256.empty()) return "document:" + spec_.watch_id + ":" + site_.site_id + " ";
+    return page_namespace.empty() ? "" : page_namespace + " ";
+}
 
 PageNavigation::PageNavigation(const Site& site) : site_(site) {
     for (const auto& pattern : site.stop)

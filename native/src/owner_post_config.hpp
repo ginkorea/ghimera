@@ -28,6 +28,7 @@ struct OwnerPostRecipe {
     std::string kind, lead_pattern, next_pattern, public_url, article_url, author_scope;
     std::string community_url, cafe_home_url, reactions_url;
     std::string rss_url, space, language = "ko";
+    std::string diagnostic(const char* name) const;
     bool pages() const { return kind == "page"; }
     const std::string& scope() const { return space.empty() ? kind : space; }
     std::vector<std::string> rss_owners;

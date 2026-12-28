@@ -91,7 +91,10 @@ void SourceReaders::read_message_pages(Run& run, const Site& site) {
             next = engine_.state_.control_get(cache, key);
             run.count(site, "message_page_not_modified");
         } else if (response.status == 404 || response.status == 410) {
-            run.refuse(page.url, compat::messages::unavailable, "HTTP " + std::to_string(response.status));
+            run.refuse(page.url,
+                       site.public_pages == PublicPages::directory ? compat::messages::unavailable
+                                                                   : "public_message_page_unavailable",
+                       "HTTP " + std::to_string(response.status));
             next = "";  // Next sweep starts at the admitted seed.
         } else if (response.status == 200 && !response.truncated) {
             try {
@@ -104,7 +107,9 @@ void SourceReaders::read_message_pages(Run& run, const Site& site) {
                 break;  // A partially processed page remains first in this chain.
             }
         } else {
-            run.refuse(page.url, compat::messages::unavailable,
+            run.refuse(page.url,
+                       site.public_pages == PublicPages::directory ? compat::messages::unavailable
+                                                                   : "public_message_page_unavailable",
                        response.truncated ? "page exceeded the response limit"
                                           : "HTTP " + std::to_string(response.status));
         }
@@ -130,7 +135,9 @@ void SourceReaders::read_message_pages(Run& run, const Site& site) {
             saved.set("next", *next);
             engine_.state_.control_set(scope, page.root_key, json::dump(saved));
         });
-        if (cycle) run.refuse(page.url, compat::messages::cycle);
+        if (cycle)
+            run.refuse(page.url, site.public_pages == PublicPages::directory ? compat::messages::cycle
+                                                                             : "public_message_pagination_cycle");
         if (!next->empty()) {
             page.url = std::move(*next);
             page.new_pass = false;
@@ -177,18 +184,24 @@ std::optional<std::string> SourceReaders::emit_message_rows(Run& run, const Site
             auto target = canonical_url(url_join(response.final_url, href));
             const auto access = site.public_page_access(target);
             if (access == PublicPageAccess::out_of_scope) {
-                run.refuse(url, compat::messages::next_outside);
+                run.refuse(url, site.public_pages == PublicPages::directory ? compat::messages::next_outside
+                                                                            : "public_message_next_page_out_of_scope");
             } else if (access == PublicPageAccess::allowed) {
                 following.insert(std::move(target));
             }
         }
     }
-    if (following.size() > 1) run.refuse(url, compat::messages::ambiguous);
+    if (following.size() > 1)
+        run.refuse(url, site.public_pages == PublicPages::directory ? compat::messages::ambiguous
+                                                                    : "public_message_pagination_ambiguous");
     const auto next = following.size() == 1 ? *following.begin() : "";
     auto messages = std::move(read.rows);
     if (read.unreadable) run.count(site, "message_rows_unreadable", read.unreadable);
     if (messages.empty()) {
-        run.refuse(url, compat::messages::no_rows, "no readable message rows");
+        run.refuse(url,
+                   site.public_pages == PublicPages::directory ? compat::messages::no_rows
+                                                               : "public_message_rows_missing",
+                   "no readable message rows");
         if (mapping.next.empty()) return std::nullopt;
     }
     std::map<std::string, int> counts;

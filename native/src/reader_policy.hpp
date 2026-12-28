@@ -14,8 +14,9 @@ struct ReaderPolicy {
     bool record_response;
     int robots_limit;
 
-    ReaderPolicy(const Spec&, const Site&);
+    explicit ReaderPolicy(const Site&);
     void constrain(Gate&, const Site&, const RunnerOptions&, bool attachment = false) const;
+    const char* response_refusal(const Site&, const Response&) const;
     bool allows(Visit&, const std::string& url) const;
 };
 

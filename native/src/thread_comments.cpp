@@ -75,7 +75,7 @@ void Comments::emit_owner_post_comments(Run& run, const Site& site) {
         auto thread = json::parse(engine_.state_.owner_post_thread(scope, article));
         const auto lead = owner_post_lead(*thread.find("lead"));
         if (!lead) {
-            run.count(site, compat::posts::comment_invalid_visit);
+            run.count(site, recipe.diagnostic("comment_invalid_visit"));
             engine_.state_.finish_owner_post_thread(scope, article);
             continue;
         }
@@ -107,7 +107,7 @@ void Comments::emit_owner_post_comments(Run& run, const Site& site) {
                 thread.erase("progress");
                 save(next_due);
             }
-            run.count(site, compat::posts::comment_visits);
+            run.count(site, recipe.diagnostic("comment_visits"));
         };
         while (items_left > 0 && !stopped()) {
             const bool replying = progress.find("parents")->size() != 0;
@@ -147,7 +147,7 @@ void Comments::emit_owner_post_comments(Run& run, const Site& site) {
                 --pages_left;
                 got = engine_.get(run, site, url, {}, false, nullptr, plan.max_page_bytes);
                 if (!got.ok) {
-                    run.count(site, compat::posts::comment_deferred);
+                    run.count(site, recipe.diagnostic("comment_deferred"));
                     save(engine_.pacer_.now() + 60);
                     break;
                 }
@@ -165,7 +165,7 @@ void Comments::emit_owner_post_comments(Run& run, const Site& site) {
                     continue;
                 }
                 if (response.status != 200 || response.truncated || utf8_sanitize(response.body) != response.body) {
-                    run.refuse(url, compat::posts::comment_page_unavailable,
+                    run.refuse(url, recipe.diagnostic("comment_page_unavailable"),
                                "unexpected HTTP status, truncation, or encoding");
                     save(engine_.pacer_.now() + 60);
                     break;
@@ -189,7 +189,7 @@ void Comments::emit_owner_post_comments(Run& run, const Site& site) {
                                                *thread.find("community"));
             } catch (const std::exception&) {
                 progress.erase("page");
-                run.refuse(url, compat::posts::comment_page_unreadable,
+                run.refuse(url, recipe.diagnostic("comment_page_unreadable"),
                            "response does not match the configured comment fields");
                 save(engine_.pacer_.now() + 60);
                 break;
@@ -210,7 +210,7 @@ void Comments::emit_owner_post_comments(Run& run, const Site& site) {
             if (offset < page.items.size()) {
                 checkpoint->set("row", offset);
                 save(due);
-                run.count(site, compat::posts::comment_pending);
+                run.count(site, recipe.diagnostic("comment_pending"));
                 break;
             }
             auto& history = progress.find(replying ? "reply_history" : "history")->as_array();
@@ -220,7 +220,7 @@ void Comments::emit_owner_post_comments(Run& run, const Site& site) {
                 (!page.next.empty() && std::any_of(history.begin(), history.end(), [&](const auto& token) {
                     return token.as_string() == next_digest;
                 }))) {
-                run.refuse(url, compat::posts::comment_cursor_stalled, "repeated or overlong pagination");
+                run.refuse(url, recipe.diagnostic("comment_cursor_stalled"), "repeated or overlong pagination");
                 page.next.clear();
             }
             if (replying) {
@@ -241,7 +241,7 @@ void Comments::emit_owner_post_comments(Run& run, const Site& site) {
             }
             progress.erase("page");
             save(due);
-            run.count(site, compat::posts::comment_pages);
+            run.count(site, recipe.diagnostic("comment_pages"));
         }
     }
 }

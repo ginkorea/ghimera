@@ -494,7 +494,7 @@ int try_command(const std::vector<std::string>& arguments, std::ostream& out, st
         const auto policy = options.robots->entries.find(origin);
         const auto& site = spec.sites.front();
         auto gate = decisions.gate(spec.record_source, url_host(landing), site.terms_decision);
-        ReaderPolicy(spec, site).constrain(gate, site, options);
+        ReaderPolicy(site).constrain(gate, site, options);
         const auto robots = net.pages().find(origin + "/robots.txt");
         const auto unrestricted = RobotsRules::allow_all();
         if (!gate.ok || (!gate.api_terms && policy == options.robots->entries.end()))

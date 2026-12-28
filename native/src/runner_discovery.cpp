@@ -1,4 +1,3 @@
-#include "compat/messages.hpp"
 #include "runner.hpp"
 
 #include <algorithm>
@@ -90,6 +89,7 @@ Runner::candidates(Run& run, const Site& site, std::vector<std::function<void()>
     const Spec& spec = run.spec;
     const PageCollector collector(spec, site, *pages_);
     const PageNavigation navigation(site);
+    const auto page_prefix = collector.cache_prefix(durable_discovery, options_.page_namespace);
     const bool bind_discovery_validators = site.keeps_discovery_url() || site.public_archive();
     std::vector<std::tuple<std::string, std::string, std::string>> found;
     std::map<std::string, size_t> found_urls;
@@ -183,16 +183,7 @@ Runner::candidates(Run& run, const Site& site, std::vector<std::function<void()>
             run.refuse(q.url, "seed_kind_not_native", seed.kind + " seeds run on the Python core until ported");
             continue;
         }
-        std::string page_key = options_.page_namespace.empty() ? q.url : options_.page_namespace + " " + q.url;
-        if (durable_discovery) {
-            page_key = "watch discovery " + spec.watch_id + " " + site.site_id + " " + q.url;
-        } else if (bind_discovery_validators || !site.document_config_sha256.empty()) {
-            const auto prefix = site.keeps_discovery_url() ? "publisher:"
-                                : site.public_archive()    ? compat::messages::page_keys
-                                                           : "document:";
-            const auto kind = bind_discovery_validators ? " discovery " : " ";
-            page_key = prefix + spec.watch_id + ":" + site.site_id + kind + q.url;
-        }
+        const auto page_key = page_prefix + q.url;
         auto held = state_.page(page_key);
         Headers headers;
         const bool render_html = site.render_html && seed.kind == "list";
