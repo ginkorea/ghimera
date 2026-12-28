@@ -944,7 +944,14 @@ support requires a current build. Older receipts only give request totals.
 
 Inspect `evidence.offer_editions` alongside unique versions. An older
 edition from an early request, an older one after publication and a later
-edition from an overloaded queue need different investigations. A clean
+edition from an overloaded queue need different investigations.
+`mismatched_reads` separates offers from admission replies and later
+source turnover. `mismatch_sample` records the first twelve mismatches
+with synthetic edition numbers and millisecond offsets from publication.
+A reply can lag the actual durable commit. Use `scripts/profile_publication.py`
+with a native binary, a local strace executable and the same `--delayed`,
+`--wait-for-source` or `--after-publication` options for a separate sync
+diagnostic. Keep traced rates out of the capacity results. A clean
 admission count alone cannot prove capture of every edition. Independent
 and publication-triggered trials both require each intended edition,
 zero client misses, no refusals, complete receiver verification and

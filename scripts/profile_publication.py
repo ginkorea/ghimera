@@ -8,7 +8,7 @@ import shlex
 import tempfile
 from pathlib import Path
 
-from benchmark_handoff import ARRIVALS, HOUR, LOAD, measure
+from benchmark_handoff import ARRIVALS, HOUR, LATENCY, LOAD, measure
 from benchmark_writes import LINE, kind
 from sustained_report import digest, distribution
 
@@ -88,7 +88,12 @@ def main():
     parser.add_argument("binary", type=Path)
     parser.add_argument("strace", type=Path)
     parser.add_argument("--wake-on-write", action="store_true")
+    parser.add_argument("--delayed", action="store_true")
+    parser.add_argument("--after-publication", action="store_true")
+    parser.add_argument("--wait-for-source", action="store_true")
     args = parser.parse_args()
+    if args.wait_for_source and (not args.delayed or args.after_publication):
+        parser.error("--wait-for-source requires --delayed and independent offers")
     if not __debug__:
         parser.error("enable assertions")
     cpus = sorted(os.sched_getaffinity(0))[: LOAD["cpus"]]
@@ -108,6 +113,9 @@ def main():
             hourly=True,
             scoped=True,
             wake=args.wake_on_write,
+            after_publication=args.after_publication,
+            delayed=args.delayed,
+            ready_delay_ms=LATENCY["independent_ready_delay_ms"] if args.wait_for_source else 0,
         )
         print(
             json.dumps(
@@ -116,6 +124,9 @@ def main():
                     tracer_sha256=digest(args.strace),
                     binary_sha256=digest(binary),
                     traced=True,
+                    receiver_ms=metrics["receiver_ms"],
+                    publisher_delay_ms=metrics["publisher_delay_ms"],
+                    ready_delay_ms=metrics["ready_delay_ms"],
                     metrics=metrics["metrics"],
                     observations=metrics["evidence"],
                     wake_on_write=args.wake_on_write,

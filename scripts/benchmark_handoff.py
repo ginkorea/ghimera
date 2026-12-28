@@ -329,6 +329,8 @@ def verify(
     assert set(requested.values()).isdisjoint(declined)
     assert len(requested) + len(declined) == metrics["offered"]
     observations = []
+    mismatches = collections.Counter()
+    first_mismatches = []
     missed = collections.Counter()
     outcomes = {}
     assert {p.name for p in jobs.iterdir()} == set(admitted) | {history["id"]}
@@ -342,6 +344,11 @@ def verify(
             expected = requested[job]
             observed = eligible[url, sha]
             observations.append((expected, observed))
+            if observed != expected:
+                sample = offers.turnover(expected, observed, len(PLAN["publishers"]))
+                mismatches[sample["phase"]] += 1
+                if len(first_mismatches) < 12:
+                    first_mismatches.append(sample)
             outcomes[expected, url] = observed
         local.update(rows)
     local.update(records(f.root / "out", watches))
@@ -401,9 +408,13 @@ def verify(
             else:
                 missed["read_previous_after_publication"] += 1
     assert missed.total() == len(eligible) - len(seen)
+    editions_read = offers.report(observations)
+    assert mismatches.total() == len(observations) - editions_read["current"]
     return dict(
-        offer_editions=offers.report(observations),
+        offer_editions=editions_read,
         missed_reasons=missed,
+        mismatched_reads=mismatches,
+        mismatch_sample=first_mismatches,
         verified_after_cutoff={k: n - timely[k] for k, n in collected.items()},
         versions_by_cutoff=timely.total() - watch_ontime,
         watch_by_cutoff=watch_ontime,
@@ -524,6 +535,7 @@ def measure(
                 clock=start,
                 retained_elsewhere=1,
                 on_offer=offers.offer,
+                on_admission=offers.accepted,
                 ready_delay_ms=ready_delay_ms,
                 declined=declined,
             )

@@ -193,6 +193,7 @@ def drive(
     clock=None,
     retained_elsewhere=0,
     on_offer=None,
+    on_admission=None,
     ready_delay_ms=0,
     declined=None,
 ):
@@ -238,6 +239,8 @@ def drive(
                 declined[number] = error
         else:
             assert job not in committed
+            if on_admission is not None:
+                on_admission(number)
             committed[job] = config["id"]
             if keys is not None:
                 keys.append((config, number, job))

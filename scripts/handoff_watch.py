@@ -25,6 +25,7 @@ class OfferClock:
         self.after_publication = after_publication
         self.published = []
         self.started = []
+        self.admissions = {}
         self.ready = threading.Condition()
 
     def publish(self):
@@ -42,6 +43,33 @@ class OfferClock:
                     raise TimeoutError("source did not publish the scheduled edition")
         assert len(self.started) == number
         self.started.append(time.monotonic())
+
+    def accepted(self, number):
+        self.admissions[number] = time.monotonic()
+
+    def turnover(self, requested, observed, stride):
+        """Record only relative timing and synthetic edition ordinals."""
+        published = self.published[requested]
+        next_offer = requested + stride
+        replacement = self.published[next_offer] if next_offer < len(self.published) else None
+        start = self.started[requested]
+        reply = self.admissions[requested]
+        if observed < requested:
+            when = "early_offer" if start < published else "previous_after_publication"
+        elif replacement is not None and start >= replacement:
+            when = "replaced_before_offer"
+        elif replacement is not None and reply >= replacement:
+            when = "replaced_before_admission_reply"
+        else:
+            when = "changed_during_acquisition"
+        return dict(
+            requested=requested,
+            observed=observed,
+            phase=when,
+            offer_ms=round(1000 * (start - published), 3),
+            admission_reply_ms=round(1000 * (reply - published), 3),
+            replaced_ms=round(1000 * (replacement - published), 3) if replacement else None,
+        )
 
     def report(self, observations):
         assert len(self.started) == len(self.published)
