@@ -139,6 +139,27 @@ def main():
                 return
             raise AssertionError("damaged log accepted")
 
+        publish(original[:sample])
+        try:
+            report(path, args.binary, True, project=True)
+        except ValueError as error:
+            assert "completed sample" in str(error)
+        else:
+            raise AssertionError("projected writes before the first sample")
+        publish(original[: sample + 1])
+        partial = report(path, args.binary, True, project=True)
+        projection = partial.pop("write_projection")
+        assert partial == report(path, args.binary, True)
+        assert partial["status"] == "incomplete" and not partial["physical_24h_passed"]
+        first = original[sample]
+        assert projection["observed_seconds"] == first["elapsed"]
+        assert projection["completed_waves"] == first["waves"]
+        for key in ("write_chars", "write_bytes"):
+            costs = projection["counters"][key]
+            assert costs["measured_bytes"] == first[key]
+            assert costs["bytes_per_wave"] == first[key] / first["waves"]
+            assert costs["estimated_4h_bytes"] == first[key] * 14400 / first["elapsed"]
+            assert costs["estimated_24h_bytes"] == first[key] * 86400 / first["elapsed"]
         publish(original[:-1])
         assert report(path, args.binary, True)["status"] == "incomplete"
         refused(Path(sys.executable))

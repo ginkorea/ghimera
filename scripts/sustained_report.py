@@ -133,7 +133,26 @@ def utc(value):
     return datetime.fromtimestamp(value, UTC).isoformat(timespec="seconds")
 
 
-def report(log, binary, physical=False, *, fixture_root=ROOT):
+def project_writes(sample):
+    """Extrapolate only sampled controller writes, never evidence or qualification."""
+    seconds = sample["elapsed"]
+    waves = sample["waves"]
+    return {
+        "observed_seconds": seconds,
+        "completed_waves": waves,
+        "counters": {
+            key: {
+                "measured_bytes": sample[key],
+                "bytes_per_wave": sample[key] / waves,
+                "estimated_4h_bytes": sample[key] * 14400 / seconds,
+                "estimated_24h_bytes": sample[key] * 86400 / seconds,
+            }
+            for key in ("write_chars", "write_bytes")
+        },
+    }
+
+
+def report(log, binary, physical=False, *, fixture_root=ROOT, project=False):
     data = log.read_bytes()
     require(data.endswith(b"\n"), "empty or truncated log")
     events = [json.loads(line) for line in data.splitlines()]
@@ -228,6 +247,9 @@ def report(log, binary, physical=False, *, fixture_root=ROOT):
             k: latest.get(k) for k in ("cpu", "peak_kib", "max_fds", "write_chars", "write_bytes")
         },
     )
+    if project:
+        require(samples, "write projection needs at least one completed sample")
+        result["write_projection"] = project_writes(latest)
     if end:
         result["settled"] = {
             k: end[k]
@@ -253,6 +275,11 @@ def main():
     parser.add_argument("log", type=Path)
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument(
+        "--project-writes",
+        action="store_true",
+        help="Estimate four-hour and daily controller writes at the last sample's average rate",
+    )
+    parser.add_argument(
         "--physical",
         action="store_true",
         help="Operator attests that the log is from a physical target",
@@ -264,7 +291,7 @@ def main():
     )
     args = parser.parse_args()
     try:
-        result = report(args.log, args.binary, args.physical)
+        result = report(args.log, args.binary, args.physical, project=args.project_writes)
     except (ValueError, OSError, KeyError, IndexError, TypeError, OverflowError) as error:
         parser.error(
             str(error) if type(error) is ValueError else "invalid or missing qualification data"

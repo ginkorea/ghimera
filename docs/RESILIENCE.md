@@ -1167,6 +1167,28 @@ passing it once to the paired command. Repeat on tmpfs as a control.
 Neither this burst nor the larger fixed-rate run replaces the scheduled
 four-hour comparison.
 
+### Estimate writes from a short run
+
+Use the matching build and workload checkout with a complete log through
+the last sampled edit. To estimate the cost of the observed pace, run
+
+```sh
+python scripts/sustained_report.py "$trial/log" --binary "$binary" --project-writes
+```
+
+Each counter in `write_projection` gives the measured bytes, average
+bytes per completed wave, and estimated totals at four and 24 hours.
+For an equal-work estimate, multiply bytes per wave by the target wave
+count. For example, the reproduced reference completed 1,200 waves in
+four hours. Changing the job mix, number of restarts, queue pressure
+or storage medium can change these rates. The controller counters omit
+independent publishers and receivers. Measure those separately.
+
+The command requires at least one validated sample. It preserves the
+measured status and any missing audit. A partial log cannot satisfy
+`--require-24h` or the equal-window comparison. Never add durations
+from independent runs or project successful recovery or evidence counts.
+
 ## Compare equal four-hour windows
 
 For the Milestone 13 engineering trial use a separate, unchanged checkout
