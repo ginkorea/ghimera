@@ -1,0 +1,20 @@
+{
+  "schema": "ghimera.emulated-estimate/1",
+  "revision": "c4a041a8f12d02496682963964711bb2025ebbeb",
+  "tree": "ea7a8b1b4a55fa246992e8d37871a5918594bd7a",
+  "before_sha256": "427d4ace018ab18752807285a089a45bac1b413dd7b33f2b1b2cf71295583f26",
+  "files": {
+    "scripts/profile_sustained.py": "ea4f89804f1246150caaf60c6d2d131d7b32427d522ec4dd93a3393877a952da",
+    "scripts/sustained.py": "f3ef5faecb518def571ac88b68d856ee5215e0388054322714b4342884bf1cb4",
+    "scripts/sustained_report.py": "ee031984339e2b55addf5bdbb2c85bccc2d1d358a9417bb09574969b8d27688f",
+    "scripts/profile_target.py": "1e0b0384f6ceeb521c8d861aa4e023838ed3bba96782da0ddde47d9df31a3313"
+  },
+  "environment": {"GHIMERA_JOURNAL_STORAGE": "gzip", "GHIMERA_OUTBOX_STORAGE": "gzip"},
+  "seconds": 180,
+  "restart": 60,
+  "interval": 1,
+  "storage_interval": 60,
+  "phase_seconds": 1,
+  "qualifies_physical_hardware": false,
+  "qualifies_four_hour_window": false
+}

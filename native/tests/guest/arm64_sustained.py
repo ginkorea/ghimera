@@ -34,7 +34,7 @@ def trial(spec):
         str(spec["interval"]),
         "--storage-interval",
         str(spec["storage_interval"]),
-        "--with-faults",
+        *([] if spec.get("isolated_controller", False) else ["--with-faults"]),
         "--trace",
         out / "trace",
     ]

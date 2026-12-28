@@ -104,7 +104,7 @@ def build(work, stages, args):
             shutil.copytree(stage / child, root / name / child)
     kernel(args.kernel, work / "Image")
     extra = ()
-    if args.window:
+    if args.window or args.estimate:
         import arm64_window
 
         extra = arm64_window.TOOLS
@@ -141,8 +141,14 @@ def build(work, stages, args):
             )
         },
     )
-    if args.window:
-        plan["window"] = arm64_window.stage(root, args.window, args.pilot)
+    if args.window or args.estimate:
+        if args.estimate:
+            arm64_window.checkout(root, arm64_window.SHORT)
+            plan["estimate"] = arm64_window.estimate(args.estimate, args.isolate_controller)
+            name = arm64_window.ESTIMATE
+            plan["fixtures"][name] = digest(root / name)
+        else:
+            plan["window"] = arm64_window.stage(root, args.window, args.pilot)
         plan["cycles"] = plan["pairs"] = 0
         guest = "scripts/arm64_sustained.py"
         shutil.copyfile(INIT.with_name("arm64_sustained.py"), root / guest)
@@ -156,7 +162,7 @@ def build(work, stages, args):
     else:
         plan["reference_storage"] = args.reference_storage
     (root / "ghimera-arm64.json").write_text(json.dumps(plan))
-    data_mib = arm64_window.PROFILES["data_mib"] if args.window else 2048
+    data_mib = arm64_window.PROFILES["data_mib"] if (args.window or args.estimate) else 2048
     for drive, size in (("system", 1024), ("data", data_mib)):
         with (work / drive).open("xb") as out:
             out.truncate(size << 20)
@@ -284,6 +290,21 @@ def verify(work):
     mounts = {path: (device, kind, opts.split(",")) for device, path, kind, opts in boot["mounts"]}
     assert mounts["/"][1] == "ext4" and "ro" in mounts["/"][2]
     assert mounts["/data"][:2] == ("/dev/vdb", plan["filesystem"]) and "rw" in mounts["/data"][2]
+    if "estimate" in plan:
+        import arm64_window
+
+        (event,) = observations
+        measured = arm64_window.verify_estimate(work, plan, event)
+        summary = dict(plan=plan, rows=rows, estimate=measured)
+        (work / "results.json").write_text(json.dumps(summary, indent=2) + "\n")
+        print(
+            "Verified emulated short estimate",
+            plan["estimate"]["role"],
+            measured["waves"],
+            "waves, concurrent fault suites",
+            measured["fault_cycles"],
+        )
+        return
     if "window" in plan:
         import arm64_window
 
@@ -351,8 +372,27 @@ def main():
         "--window", choices=("before", "after"), help="one frozen four-hour KVM window"
     )
     parser.add_argument("--pilot", action="store_true", help="short infrastructure test only")
+    parser.add_argument(
+        "--estimate", choices=("before", "after"), help="short emulated M13 controller with faults"
+    )
+    parser.add_argument(
+        "--isolate-controller",
+        action="store_true",
+        help="measure restart, kill and audit separately from the background fault suite",
+    )
     args = parser.parse_args()
-    if args.window and args.reference_storage != "plain":
+    if args.isolate_controller and not args.estimate:
+        parser.error("--isolate-controller can only be used for a short --estimate")
+    if args.estimate:
+        reader = "debugfs" if args.filesystem == "ext4" else "btrfs"
+        if (
+            args.window
+            or args.accel != "tcg"
+            or args.profile != "pi5-class"
+            or not shutil.which(reader)
+        ):
+            parser.error(f"--estimate needs TCG, pi5-class, {reader} and no --window")
+    if (args.window or args.estimate) and args.reference_storage != "plain":
         parser.error("--reference-storage only applies to paired trials")
     if args.pilot and not args.window:
         parser.error("--pilot needs --window")

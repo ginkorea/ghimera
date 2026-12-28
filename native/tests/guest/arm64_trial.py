@@ -71,15 +71,15 @@ def experiment():
     )
     for role, sha in plan["binaries"].items():
         assert hashlib.sha256(Path(f"/{role}/bin/ghimera-native").read_bytes()).hexdigest() == sha
-    if "window" in plan:
+    if "window" in plan or "estimate" in plan:
         from arm64_sustained import trial
+
+        mode = "window" if "window" in plan else "estimate"
 
         os.sync()
         before = {name: disk(name) for name in ("vda", "vdb")}
-        digests = trial(plan["window"])
-        emit(
-            event="window", role=plan["window"]["role"], digests=digests, guest_disks=delta(before)
-        )
+        digests = trial(plan[mode])
+        emit(event=mode, role=plan[mode]["role"], digests=digests, guest_disks=delta(before))
     else:
         pairs(plan, measure, shared)
     os.sync()

@@ -1051,6 +1051,36 @@ cycles with native-only selection, followed by shared delivery readback.
 through sync. Guest disk writes include fixture activity. Neither counter
 measures flash wear on physical media.
 
+The separate [three-minute controller estimate](../native/tests/fixtures/archive-arm-estimate.json)
+uses the pinned Milestone 13 executable as `old_pkg`. It requires the same
+4-core guest, an 8 GiB virtual data disk and the original Git tree. It
+keeps actual restarts, a forced kill, watch deadlines, six private
+missions and one study per wave, evidence checks and a final audit.
+Run with both filesystems, then extract and verify the sealed output
+from each stopped guest.
+
+```bash
+for fs in ext4 btrfs; do
+    for role in before after; do
+        trial="$work/controller-$fs-$role"
+        "${test_arm[@]}" "$trial" "${inputs[@]}" --filesystem "$fs" \
+            --estimate "$role" --isolate-controller
+        "${test_arm[@]}" "$trial" --verify
+    done
+done
+```
+
+`--isolate-controller` measures the continuously running controller
+separately from the concurrent independent fault installations. Omit
+this option to require the additional fault suite in the emulated
+guest. Report any missed deadlines separately. Neither mode can
+satisfy a formal window. Inspect `estimate.write_projection` in
+`results.json` for observed rates and bytes per completed wave.
+Compare total bytes only at equal work. Multiply measured bytes per
+wave by the **same** daily wave count for a rate-normalized estimate.
+Keep the two guest disk counters separate from the controller totals.
+The guest must write nothing to its system disk.
+
 For the independent four-hour windows use the original reference
 package recorded in [portable.json](../native/tests/fixtures/portable.json).
 The [guest plan](../native/tests/fixtures/portable-arm-window.json) pins
