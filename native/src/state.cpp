@@ -36,6 +36,9 @@ namespace {
     " AND json_extract(value,'$.receipt.original_response.status') IN (200,304)" \
     " AND json_extract(value,'$.receipt.original_response.needs_incumbent_http')=0"
 
+constexpr auto control_table = "CREATE TABLE IF NOT EXISTS native_control ("
+                               "kind TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(kind,id))";
+
 const char* kSchema = R"SQL(
 CREATE TABLE IF NOT EXISTS items (
     watch_id TEXT NOT NULL, item_key TEXT NOT NULL, item_id TEXT NOT NULL, url TEXT NOT NULL,
@@ -91,8 +94,6 @@ CREATE TABLE IF NOT EXISTS native_posts (
     content_sha256 TEXT NOT NULL, version INTEGER NOT NULL, first_seen REAL NOT NULL,
     n INTEGER NOT NULL DEFAULT 0, payload TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (conversation_id, post_key));
-CREATE TABLE IF NOT EXISTS native_control (
-    kind TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(kind,id));
 )SQL"
 "CREATE INDEX IF NOT EXISTS native_control_pending ON native_control(id) WHERE " GHN_CONTROL_PENDING ";"
 "CREATE INDEX IF NOT EXISTS native_control_timed ON native_control((" GHN_CONTROL_DUE "),id) WHERE " GHN_CONTROL_TIMED ";"
@@ -281,6 +282,10 @@ State::State(const std::string& directory, bool create, bool read_only) {
         // Schema installation and upgrades share one durable commit. An interruption
         // leaves either the previous schema or the complete new one.
         transaction([&] {
+            // With 512-byte pages the extra primary key index costs more than
+            // the overflow pages. Retain the existing layout on every upgrade.
+            if (page_bytes == 512) exec((std::string(control_table) + " WITHOUT ROWID").c_str());
+            else exec(control_table);
             exec(kSchema);
             if (!has_column("native_outbox", "item_total")) exec("ALTER TABLE native_outbox ADD COLUMN item_total INTEGER");
             if (!has_column("native_outbox", "private_mission"))
@@ -1454,21 +1459,37 @@ void State::stage_delivery(const std::string& destination, const std::string& so
                            const std::string& raw_type, const std::string& raw_body, bool private_mission,
                            const std::string& publication_pin) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
+    const auto packed = outbox::encode(items);
+    bool inline_body = false;
     if (!raw_sha.empty()) {
-        Stmt exists(db_, "SELECT 1 FROM native_outbox_raw WHERE sha=?");
-        exists.text(1, raw_sha);
-        if (!exists.step()) {
-            Stmt body(db_, "INSERT INTO native_outbox_raw(sha,body) VALUES(?,?)");
-            body.text(1, raw_sha).blob(2, raw_body).step();
+        Stmt shared(db_, "SELECT 1 FROM native_outbox_raw WHERE sha=?");
+        if (!shared.text(1, raw_sha).step()) {
+            // Most small private responses have one owner and leave in the next batch.
+            // Promote an inline response when a second reservation needs the same bytes.
+            Stmt prior(db_, "SELECT raw_body FROM native_outbox WHERE raw_sha=? AND raw_sha<>'' LIMIT 1");
+            const bool repeat = prior.text(1, raw_sha).step();
+            inline_body = !repeat && packed && private_mission && count == 1 && raw_body.size() <= 256;
+            if (!inline_body) {
+                if (repeat && prior.col_blob(0) != raw_body)
+                    throw DatabaseError("pending originals disagree");
+                prior.reset();
+                Stmt body(db_, "INSERT INTO native_outbox_raw(sha,body) VALUES(?,?)");
+                body.text(1, raw_sha).blob(2, raw_body).step();
+                if (repeat) {
+                    Stmt move(db_, "UPDATE native_outbox SET raw_body=X'' WHERE raw_sha=? AND raw_sha<>''");
+                    move.text(1, raw_sha).step();
+                }
+            }
         }
     }
     Stmt stmt(db_, "INSERT INTO native_outbox(destination,source,items,item_total,raw_sha,raw_type,raw_body,private_mission,publication_pin)"
-                   " VALUES(?,?,?,?,?,?,X'',?,?)");
+                   " VALUES(?,?,?,?,?,?,?,?,?)");
     stmt.text(1, destination).text(2, source);
-    if (auto packed = outbox::encode(items)) stmt.blob(3, *packed);
+    if (packed) stmt.blob(3, *packed);
     else stmt.text(3, items);
-    stmt.integer(4, count).text(5, raw_sha).text(6, raw_type)
-        .integer(7, private_mission).text(8, publication_pin).step();
+    static const std::string empty;
+    stmt.integer(4, count).text(5, raw_sha).text(6, raw_type).blob(7, inline_body ? raw_body : empty)
+        .integer(8, private_mission).text(9, publication_pin).step();
 }
 
 std::optional<State::ArchiveDelivery> State::archive_delivery(const std::string& watch) {
@@ -1581,7 +1602,7 @@ std::string State::delivery_raw_body(const PendingDelivery& delivery) {
     if (!stmt.integer(1, delivery.id).text(2, delivery.raw_sha).step())
         throw std::runtime_error("pending original response no longer exists");
     auto body = stmt.col_blob(0);
-    if (body.empty()) return stmt.col_blob(1);  // rows staged before raw bodies were shared
+    if (body.empty()) return stmt.col_blob(1);  // small private and legacy inline originals
     return body;
 }
 

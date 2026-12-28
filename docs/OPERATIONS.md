@@ -763,6 +763,15 @@ one gzip member. The decoder bounds expansion, refuses trailing bytes and
 checks the digest before delivering. The destination still receives the
 usual gzip JSON Lines and original objects. No recipient changes are needed.
 
+A single compressed private item can carry its original inline up to 256
+bytes. A second owner promotes those bytes to one shared copy before
+either row is settled. Larger bodies, standing collection and multi-item
+batches use the shared digest store. This uses the existing inline and
+shared representations. New databases with the default 512-byte pages
+use the composite control key directly (`WITHOUT ROWID`). Existing
+databases retain their layout. Do not copy keys or rebuild tables by
+hand.
+
 Before rolling back to a binary without this codec, turn off the setting.
 Drain pending work if possible, stop the collector and publisher, and back
 up the complete fenced installation. Check `compressed_outbox_entries` in

@@ -273,6 +273,33 @@ TEST(s3_puts_are_create_only) {
     CHECK_EQ(t.size(), h.size() + 1);
 }
 
+TEST(small_private_responses_promote_to_a_shared_original_and_survive_settlement) {
+    State state(temp_dir() + "/state", true);
+    const std::string body{"a\0b", 3};
+    const auto sha = sha256_hex(body);
+    const auto items = "[\"" + std::string(2048, 'A') + "\"]";
+    auto stage = [&](const char* owner) {
+        state.transaction([&] { state.stage_delivery(owner, "s", items, 1, sha, "application/octet-stream", body, true); });
+    };
+    stage("one");
+    auto first = state.pending_deliveries("one", "s").at(0);
+    CHECK_EQ(state.delivery_raw_body(first), body);
+    first.count = 1;
+    state.transaction([&] { state.prepare_delivery(first.id, 1, 10); });
+    stage("two");
+    CHECK_EQ(state.delivery_raw_body(first), body);
+    state.transaction([&] { state.settle_delivery(first, 1); });
+    auto second = state.pending_deliveries("two", "s").at(0);
+    CHECK_EQ(second.items, items);
+    CHECK_EQ(state.delivery_raw_body(second), body);
+    second.count = 1;
+    state.transaction([&] {
+        state.prepare_delivery(second.id, 1, 20);
+        state.settle_delivery(second, 1);
+    });
+    CHECK_THROWS(state.delivery_raw_body(second));
+}
+
 TEST(outbox_reads_only_the_groups_needed_and_counts_partial_rows) {
     State state(temp_dir() + "/state", true);
     state.transaction([&] {

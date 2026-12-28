@@ -123,6 +123,16 @@ def original_links(binary, injected, point, storage):
             assert db.execute(
                 "SELECT count(*),sum(attempt_count) FROM native_outbox"
             ).fetchone() == ((0, None) if point == "after-ack" else (2, 2))
+            if point != "after-ack":
+                bodies = db.execute("SELECT raw_body FROM native_outbox").fetchall()
+                if storage == "gzip":
+                    assert {value for (value,) in bodies} == expected
+                    assert not db.execute("SELECT 1 FROM native_outbox_raw").fetchall()
+                else:
+                    assert bodies == [(b"",), (b"",)]
+                    assert {
+                        v for (v,) in db.execute("SELECT body FROM native_outbox_raw")
+                    } == expected
             (checkpoint,) = db.execute(
                 "SELECT value FROM native_control WHERE kind='delivery-acquisition'"
             ).fetchone()
