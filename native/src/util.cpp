@@ -573,7 +573,7 @@ std::string read_file_at(std::FILE* file, uint64_t offset, size_t count) {
 std::string stage_snapshot_file(const std::string& path, std::FILE* file, uint64_t bytes) {
     Sha256 sha;
     const int fd = ::open(path.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0600);
-    if (fd < 0) throw std::runtime_error("cannot create snapshot member");
+    if (fd < 0) throw std::runtime_error("cannot stage a new object");
     try {
         read_exact(file, bytes, [&](std::string_view part) {
             if (!sha.update(part)) throw std::runtime_error("SHA-256 update failed");
