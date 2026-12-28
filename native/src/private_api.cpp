@@ -91,7 +91,7 @@ PrivateApi::PrivateApi(ListenerConfig config, Answer answer) : config_(std::move
     credential_digest_ = sha256_hex("Bearer " + *token);
     const auto address = bindable(config_.host, config_.port, config_.allow_private_address);
     if (!address) throw std::runtime_error("the listener's host may not be used");
-    listener_ = ::socket(address->at.ss_family, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    listener_ = ::socket(address->at.ss_family, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     const int on = 1;
     sockaddr_storage bound{};
     socklen_t size = sizeof bound;
@@ -115,14 +115,13 @@ PrivateApi::~PrivateApi() {
 void PrivateApi::accept() {
     while (!stopping_) {
         pollfd source{listener_, POLLIN, 0};
-        const bool waiting = ::poll(&source, 1, 100) > 0;
+        const bool waiting = ::poll(&source, 1, 100) > 0 && (source.revents & POLLIN);
+        const int fd = waiting ? ::accept4(listener_, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK) : -1;
         connections_.remove_if([](auto& connection) {
             if (!connection.done) return false;
             connection.thread.join();
             return true;
         });
-        if (!waiting) continue;
-        const int fd = ::accept4(listener_, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK);
         if (fd < 0) continue;
         if (static_cast<long long>(connections_.size()) >= config_.max_connections) {
             ::close(fd);
@@ -130,9 +129,17 @@ void PrivateApi::accept() {
         }
         auto& connection = connections_.emplace_back();
         connection.thread = std::thread([this, fd, &connection] {
-            try { serve(fd); } catch (const Dropped&) {} catch (const std::exception&) {}
-            ::close(fd);
+            bool replied = false;
+            try {
+                serve(fd);
+                replied = true;
+            } catch (const Dropped&) {
+            } catch (const std::exception&) {
+            }
+            // A peer that sees EOF may reconnect immediately. The listener joins us before reusing the slot.
             connection.done = true;
+            if (replied) ::shutdown(fd, SHUT_WR);
+            ::close(fd);
         });
     }
 }
@@ -158,7 +165,6 @@ void PrivateApi::serve(int fd) const {
             if (n <= 0) throw Dropped{};
             sent += static_cast<size_t>(n);
         }
-        ::shutdown(fd, SHUT_WR);
     };
     const auto max_head = static_cast<size_t>(config_.max_header_bytes);
     size_t end;
@@ -184,6 +190,7 @@ void PrivateApi::serve(int fd) const {
     const auto size = std::stoull(length);
     if (size > static_cast<unsigned long long>(config_.max_request_bytes)) {
         reply({413, R"({"error":"request_too_large"})"});
+        ::shutdown(fd, SHUT_WR);
         for (int part = 0; part < 256; ++part) {  // closing on unread bytes would take the answer back
             wire.clear();
             read_more(65536);

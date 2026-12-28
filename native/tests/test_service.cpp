@@ -115,6 +115,16 @@ TEST(the_private_listener_answers_only_its_own_token) {
     CHECK(says(refusal([] { ::unsetenv("GHN_TEST_TOKEN"); PrivateApi(listener(), {}); }), "$GHN_TEST_TOKEN"));
 }
 
+TEST(the_private_listener_reuses_its_only_slot_after_each_completed_reply) {
+    Token token("right");
+    PrivateApi api(listener("max_connections = 1\n"), [](const ApiRequest&, double) { return ApiReply{200, "{}"}; });
+    const auto request = "GET /quick HTTP/1.1\r\n" + kGood + "\r\n";
+    int received = 0;
+    for (int i = 0; i < 256; ++i)
+        if (says(say(api.port(), request), " 200 ")) ++received;
+    CHECK_EQ(received, 256);
+}
+
 TEST(the_private_listener_keeps_its_limits_and_serves_several_at_once) {
     Token token("right");
     std::promise<void> release;
