@@ -409,13 +409,13 @@ json::Value FeedSink::put_batch(const std::string& source, const std::vector<jso
 std::string FeedSink::destination(bool comments) const {
     json::Array parts{store_.identity(), config_.prefix, config_.collector};
     if (comments) parts.emplace_back("youtube-comments");
-    if (!config_.bluesky_watch.empty()) parts.emplace_back(bluesky_shard_counter(config_.bluesky_watch));
+    if (!config_.stream_watch.empty()) parts.emplace_back(bluesky_shard_counter(config_.stream_watch));
     if (!config_.outbox_shard.empty()) parts.emplace_back(config_.outbox_shard);
     return sha256_hex(json::dump(parts));
 }
 
 std::string FeedSink::quota_counter(bool comments) const {
-    if (!config_.bluesky_watch.empty()) return bluesky_shard_counter(config_.bluesky_watch);
+    if (!config_.stream_watch.empty()) return bluesky_shard_counter(config_.stream_watch);
     const auto& base = config_.quota_scope.empty() ? config_.collector : config_.quota_scope;
     return comments ? base + kYoutubeCommentQuotaSuffix : base;
 }
@@ -464,7 +464,7 @@ bool FeedSink::pending(const std::string& source) {
             state_.has_pending_delivery(destination(true), source));
 }
 
-int FeedSink::youtube_comment_room(double now) const {
+int FeedSink::comment_delivery_room(double now) const {
     if (!config_.youtube_comment_daily_cap) return config_.daily_cap;
     return queue_room(compat::records::video, *config_.youtube_comment_daily_cap, now, true);
 }
@@ -481,9 +481,9 @@ int FeedSink::queue_room(const std::string& source, int cap, double now, bool co
 
 json::Value FeedSink::drain_one(const std::string& source, double now, const json::Value* acquisition) {
     const bool split = record_contract(source).extension == RecordExtension::channel_feed && config_.youtube_comment_daily_cap.has_value();
-    if (split && !upgraded_youtube_outbox_) {
-        state_.move_unreserved_youtube_comments(destination(), destination(true));
-        upgraded_youtube_outbox_ = true;
+    if (split && !partitioned_comments_) {
+        state_.partition_comment_rows(destination(), destination(true));
+        partitioned_comments_ = true;
     }
     auto primary = drain_queue(source, now, false, acquisition);
     if (!primary.is_null() || !split) return primary;
@@ -621,7 +621,7 @@ json::Value FeedSink::drain_queue(const std::string& source, double now, bool co
         if (legacy_comments) state_.add_written(source, quota_counter(true), day, legacy_comments);
         progress.settle(state_, source, day);
     });
-    if (!comments && retry) upgraded_youtube_outbox_ = false;
+    if (!comments && retry) partitioned_comments_ = false;
     return receipt;
 }
 

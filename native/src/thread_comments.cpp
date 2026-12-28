@@ -29,7 +29,7 @@ void Comments::emit_naver_comments(Run& run, const Site& site) {
     const auto& watch = run.spec.watch_id;
     const auto scope = watch + ":" + recipe.kind;
     int pages_left = plan.pages_per_run;
-    int items_left = std::min(plan.items_per_run, engine_.options_.article_delivery_room ? engine_.options_.article_delivery_room() : plan.items_per_run);
+    int items_left = std::min(plan.items_per_run, engine_.options_.primary_delivery_room ? engine_.options_.primary_delivery_room() : plan.items_per_run);
     const auto stopped = [&] { return engine_.options_.cancelled && engine_.options_.cancelled(); };
     if (plan.backfill_seconds && items_left > 0 && !stopped()) {
         const Regex lead_pattern(recipe.lead_pattern);

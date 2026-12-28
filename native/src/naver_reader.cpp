@@ -35,7 +35,7 @@ void SourceReaders::emit_naver(Run& run, const Site& site) {
             }
         });
     };
-    int remaining = engine_.options_.article_delivery_room ? std::min(site.max_items_per_run, engine_.options_.article_delivery_room()) : site.max_items_per_run;
+    int remaining = engine_.options_.primary_delivery_room ? std::min(site.max_items_per_run, engine_.options_.primary_delivery_room()) : site.max_items_per_run;
     if (remaining <= 0) { run.count(site, "naver_delivery_deferred"); return; }
     const auto reserve_article = [&] {
         if (!run.spec.naver_max_items) return true;

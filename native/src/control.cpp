@@ -4,6 +4,7 @@
 #include "artifact_policy.hpp"
 #include "run_reports.hpp"
 #include "control.hpp"
+#include "delivery_plan.hpp"
 #include "operations.hpp"
 #include "publication_queue.hpp"
 #include "publication_catalog.hpp"
@@ -1312,13 +1313,8 @@ Value Control::activate(const Value& body, const Value& config, const Spec& spec
     const bool planner = flag(body, "await_rounds");
     if (deferred && !planner) throw BadRequest(400, "invalid_mode");
     const bool run_now = standing ? flag(body, "run_now") : !deferred;
-    const auto* alert = spec.sites.size() == 1 && spec.sites.front().first_alert ? &*spec.sites.front().first_alert : nullptr;
     if (standing) {
-        if (alert) {
-            const auto owner = state.control_get("first_alert_owner", alert->provider);
-            if (owner && *owner != spec.watch_id) throw BadRequest(409, "first_alert_provider_owned");
-            if (!owner) state.control_set("first_alert_owner", alert->provider, spec.watch_id);
-        }
+        if (!delivery::claim_watch(state, spec)) throw BadRequest(409, "first_alert_provider_owned");
         auto owner = state.control_get("standing_owner", spec.watch_id);
         if (owner) {
             auto previous = fetch("collections", *owner);

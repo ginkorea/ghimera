@@ -1607,7 +1607,7 @@ std::string State::delivery_raw_body(const PendingDelivery& delivery) {
     return body;
 }
 
-void State::move_unreserved_youtube_comments(const std::string& from, const std::string& to) {
+void State::partition_comment_rows(const std::string& from, const std::string& to) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
     // Do not disturb the membership or key of a batch that may already have reached the store.
     // Decode once. Only a non-empty array made entirely of comments can move.

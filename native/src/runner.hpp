@@ -107,10 +107,9 @@ struct RunnerOptions {
     std::function<double()> request_time;
     // Runs inside the provider quota transaction for a separately bounded API request.
     std::function<bool()> debit_api;
-    std::function<int()> youtube_comment_room;
-    std::function<int(const Site&)> jetstream_room;
-    std::function<int()> telegram_room;
-    std::function<int()> article_delivery_room;
+    std::function<int()> comment_delivery_room;
+    std::function<int(const Site&)> partition_delivery_room;
+    std::function<int()> primary_delivery_room;
 };
 
 

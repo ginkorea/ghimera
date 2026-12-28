@@ -297,7 +297,7 @@ public:
     bool has_pending_delivery(const std::string& destination, const std::string& source);
     bool has_pending_standing_delivery(const std::string& source);
     std::string delivery_raw_body(const PendingDelivery& delivery);
-    void move_unreserved_youtube_comments(const std::string& from, const std::string& to);
+    void partition_comment_rows(const std::string& from, const std::string& to);
     long long pending_delivery_items(const std::string& destination, const std::string& source);
     WorkloadCounts workload_counts();
     std::vector<MissionCount> mission_counts();  // saved missions by state and by why they are held

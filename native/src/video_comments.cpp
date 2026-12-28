@@ -64,7 +64,7 @@ void Comments::emit_youtube_comments(Run& run) {
         return std::tie(a.due, a.video) < std::tie(b.due, b.video);
     });
     if (visits.empty()) return;
-    int delivery_room = engine_.options_.youtube_comment_room ? engine_.options_.youtube_comment_room() : INT_MAX;
+    int delivery_room = engine_.options_.comment_delivery_room ? engine_.options_.comment_delivery_room() : INT_MAX;
     for (const auto& visit : visits) {
         if (engine_.options_.cancelled && engine_.options_.cancelled()) break;
         auto& route = routes[visit.route];

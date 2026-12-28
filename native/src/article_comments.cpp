@@ -180,7 +180,7 @@ bool Comments::emit_publisher_comments(Run& run, const Site& site, const Got& go
         }
         std::optional<bool> admitted;
         const auto reserve_delivery = [&] {
-            admitted = room > 0 && (!engine_.options_.article_delivery_room || engine_.options_.article_delivery_room() > 0) &&
+            admitted = room > 0 && (!engine_.options_.primary_delivery_room || engine_.options_.primary_delivery_room() > 0) &&
                 engine_.reserve_request_item(run.run_id, event.item_id);
             return *admitted;
         };
@@ -213,7 +213,7 @@ void Comments::read_publisher_comment_pages(Run& run, const Site& site, int& ite
     }
     const auto scope = spec.watch_id + ":" + site.site_id;
     const auto items_available = [&] {
-        return item_room > 0 && (!engine_.options_.article_delivery_room || engine_.options_.article_delivery_room() > 0);
+        return item_room > 0 && (!engine_.options_.primary_delivery_room || engine_.options_.primary_delivery_room() > 0);
     };
     const PublisherScope article_scope(site);
     int examined = 0;

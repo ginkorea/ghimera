@@ -2455,7 +2455,7 @@ schedule = "0 0 * * *"
     int room = 1;
     RunnerOptions options;
     options.site_workers = 1;
-    options.youtube_comment_room = [&] { return room; };
+    options.comment_delivery_room = [&] { return room; };
     Runner runner(h.net, h.state, h.pacer, h.decisions, options);
     auto first = runner.run(spec, "priority");
     CHECK_EQ(first.items.size(), size_t(1));

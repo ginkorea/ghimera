@@ -15,7 +15,7 @@ void SourceReaders::emit_first_alert(Run& run, const Site& site) {
     const auto& plan = *site.first_alert;
     const auto& spec = run.spec;
     const auto& endpoint = site.seeds.front().url;
-    if (engine_.options_.article_delivery_room && engine_.options_.article_delivery_room() <= 0) {
+    if (engine_.options_.primary_delivery_room && engine_.options_.primary_delivery_room() <= 0) {
         run.count(site, "first_alert_delivery_deferred");
         return;
     }

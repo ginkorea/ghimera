@@ -85,7 +85,7 @@ Progress::Progress(const std::string& source, const SinkConfig& config, const js
         if (!config.quota_scope.empty()) return;
         break;
     case Scope::shard:
-        if (config.bluesky_watch.empty()) return;
+        if (config.stream_watch.empty()) return;
         break;
     case Scope::activity:
         if (!starts_with(config.quota_scope, "first_alert:")) return;
@@ -102,7 +102,7 @@ Progress::Progress(const std::string& source, const SinkConfig& config, const js
         if (rule->counter) ++counters_[rule->counter(checkpoint.str("watch"))];
         checkpoints_.push_back(std::move(checkpoint));
     }
-    if (rule->scope == Scope::shard) shard_ = config.bluesky_watch;
+    if (rule->scope == Scope::shard) shard_ = config.stream_watch;
 }
 
 void Progress::settle(State& state, const std::string& source, const std::string& day) const {

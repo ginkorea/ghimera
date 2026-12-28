@@ -87,7 +87,7 @@ struct SinkConfig {
     std::string collector = "ghimera-native";
     std::string prefix = names().prefix;
     std::string quota_scope;
-    std::string bluesky_watch;
+    std::string stream_watch;
     std::string outbox_shard;  // queue partition when a collection shares a delivery allowance
     int daily_cap = 20000;           // items per UTC day per (source, collector)
     std::optional<int> youtube_comment_daily_cap;
@@ -131,7 +131,7 @@ public:
     json::Value drain_one(const std::string& source, double now, const json::Value* acquisition = nullptr);
     bool pending(const std::string& source);
     int delivery_room(const std::string& source, double now) const;
-    int youtube_comment_room(double now) const;
+    int comment_delivery_room(double now) const;
     void check_source(const std::string& source) const;
     // The watch and run that every item of the last batch of a shared queue came from, or empty names.
     const std::pair<std::string, std::string>& batch_owner() const { return batch_owner_; }
@@ -149,7 +149,7 @@ private:
     json::Value put_batch(const std::string& source, const std::vector<json::Value>& batch, const std::string& day_path);
     SinkConfig config_;
     ObjectStore& store_;
-    bool upgraded_youtube_outbox_ = false;
+    bool partitioned_comments_ = false;
     std::pair<std::string, std::string> batch_owner_;
     State& state_;
     const Decisions& decisions_;

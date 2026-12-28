@@ -27,7 +27,7 @@ void SourceReaders::emit_telegram(Run& run, const Site& site, const Seed& seed) 
     const auto scope = telegram_cursor_scope(spec.watch_id, site.site_id, seed);
     const auto saved = engine_.state_.control_get("telegram_cursor", scope);
     auto cursor = saved ? json::parse(*saved) : json::Value::object();
-    const int limit = std::min({site.max_items_per_run, 500, engine_.options_.telegram_room ? engine_.options_.telegram_room() : 500});
+    const int limit = std::min({site.max_items_per_run, 500, engine_.options_.primary_delivery_room ? engine_.options_.primary_delivery_room() : 500});
     if (limit <= 0) {
         run.refuse(seed.url, "telegram_daily_cap");
         return;

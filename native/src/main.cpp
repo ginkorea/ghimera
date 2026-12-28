@@ -137,6 +137,7 @@
 #include "search.hpp"
 #include "service_settings.hpp"
 #include "sink.hpp"
+#include "delivery_plan.hpp"
 #include "source_versions.hpp"
 #include "spec.hpp"
 #include "standing.hpp"
@@ -931,8 +932,6 @@ struct Core {
             sc.quota_scope = "mission:" + private_collection;
             sc.raw_store = true;
             sc.mission_evidence = true;
-        } else if (spec.record_source == "youtube") {
-            sc.youtube_comment_daily_cap = opt.youtube_comment_daily_cap;
         }
         if (!private_store && opt.local_spool()) {
             bool pending_change = false;
@@ -944,22 +943,9 @@ struct Core {
             if (pending_change)
                 return error_line("standing_prefix_change_pending", "drain this source under the prior standing prefix first");
         }
-        const auto* alert = spec.sites.size() == 1 && spec.sites.front().first_alert ? &*spec.sites.front().first_alert : nullptr;
-        if (alert) {
-            sc.raw_store = false;
-            sc.daily_cap = private_store ? std::min(sc.daily_cap, alert->daily_cap) : alert->daily_cap;
-            if (!private_store) {
-                bool claimed = false;
-                state->transaction([&] {
-                    const auto owner = state->control_get("first_alert_owner", alert->provider);
-                    claimed = !owner || *owner == spec.watch_id;
-                    if (!owner) state->control_set("first_alert_owner", alert->provider, spec.watch_id);
-                });
-                if (!claimed)
-                    return error_line("first_alert_provider_owned", "provider belongs to another standing watch in this state");
-                sc.outbox_shard = sc.quota_scope = first_alert_counter(alert->provider);
-            }
-        }
+        delivery::Plan plan;
+        try { plan = delivery::configure(sc, spec, *state, opt.youtube_comment_daily_cap); }
+        catch (const SinkRefused& e) { return error_line(e.code(), e.what()); }
         std::string publication_target;
         if (publishing) {
             try { publication_target = publication::bind(sc, *publishing, *state, spec, watch_request_max_items > 0); }
@@ -971,27 +957,9 @@ struct Core {
         if (ro.telegram_public_audio) ro.telegram_audio_bucket = opt.s3_bucket;
         FeedSink sink(sc, destination, *state, run_decisions);
         std::map<std::string, std::unique_ptr<FeedSink>> shard_sinks;
-        if (private_store && spec.jetstream_shards) {
-            // Scoped lead rounds can replace the live sites, so retain every pinned output queue.
-            for (const auto& site : spec.canonical_value.find("sites")->as_array()) {
-                const auto id = site.str("site_id");
-                auto shard = sc;
-                shard.outbox_shard = "jetstream:" + id;
-                if (resumable) shard.receipt_site_id = id;
-                shard_sinks.emplace(id, std::make_unique<FeedSink>(std::move(shard), destination, *state, run_decisions));
-            }
-        } else if (!private_store && spec.record_source == "bluesky") {
-            for (const auto& site : spec.sites) {
-                if (site.seeds.size() != 1 || !site.seeds.front().jetstream || !site.seeds.front().jetstream->daily_cap)
-                    continue;
-                auto shard = sc;
-                shard.bluesky_watch = bluesky_state_watch(spec, site);
-                shard.daily_cap = *site.seeds.front().jetstream->daily_cap;
-                if (resumable && spec.jetstream_shards) shard.receipt_site_id = site.site_id;
-                shard_sinks.emplace(site.site_id, std::make_unique<FeedSink>(std::move(shard), destination, *state, run_decisions));
-            }
-        }
-        if (spec.record_source == "bluesky" || !sc.publication_pin.empty()) {
+        for (auto& [id, partition] : delivery::partitions(spec, sc, resumable))
+            shard_sinks.emplace(id, std::make_unique<FeedSink>(std::move(partition), destination, *state, run_decisions));
+        if (plan.check_first || !sc.publication_pin.empty()) {
             try { sink.check_source(spec.record_source); }
             catch (const SinkRefused& e) { return error_line(e.code(), e.what()); }
         }
@@ -1022,25 +990,19 @@ struct Core {
         std::mutex private_delivery;
         auto& delivery_gate = private_store ? private_delivery : delivery_mutex(source);
         if (sc.youtube_comment_daily_cap) {
-            ro.youtube_comment_room = [&] {
+            ro.comment_delivery_room = [&] {
                 std::lock_guard<std::mutex> lock(delivery_gate);
-                return sink.youtube_comment_room(now_seconds());
+                return sink.comment_delivery_room(now_seconds());
             };
         }
-        if (source == "telegram") {
-            ro.telegram_room = [&] {
-                std::lock_guard<std::mutex> lock(delivery_gate);
-                return sink.delivery_room(source, now_seconds());
-            };
-        }
-        if ((spec.publisher_articles && spec.publisher_limits) || source == "naver" || alert) {
-            ro.article_delivery_room = [&] {
+        if (plan.limit_primary) {
+            ro.primary_delivery_room = [&] {
                 std::lock_guard<std::mutex> lock(delivery_gate);
                 return sink.delivery_room(source, now_seconds());
             };
         }
         if (!private_store && !shard_sinks.empty()) {
-            ro.jetstream_room = [&](const Site& site) {
+            ro.partition_delivery_room = [&](const Site& site) {
                 std::lock_guard<std::mutex> lock(delivery_gate);
                 return shard_sinks.at(site.site_id)->delivery_room(source, now_seconds());
             };
@@ -1070,7 +1032,7 @@ struct Core {
         const json::Value* acquisition = nullptr;
         auto drain_writer = [&](FeedSink& writer, const std::string& shard, bool all) {
             auto batch = [&](json::Value receipt) {
-                if (spec.jetstream_shards && !shard.empty()) receipt.set("site_id", shard);
+                if (plan.site_receipts && !shard.empty()) receipt.set("site_id", shard);
                 book->credit(spec.watch_id, run_id, receipt);
             };
             try {

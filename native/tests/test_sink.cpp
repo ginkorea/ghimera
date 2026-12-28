@@ -550,7 +550,7 @@ TEST(comment_queue_migration_reads_compressed_rows_and_preserves_reserved_and_mi
     }
     State reopened(dir + "/state");
     for (int attempt = 0; attempt < 2; ++attempt) {
-        reopened.move_unreserved_youtube_comments("old", "new");
+        reopened.partition_comment_rows("old", "new");
         CHECK_EQ(reopened.pending_delivery_items("new", "youtube"), 3);
         CHECK_EQ(reopened.pending_delivery_items("old", "youtube"), 3);
         CHECK_EQ(reopened.pending_delivery_items("old", "another"), 1);
@@ -619,7 +619,7 @@ robots = "obey"
         CHECK_EQ(first_comment.str("stream"), "youtube_comments");
         auto object = first_comment.find("keys")->as_array().front().str("key");
         CHECK(gunzip(store.read(object)).find("x3") != std::string::npos);
-        CHECK_EQ(sink.youtube_comment_room(next_day), 0);
+        CHECK_EQ(sink.comment_delivery_room(next_day), 0);
         CHECK(sink.drain_one("youtube", next_day).is_null());
         CHECK(sink.pending("youtube"));
         CHECK_EQ(sink.drain_one("youtube", next_day + 86400).integer("written"), 1);

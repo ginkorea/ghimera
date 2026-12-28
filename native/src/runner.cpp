@@ -2486,7 +2486,7 @@ RunResult Runner::run(const Spec& spec, const std::string& run_id) {
         read_elsewhere(run, selected);
     };
     if (run.discovery.limit && count) {
-        run.publisher_delivery_deferred = !cancelled() && options_.article_delivery_room && options_.article_delivery_room() <= 0;
+        run.publisher_delivery_deferred = !cancelled() && options_.primary_delivery_room && options_.primary_delivery_room() <= 0;
         auto locate = [&](const std::string& id) {
             auto found = std::find_if(spec.sites.begin(), spec.sites.end(), [&](const Site& one) { return one.site_id == id; });
             return found == spec.sites.end() ? size_t{0} : static_cast<size_t>(found - spec.sites.begin());

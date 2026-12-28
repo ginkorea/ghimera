@@ -15,7 +15,7 @@ void SourceReaders::emit_jetstream(Run& run, const Site& site, const Seed& seed)
     const auto host = url_host(seed.url);
     const auto state_watch = bluesky_state_watch(spec, site);
     const bool bounded = !engine_.options_.page_namespace.empty();
-    const auto item_limit = engine_.options_.jetstream_room ? std::min(site.max_items_per_run, engine_.options_.jetstream_room(site)) :
+    const auto item_limit = engine_.options_.partition_delivery_room ? std::min(site.max_items_per_run, engine_.options_.partition_delivery_room(site)) :
                                                      site.max_items_per_run;
     if (item_limit <= 0) {
         run.refuse(seed.url, "jetstream_daily_cap");
