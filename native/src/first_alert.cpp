@@ -579,10 +579,7 @@ FirstAlertPage EditWindows::events(const FirstAlertRecipe& recipe) const {
     for (const auto& window : windows_) {
         append_spikes(output, recipe, recipe_, "edits", at, recipe_.window_seconds, window.counts, baseline);
         if (baseline.size() == static_cast<size_t>(recipe_.baseline_windows)) baseline.erase(baseline.begin());
-        auto counts = Value::array();
-        for (const auto count : window.counts)
-            counts.push(count);
-        baseline.push_back(std::move(counts));
+        baseline.emplace_back(json::Array(window.counts.begin(), window.counts.end()));
         at += recipe_.window_seconds;
     }
     return output;

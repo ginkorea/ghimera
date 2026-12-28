@@ -409,18 +409,10 @@ std::string ForumPost::digest() const {
     std::string basis = std::to_string(n) + "\n" + author.name + "\n" + author.daily_id + "\n" + author.trip + "\n" +
                         posted_at + "\n" + push_tag + "\n" + collapse(text) + (deleted ? "\n[deleted]" : "");
     if (!origin_metadata.empty()) basis += "\n" + sha256_hex(join(origin_metadata, "\n"));
-    if (!links.empty()) {
-        auto authored = json::Value::array();
-        for (const auto& link : links)
-            authored.push(link);
-        basis += "\n" + json::dump(authored);
-    }
+    if (!links.empty()) basis += "\n" + json::dump(json::Array(links.begin(), links.end()));
     if (replies_from_markup || !quoted_id.empty()) {
         auto references = json::Value::object();
-        auto replies = json::Value::array();
-        for (int reply : replies_to)
-            replies.push(reply);
-        references.set("replies_to", std::move(replies));
+        references.set("replies_to", json::Array(replies_to.begin(), replies_to.end()));
         references.set("quoted_id", quoted_id);
         if (!quoted_url.empty()) references.set("quoted_url", quoted_url);
         basis += "\n" + json::dump(references);

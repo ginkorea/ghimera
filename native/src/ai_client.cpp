@@ -201,13 +201,10 @@ ModelReply ModelClient::ask(const std::vector<ModelMessage>& messages, const jso
 // ── embeddings ──
 
 json::Value EncodingBatch::json() const {
-    auto list = json::Value::array();
-    for (const auto& vector : vectors) {
-        auto one = json::Value::array();
-        for (const auto x : vector) one.push(x);
-        list.push(std::move(one));
-    }
-    return fields({{"vectors", list}, {"call", call}});
+    json::Array list;
+    list.reserve(vectors.size());
+    for (const auto& vector : vectors) list.emplace_back(json::Array(vector.begin(), vector.end()));
+    return fields({{"vectors", std::move(list)}, {"call", call}});
 }
 
 EncodingBatch EncodingBatch::from(const json::Value& record) {
