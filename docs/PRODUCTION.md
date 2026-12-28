@@ -334,13 +334,16 @@ a delivery. Hold uncertain outcomes for independent receipt reconciliation.
 
 ## Qualification
 
-For an approved RC trial, follow [continuous service verification](QUALIFICATION-WINDOW.md).
+For an approved RC trial, follow the [14B plan](MILESTONE-14B.md)
+and [continuous service verification](QUALIFICATION-WINDOW.md).
 The software qualification below exercises its synthetic rehearsal.
 
 Start from a clean local revision with the [fixture dependencies](FINISHING.md),
 Clang Format, CMake, Ninja, systemd-analyze, bubblewrap, Linux user namespaces
 and `/usr/bin/python3` 3.11 or newer. Set `CLANG_FORMAT` if the formatter
-is outside `PATH`. Use a separate lightweight build directory. Supply both
+is outside `PATH`. If the checkout has no PDFium library under `.venv`,
+set `GHIMERA_TEST_PDFIUM` to its absolute path. Release and sanitizer
+tests must use the same library. Use a separate lightweight build directory. Supply both
 `ghimera-native` and `ghn_tests` from the [previous build](MILESTONE-12-BASELINE.md)
 without rebuilding it in place. Keep the checkout and package fixed while
 the tests run.

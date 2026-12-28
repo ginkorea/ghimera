@@ -417,6 +417,7 @@ scope. There is no automatic follow-on milestone.
 
 #### Live qualification of Ghimera 1.0.0 RC1
 
+Follow the [14B trial procedure](MILESTONE-14B.md).
 Use the [14A](MILESTONE-14A-GOAL.md) package hashes and build manifest.
 The live trial itself qualifies the candidate. Count its measured runtime
 toward the physical endurance requirement when the target, load, monitoring
