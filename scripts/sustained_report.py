@@ -43,12 +43,12 @@ def require(ok, detail):
         raise ValueError(detail)
 
 
-def check_header(start, binary):
+def check_header(start, binary, root=ROOT):
     require(start["event"] == "start", "missing run header")
     require(start["binary_sha256"] == digest(binary), "binary mismatch")
     require(start["inventory"] == digest(INVENTORY) and start["limits"] == LIMITS, "limit mismatch")
-    require(start["harness_sha256"] == digest(ROOT / "scripts/sustained.py"), "harness mismatch")
-    require(start["inputs"] == {key: digest(ROOT / key) for key in INPUTS}, "fixture mismatch")
+    require(start["harness_sha256"] == digest(root / "scripts/sustained.py"), "harness mismatch")
+    require(start["inputs"] == {key: digest(root / key) for key in INPUTS}, "fixture mismatch")
     require(re.fullmatch("[0-9a-f]{40}", start["revision"]), "invalid revision")
     require(re.fullmatch("[0-9a-f]{64}", start["settings"]), "invalid settings digest")
     require(start["hardware"]["system"] == "Linux", "expected Linux")
@@ -133,12 +133,12 @@ def utc(value):
     return datetime.fromtimestamp(value, UTC).isoformat(timespec="seconds")
 
 
-def report(log, binary, physical=False):
+def report(log, binary, physical=False, *, fixture_root=ROOT):
     data = log.read_bytes()
     require(data.endswith(b"\n"), "empty or truncated log")
     events = [json.loads(line) for line in data.splitlines()]
     start = events[0]
-    check_header(start, binary)
+    check_header(start, binary, fixture_root)
     starts, samples, faults = [], [], []
     end = None
     for event in events[1:]:

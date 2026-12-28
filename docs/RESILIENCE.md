@@ -994,6 +994,52 @@ telemetry. Host-wide readings include concurrent work.
 Use the [full workflow](PRODUCTION.md#qualification) for the regression,
 installation, upgrade, failure injection and sanitizer gates.
 
+## Compare equal four-hour windows
+
+For the Milestone 13 engineering trial use a separate, unchanged checkout
+of `fbbbebf` for **both** drivers. The reference package digest and
+acceptance limits are in [portable.json](../native/tests/fixtures/portable.json).
+Use absolute paths, the same host, filesystem, CPU set and synthetic
+environment and a new private trial directory for each arm. Start both
+at the same phase of the UTC minute. The watch uses a calendar schedule.
+Run from the current checkout with `frozen`, `binary` and `trial` set.
+
+```sh
+umask 077
+mkdir "$trial"
+export TMPDIR="$trial"
+(
+  cd "$frozen" || exit 1
+  exec python scripts/profile_sustained.py "$binary" "$trial/log" \
+    --seconds 14400 --restart 900 --with-faults --interval 1 --storage-interval 1800 \
+    --trace "$trial/trace" > "$trial/resources"
+) &
+driver=$!
+while test ! -f "$trial/log" && kill -0 "$driver" 2>/dev/null; do sleep 1; done
+python scripts/verify_sustained_inventory.py "$trial" > "$trial/inventory"
+wait "$driver"
+python "$frozen/scripts/sustained_report.py" "$trial/log" --binary "$binary" > "$trial/report"
+```
+
+Use default storage for the baseline. For the candidate set
+`GHIMERA_JOURNAL_STORAGE=gzip` and `GHIMERA_OUTBOX_STORAGE=gzip`.
+Keep `result.json` plain in both trials because the frozen reader opens it
+directly. Run the inventory reader during the same trial. It checks
+delivered URLs and original body digests while the normal final audit
+still holds the installation. Record mounts, free space, hardware, block
+device activity and concurrent loads alongside the trial.
+
+```sh
+python scripts/compare_sustained.py "$frozen" "$before" "$old" "$after" "$new" > "$pair"
+```
+
+The comparison rechecks both binaries, traces and reports. It requires
+equal completed work, identical evidence and the same interruption counts.
+Retain any unmatched trial and repeat instead of scaling away missing
+work. The daily projection multiplies each measured controller counter
+by six. The separate portable handoff trial includes the independent
+publisher, receiver and retry costs.
+
 ## Constrained ARM64 comparison
 
 This supplemental Linux cgroup v2 trial caps the complete test group.
