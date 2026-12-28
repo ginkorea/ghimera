@@ -1,27 +1,36 @@
-"""Upgrade forum recipes and opt PTT recipes into protected origin capture.
+"""Upgrade forum watches or opt an article layout into protected origin capture.
 
-    python3 native/tools/upgrade_spec.py --dialect 5ch fivech.toml > fivech.v2.toml
+    python3 native/tools/upgrade_spec.py --dialect numbered_board board.toml > revised.toml
 
-The /1 text is kept as written (comments included); the schema line changes and each site gains
-a conversation table after its extraction table. The /2 spec has a new digest: it is a new spec
-and is pinned as one. Item ids do not depend on the digest, so ids are unchanged.
-
-With --dialect ptt --retain-origin-evidence, the tool also emits a revised
-Watch/2 recipe with its other conversation settings intact.
+The revised recipe needs its own approval. Existing item identities survive
+the change. With --dialect bbs_article --retain-origin-evidence, preserve
+each Watch/2 conversation table and change only the origin setting.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 import tomllib
+from pathlib import Path
+
+COMPAT = Path(__file__).resolve().parents[1] / "compatibility"
+_BOARDS = json.loads((COMPAT / "boards.json").read_bytes())
+_BOARD_SOURCE = json.loads((COMPAT / "records.json").read_bytes())["board"]
+DIALECTS = {"numbered_board": _BOARDS["numbered"], "bbs_article": _BOARDS["article"]}
 
 
 def upgrade(
-    text: str, dialect: str, post_items: str, max_posts: int,
-    *, retain_origin_evidence: bool = False,
+    text: str,
+    dialect: str,
+    post_items: str,
+    max_posts: int,
+    *,
+    retain_origin_evidence: bool = False,
 ) -> str:
+    dialect = DIALECTS.get(dialect, dialect)
     if 'schema = "ghimera.watch/1"' not in text:
         raise SystemExit("not a ghimera.watch/1 spec")
     text = text.replace('schema = "ghimera.watch/1"', 'schema = "ghimera.watch/2"', 1)
@@ -30,8 +39,8 @@ def upgrade(
         f'post_items = "{post_items}"\nmax_posts = {max_posts}\n'
     )
     if retain_origin_evidence:
-        if dialect != "ptt":
-            raise SystemExit("origin evidence requires the PTT dialect")
+        if dialect != DIALECTS["bbs_article"]:
+            raise SystemExit("origin evidence requires the bbs_article dialect")
         table += "retain_origin_evidence = true\n"
     parts = re.split(r"(?m)^(?=\[\[sites\]\])", text)
     out = [parts[0]]
@@ -43,22 +52,27 @@ def upgrade(
     return "".join(out)
 
 
-def enable_ptt_origin(text: str, original: dict) -> str:
-    """Update the conversation tables in an existing PTT Watch/2 recipe."""
+def enable_article_origin(text: str, original: dict) -> str:
+    """Update the conversation tables in an existing article Watch/2 recipe."""
     sites = original.get("sites", [])
-    if original.get("record_source") != "ptt" or not isinstance(sites, list) or not sites or any(
-        not isinstance(site, dict)
-        or not isinstance(site.get("conversation"), dict)
-        or site["conversation"].get("dialect") != "ptt"
-        for site in sites
+    if (
+        original.get("record_source") != _BOARD_SOURCE
+        or not isinstance(sites, list)
+        or not sites
+        or any(
+            not isinstance(site, dict)
+            or not isinstance(site.get("conversation"), dict)
+            or site["conversation"].get("dialect") != DIALECTS["bbs_article"]
+            for site in sites
+        )
     ):
-        raise SystemExit("each site must have PTT conversation settings")
+        raise SystemExit("each site must have article conversation settings")
     if all(site["conversation"].get("retain_origin_evidence") is True for site in sites):
         return text
 
     parts = re.split(r"(?m)^(?=[ \t]*\[\[[ \t]*sites[ \t]*\]\][ \t]*(?:#.*)?$)", text)
     if len(parts) != len(sites) + 1:
-        raise SystemExit("write each PTT site as a [[sites]] table before revising the recipe")
+        raise SystemExit("write each article site as a [[sites]] table before revising the recipe")
     out = [parts[0]]
     for section, site in zip(parts[1:], sites, strict=True):
         conversation = site["conversation"]
@@ -69,7 +83,7 @@ def enable_ptt_origin(text: str, original: dict) -> str:
             r"(?m)^[ \t]*\[sites[ \t]*\.[ \t]*conversation\][ \t]*(?:#.*)?\n", section
         )
         if table is None:
-            raise SystemExit("write the PTT conversation as a [sites.conversation] table")
+            raise SystemExit("write the article conversation as a [sites.conversation] table")
         start = table.end()
         following_table = re.search(r"(?m)^[ \t]*\[", section[start:])
         end = start + following_table.start() if following_table else len(section)
@@ -77,7 +91,8 @@ def enable_ptt_origin(text: str, original: dict) -> str:
         if "retain_origin_evidence" in conversation:
             body, count = re.subn(
                 r"(?m)^([ \t]*retain_origin_evidence[ \t]*=[ \t]*)false(?=[ \t]*(?:#.*)?$)",
-                r"\g<1>true", body,
+                r"\g<1>true",
+                body,
             )
             if count != 1:
                 raise SystemExit("write a boolean retain_origin_evidence in the conversation table")
@@ -90,24 +105,30 @@ def enable_ptt_origin(text: str, original: dict) -> str:
     try:
         parsed = tomllib.loads(revised)
     except tomllib.TOMLDecodeError:
-        raise SystemExit("could not safely rewrite the PTT conversation tables") from None
+        raise SystemExit("could not safely rewrite the article conversation tables") from None
     if parsed != original:
-        raise SystemExit("revising the PTT conversation tables changed another recipe setting")
+        raise SystemExit("revising the article conversation tables changed another recipe setting")
     return revised
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--dialect", required=True, choices=["5ch", "ptt"])
+    parser.add_argument(
+        "--dialect",
+        required=True,
+        choices=[*DIALECTS, *DIALECTS.values()],
+        metavar="{numbered_board,bbs_article}",
+    )
     parser.add_argument(
         "--post-items", choices=["new", "none"], help="post policy for Watch/1 upgrades"
     )
     parser.add_argument("--max-posts", type=int, help="post limit for Watch/1 upgrades")
     parser.add_argument(
-        "--retain-origin-evidence", action="store_true", help="retain protected PTT evidence"
+        "--retain-origin-evidence", action="store_true", help="retain protected article evidence"
     )
     parser.add_argument("spec")
     args = parser.parse_args()
+    dialect = DIALECTS.get(args.dialect, args.dialect)
     with open(args.spec, encoding="utf-8") as handle:
         text = handle.read()
     try:
@@ -115,14 +136,16 @@ def main() -> int:
     except tomllib.TOMLDecodeError:
         parser.error("the input is not a valid TOML recipe")
     if original.get("schema") == "ghimera.watch/2":
-        if args.dialect != "ptt" or not args.retain_origin_evidence:
-            parser.error("Watch/2 revision requires --dialect ptt --retain-origin-evidence")
+        if dialect != DIALECTS["bbs_article"] or not args.retain_origin_evidence:
+            parser.error("Watch/2 revision requires --dialect bbs_article --retain-origin-evidence")
         if args.post_items is not None or args.max_posts is not None:
             parser.error("post options apply to Watch/1 upgrades")
-        result = enable_ptt_origin(text, original)
+        result = enable_article_origin(text, original)
     else:
         result = upgrade(
-            text, args.dialect, args.post_items or "new",
+            text,
+            dialect,
+            args.post_items or "new",
             1000 if args.max_posts is None else args.max_posts,
             retain_origin_evidence=args.retain_origin_evidence,
         )

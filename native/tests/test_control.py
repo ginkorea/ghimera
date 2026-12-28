@@ -3298,6 +3298,8 @@ def test_ptt_origin_spool(binary, incumbent=None):
         upgrade = fixtures.parent.parent / "tools/upgrade_spec.py"
         revise = [sys.executable, upgrade, "--dialect", "ptt", "--retain-origin-evidence", recipe]
         revised = subprocess.check_output(revise, text=True, timeout=5)
+        generic = [*revise[:3], "bbs_article", *revise[4:]]
+        assert subprocess.check_output(generic, text=True, timeout=5) == revised
         assert revised == protected.replace("retain_origin_evidence = false", "retain_origin_evidence = true")
         recipe.write_text(revised)
         assert subprocess.check_output(revise, text=True, timeout=5) == revised
