@@ -18,7 +18,7 @@
 #include <set>
 #include <sstream>
 
-#include "../third_party/tomlplusplus/toml.hpp"
+#include <tomlplusplus/toml.hpp>
 #include "forum.hpp"
 #include "html.hpp"
 #include "rx.hpp"

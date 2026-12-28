@@ -18,6 +18,7 @@ targets=(resources operations maintenance recovery_bundle recovery_archive recov
             triggers delegated_jobs delegated_evidence artifact_store artifact_reader artifact_policy \
             bulk warc published_media control runner commit_group compaction deployment \
             retained repack outbox_codec sink util url json rx research_executor
+            ai_client first_alert forum names spec
             reader recipe_policy page_reader page_frontier forum_reader record_contract reader_policy
             item_evidence record_shapes reader_layout watch_format owner_post_reader owner_post
             owner_post_config video_reader stream_reader channel_reader comments
@@ -35,7 +36,7 @@ for name in "${targets[@]}"; do
     name=${name%.cpp}
     (
         log="$build/analyze-$name.log"
-        clang++ -std=c++20 --analyze -Inative/src -I"$build" "${xml_flags[@]}" \
+        clang++ -std=c++20 --analyze -Inative/src -isystem native/third_party -I"$build" "${xml_flags[@]}" \
             -Xanalyzer -analyzer-output=text "native/src/$name.cpp" 2>&1 | tee "$log"
         if grep -Eq 'warning:|error:' "$log"; then exit 1; fi
     ) &

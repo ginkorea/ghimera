@@ -15,9 +15,6 @@
 
 namespace ghn::publication {
 namespace {
-constexpr auto json_lines = "jsonl-zstd";
-constexpr auto parquet_rows = "parquet-zstd";
-
 long long validate(const std::vector<RowGroup>& groups) {
     require(!groups.empty() && groups.size() <= archive_max_entries, "archive_group_limit");
     long long count = 0;
@@ -30,6 +27,8 @@ long long validate(const std::vector<RowGroup>& groups) {
 }
 
 #ifdef GHN_ZSTD
+constexpr auto json_lines = "jsonl-zstd";
+
 std::string_view line(std::string_view& text) {
     const auto end = text.find('\n');
     require(end && end != text.npos && text[end - 1] != '\r', "archive_line_mismatch");
@@ -73,6 +72,8 @@ void expand(const std::string& data, size_t length, std::vector<RowGroup>& group
 #endif
 
 #ifdef GHN_PARQUET
+constexpr auto parquet_rows = "parquet-zstd";
+
 void check(const arrow::Status& status) {
     require(status.ok(), "parquet_codec_error");
 }

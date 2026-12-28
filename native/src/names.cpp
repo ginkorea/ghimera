@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <stdexcept>
 
-#include "../third_party/tomlplusplus/toml.hpp"
+#include <tomlplusplus/toml.hpp>
 
 #include "rx.hpp"
 
