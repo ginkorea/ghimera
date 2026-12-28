@@ -2,6 +2,7 @@
 
 #include <map>
 #include <optional>
+#include <set>
 
 #include "publication_evidence.hpp"
 
@@ -32,11 +33,21 @@ struct Retention {
     bool operator==(const Retention&) const = default;
 };
 
+struct ArchivePolicy {
+    std::string encoding, input;
+    std::set<std::string> grants;
+    long long max_entries, max_rows, max_file_bytes, max_read_bytes, flush_seconds;
+    bool automatic;
+    json::Value review() const;
+    bool operator==(const ArchivePolicy&) const = default;
+};
+
 struct Policy {
     std::filesystem::path path, state, out, originals, research;
     std::string producer;
     Limits limits{};
     std::optional<Retention> retention;
+    std::optional<ArchivePolicy> archive;
     std::map<std::string, Destination> destinations;
     std::vector<Manifest> grants;
 
@@ -52,6 +63,7 @@ struct Policy {
     std::optional<Manifest> select(const std::string& mode, const std::string& source, const std::string& subject,
                                    const std::string& revision) const;
     const Destination& authorize(const Manifest&) const;
+    void authorize_archive(const Manifest&) const;
     Locate local(const Manifest&) const;
 
 private:

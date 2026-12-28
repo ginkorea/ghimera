@@ -1,9 +1,11 @@
 #include "publication_policy.hpp"
 
+#include <algorithm>
 #include <openssl/rand.h>
 #include <unistd.h>
 
 #include "private_store.hpp"
+#include "publication_codec.hpp"
 #include "record_json.hpp"
 #include "rx.hpp"
 #include "strict.hpp"
@@ -139,6 +141,30 @@ std::string identity(const Policy& p) {
     return id.str("installation");
 }
 
+ArchivePolicy read_archive(const Value& raw, const Policy& p) {
+    strict::Model config(raw, "archive");
+    ArchivePolicy a;
+    a.encoding = config.literal("encoding", "", {"jsonl-zstd", "parquet-zstd"}, true);
+    require(archive_supported(a.encoding), "archive_codec_unavailable");
+    a.input = config.literal("input", "recipient", {"recipient", "direct"});
+    a.automatic = config.boolean("automatic", false);
+    a.max_entries = config.integer("max_entries", 64, 1, archive_max_entries);
+    a.max_rows = config.integer("max_rows", 16384, 1, archive_max_rows);
+    a.max_file_bytes = config.integer("max_file_bytes", archive_max_bytes, 4096, archive_max_bytes);
+    a.max_read_bytes = config.integer("max_read_bytes", 256LL << 20, 4096, 1LL << 44);
+    a.flush_seconds = config.integer("flush_seconds", 30, 0, 86400);
+    const auto* grants = config.get("grants");
+    require(grants && grants->is_array() && grants->size() && grants->size() <= p.grants.size(), "archive_grants");
+    for (const auto& grant : grants->as_array()) {
+        require(grant.is_string() && a.grants.insert(grant.as_string()).second, "archive_grants");
+        const auto it = std::find_if(p.grants.begin(), p.grants.end(),
+                                     [&](const Manifest& m) { return m.approval.id == grant.as_string(); });
+        require(it != p.grants.end(), "archive_grants");
+    }
+    config.finish();
+    return a;
+}
+
 Value decisions(const Policy& p, bool inspect_targets) {
     auto entries = Value::object();
     for (const auto& m : p.grants)
@@ -151,6 +177,7 @@ Value decisions(const Policy& p, bool inspect_targets) {
         review.set("retention", fields({{"min_age_seconds", r->min_age_seconds},
                                         {"max_entries", r->max_entries},
                                         {"max_bytes", r->max_bytes}}));
+    if (p.archive) review.set("archive", p.archive->review());
     if (inspect_targets) {
         auto recipients = Value::object();
         for (const auto& [id, d] : p.destinations) {
@@ -193,6 +220,21 @@ void check_actor(const Policy& p, const Manifest& m) {
             "approval_changed");
 }
 }  // namespace
+
+Value ArchivePolicy::review() const {
+    auto selected = Value::array();
+    for (const auto& id : grants)
+        selected.push(id);
+    return fields({{"encoding", encoding},
+                   {"grants", std::move(selected)},
+                   {"input", input},
+                   {"automatic", automatic},
+                   {"flush_seconds", flush_seconds},
+                   {"max_rows", max_rows},
+                   {"max_entries", max_entries},
+                   {"max_file_bytes", max_file_bytes},
+                   {"max_read_bytes", max_read_bytes}});
+}
 
 std::string Destination::fingerprint() const {
     return ai::content_digest_of(destination_record(*this));
@@ -238,6 +280,7 @@ Policy Policy::load(const fs::path& path) {
         retention.max_bytes = policy.integer("max_bytes", retention.max_bytes, 1, 1LL << 40);
         policy.finish();
     }
+    const auto* archive = config.get("archive");
     const auto* targets = config.get("destinations");
     const auto* grants = config.get("grants");
     config.finish();
@@ -264,6 +307,7 @@ Policy Policy::load(const fs::path& path) {
                         "ambiguous_grant");
         p.grants.push_back(std::move(grant));
     }
+    if (archive) p.archive = read_archive(*archive, p);
     return p;
 }
 
@@ -370,6 +414,14 @@ const Destination& Policy::authorize(const Manifest& m) const {
         require(proof.find("volumes")->str(m.destination) == marker(destination.directory),
                 "recipient_volume_mismatch");
     return destination;
+}
+
+void Policy::authorize_archive(const Manifest& m) const {
+    require(archive && archive->grants.contains(m.approval.id), "archive_grant_required");
+    authorize(m);
+    require(sha256_hex(read_private_file(path, 1 << 20)) == source_hash_, "archive_policy_changed");
+    const auto approved = active(*this, &m);
+    require(approved.find("archive") && *approved.find("archive") == archive->review(), "archive_approval_changed");
 }
 
 Locate Policy::local(const Manifest& m) const {

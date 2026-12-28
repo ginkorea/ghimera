@@ -279,6 +279,39 @@ struct Installation {
 };
 }  // namespace
 
+TEST(publication_archive_requires_separate_explicit_scope) {
+    Installation files;
+    const auto plain = files.provision();
+    auto m = plain.select("standing", "web_news", "harbour", sha256_hex("site")).value();
+    CHECK_THROWS(plain.authorize_archive(m));
+    auto config = json::parse(read_private_file(files.config, 4096));
+    auto update = [&](const std::string& name, const std::string& codec) {
+        auto grants = json::Value::array();
+        grants.push(name);
+        config.set("archive", ai::fields({{"encoding", codec}, {"grants", grants}}));
+        write_file_atomic(files.config, json::dump(config));
+    };
+    update("release", "unspecified");
+    CHECK_THROWS(Policy::load(files.config));
+    update("other", "jsonl-zstd");
+    CHECK_THROWS(Policy::load(files.config));
+    for (const std::string codec : {"jsonl-zstd", "parquet-zstd"}) {
+        update("release", codec);
+        if (!archive_supported(codec)) {
+            CHECK_THROWS(Policy::load(files.config));
+            continue;
+        }
+        auto policy = Policy::load(files.config);
+        CHECK_THROWS(policy.authorize_archive(m));
+        CHECK(!policy.archive->automatic);
+        policy.approve(policy.review().str("review_sha256"));
+        policy.authorize_archive(m);
+        files.write();
+        CHECK_THROWS(policy.authorize_archive(m));
+        plain.authorize(m);
+    }
+}
+
 TEST(publication_approvals_bind_the_revision_recipient_and_storage) {
     Installation files;
     auto p = Policy::load(files.config);

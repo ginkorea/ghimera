@@ -263,6 +263,24 @@ std::string S3Store::read(const std::string& key) {
     return body;
 }
 
+std::string S3Store::read_bounded(const std::string& key, uint64_t max_bytes) {
+    struct Buffer {
+        std::string bytes;
+        uint64_t limit;
+    } buffer{{}, max_bytes};
+    read_into(key, [](char* data, size_t size, size_t count, void* target) -> size_t {
+        auto& b = *static_cast<Buffer*>(target);
+        if (size && count > (b.limit - b.bytes.size()) / size) return 0;
+        try {
+            b.bytes.append(data, size * count);
+        } catch (...) {
+            return 0;
+        }
+        return size * count;
+    }, &buffer);
+    return std::move(buffer.bytes);
+}
+
 std::string S3Store::read_sha256(const std::string& key, uint64_t bytes) {
     DigestBody body{Sha256(), bytes};
     read_into(key, digest_body, &body);

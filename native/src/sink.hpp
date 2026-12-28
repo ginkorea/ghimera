@@ -61,6 +61,7 @@ public:
                       const std::string& content_type) override;
     std::string read_sha256(const std::string& key, uint64_t bytes) override;
     std::string read(const std::string& key) override;
+    std::string read_bounded(const std::string& key, uint64_t max_bytes);
     // A missing key is distinct from an inaccessible destination or damaged content.
     std::optional<std::string> probe_sha256(const std::string& key, uint64_t bytes);
     bool live() const override { return true; }

@@ -55,7 +55,7 @@ target_link_libraries(ghn_core PUBLIC PkgConfig::LIBXML2 PkgConfig::SQLITE3 PkgC
 include(CTest)
 option(GHN_PARQUET "Enable the native Parquet/Zstandard publication archive" OFF)
 option(GHN_ZSTD "Enable the native JSON Lines/Zstandard publication archive" ${GHN_PARQUET})
-target_sources(ghn_core PRIVATE src/publication_codec.cpp)
+target_sources(ghn_core PRIVATE src/publication_codec.cpp src/publication_recipient.cpp)
 if(GHN_ZSTD OR GHN_PARQUET OR (BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux"))
   pkg_check_modules(ZSTD QUIET IMPORTED_TARGET libzstd)
 endif()
