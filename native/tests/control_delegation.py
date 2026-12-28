@@ -141,7 +141,9 @@ def returned(f, job):
     assert result["return"]["sha256"] == evidence["sha256"] == harvest["goal"]["delegation_sha256"]
     verify_returned_records(f.root / "state/missions" / job["collection_id"], evidence)
     check = [f.binary, "research", "--bindings", str(f.root / "names.json"), "--check"]
-    subprocess.run([*check, str(result_file.parent), "--with-records"], check=True)
+    subprocess.run(
+        [*check, str(result_file.parent), "--with-records"], check=True, stdout=sys.stderr
+    )
     tampered = f.root / "invalid.json"
     altered = json.loads(result_file.read_text())
     altered["harvest"]["delegation"]["usage"]["requests"] += 1
