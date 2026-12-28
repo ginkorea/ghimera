@@ -20,7 +20,9 @@ from control_resilience import fenced, maintenance
 from portable_research import native_service
 from sustained import install, research_fixture, start_watch, wait_until, wave
 
-LINE = re.compile(r"^([0-9.]+) (\w+)\((\d+)<(.*?)>[,)].*\s=\s+([0-9]+) <([0-9.]+)>$")
+LINE = re.compile(
+    r"^([0-9.]+) (\w+)\((\d+)<(.*?)>(?:\(deleted\))?[,)].*\s=\s+([0-9]+) <([0-9.]+)>$"
+)
 
 
 def kind(path):

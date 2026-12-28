@@ -1124,3 +1124,28 @@ TEST(atomic_replacement_keeps_modes_under_a_private_umask_and_cleans_failed_stag
     for (const auto& item : fs::directory_iterator(dir))
         CHECK(!item.path().filename().string().starts_with(".ghimera-object-"));
 }
+
+TEST(exclusive_publication_keeps_one_complete_winner_and_never_overwrites_it) {
+    namespace fs = std::filesystem;
+    const auto dir = temp_dir(), path = dir + "/shared";
+    std::array<std::thread, 8> workers;
+    std::array<int, 8> wins{};
+    for (size_t i = 0; i < workers.size(); ++i) {
+        workers[i] = std::thread([&, i] {
+            try {
+                wins[i] = create_exclusive(path, std::string(16383 + i, static_cast<char>('A' + i)));
+            } catch (...) {
+                wins[i] = -1;
+            }
+        });
+    }
+    for (auto& task : workers) task.join();
+    CHECK_EQ(std::count(wins.begin(), wins.end(), 1), 1);
+    CHECK_EQ(std::count(wins.begin(), wins.end(), 0), 7);
+    const auto which = std::find(wins.begin(), wins.end(), 1) - wins.begin();
+    CHECK_EQ(read_file(path), std::string(16383 + which, static_cast<char>('A' + which)));
+    CHECK_EQ(fs::hard_link_count(path), 1u);
+    CHECK(!create_exclusive(path, "different"));
+    CHECK_THROWS(create_exclusive(dir + "/short", anonymous_file(dir).get(), 100));
+    for (const auto& p : fs::directory_iterator(dir)) CHECK(p.path() == path);
+}

@@ -1,11 +1,13 @@
 {
   "schema": "ghimera.portable-processing/1",
-  "events": ["handoff", "unpack"],
+  "events": ["handoff", "unpack", "local-fallback"],
   "edges": ["before", "after"],
   "expected": {
-    "recovered": 4,
+    "recovered": 6,
     "handoff_attempts": {"before": 1, "after": 2},
     "publication_count": 1,
+    "delivery_links": 1,
+    "published_staging_names": 0,
     "new_provider_calls": 0,
     "changed_sealed_files": 0
   }

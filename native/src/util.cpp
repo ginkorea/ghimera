@@ -1,5 +1,7 @@
 #include "util.hpp"
 
+#include "private_store.hpp"
+
 #include <array>
 #include <functional>
 #include <fcntl.h>
@@ -436,40 +438,82 @@ void read_exact(std::FILE* file, uint64_t bytes, const std::function<void(std::s
 
 enum class Publication { exclusive, replace };
 
+// A named fallback must never replace a concurrent publisher's object.
+// Prefer a single rename, so even a crash immediately afterwards leaves
+// only one link to a completed immutable object.
+bool install_new(const std::string& scratch, const std::string& path) {
+    if (::renameat2(AT_FDCWD, scratch.c_str(), AT_FDCWD, path.c_str(), RENAME_NOREPLACE) == 0) return true;
+    if (errno != EEXIST && errno != EINVAL && errno != ENOSYS && errno != EOPNOTSUPP)
+        throw std::runtime_error("cannot install staged object");
+    bool created = false;
+    if (errno != EEXIST) {
+        created = ::link(scratch.c_str(), path.c_str()) == 0;
+        if (!created && errno != EEXIST) throw std::runtime_error("cannot publish staged object");
+    }
+    if (::unlink(scratch.c_str())) throw std::runtime_error("cannot remove staged object");
+    return created;
+}
+
 bool publish_object(const std::string& path, unsigned mode, Publication policy,
                     const std::function<void(int)>& write_object) {
     const auto slash = path.rfind('/');
     const std::string parent = slash == std::string::npos ? "." : path.substr(0, slash + 1);
-    std::string temporary = parent + "/.ghimera-object-XXXXXX";
-    int fd = ::mkostemp(temporary.data(), O_CLOEXEC);
-    if (fd < 0) throw std::runtime_error("cannot stage a new object");
-    bool closed = false;
+    const auto leaf = path.substr(slash == std::string::npos ? 0 : slash + 1);
+    const Descriptor directory(::open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    if (!directory || leaf.empty()) throw std::runtime_error("cannot open object directory");
+    const auto sync_parent = [&] {
+        if (::fsync(directory.get())) throw std::runtime_error("cannot sync object directory");
+    };
+
+    int fd = -1;
+    std::string temporary;
+    char link[64];
+    if (policy == Publication::exclusive) {
+        // An earlier writer may have died after linking but before syncing.
+        struct stat st{};
+        if (!::fstatat(directory.get(), leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW)) {
+            sync_parent();
+            return false;
+        }
+        if (errno != ENOENT) throw std::runtime_error("cannot inspect object");
+        fd = ::openat(directory.get(), ".", O_TMPFILE | O_WRONLY | O_CLOEXEC, 0600);
+        if (fd >= 0) {
+            std::snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+            if (::access(link, F_OK)) {
+                ::close(fd);
+                fd = -1;
+            }
+        } else if (errno != EOPNOTSUPP && errno != EINVAL && errno != EISDIR && errno != ENOSYS) {
+            throw std::runtime_error("cannot stage a new object");
+        }
+    }
+    if (fd < 0) {
+        temporary = parent + "/.ghimera-object-XXXXXX";
+        fd = ::mkostemp(temporary.data(), O_CLOEXEC);
+        if (fd < 0) throw std::runtime_error("cannot stage a new object");
+    }
     try {
         write_object(fd);
-        // Keep the staging file private until complete. Apply the requested
-        // mode even under a restrictive service umask. Private state uses 0600.
         if (::fchmod(fd, mode) != 0) throw std::runtime_error("cannot set staged object permissions");
         if (::fsync(fd) != 0) throw std::runtime_error("cannot sync staged object");
-        int status = ::close(fd);
-        closed = true;
-        if (status != 0) throw std::runtime_error("cannot close staged object");
         bool created = true;
+        if (temporary.empty()) {
+            created = !::linkat(AT_FDCWD, link, directory.get(), leaf.c_str(), AT_SYMLINK_FOLLOW);
+            if (!created && errno != EEXIST) throw std::runtime_error("cannot link staged object");
+        }
+        const int status = ::close(fd);
+        fd = -1;
+        if (status != 0) throw std::runtime_error("cannot close staged object");
         if (policy == Publication::replace) {
             if (::rename(temporary.c_str(), path.c_str()) != 0) throw std::runtime_error("cannot replace staged object");
-        } else {
-            created = ::link(temporary.c_str(), path.c_str()) == 0;
-            if (!created && errno != EEXIST) throw std::runtime_error("cannot publish staged object");
-            if (::unlink(temporary.c_str()) != 0) throw std::runtime_error("cannot remove staged object");
+        } else if (!temporary.empty()) {
+            created = install_new(temporary, path);
         }
         temporary.clear();
-        int directory = ::open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-        if (directory < 0) throw std::runtime_error("cannot open object directory");
-        status = ::fsync(directory);
-        ::close(directory);
-        if (status != 0) throw std::runtime_error("cannot sync object directory");
+        sync_parent();
         return created;
     } catch (...) {
-        if (!closed) ::close(fd);
+        if (fd >= 0) ::close(fd);
         if (!temporary.empty()) ::unlink(temporary.c_str());
         throw;
     }

@@ -89,7 +89,8 @@ extern "C" {
 int __real_openat(int, const char*, int, ...);
 int __wrap_openat(int parent, const char* name, int flags, ...) {
     const bool temporary = (flags & O_TMPFILE) == O_TMPFILE;
-    if (temporary && selected.find("named-") != selected.npos && descriptor_matches(parent, "/portable/v1/")) {
+    if (temporary && (selected.ends_with("-local-fallback") ||
+                      (selected.find("named-") != selected.npos && descriptor_matches(parent, "/portable/v1/")))) {
         errno = EOPNOTSUPP;
         return -1;
     }
@@ -244,6 +245,8 @@ int __wrap_renameat2(int from, const char* old, int to, const char* path, unsign
                 : std::string_view(path).ends_with("/seal") ? "repack-seal"
                                                             : "repack-member";
     }
+    if (std::string_view(path).ends_with(".items.jsonl.gz"))
+        event = selected.ends_with("-local-fallback") ? "local-fallback" : "deliver";
     if (std::string_view(path).ends_with("/decision.sha256")) event = "witness-vote";
     if (std::string_view(path).find("/.shipped/") != std::string_view::npos) event = "archive-batch";
     if (std::string_view(old).ends_with(".prepared") && std::string_view(path).ends_with(".json")) event = "release";
@@ -266,6 +269,12 @@ int __wrap_linkat(int from, const char* old, int to, const char* path, int flags
         interrupt("before-", kind);
         const auto rc = __real_linkat(from, old, to, path, flags);
         if (!rc) interrupt("after-", kind);
+        return rc;
+    }
+    if (std::string_view(path).ends_with(".items.jsonl.gz")) {
+        interrupt("before-", "deliver");
+        const auto rc = __real_linkat(from, old, to, path, flags);
+        if (!rc) interrupt("after-", "deliver");
         return rc;
     }
     bool publish = std::string_view(old).starts_with(".partial-");

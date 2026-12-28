@@ -169,10 +169,27 @@ def acquisition(cli, injected, point):
             f.items(mission)
             assert f.http("GET", "/health")["jobs"] == 1
             assert totals(f) == 0
-        records = read_items(f.root / "state/missions")
+        root = f.root / "state/missions"
+        records = read_items(root)
         assert len(records) == 2 and len({row["url"] for row in records}) == 2, records
+        if point.endswith(("-deliver", "-local-fallback")):
+            expected = json.loads(
+                (Path(__file__).parent / "fixtures/portable-processing.json").read_bytes()
+            )["expected"]
+            batches = list(root.rglob("*.items.jsonl.gz"))
+            assert batches and all(p.stat().st_nlink == expected["delivery_links"] for p in batches)
+            if point.startswith("after-") or point.endswith("-deliver"):
+                assert (
+                    len(list(root.rglob(".ghimera-object-*")))
+                    == expected["published_staging_names"]
+                )
         audit = maintenance(cli, "audit", f.root / "state")
         assert audit["pending_deliveries"] == 0 and audit["checked_batches"] >= 1
+        if point == "before-local-fallback":
+            # A named scratch file is not a published delivery. Keep it for review.
+            (pending,) = root.rglob(".ghimera-object-*")
+            assert pending.stat().st_nlink == audit["staging_files"] == 1
+            assert audit["staging_bytes"] == pending.stat().st_size > 0
         print(json.dumps(dict(point=point, records=len(records))), flush=True)
 
 

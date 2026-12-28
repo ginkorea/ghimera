@@ -86,6 +86,8 @@ def processing():
             point = f"{edge}-{event}"
             if event == "handoff":
                 portable_processing.handoff(CLI, FAULT, point)
+            elif event == "local-fallback":
+                control_resilience.acquisition(CLI, FAULT, point)
             else:
                 assert event == "unpack"
                 portable_outbox.exercise(CLI, "/previous", FAULT, point)

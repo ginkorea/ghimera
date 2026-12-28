@@ -438,8 +438,8 @@ approval history. Budget long-term storage for retained evidence.
 ## Recovery on full storage
 
 On a Linux development host, build the test-only GNU link and use
-the packaged native executable for recovery. Supply the earlier
-Milestone 11 executable for receipt compatibility checks.
+the packaged native executable for recovery. Supply the prior executable
+for receipt and queue compatibility checks.
 
 ```sh
 cmake --build BUILD --target ghn_fault_cli
@@ -455,6 +455,22 @@ file at exit. Recovery begins with space available. Each proof must be
 unique, and the original checks on items, receipts and charges still
 apply. A post-debit interruption must produce a hold and account for
 the retained unit on reconciliation.
+
+Run the additional 72 boundaries with the same three arguments and
+`--publication` (50), `--recovery` (16) or `--processing` (6). The last set
+covers sealed result handoff, queue conversion and immutable local batch
+publication without anonymous temporary files. The image and pressure
+gate in `scripts/check-portable.sh` runs all three.
+
+A new immutable object normally has no visible staging name. The named
+fallback uses a no-replace rename where supported. A cut before the rename
+can leave a hidden file. While stopped, run `maintenance audit` on the
+installation. If present, `staging_files` and `staging_bytes` count regular
+files beginning with `.ghimera-object-` or `.pending-` inside that inventory.
+These totals are already included in the backup and snapshot digest.
+Leave them in place through recovery. Review the exact paths and compare
+against verified originals and receipts before considering removal. A name
+alone supplies no proof that the file is disposable.
 
 The separate `check-storage-pressure.sh`, `check-evidence-pressure.sh`
 and `check-recovery.sh` trials keep the service or command alive through

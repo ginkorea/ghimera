@@ -235,6 +235,7 @@ struct Inventory {
     bool originals = false;
     long long checked = 0;
     long long bytes = 0, files = 0, allocated = 0;
+    long long staging_files = 0, staging_bytes = 0;
     Sha256 hash;
     void visit(const fs::path& dir, const fs::path& dest = {}) {
         std::set<fs::path> entries;
@@ -275,6 +276,10 @@ struct Inventory {
             require(hash.update("F" + digest), "snapshot digest failure");
             if (repack && dest.empty()) repack->measure(path, st.st_size);
             else if (repack) repack->copy(path, dest / name, digest, fd, st.st_size);
+            if (key.starts_with(".ghimera-object-") || key.starts_with(".pending-")) {
+                ++staging_files;
+                staging_bytes += st.st_size;
+            }
             bytes += st.st_size;
             ++files;
         }
@@ -425,6 +430,10 @@ Value maintenance(const std::vector<std::string>& command) {
     inventory.visit(root, stage.dir);
     if (bundled) bundle.report(report);
     report.set("checked_originals", inventory.checked);
+    if (inventory.staging_files) {
+        report.set("staging_files", inventory.staging_files);
+        report.set("staging_bytes", inventory.staging_bytes);
+    }
     const auto digest = inventory.hash.finish();
     if (restoring || verify) require(digest == args[count - 1], "snapshot digest mismatch");
     if (current) {

@@ -13,6 +13,7 @@
 #include <filesystem>
 
 #include "rx.hpp"
+#include "util.hpp"
 
 namespace ghn {
 
@@ -101,18 +102,14 @@ void write_and_sync(int fd, const std::string& data) {
 
 void write_private_file_once(const std::string& path, const std::string& data) {
     const auto parent = std::filesystem::path(path).parent_path().string();
-    std::string staging = parent + "/.pending-XXXXXX";
-    Descriptor file(::mkostemp(staging.data(), O_CLOEXEC));
-    if (!file) fail("writing", path);
+    check_private_directory(parent);
+    bool created;
     try {
-        write_and_sync(file.get(), data);
-        if (::link(staging.c_str(), path.c_str())) fail("naming", path);
-    } catch (...) {
-        ::unlink(staging.c_str());
-        throw;
+        created = create_exclusive(path, data);
+    } catch (const std::runtime_error& error) {
+        throw DatabaseError(error.what());
     }
-    ::unlink(staging.c_str());
-    sync_directory(parent);
+    if (!created) throw DatabaseError("private record already exists");
 }
 
 Sql::Sql(sqlite3* db, const std::string& statement) {
