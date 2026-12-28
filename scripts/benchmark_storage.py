@@ -11,8 +11,8 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from benchmark_retained import storage, timed
 from profile_target import block_counters, block_device
+from trial_cost import storage, timed
 
 SIZES = (1024, 4096, 8192)
 MODES = {"fsync": 0, "fdatasync": 0, "dsync": os.O_DSYNC, "sync": os.O_SYNC}

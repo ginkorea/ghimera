@@ -4,8 +4,9 @@ import argparse
 import os
 from pathlib import Path
 
-from benchmark_retained import output, storage, timed
+from benchmark_retained import output
 from sustained_report import digest
+from trial_cost import storage, timed
 
 
 def measure(binary, source, work, number, tree, restore):

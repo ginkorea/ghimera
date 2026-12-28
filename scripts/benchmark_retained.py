@@ -4,15 +4,14 @@ import argparse
 import hashlib
 import json
 import os
-import resource
 import shutil
-import subprocess
 import tempfile
 import time
 from pathlib import Path
 
 from benchmark_audit import fenced, populate, research_fixture
 from benchmark_service import distribution, usage
+from trial_cost import storage, timed
 
 PLAN = json.loads(
     (Path(__file__).resolve().parents[1] / "native/tests/fixtures/portable.json").read_bytes()
@@ -22,40 +21,6 @@ STORES = ("state", "out", "research", "runs", "originals")
 
 def output(**fields):
     print(json.dumps(fields), flush=True)
-
-
-def storage(root):
-    files = logical = allocated = 0
-    for here, _, names in os.walk(root):
-        for name in names:
-            info = os.stat(os.path.join(here, name), follow_symlinks=False)
-            files += 1
-            logical += info.st_size
-            allocated += 512 * info.st_blocks
-    return dict(files=files, logical=logical, allocated=allocated)
-
-
-def timed(binary, *arguments):
-    # Keep the child waitable until its final kernel counters have been read.
-    start = time.monotonic()
-    before = resource.getrusage(resource.RUSAGE_CHILDREN)
-    with tempfile.TemporaryFile() as result, tempfile.TemporaryFile() as errors:
-        with subprocess.Popen(
-            [binary, "maintenance", "bundle", *arguments], stdout=result, stderr=errors
-        ) as proc:
-            os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT)
-            final = (Path("/proc") / str(proc.pid) / "io").read_text().splitlines()
-            rc = proc.wait()
-        after = resource.getrusage(resource.RUSAGE_CHILDREN)
-        errors.seek(0)
-        result.seek(0)
-        assert rc == 0, (arguments[0], rc, errors.read(500), result.read(500))
-        metrics = dict(
-            seconds=time.monotonic() - start,
-            cpu=after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime,
-            **{key: int(value) for key, value in (line.split(": ") for line in final)},
-        )
-        return json.load(result), metrics
 
 
 def cold(f, expected, first, options):
