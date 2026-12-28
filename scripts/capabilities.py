@@ -35,7 +35,80 @@ def native_tests(cell):
     return tests
 
 
+def check_reader_sources(project=ROOT):
+    labels = ROOT / "native/compatibility"
+    records = json.loads((labels / "records.json").read_bytes())
+    providers = {
+        records[key]
+        for key in ("stream", "channel", "board", "posts", "video", "community", "messages")
+    }
+    providers.add(json.loads((labels / "boards.json").read_bytes())["numbered"])
+    providers.add(json.loads((labels / "index.json").read_bytes())["identity"].split("/")[0])
+    events = json.loads((labels / "events.json").read_bytes())
+    for key in (
+        "geo",
+        "hazards",
+        "advisories",
+        "weather",
+        "connectivity",
+        "annotations",
+        "view_events",
+        "air",
+        "vessels",
+    ):
+        providers.add(events[key])
+    sites = re.compile("|".join(map(re.escape, sorted(providers | {"bsky"}))), re.I)
+
+    # Match either operand, including a member reached through a pointer.
+    # A delivery namespace alone never selects a parser or a permission.
+    operator = r"(?:==|!=|<=>)"
+    source = r"\brecord_source\b"
+    reverse = r"(?:\s*(?:\w+|\(\*\w+\))\s*(?:\.|->))*\s*"
+    raw = re.compile(rf"{source}\s*(?:{operator}|\.\s*compare\b)|{operator}{reverse}{source}")
+    outputs = "|".join(map(re.escape, records.values()))
+    dispatch = re.compile(rf'{operator}\s*"(?:{outputs})"|"(?:{outputs})"\s*{operator}')
+    names = re.compile(r"\bcompat::records\s*::\s*(\w+)")
+    aliases = re.compile(r"\b(?:using\b.*|namespace\s+\w+\s*=)\s*compat::records\b")
+    # Only adapters that encode retained wire fields need these names. The
+    # dispatch table is the one place where they select output constraints.
+    wire = {
+        "atproto_stream.cpp": "stream",
+        "channel_reader.cpp": "channel",
+        "item.cpp": "community_group",
+        "mtproto_channels.cpp": "channel",
+        "mtproto_config.cpp": "channel",
+        "reader_policy.cpp": "channel",
+        "reader.cpp": "channel",
+        "watch_format.cpp": "channel",
+        "service_capabilities.cpp": "channel",
+    }
+    for root in ("native/src", "src/ghimera", "src/chimera"):
+        for path in sorted((project / root).rglob("*")):
+            if path.suffix not in {".py", ".cpp", ".hpp", ".inc", ".h", ".cc"}:
+                continue
+            text = path.read_text()
+            if sites.search(path.name) or sites.search(text):
+                raise ValueError(
+                    f"{path.name} names a site. Keep examples and legacy labels in data"
+                )
+            if raw.search(text):
+                raise ValueError(
+                    f"{path.name} compares a raw source. Use an owner or output contract"
+                )
+            if path.name != "record_contract.cpp":
+                if aliases.search(text) or any(
+                    label != wire.get(path.name) for label in names.findall(text)
+                ):
+                    raise ValueError(f"{path.name} uses an output label outside its wire adapter")
+            # An event seed and a historical namespace share one spelling.
+            if path.name in {"pages.cpp", "spec.cpp", "event_format.cpp"}:
+                text = re.sub(r'\.kind\s*(?:==|!=)\s*"first_alert"', "", text)
+            if dispatch.search(text):
+                raise ValueError(f"{path.name} selects behavior with a literal output name")
+
+
 def check_boundaries():
+    check_reader_sources()
     # Operational policies must stay usable without individual acquisition engines.
     forbidden = {"runner", "control", "research", "browser", "worker", "pages", "profiles"}
     boundaries = {
@@ -64,41 +137,6 @@ def check_boundaries():
             imports = set(re.findall(r'^#include "([^"]+)\.hpp"', source.read_text(), re.M))
             if imports & excluded:
                 raise ValueError(f"{source.name} depends directly on {imports & excluded}")
-
-    # Generic acquisition routes through the registry. Provider identifiers stay in
-    # the protocol adapters and compatibility checks.
-    literal = re.compile(
-        r'\brecord_source\s*(?:==|!=)\s*"|"[^"\n]*"\s*(?:==|!=)\s*\w*\.?record_source\b'
-    )
-    for name in (
-        "runner",
-        "runner_discovery",
-        "runner_pages",
-        "profile_reader",
-        "profiles",
-        "page_collector",
-        "site_discovery",
-        "dynamic",
-        "api_page",
-        "artifact_policy",
-        "artifact_reader",
-        "warc",
-        "structured",
-        "bulk",
-        "published_media",
-        "artifact_store",
-        "delegated_jobs",
-        "delegated_evidence",
-        "discovery_links",
-        "discovery_frontier",
-        "extraction_review",
-        "coverage",
-        "run_reports",
-        "recovery_bundle",
-    ):
-        source = ROOT / "native/src" / f"{name}.cpp"
-        if literal.search(source.read_text()):
-            raise ValueError(f"{source.name} dispatches on a literal record source")
 
 
 ONNX_CASES = {
