@@ -1,0 +1,20 @@
+{
+  "schema": "ghimera.projection-cost/1",
+  "body": "portable.json#shared/original",
+  "watch": "harbour",
+  "producer": "node",
+  "destination": "remote",
+  "editions": ["X", "Y", "Z", "W", "V", "U", "T", "S", "R", "Q", "P", "O"],
+  "trials": 3,
+  "failure": {"status": 503, "attempts": 1, "unresolved": 1, "queued": 11},
+  "observations": 12,
+  "distinct_versions": 12,
+  "complete_manifests": 12,
+  "puts_per_key": 1,
+  "new_deliveries_on_replay": 0,
+  "originals_retained": 12,
+  "grants": {
+    "required": {"objects": 24, "originals": 12, "reclaimed": 0},
+    "metadata": {"objects": 12, "originals": 0, "reclaimed": 12}
+  }
+}
