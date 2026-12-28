@@ -148,7 +148,10 @@ Executor own_process(const std::string& program, const std::string& directory, J
         const auto child = ::fork();
         if (child < 0) throw DatabaseError("cannot start research worker");
         if (!child) {
-            if (::prctl(PR_SET_PDEATHSIG, SIGTERM) < 0 || ::getppid() != parent ||
+            // A live supervisor sends SIGTERM for orderly shutdown. Once it
+            // dies, an orphan must not commit replies across a new writer's
+            // recovery decision. Check for death before prctl took effect too.
+            if (::prctl(PR_SET_PDEATHSIG, SIGKILL) < 0 || ::getppid() != parent ||
                 (command && !inherit(command.get(), STDIN_FILENO)) || !inherit(to.get(), STDOUT_FILENO) ||
                 !inherit(log.get(), STDERR_FILENO))
                 ::_exit(127);

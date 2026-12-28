@@ -4,6 +4,7 @@ import gzip
 import json
 import os
 import signal
+import threading
 from pathlib import Path
 from unittest.mock import patch
 
@@ -22,6 +23,41 @@ def inventory(f, run):
         for p in root.rglob("*")
         if p.is_file()
     }
+
+
+def controller_loss(binary, encoding):
+    """An orphan must never settle a new model reply after controller death."""
+    calls = []
+
+    class Count(Models):
+        def do_POST(self):
+            calls.append(self.path)
+            super().do_POST()
+
+    with (
+        research_fixture(binary) as (f, server, _),
+        patch.dict(os.environ, GHIMERA_JOURNAL_STORAGE=encoding),
+    ):
+        server.RequestHandlerClass = Count
+        server.hold = threading.Event()
+        with f.running(kill=True) as proc:
+            run = f.http("POST", "/runs", {"intent": "And then?"}, status=202)["run_id"]
+            assert server.waiting.wait(10) and len(calls) == 1
+            proc.kill()
+            assert proc.wait(timeout=5) == -signal.SIGKILL
+        # Let the response race the controller restart, with no wait for child exit.
+        server.hold.set()
+        for _ in range(2):
+            with f.running():
+                job = wait_until(
+                    lambda: f.http("GET", "/runs/" + run),
+                    lambda row: row.get("recovery_hold") or row["phase"] in {"failed", "completed"},
+                )
+                assert job["phase"] == "held" and job["recovery_hold"] == "not_admissible", job[
+                    "phase"
+                ]
+                assert not job.get("archive") and len(calls) == 1
+        assert len(calls) == 1
 
 
 def handoff(binary, injected, point):

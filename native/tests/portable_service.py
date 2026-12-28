@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import test_watch_command as watches
 from control_fixtures import request, service, wait_until
+from portable_processing import controller_loss
 from portable_trial import deliver, enable, objects, policy, watch_grant
 
 
@@ -227,6 +228,8 @@ def watch_and_mission(binary, sample=None):
 
 
 if __name__ == "__main__":
+    for encoding in ("plain", "gzip"):
+        controller_loss(sys.argv[1], encoding)
     idle_publisher(sys.argv[1])
     watch_and_mission(sys.argv[1])
     print("OK independent watch and mission grants with API backpressure")
