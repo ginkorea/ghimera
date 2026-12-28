@@ -170,7 +170,14 @@ thresholds cannot enforce a filesystem quota against unrelated writers.
 On pressure, inspect `publication.volumes`, pending deliveries, holds,
 unconfirmed archives and the oldest issue per affected grant and operation.
 Restore the approved recipient first, drain and verify, then release
-eligible copies. Preserve room for WAL and outstanding delivery. Use
+eligible copies. Both automatic modes, including repeated one-shot
+`publish run` calls, skip explicit holds and remember the sequence of
+failed work. Each grant can process one batch per operation per pass.
+After a failure, the publisher visits the rest of the existing backlog
+and retries the oldest eligible batch before continuing with new arrivals.
+Manual review uses the operator's cursor and always rechecks holds.
+
+Preserve room for WAL and outstanding delivery. Use
 allocated blocks and filesystem free capacity to measure reclamation.
 Logical length, reusable SQLite pages and bytes written are separate
 measurements. Receipts, manifests, authorization history, quotas and

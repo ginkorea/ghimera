@@ -45,18 +45,12 @@ void Maintenance::drain(std::stop_token stop) {
 
 void Maintenance::advance(const Manifest& m, bool retiring, std::stop_token stop) {
     const auto& id = m.approval.id;
-    auto& after = after_[{id, retiring}];
-    auto first = catalog_.due(m, retiring, after, *policy_.archive);
-    if (!first && after) {
-        after = 0;
-        first = catalog_.due(m, retiring, after, *policy_.archive);
-    }
-    if (!first) return;
+    auto turn = catalog_.due(m, retiring, *policy_.archive);
+    if (!turn.first) return;
     std::string reason;
     try {
         const auto operation = retiring ? retire_pass : archive_pass;
-        auto result = operation(policy_, m.destination, first - 1, {}, id, stop);
-        if (result.has("through")) after = result.integer("through");
+        auto result = operation(policy_, m.destination, turn.first - 1, {}, id, stop);
         if (result.find("applied")->as_bool()) {
             if (retiring)
                 removed_ += result.integer("eligible");
@@ -68,24 +62,21 @@ void Maintenance::advance(const Manifest& m, bool retiring, std::stop_token stop
                 const auto why = entry.str("reason");
                 if (why == "already_removed" || why == "verified_replacement" || why == "resume_retirement") continue;
                 reason = why;
-                first = entry.integer("sequence");
+                turn.first = entry.integer("sequence");
                 break;
             }
         }
     } catch (const Refusal& e) {
         reason = identifier(e.what()) ? e.what() : "archive_refused";
-        after = first;
         ++errors_;
     } catch (const SinkRefused& e) {
         reason = identifier(e.code()) ? e.code() : "archive_unavailable";
-        after = first;
         ++errors_;
     } catch (const std::exception&) {
         reason = "archive_unavailable";
-        after = first;
         ++errors_;
     }
-    if (!stop.stop_requested()) catalog_.issue(m, retiring, first, reason);
+    if (!stop.stop_requested()) catalog_.issue(m, retiring, turn.first, reason, turn.boundary);
 }
 
 json::Value Maintenance::finish() {

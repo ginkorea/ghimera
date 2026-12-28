@@ -11,6 +11,10 @@ struct ArchiveBatch {
     double confirmed = 0;
 };
 
+struct ArchiveTurn {
+    long long first = 0, boundary = 0;
+};
+
 class Catalog {
 public:
     explicit Catalog(State& state) : state_(state) {}
@@ -23,8 +27,8 @@ public:
     ArchiveBatch batch(const std::string& sha) const;
     void reserve(const Seal&, const std::vector<Ticket>&);
     void confirm(const Seal&);
-    long long due(const Manifest&, bool retiring, long long after, const ArchivePolicy&) const;
-    void issue(const Manifest&, bool retiring, long long sequence, const std::string& reason);
+    ArchiveTurn due(const Manifest&, bool retiring, const ArchivePolicy&);
+    void issue(const Manifest&, bool retiring, long long sequence, const std::string& reason, long long boundary = 0);
     json::Value audit() const;
     ArchiveBatch retirement_batch(const std::string& approval, long long after) const;
     std::string retirement(const Ticket&) const;
@@ -33,6 +37,7 @@ public:
     void mark(const Ticket&, const std::string& identity, bool complete);
 
 private:
+    long long ready(const Manifest&, bool retiring, long long after, const ArchivePolicy&, long long& held) const;
     State& state_;
 };
 

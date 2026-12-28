@@ -43,7 +43,13 @@ long long Catalog::reusable() const {
 }
 
 void Catalog::install() {
-    if (installed()) return;
+    if (installed()) {
+        if (!state_.has_column("publication_archive_issue", "cursor")) {
+            state_.exec("ALTER TABLE publication_archive_issue ADD COLUMN cursor INTEGER NOT NULL DEFAULT 0;"
+                        "ALTER TABLE publication_archive_issue ADD COLUMN boundary INTEGER NOT NULL DEFAULT 0;");
+        }
+        return;
+    }
     // Keep the old queue layout usable until an operator opts into archives.
     state_.exec(R"SQL(
 ALTER TABLE publication_queue ADD COLUMN archive TEXT;
@@ -60,7 +66,8 @@ CREATE TABLE publication_archive(
     UNIQUE(destination,first)) WITHOUT ROWID;
 CREATE INDEX publication_sealing ON publication_archive(approval,first) WHERE confirmed=0;
 CREATE TABLE publication_archive_issue(approval TEXT NOT NULL,retiring INTEGER NOT NULL,reason TEXT NOT NULL,
-    observed REAL NOT NULL,sequence INTEGER NOT NULL,PRIMARY KEY(approval,retiring)) WITHOUT ROWID;
+    observed REAL NOT NULL,sequence INTEGER NOT NULL,cursor INTEGER NOT NULL DEFAULT 0,
+    boundary INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(approval,retiring)) WITHOUT ROWID;
 )SQL");
 }
 
@@ -319,16 +326,41 @@ void Catalog::mark(const Ticket& t, const std::string& identity, bool complete) 
             .run();
 }
 
-long long Catalog::due(const Manifest& grant, bool retiring, long long after, const ArchivePolicy& policy) const {
+ArchiveTurn Catalog::due(const Manifest& grant, bool retiring, const ArchivePolicy& policy) {
     std::lock_guard lock(state_.mu_);
+    long long after = 0, boundary = 0, held = 0;
+    {
+        Sql retry(state_.db_, "SELECT cursor,boundary FROM publication_archive_issue WHERE approval=? AND retiring=?");
+        if (retry.text(grant.approval.sha256).integer(retiring).step()) {
+            after = retry.number(0);
+            boundary = retry.number(1);
+        }
+    }
+    // Successful work leaves the ready set. On failure visit the remaining
+    // backlog once, then retry the oldest before chasing newer arrivals.
+    auto first = ready(grant, retiring, after, policy, held);
+    if (after && (!first || first > boundary)) {
+        boundary = 0;
+        first = ready(grant, retiring, 0, policy, held);
+    }
+    if (held) issue(grant, true, held, "held");
+    return {first, boundary};
+}
+
+long long Catalog::ready(const Manifest& grant, bool retiring, long long after, const ArchivePolicy& policy,
+                         long long& held) const {
     const auto& approval = grant.approval.sha256;
     if (retiring) {
         Sql first(state_.db_,
-                  "SELECT q.sequence FROM publication_queue q JOIN publication_archive a ON q.archive=a.sha "
+                  "SELECT q.sequence,q.delivery FROM publication_queue q JOIN publication_archive a ON q.archive=a.sha "
                   "WHERE q.archive IS NOT NULL AND q.retired_at=0 AND q.approval=? AND q.sequence>? AND "
-                  "a.confirmed>0 AND q.verified_at<=? ORDER BY q.sequence LIMIT 1");
+                  "a.confirmed>0 AND q.verified_at<=? ORDER BY q.sequence");
         first.text(approval).integer(after).real(now_seconds() - policy.retire->min_age_seconds);
-        return first.step() ? first.number(0) : 0;
+        while (first.step()) {
+            if (!policy.retire->holds.contains(first.bytes(1))) return first.number(0);
+            if (!held || first.number(0) < held) held = first.number(0);
+        }
+        return 0;
     }
     Sql pending(
         state_.db_,
@@ -344,25 +376,43 @@ long long Catalog::due(const Manifest& grant, bool retiring, long long after, co
     return first.number(0);
 }
 
-void Catalog::issue(const Manifest& m, bool retiring, long long sequence, const std::string& reason) {
+void Catalog::issue(const Manifest& m, bool retiring, long long sequence, const std::string& reason,
+                    long long boundary) {
     if (reason.empty()) return;
     std::lock_guard lock(state_.mu_);
     const auto& approval = m.approval.sha256;
+    auto oldest = sequence;
+    auto why = reason;
+    auto observed = now_seconds();
+    const bool hold = reason == "held";
+    if (!hold && !boundary) {
+        Sql latest(state_.db_, "SELECT max(sequence) FROM publication_queue WHERE destination=?");
+        require(latest.text(m.destination).step() && latest.number(0) >= sequence, "archive_catalog_error");
+        boundary = latest.number(0);
+    }
+    const auto cursor = hold ? 0 : sequence;
     {
-        Sql current(state_.db_,
-                    "SELECT reason,sequence FROM publication_archive_issue WHERE approval=? AND retiring=?");
+        Sql current(state_.db_, "SELECT sequence,reason,observed,cursor,boundary FROM publication_archive_issue "
+                                "WHERE approval=? AND retiring=?");
         current.text(approval).integer(retiring);
         if (current.step() &&
-            (current.number(1) < sequence || (current.number(1) == sequence && current.bytes(0) == reason)))
-            return;
+            (current.number(0) < sequence || (current.number(0) == sequence && current.bytes(1) == reason))) {
+            if (hold || (current.number(3) == cursor && current.number(4) == boundary)) return;
+            oldest = current.number(0);
+            why = current.bytes(1);
+            observed = current.real_at(2);
+        }
     }
     state_.transaction([&] {
-        Sql(state_.db_, "INSERT OR REPLACE INTO publication_archive_issue VALUES(?,?,?,?,?)")
+        Sql(state_.db_, "INSERT OR REPLACE INTO publication_archive_issue "
+                        "(approval,retiring,reason,observed,sequence,cursor,boundary) VALUES(?,?,?,?,?,?,?)")
             .text(approval)
             .integer(retiring)
-            .text(reason)
-            .real(now_seconds())
-            .integer(sequence)
+            .text(why)
+            .real(observed)
+            .integer(oldest)
+            .integer(cursor)
+            .integer(hold ? 0 : boundary)
             .run();
     });
 }

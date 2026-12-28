@@ -95,7 +95,9 @@ void Ledger::check(const Policy& p) const {
     std::lock_guard lock(state_.mu_);
     Sql row(state_.db_, "SELECT installation FROM publication_identity WHERE singleton=1");
     require(row.step() && row.bytes(0) == p.installation(), "queue_volume_mismatch");
-    if (p.archive) require(Catalog(state_).installed(), "archive_prepare_required");
+    if (p.archive)
+        require(Catalog(state_).installed() && state_.has_column("publication_archive_issue", "boundary"),
+                "archive_prepare_required");
 }
 
 bool Ledger::installed() const {

@@ -19,7 +19,6 @@ private:
     void advance(const Manifest&, bool retiring, std::stop_token);
     const Policy& policy_;
     Catalog catalog_;
-    std::map<std::pair<std::string, bool>, long long> after_;
     long long packed_ = 0, removed_ = 0, errors_ = 0;
     std::jthread thread_;
 };
