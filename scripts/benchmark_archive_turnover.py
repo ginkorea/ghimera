@@ -22,12 +22,13 @@ from portable_trial import digest, enable, policy, watch_grant, watches  # noqa:
 
 
 class Measured(watches.Bench):
-    def __init__(self, folder):
+    def __init__(self, folder, launcher):
         super().__init__(folder)
+        self.launcher = launcher
         self.metrics = defaultdict(Counter)
         self.peaks = Counter()
 
-    def call(self, *args, code=0, tool=None, event=None):
+    def call(self, *args, code=0, tool=None, event=None, prefix=()):
         kind = event or (
             args[1] if args[0] == "publish" else "collect" if args[0] == "run" else args[0]
         )
@@ -37,7 +38,7 @@ class Measured(watches.Bench):
             os.fdopen(os.memfd_create("receipt"), "wb+") as out,
             os.fdopen(os.memfd_create("diagnostics"), "wb+") as err,
         ):
-            cmd = [tool or watches.BINARY, *map(str, args)]
+            cmd = [*prefix, *self.launcher, tool or watches.BINARY, *map(str, args)]
             env = {**os.environ, "GHN_FAULT": event} if tool else None
             with subprocess.Popen(cmd, stdout=out, stderr=err, env=env) as child:
                 base = Path("/proc") / str(child.pid)
@@ -74,7 +75,9 @@ class Measured(watches.Bench):
             )
             if code < 0:
                 return []
-            return [json.loads(row) for row in out]
+            results = [json.loads(row) for row in out]
+            assert results, (cmd[1], err.read(400))
+            return results
 
 
 def interfere(b, args, window, config, data, ids, recipient, stream):
@@ -144,16 +147,19 @@ def interfere(b, args, window, config, data, ids, recipient, stream):
         assert local_usage(b.root)["files"] >= keep["files"]
 
 
-def turnover(args, folder):
+def turnover(args, folder, pressure=None, launcher=()):
     root = folder / "node"
-    root.mkdir(mode=0o700)
+    root.mkdir(mode=0o700, exist_ok=bool(pressure))
     recipient = folder / "recipient"
-    recipient.mkdir(mode=0o700)
-    b = Measured(root)
+    recipient.mkdir(mode=0o700, exist_ok=bool(pressure))
+    b = Measured(root, launcher)
     watch = b.watch(TURN["watch"], extra="[sites.extraction]\nmin_body_chars=1")
     dest = [dict(id="news", directory=str(recipient))]
     archive = dict(settings(True), encoding=args.encoding, input=args.input)
-    data = policy(root, "a", dest, [watch_grant(b, watch)], archive=archive, volumes=[volume()])
+    limits = (
+        [volume()] if not pressure else [volume(stores=[key], id=key) for key in ("state", "out")]
+    )
+    data = policy(root, "a", dest, [watch_grant(b, watch)], archive=archive, volumes=limits)
     config = enable(b, data)
     stream = recipient / "portable/v1/a/news"
     samples = []
@@ -163,6 +169,9 @@ def turnover(args, folder):
             ids.append(collect(b, watch, config, len(ids) + 1, args.seed))
         peak = local_usage(root)
         eligible = sum(p.stat().st_blocks * 512 for p in (root / "out").rglob("*.gz"))
+        space = {}
+        if pressure:
+            space = pressure(b, config, watch, window, ids, recipient)
         if args.fault:
             interfere(b, args, window, config, data, ids, recipient, stream)
         result = b.call("publish", "run", config)[0]
@@ -174,13 +183,18 @@ def turnover(args, folder):
         resident = local_usage(root)
         assert resident["files"] <= TURN["max_files_after_drain"]
         assert resident["allocated"] <= TURN["max_allocated_after_drain"]
-        assert not online["volumes"][0]["pressure"]
+        assert not any(item["pressure"] for item in online["volumes"])
+        if pressure:
+            free = os.statvfs(root / "out")
+            space["freed"] = free.f_bavail * free.f_frsize - space["before"]
+            assert space["freed"] == eligible, (space, eligible)
         samples.append(
             dict(
                 window=window,
                 peak=peak,
                 resident=resident,
-                online=online["volumes"][0]["allocated_bytes"],
+                online=sum(item["allocated_bytes"] for item in online["volumes"]),
+                physical=space,
                 reusable=online["reusable_bytes"],
                 unlinked=eligible,
                 destination=storage(recipient),
@@ -210,6 +224,7 @@ def turnover(args, folder):
         encoding=args.encoding,
         input=args.input,
         interrupted=bool(args.fault),
+        pressure=bool(pressure),
         seed=args.seed,
         originals=len(ids),
         source_bytes=TURN["source_bytes"],
