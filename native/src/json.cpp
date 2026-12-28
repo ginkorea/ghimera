@@ -135,14 +135,16 @@ unsigned decode_utf8(const std::string& s, size_t& i) {
     return cp;
 }
 
-}  // namespace
-
-std::string quote(const std::string& s, bool ensure_ascii) {
-    std::string out;
-    out.reserve(s.size() + 2);
+void append_quoted(std::string& out, const std::string& s, bool ensure_ascii) {
     out += '"';
+    size_t start = 0;
     for (size_t i = 0; i < s.size();) {
-        unsigned char c = static_cast<unsigned char>(s[i]);
+        const auto c = static_cast<unsigned char>(s[i]);
+        if (c >= 0x20 && c != '"' && c != '\\' && (!ensure_ascii || c < 0x80)) {
+            ++i;
+            continue;
+        }
+        out.append(s, start, i - start);
         if (c < 0x80) {
             switch (c) {
                 case '"': out += "\\\""; break;
@@ -152,33 +154,24 @@ std::string quote(const std::string& s, bool ensure_ascii) {
                 case '\t': out += "\\t"; break;
                 case '\b': out += "\\b"; break;
                 case '\f': out += "\\f"; break;
-                default:
-                    if (c < 0x20) append_utf16_escape(out, c);
-                    else out += static_cast<char>(c);
+                default: append_utf16_escape(out, c);
             }
             ++i;
-            continue;
-        }
-        if (!ensure_ascii) {
-            size_t start = i;
-            decode_utf8(s, i);
-            out.append(s, start, i - start);
-            continue;
-        }
-        unsigned cp = decode_utf8(s, i);
-        if (cp >= 0x10000) {
-            cp -= 0x10000;
-            append_utf16_escape(out, 0xD800 + (cp >> 10));
-            append_utf16_escape(out, 0xDC00 + (cp & 0x3FF));
         } else {
-            append_utf16_escape(out, cp);
+            unsigned cp = decode_utf8(s, i);
+            if (cp >= 0x10000) {
+                cp -= 0x10000;
+                append_utf16_escape(out, 0xD800 + (cp >> 10));
+                append_utf16_escape(out, 0xDC00 + (cp & 0x3FF));
+            } else {
+                append_utf16_escape(out, cp);
+            }
         }
+        start = i;
     }
+    out.append(s, start);
     out += '"';
-    return out;
 }
-
-namespace {
 
 std::string pydantic_float(double d) {
     const auto text = python_float(d);
@@ -197,7 +190,7 @@ void dump_into(std::string& out, const Value& v, const DumpOptions& o) {
         case Value::Kind::Bool: out += v.as_bool() ? "true" : "false"; break;
         case Value::Kind::Int: out += std::to_string(v.as_int()); break;
         case Value::Kind::Float: out += o.pydantic_floats ? pydantic_float(v.as_number()) : python_float(v.as_number()); break;
-        case Value::Kind::String: out += quote(v.as_string(), o.ensure_ascii); break;
+        case Value::Kind::String: append_quoted(out, v.as_string(), o.ensure_ascii); break;
         case Value::Kind::Array: {
             out += '[';
             bool first = true;
@@ -211,19 +204,24 @@ void dump_into(std::string& out, const Value& v, const DumpOptions& o) {
         }
         case Value::Kind::Object: {
             out += '{';
-            std::vector<const Member*> order;
-            for (const auto& m : v.members()) order.push_back(&m);
-            // UTF-8 byte order is code point order, which is Python's str order.
-            if (o.sort_keys)
-                std::stable_sort(order.begin(), order.end(),
-                                 [](const Member* a, const Member* b) { return a->first < b->first; });
             bool first = true;
-            for (const Member* m : order) {
+            auto member = [&](const Member& m) {
                 if (!first) out += o.space_after_separator ? ", " : ",";
                 first = false;
-                out += quote(m->first, o.ensure_ascii);
+                append_quoted(out, m.first, o.ensure_ascii);
                 out += o.space_after_separator ? ": " : ":";
-                dump_into(out, m->second, o);
+                dump_into(out, m.second, o);
+            };
+            if (o.sort_keys) {
+                std::vector<const Member*> order;
+                order.reserve(v.members().size());
+                for (const auto& m : v.members()) order.push_back(&m);
+                // UTF-8 byte order is code point order, which is Python's str order.
+                std::stable_sort(order.begin(), order.end(),
+                                 [](const Member* a, const Member* b) { return a->first < b->first; });
+                for (const auto* m : order) member(*m);
+            } else {
+                for (const auto& m : v.members()) member(m);
             }
             out += '}';
             break;
@@ -392,6 +390,13 @@ struct Parser {
 };
 
 }  // namespace
+
+std::string quote(const std::string& s, bool ensure_ascii) {
+    std::string out;
+    out.reserve(s.size() + 2);
+    append_quoted(out, s, ensure_ascii);
+    return out;
+}
 
 std::string dump(const Value& v, const DumpOptions& options) {
     std::string out;

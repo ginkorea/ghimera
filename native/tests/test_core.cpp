@@ -271,6 +271,23 @@ TEST(json_dump_sorts_keys_and_keeps_utf8) {
     CHECK_THROWS(json::parse("{\"x\":1,}"));
 }
 
+TEST(json_wire_preserves_escaped_keys_controls_and_supplementary_characters) {
+    json::Value row = json::Value::object();
+    row.set("trail\t", std::string("ab\0cd", 5));
+    row.set("바다", json::Array{"🚢\b\f\\\"line\r\n", ""});
+    auto value = json::Value(json::Array{row, true, json::Value::object()});
+    const auto wire = R"([{"trail\t":"ab\u0000cd","바다":["🚢\b\f\\\"line\r\n",""]},true,{}])";
+    CHECK_EQ(json::dump(value), std::string(wire));
+    CHECK(json::parse(wire) == value);
+    json::DumpOptions options;
+    options.sort_keys = options.ensure_ascii = options.space_after_separator = true;
+    const auto ascii =
+        R"([{"trail\t": "ab\u0000cd", "\ubc14\ub2e4": ["\ud83d\udea2\b\f\\\"line\r\n", ""]}, true, {}])";
+    CHECK_EQ(json::dump(value, options), std::string(ascii));
+    CHECK(json::parse(ascii) == value);
+    CHECK_EQ(json::quote("🚢", true), std::string(R"("\ud83d\udea2")"));
+}
+
 TEST(text_splits_on_python_whitespace) {
     CHECK_EQ(collapse("  a\u3000b\t\nc  "), std::string("a b c"));
     auto lines = py_splitlines("a\r\nb\x1c" "c\u2028d");
