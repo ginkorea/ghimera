@@ -25,7 +25,7 @@ MUTANTS = [
     ("src/runner.cpp", "now - known->first_seen >= site.revisit_after_seconds", "now - known->first_seen < site.revisit_after_seconds",
      "revisit ages"),
     ("src/forum.cpp", 'return thread + std::to_string(from) + "-n";', "return std::nullopt;",
-     "5ch revisits read only new posts"),
+     "numbered board revisits read only new posts"),
     ("src/runner.cpp", "(!seen || seen->content_sha256 != pd ||", "(true ||", "a post item is emitted once"),
     ("src/runner.cpp", "if (st == 401 || st == 403 || st == 407 || st == 451 || !barrier.empty()) {",
      "if (st == 401 || st == 407 || st == 451) {", "a 403 or a challenge is a block"),

@@ -29,14 +29,7 @@ def native(binary: str, *args: str) -> dict:
     return json.loads(out.stdout.strip().splitlines()[-1])
 
 
-URLS = [
-    "HTTPS://Example.ORG:443/a/b?x=1#frag",
-    "http://example.org:80",
-    "https://example.org:8443/path/",
-    "https://forum.ptt.test/bbs/FixtureBoard/M.1796643371.A.208.html",
-    "https://forum.fivech.test/test/read.cgi/fixture/1795831950/l50",
-    "https://news.example.com/2026/12/09/story.html?utm=1",
-]
+URLS = (Path(__file__).resolve().parents[1] / "tests/fixtures/conformance.urls").read_text().splitlines()
 DATES = [
     ("2026-12-09T18:17:20.52+09:00", "Asia/Tokyo"),
     ("2026/11/28(土) 11:12:30.45", "Asia/Tokyo"),

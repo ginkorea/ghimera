@@ -17,6 +17,7 @@ check_sources = runpy.run_path("scripts/capabilities.py")["check_reader_sources"
         ("runner.cpp", "if (id == compat::records::channel) return read();"),
         ("reader.cpp", "auto label = compat::records::video;"),
         ("helper.hpp", "using namespace compat::records;"),
+        ("helper.cc", "using namespace compat :: records;"),
         ("reader.inc", "if (spec.record_source.compare(label)) return;"),
         ("collector.cpp", "class NaverReader {};"),
         ("parser.cpp", 'lookup("twitter:title")'),
@@ -29,6 +30,15 @@ def test_provider_or_output_dispatch_is_refused(tmp_path, file, dispatch):
     directory.mkdir(parents=True)
     (directory / file).write_text(dispatch)
     with pytest.raises(ValueError):
+        check_sources(tmp_path)
+
+
+@pytest.mark.parametrize("directory", ["native/tools", "scripts"])
+def test_utilities_keep_legacy_site_names_in_data(tmp_path, directory):
+    path = tmp_path / directory
+    path.mkdir(parents=True)
+    (path / "convert.py").write_text('layout = "naver"')
+    with pytest.raises(ValueError, match="names a site"):
         check_sources(tmp_path)
 
 

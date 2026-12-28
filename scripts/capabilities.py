@@ -58,7 +58,9 @@ def check_reader_sources(project=ROOT):
         "vessels",
     ):
         providers.add(events[key])
-    sites = re.compile("|".join(map(re.escape, sorted(providers | {"bsky"}))), re.I)
+    stream = json.loads((labels / "streams.json").read_bytes())
+    providers.add(stream["post_collection"].split(".")[1])
+    sites = re.compile("|".join(map(re.escape, sorted(providers))), re.I)
 
     # Match either operand, including a member reached through a pointer.
     # A delivery namespace alone never selects a parser or a permission.
@@ -68,8 +70,9 @@ def check_reader_sources(project=ROOT):
     raw = re.compile(rf"{source}\s*(?:{operator}|\.\s*compare\b)|{operator}{reverse}{source}")
     outputs = "|".join(map(re.escape, records.values()))
     dispatch = re.compile(rf'{operator}\s*"(?:{outputs})"|"(?:{outputs})"\s*{operator}')
-    names = re.compile(r"\bcompat::records\s*::\s*(\w+)")
-    aliases = re.compile(r"\b(?:using\b.*|namespace\s+\w+\s*=)\s*compat::records\b")
+    namespace = r"\bcompat\s*::\s*records\b"
+    names = re.compile(rf"{namespace}\s*::\s*(\w+)")
+    aliases = re.compile(rf"\b(?:using\b.*|namespace\s+\w+\s*=)\s*{namespace}")
     # Only adapters that encode retained wire fields need these names. The
     # dispatch table is the one place where they select output constraints.
     wire = {
@@ -83,7 +86,7 @@ def check_reader_sources(project=ROOT):
         "watch_format.cpp": "channel",
         "service_capabilities.cpp": "channel",
     }
-    for root in ("native/src", "src/ghimera", "src/chimera"):
+    for root in ("native/src", "src/ghimera", "src/chimera", "native/tools", "scripts"):
         for path in sorted((project / root).rglob("*")):
             if path.suffix not in {".py", ".cpp", ".hpp", ".inc", ".h", ".cc"}:
                 continue

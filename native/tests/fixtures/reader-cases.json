@@ -1,0 +1,38 @@
+{
+  "latency": [
+    "one_page_collector",
+    "records_resume_capped",
+    "mixed_index_and_listing",
+    "pictures_are_decoded",
+    "youtube_comment_visits",
+    "retained_publisher_comment_scans",
+    "naver_html_comments",
+    "a_revisit_reads_only_new_posts",
+    "inline_comments_resume",
+    "research_keeps_mapped_comments",
+    "profile_catalog_composes",
+    "profile_trigger_transactions",
+    "profile_research_admission"
+  ],
+  "native": {
+    "pages": "one_page_collector",
+    "publisher": "publisher_query_pagination_resumes",
+    "publisher_comments": "retained_publisher_comment_scans",
+    "rows": "records_resume_capped",
+    "ranked_table": "ranked_html_snapshots_validate",
+    "bbs_article": "a_ptt_conversation_on_the_native_core",
+    "numbered_board": "a_5ch_board_becomes_conversations",
+    "owner_post": "naver_discovery_revalidates",
+    "article_comments": "naver_html_comments",
+    "video_channel": "youtube_atom_resumes",
+    "video_comments": "youtube_comment_visits",
+    "catalog": "profile_catalog_composes",
+    "private_index": "an_ahmia_index_is_asked"
+  },
+  "services": {
+    "messages": "test_discord_public_messages",
+    "hazards": "test_first_alert_syndication_links",
+    "video_details": "test_youtube_video_enrichment",
+    "atproto_stream": "test_bluesky_jetstream"
+  }
+}

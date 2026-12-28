@@ -12,31 +12,16 @@ import time
 from pathlib import Path
 
 # Test modules operate on synthetic hosts and disposable state.
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "native" / "tests"))
+TESTS = Path(__file__).resolve().parents[1] / "native" / "tests"
+sys.path.insert(0, str(TESTS))
 import control_delegation as delegation  # noqa: E402
 import test_control as services  # noqa: E402
 
 # Case names in the predecessor are also part of the frozen inventory.
-NATIVE = {
-    "pages": "one_page_collector",
-    "publisher": "publisher_query_pagination_resumes",
-    "publisher_comments": "retained_publisher_comment_scans",
-    "rows": "records_resume_capped",
-    "ranked_table": "ranked_html_snapshots_validate",
-    "bbs_article": "a_ptt_conversation_on_the_native_core",
-    "numbered_board": "a_5ch_board_becomes_conversations",
-    "owner_post": "naver_discovery_revalidates",
-    "article_comments": "naver_html_comments",
-    "video_channel": "youtube_atom_resumes",
-    "video_comments": "youtube_comment_visits",
-    "catalog": "profile_catalog_composes",
-    "private_index": "an_ahmia_index_is_asked",
-}
+INVENTORY = json.loads((TESTS / "fixtures/reader-cases.json").read_bytes())
+NATIVE = INVENTORY["native"]
 SERVICES = {
-    "messages": services.test_discord_public_messages,
-    "hazards": services.test_first_alert_syndication_links,
-    "video_details": services.test_youtube_video_enrichment,
-    "atproto_stream": services.test_bluesky_jetstream,
+    **{key: getattr(services, name) for key, name in INVENTORY["services"].items()},
     "mtproto_channels": lambda binary: delegation.dedicated(binary, delegation.session),
 }
 CASES = [*NATIVE, *SERVICES]

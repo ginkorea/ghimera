@@ -6,22 +6,11 @@ import re
 import statistics
 import subprocess
 import time
+from pathlib import Path
 
-CASES = (
-    "one_page_collector",
-    "records_resume_capped",
-    "mixed_index_and_listing",
-    "pictures_are_decoded",
-    "youtube_comment_visits",
-    "retained_publisher_comment_scans",
-    "naver_html_comments",
-    "a_revisit_reads_only_new_posts",
-    "inline_comments_resume",
-    "research_keeps_mapped_comments",
-    "profile_catalog_composes",
-    "profile_trigger_transactions",
-    "profile_research_admission",
-)
+# Match the predecessor's exact test filters.
+FIXTURE = Path(__file__).resolve().parents[1] / "native/tests/fixtures/reader-cases.json"
+CASES = tuple(json.loads(FIXTURE.read_bytes())["latency"])
 
 
 def sample(binary, group):
@@ -48,7 +37,7 @@ if __name__ == "__main__":
             bins = [args.baseline, args.binary]
             samples = [[], []]
             for i in range(runs + 1):
-                for n in ((1, 0) if i % 2 else (0, 1)):
+                for n in (1, 0) if i % 2 else (0, 1):
                     ms = sample(bins[n], group)
                     if i:
                         samples[n].append(ms)
