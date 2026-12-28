@@ -105,7 +105,12 @@ def settle(sock, job, scheduled, *, with_requests=False):
     )
     if not with_requests:
         return times
-    return times, sum(host["requests"] for host in result["receipt"]["hosts"])
+    hosts = result["receipt"]["hosts"]
+    return (
+        times,
+        sum(host["requests"] for host in hosts),
+        sum(host.get("robots_requests", 0) for host in hosts),
+    )
 
 
 def verify(binary, state, accepted, *, edits=0):
@@ -271,7 +276,7 @@ def drive(
     )
     assert active <= LIMITS["max_active"] and queued <= LIMITS["max_queued"]
     assert retained <= PLAN["retained_jobs"] and observed_peak <= LIMITS["max_rss_kib"]
-    timings, requests_per_job = zip(*finished, strict=True)
+    timings, requests_per_job, robots = zip(*finished, strict=True)
     queue, completion, release = (
         distribution([v * 1000 for v in values]) for values in zip(*timings, strict=True)
     )
@@ -290,6 +295,12 @@ def drive(
         client_lag_ms=distribution(drift),
         submission_ms=distribution(submissions),
         bounded_requests=sum(requests_per_job),
+        robots_requests=sum(robots) or None,
+        acquisition_requests_per_job=(
+            Counter(n - r for n, r in zip(requests_per_job, robots, strict=True))
+            if any(robots)
+            else None  # Older collectors report totals only.
+        ),
         requests_per_job=Counter(requests_per_job),
         queue_ms=queue,
         completion_ms=completion,

@@ -191,6 +191,9 @@ seeds = [{url = "https://forum.ptt.test/conditional", kind = "item"}]
     };
     const auto result = runner.capture(spec, "conditional", validators);
     CHECK(h.net.requests.size() == 2);
+    const auto& report = result.receipt.find("hosts")->as_array().at(0);
+    CHECK_EQ(report.integer("requests"), 2);
+    CHECK_EQ(report.integer("robots_requests"), 1);
     CHECK(h.net.requests[0].url == "https://forum.ptt.test/robots.txt");
     CHECK(h.net.requests[0].headers.empty());
     CHECK(h.net.requests[1].url == url);

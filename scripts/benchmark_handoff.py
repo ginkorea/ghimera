@@ -630,6 +630,11 @@ def main():
         help="apply the measured independent publication lag to mission eligibility",
     )
     parser.add_argument(
+        "--audit-requests",
+        action="store_true",
+        help="require exact content and access-policy request accounting in scoped pilots",
+    )
+    parser.add_argument(
         "--compare-native",
         action="store_true",
         help="compare two native publishers under the original overload",
@@ -670,6 +675,8 @@ def main():
         parser.error("--after-publication requires --hour and --scoped")
     if args.delayed and not (args.scoped and args.hour == "pilot"):
         parser.error("--delayed requires --hour pilot and --scoped")
+    if args.audit_requests and not args.scoped:
+        parser.error("--audit-requests requires --scoped")
     if args.wait_for_source and (not args.delayed or args.after_publication):
         parser.error("--wait-for-source requires --delayed and independent offers")
     if args.compare_native and (args.hour or args.only):
@@ -723,6 +730,11 @@ def main():
         e = result["evidence"]
         assert m["full_rate"] and m["verified"] == duration * rate
         assert not m["client_missed"] and not m["refused"]
+        if args.audit_requests or args.wait_for_source:
+            expected_count = OFFERS["expected"]["observations_per_admission"]
+            assert m["acquisition_requests_per_job"] == {expected_count: m["verified"]}
+            assert m["robots_requests"] >= len(m["site_counts"])
+            assert m["bounded_requests"] == e["eligible_versions"] + m["robots_requests"]
         if args.scoped:
             assert e["watch_by_cutoff"] == len(HOUR["watches"]) * (
                 1 + duration // HOUR["period_seconds"]

@@ -544,6 +544,7 @@ bool Runner::paced(Run& run, const Site& site, const std::string& url, const Hea
             }
             std::optional<Pacer::Slot> slot;
             if (!checked) slot.emplace(pacer_, host, pace, cancelled, reserve);
+            if (robots_txt) run.add(host, "robots_requests");
             response = !attended ? transport_.get(req)
                        : options_.attended ? own_browser_page(run, site, url)
                                            : attended_page(run, *options_.worker, url, spec.timeout_seconds, options_.cancelled);

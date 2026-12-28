@@ -111,7 +111,7 @@ void merge_standing_report(Value& current, const Value& earlier) {
                 const auto name = host.str("host");
                 if (auto found = hosts.find(name); found != hosts.end()) {
                     const auto& earlier_host = found->second;
-                    for (const auto* key : {"requests", "not_modified", "throttled", "errors"})
+                    for (const auto* key : {"requests", "robots_requests", "not_modified", "throttled", "errors"})
                         host.set(key, host.integer(key) + earlier_host.integer(key));
                     if (!host.integer("last_status")) host.set("last_status", earlier_host.integer("last_status"));
                     if (host.str("blocked").empty()) host.set("blocked", earlier_host.str("blocked"));

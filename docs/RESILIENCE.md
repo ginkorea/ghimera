@@ -916,6 +916,32 @@ and waits, refusals and completion times count against the same deadlines.
 Use `--hour pilot` for a two-minute diagnostic or add `--additional-rate 2`
 for a separate two-per-second profile. Keep the six-per-second result.
 
+Use the following short engineering checks for collectors that report
+separate policy requests. Set `old` to the earlier delivery route. For the
+additional overload comparison against the native Milestone 13 reference,
+use `--pairs 3 --compare-native` with that reference in the first position.
+
+```sh
+for rate in 6 2; do
+    set -- --hour pilot --scoped --audit-requests
+    if [ "$rate" = 2 ]; then set -- "$@" --additional-rate 2; fi
+    python scripts/benchmark_handoff.py "$old" "$new" "$@"
+    python scripts/benchmark_handoff.py "$old" "$new" "$@" --after-publication
+    python scripts/benchmark_handoff.py "$old" "$new" "$@" --delayed --wait-for-source
+    python scripts/benchmark_handoff.py "$old" "$new" "$@" --delayed --after-publication
+done
+```
+
+The [lag fixture](../native/tests/fixtures/portable-latency.json) changes
+the publisher delay to 70 ms, receiver delay to 30 ms and outage to 11 s.
+`--wait-for-source` sets a 95 ms eligibility delay for independent offers.
+The delivery cutoff and acquisition deadline stay fixed. Run the same
+independent test without the wait to expose early readings. The request
+audit requires one acquisition per page and reports `robots_requests`
+separately. The synthetic pacing clock advances during simulated waits.
+A cache refresh can therefore occur within a two-minute pilot. Audit
+support requires a current build. Older receipts only give request totals.
+
 Inspect `evidence.offer_editions` alongside unique versions. An older
 edition from an early request, an older one after publication and a later
 edition from an overloaded queue need different investigations. A clean
@@ -1194,7 +1220,8 @@ from independent runs or project successful recovery or evidence counts.
 The optional Linux [native trial](../native/tests/parquet_trial.cpp)
 compares identical records at several batch sizes. It uses Arrow C++
 with JSON support, Parquet with Zstandard support, and libzstd. These
-dependencies are confined to the test executable. The existing Python
+trial dependencies are confined to the test executable when the separate
+production [archive option](ARCHIVE.md) is off. The existing Python
 test harness drives the synthetic service. It needs no Python Arrow
 package. Use the development build prerequisites in [NATIVE.md](NATIVE.md).
 
