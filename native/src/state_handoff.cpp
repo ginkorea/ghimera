@@ -7,7 +7,7 @@
 #include "collector_lease.hpp"
 #include "compat/handoff.hpp"
 #include "first_alert_state.hpp"
-#include "naver_import.hpp"
+#include "owner_post_import.hpp"
 #include "publisher_state.hpp"
 #include "spec.hpp"
 #include "state.hpp"
@@ -76,9 +76,9 @@ Value owner_post(const Options& args) {
     const auto writer = read_file(args.inputs[2]);
     Access state(args);
     if (args.exporting)
-        return export_naver_state(recipe, args.inputs[1], writer, *state.db, args.directory, args.output,
-                                  now_seconds());
-    return import_naver_state(recipe, args.inputs[1], writer, state.target(), now_seconds());
+        return export_owner_post_state(recipe, args.inputs[1], writer, *state.db, args.directory, args.output,
+                                       now_seconds());
+    return import_owner_post_state(recipe, args.inputs[1], writer, state.target(), now_seconds());
 }
 
 Value snapshot_receipt(const Options& args, const Spec& spec, const char* schema, const Value& snapshot,

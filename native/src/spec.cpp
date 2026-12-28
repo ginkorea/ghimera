@@ -1,6 +1,9 @@
+#include "compat/posts.hpp"
 #include "compat/messages.hpp"
 #include "registry.hpp"
 #include "spec.hpp"
+#include "spec_checks.hpp"
+#include "owner_post_config.hpp"
 #include "record_contract.hpp"
 #include "artifact_policy.hpp"
 
@@ -57,27 +60,6 @@ json::Value node_to_json(const toml::node& n) {
 const Regex& id_pattern() {
     static const Regex re("\\A[A-Za-z0-9][A-Za-z0-9._-]*\\Z");
     return re;
-}
-
-void check_patterns(const std::vector<std::string>& values, const std::string& where) {
-    for (const auto& p : values) {
-        try {
-            check_pattern(p);
-        } catch (const std::invalid_argument& e) {
-            refuse(where, "pattern '" + p + "' " + e.what());
-        }
-    }
-}
-
-void check_selectors(const std::vector<std::string>& values, const std::string& where) {
-    for (const auto& s : values) {
-        std::string error = check_selector(s);
-        if (!error.empty()) refuse(where, "selector '" + s + "': " + error);
-    }
-}
-
-void check_zone(const std::string& zone, const std::string& where) {
-    if (!zone_known(zone)) refuse(where, "unknown time zone '" + zone + "'");
 }
 
 void check_template(const std::string& value, const std::string& where, bool dotted) {
@@ -341,7 +323,7 @@ Seed read_seed(const json::Value& raw, const std::string& where, json::Value& ou
         s.every_seconds = static_cast<int>(m.integer("every_seconds", 21600, 600, 604800));
         read_open_web(m, s);
     }
-    if (s.kind == "naver_search") s.naver_query = m.str("naver_query", "", true);
+    if (s.kind == compat::posts::search) s.owner_post_query = m.str(compat::posts::query, "", true);
     s.index_pointer_pattern = m.str("index_pointer_pattern", "");
     s.index_delimiter = m.str("index_delimiter", "\t");
     s.index_url_column = static_cast<int>(m.integer("index_url_column", 4, 0));
@@ -976,117 +958,7 @@ Site read_site(const json::Value& raw, const std::string& where, bool v2, bool p
     }
     // validators
     read_event_feed(m, s, v2);
-    if (const auto* value = m.get("naver")) {
-        if (!v2) refuse(w, "Naver requires watch/2");
-        Model nav(*value, w + ".naver");
-        NaverRecipe n;
-        n.kind = nav.literal("kind", "", {"blog", "cafe", "news"});
-        n.lead_pattern = nav.str("lead_pattern", "", true);
-        n.next_pattern = nav.str("next_pattern", "");
-        n.public_url = nav.str("public_url", "", true);
-        n.article_url = nav.str("article_url", "", true);
-        n.author_scope = nav.str("author_scope", "", true);
-        n.community_url = nav.str("community_url", "");
-        n.cafe_home_url = nav.str("cafe_home_url", "");
-        n.reactions_url = nav.str("reactions_url", "");
-        n.rss_url = nav.str("rss_url", "");
-        n.rss_owners = nav.strs("rss_owners");
-        n.search_pages = static_cast<int>(nav.integer("search_pages", 5, 1, 100));
-        n.max_attempts = static_cast<int>(nav.integer("max_attempts", 5, 1, 100));
-        n.seen_retention_days = static_cast<int>(nav.integer("seen_retention_days", 30, 1, 3650));
-        n.rss_refresh_seconds = static_cast<int>(nav.integer("rss_refresh_seconds", 3600, 1, 86400 * 365));
-        n.rss_per_run = static_cast<int>(nav.integer("rss_per_run", 600, 1, 5000));
-        n.max_watch_blogs = static_cast<int>(nav.integer("max_watch_blogs", 5000, 1, 100000));
-        if (const auto* configured = nav.get("comments")) {
-            Model cm(*configured, nav.where() + ".comments");
-            NaverCommentRecipe comments;
-            comments.list_url = cm.str("list_url", "", true);
-            comments.replies_url = cm.str("replies_url", "");
-            comments.permalink = cm.str("permalink", "");
-            comments.rows = cm.str("rows", "", true);
-            comments.id = cm.str("id", "", true);
-            comments.body = cm.str("body", "", true);
-            comments.parent = cm.str("parent", "");
-            comments.author_id = cm.str("author_id", "");
-            comments.author_name = cm.str("author_name", "");
-            comments.published = cm.str("published", "");
-            comments.next = cm.str("next", "");
-            comments.total_pages = cm.str("total_pages", "");
-            comments.inline_replies = cm.str("inline_replies", "");
-            comments.reply_count = cm.str("reply_count", "");
-            comments.body_format = cm.literal("body_format", "text", {"text", "html"});
-            comments.timezone = cm.str("timezone", "Asia/Seoul");
-            check_zone(comments.timezone, cm.where() + ".timezone");
-            comments.first = cm.str("first", "1");
-            comments.revisit_after_seconds = cm.ints("revisit_after_seconds", {3600, 86400});
-            comments.pages_per_run = static_cast<int>(cm.integer("pages_per_run", 20, 1, 1000));
-            comments.items_per_run = static_cast<int>(cm.integer("items_per_run", 100, 1, 10000));
-            comments.visits_per_run = static_cast<int>(cm.integer("visits_per_run", 20, 1, 1000));
-            comments.backfill_seconds = static_cast<int>(cm.integer("backfill_seconds", 86400, 0, 86400 * 30));
-            comments.max_page_bytes = cm.integer("max_page_bytes", 2 * 1024 * 1024, 1024, 8 * 1024 * 1024);
-            const auto scoped = [&](const std::string& endpoint) {
-                auto parts = url_split(endpoint);
-                return parts.scheme == "https" && s.allows(public_http_host(endpoint)) &&
-                       parts.netloc.find('{') == std::string::npos;
-            };
-            if (!scoped(comments.list_url) || (!comments.replies_url.empty() && !scoped(comments.replies_url)) ||
-                (!comments.permalink.empty() && !scoped(comments.permalink)))
-                refuse(cm.where(), "comment endpoints require listed HTTPS origins with literal authorities");
-            static const Regex placeholder(R"(\{(?:owner|post|club|parent|cursor|comment)\})");
-            for (const auto* endpoint : {&comments.list_url, &comments.replies_url, &comments.permalink}) {
-                if (placeholder.sub("", *endpoint).find_first_of("{}") != std::string::npos)
-                    refuse(cm.where(), "unknown comment URL placeholder");
-            }
-            if (comments.list_url.find("{post}") == std::string::npos ||
-                (!comments.replies_url.empty() && (comments.replies_url.find("{parent}") == std::string::npos || comments.reply_count.empty())))
-                refuse(cm.where(), "comment endpoints require post or reply-parent identity and a reply count for separate pages");
-            if ((!comments.next.empty() && !comments.total_pages.empty()) ||
-                ((!comments.next.empty() || !comments.total_pages.empty()) &&
-                 (comments.list_url.find("{cursor}") == std::string::npos ||
-                  (!comments.replies_url.empty() && comments.replies_url.find("{cursor}") == std::string::npos))))
-                refuse(cm.where(), "choose one pagination field and provide cursor placeholders");
-            static const Regex field(R"(\A[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\z)");
-            for (const auto* path : {&comments.rows, &comments.id, &comments.body, &comments.parent, &comments.author_id,
-                                    &comments.author_name, &comments.published, &comments.next, &comments.total_pages,
-                                    &comments.inline_replies, &comments.reply_count})
-                if (!path->empty() && !field.search(*path)) refuse(cm.where(), "comment fields use dotted object paths");
-            static const Regex first_page(R"(\A[0-9]{1,8}\z)");
-            if (!comments.total_pages.empty() && !first_page.search(comments.first))
-                refuse(cm.where(), "page-number pagination requires a numeric first page");
-            if (comments.revisit_after_seconds.size() > 20 ||
-                !std::is_sorted(comments.revisit_after_seconds.begin(), comments.revisit_after_seconds.end()) ||
-                std::adjacent_find(comments.revisit_after_seconds.begin(), comments.revisit_after_seconds.end()) != comments.revisit_after_seconds.end() ||
-                (!comments.revisit_after_seconds.empty() && comments.revisit_after_seconds.front() <= 0))
-                refuse(cm.where(), "comment revisit offsets must be positive, increasing, and limited to twenty");
-            cm.finish();
-            nav.put("comments", cm.out());
-            n.comments = std::move(comments);
-        }
-        check_patterns({n.lead_pattern, n.next_pattern}, nav.where());
-        const Regex lead(n.lead_pattern);
-        if (!lead.has_group("owner") || !lead.has_group("post")) refuse(nav.where(), "lead pattern requires owner and post groups");
-        if (!n.next_pattern.empty() && !Regex(n.next_pattern).has_group("next")) refuse(nav.where(), "next pattern requires a next group");
-        for (const auto* endpoint : {&n.public_url, &n.article_url, &n.community_url, &n.cafe_home_url, &n.reactions_url, &n.rss_url}) {
-            if (endpoint->empty()) continue;
-            const auto parsed = url_split(*endpoint);
-            if (parsed.scheme != "https" || !s.allows(public_http_host(*endpoint)) || parsed.netloc.find('{') != std::string::npos)
-                refuse(nav.where(), "Naver endpoints require a listed HTTPS origin and no authority template");
-        }
-        if (n.public_url.find("{owner}") == std::string::npos || n.public_url.find("{post}") == std::string::npos ||
-            n.article_url.find("{post}") == std::string::npos ||
-            (n.kind == "cafe" ? n.article_url.find("{club}") == std::string::npos || n.cafe_home_url.empty() :
-                                n.article_url.find("{owner}") == std::string::npos))
-            refuse(nav.where(), "Naver article endpoints require their identity placeholders");
-        if (!s.cookies.empty()) refuse(nav.where(), "Naver public routes do not accept cookies");
-        if ((!n.rss_url.empty() && (n.kind != "blog" || n.rss_url.find("{owner}") == std::string::npos)) ||
-            (!n.rss_owners.empty() && n.rss_url.empty())) refuse(nav.where(), "the blog watchlist requires an RSS endpoint template");
-        static const Regex blog_owner(R"(\A[a-zA-Z0-9_-]{3,40}\z)");
-        for (const auto& owner : n.rss_owners)
-            if (!blog_owner.search(owner)) refuse(nav.where(), "invalid blog watch ID");
-        nav.finish();
-        m.put("naver", nav.out());
-        s.naver = std::move(n);
-    }
+    read_owner_post(m, s, v2);
     check_patterns(s.follow, w + ".follow");
     check_patterns(s.stop, w + ".stop");
     check_patterns(s.paginate, w + ".paginate");
@@ -1129,11 +1001,7 @@ Site read_site(const json::Value& raw, const std::string& where, bool v2, bool p
              seed.kind != "index" && seed.kind != "sitemap")))
             refuse(w + ".document_config_sha256", "supports document pages from item, list, feed, index and sitemap seeds");
         if ((seed.kind == "first_alert") != s.first_alert.has_value()) refuse(w, "First Alert requires an explicit provider profile");
-        const bool naver_seed = starts_with(seed.kind, "naver_");
-        if (naver_seed != s.naver.has_value()) refuse(w, "Naver sites use only Naver seeds");
-        if (naver_seed && (url_split(seed.url).scheme != "https" || !s.allows(public_http_host(seed.url)) ||
-            (seed.kind == "naver_rss" && s.naver->kind != "blog") || (seed.kind == "naver_section" && s.naver->kind != "news")))
-            refuse(w, "Naver discovery requires a listed HTTPS origin and a compatible route");
+        check_owner_seed(s, seed, w);
         if (seed.kind == "list" || (seed.kind == "feed" && !publisher) || seed.kind == "index") needs_follow = true;
         if (seed.kind == "sitemap" && ((!publisher && !v2) || !s.allows(url_host(seed.url))))
             refuse(w, "sitemaps require ghimera.watch/2 and a declared seed host");
@@ -1156,7 +1024,7 @@ Site read_site(const json::Value& raw, const std::string& where, bool v2, bool p
     }
     if (inline_comments) {
         if (s.conversation || s.thread) refuse(w + ".comments", "does not fit forum. Replies are already collected as posts");
-        if (s.message_rows || s.naver || std::any_of(s.seeds.begin(), s.seeds.end(), [](const Seed& seed) {
+        if (s.message_rows || s.owner_post || std::any_of(s.seeds.begin(), s.seeds.end(), [](const Seed& seed) {
                 return reader_for(seed.kind)->kind != ReaderKind::pages;
             })) refuse(w + ".comments", "requires HTML article pages. Use the reader's own mapping for structured comments");
     }
@@ -1233,9 +1101,9 @@ Spec spec_from_value(const json::Value& raw, const std::string& path) {
     static const Regex source("\\A[a-z][a-z0-9_]{0,40}\\Z");
     if (!source.search(spec.record_source)) refuse("spec.record_source", "is not [a-z][a-z0-9_]{0,40}");
     const auto& output = spec.output();
-    if (m.get("naver_max_items")) {
-        if (!v2 || output.extension != RecordExtension::owner_posts) refuse("spec.naver_max_items", "requires a Naver watch/2 recipe");
-        spec.naver_max_items = static_cast<int>(m.integer("naver_max_items", 0, 1, 1'000'000));
+    if (m.get(compat::posts::max_items)) {
+        if (!v2 || output.extension != RecordExtension::owner_posts) refuse(compat::posts::limit_path, "requires an owner-post watch/2 recipe");
+        spec.owner_post_max_items = static_cast<int>(m.integer(compat::posts::max_items, 0, 1, 1'000'000));
     }
     if (m.get("jetstream_shards")) {
         if (!v2 || output.extension != RecordExtension::change_stream) refuse("spec.jetstream_shards", "requires a bluesky watch/2 recipe");
@@ -1299,7 +1167,7 @@ Spec spec_from_value(const json::Value& raw, const std::string& path) {
         std::set<std::string> youtube_channels;
         bool jetstream = false;
         bool telegram = false;
-        std::set<std::string> naver_kinds;
+        std::set<std::string> owner_post_kinds;
         int i = 0;
         // What the file says once for all its sites; a site's own word wins.
         std::vector<std::pair<const char*, json::Value>> shared;
@@ -1319,8 +1187,8 @@ Spec spec_from_value(const json::Value& raw, const std::string& path) {
             const auto& configured = spec.sites.back();
             if (!ids.insert(configured.site_id).second) refuse("spec.sites", "site_id values repeat");
             validate_public_pages(configured, output);
-            if (configured.naver && (output.extension != RecordExtension::owner_posts || !naver_kinds.insert(configured.naver->kind).second))
-                refuse("spec.sites", "use one site per native Naver content kind under source naver");
+            if (configured.owner_post && (output.extension != RecordExtension::owner_posts || !owner_post_kinds.insert(configured.owner_post->kind).second))
+                refuse("spec.sites", "use one site per owner-post layout under its approved output contract");
             if (configured.first_alert && (output.extension != RecordExtension::activity || sites->size() != 1))
                 refuse("spec.sites", "a First Alert provider uses a single site under source first_alert");
             if (spec.publisher_articles && (configured.conversation || configured.grounding || configured.media.capture ||

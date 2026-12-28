@@ -20,7 +20,7 @@
 #include "html.hpp"
 #include "item.hpp"
 #include "json.hpp"
-#include "naver_comments.hpp"
+#include "owner_post_comments.hpp"
 #include "pace.hpp"
 #include "policy.hpp"
 #include "publisher.hpp"
@@ -127,15 +127,15 @@ TEST(reader_layout_preflight_reads_old_post_and_video_queues_without_changing_th
     const auto before = read_file(path);
     {
         State state(dir, false, true);
-        auto pending = state.naver_leads("space", 4);
+        auto pending = state.owner_post_leads("space", 4);
         CHECK_EQ(pending.size(), 1u);
         CHECK_EQ(pending.front().first, std::string("key"));
         CHECK_EQ(state.youtube_visit("space", "video"), std::string(R"({"remaining":2})"));
-        CHECK_THROWS(state.finish_naver_lead("space", "key"));
+        CHECK_THROWS(state.finish_owner_post_lead("space", "key"));
     }
     CHECK_EQ(read_file(path), before);
     State upgraded(dir);
-    CHECK_EQ(upgraded.naver_leads("space", 4).size(), 1u);
+    CHECK_EQ(upgraded.owner_post_leads("space", 4).size(), 1u);
     CHECK_EQ(upgraded.youtube_visit("space", "video"), std::string(R"({"remaining":2})"));
 }
 
@@ -1096,7 +1096,7 @@ TEST(article_link_extraction_handles_scalar_body_and_image_only_html) {
 }
 
 TEST(naver_html_comments_keep_links_to_distinct_sections) {
-    NaverRecipe recipe;
+    OwnerPostRecipe recipe;
     recipe.public_url = "https://publisher.test/article";
     recipe.comments.emplace();
     auto& plan = *recipe.comments;
@@ -1105,7 +1105,7 @@ TEST(naver_html_comments_keep_links_to_distinct_sections) {
     plan.body = "body";
     plan.body_format = "html";
     const auto response = R"JSON({"comments":[{"id":"abcd","body":"<p>Read <a href='/source?issue=1#findings'>findings</a> and <a href='/source?issue=1#data'>data</a> <a href='mailto:desk@example.test'>contact</a></p>"}]})JSON";
-    const auto page = naver_comment_page(response, recipe, NaverLead{}, "naver.article", "", "1", json::Value::object());
+    const auto page = owner_post_comment_page(response, recipe, OwnerPostLead{}, "naver.article", "", "1", json::Value::object());
     CHECK_EQ(page.items.size(), size_t{1});
     const auto& item = page.items.front();
     const std::vector<std::string> urls{"https://publisher.test/source?issue=1#findings",

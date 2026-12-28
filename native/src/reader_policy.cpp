@@ -24,7 +24,7 @@ static bool activity_watch(const Site& site) {
 
 ReaderPolicy::ReaderPolicy(const Spec& spec, const Site& site)
     : public_paths(site.public_archive()), ranked(!site.seeds.empty() && site.seeds.front().ranked_chart.has_value()),
-      public_scope(public_paths || ranked || spec.publisher_articles || site.naver || site.elsewhere ||
+      public_scope(public_paths || ranked || spec.publisher_articles || site.owner_post || site.elsewhere ||
                    site.first_alert || site.render_html),
       declared_agent(public_paths || activity_watch(site) || (site.first_alert && site.first_alert->movement)),
       record_response(!site.first_alert), robots_limit(activity_watch(site) ? 512 * 1024 : 0) {}
@@ -59,9 +59,9 @@ bool ReaderPolicy::allows(Visit& visit, const std::string& url) const {
 
 bool item_access_refused(const Site& site, const std::string& url, const Response& response) {
     // Public Café article lookups may give a members-only result for one item.
-    return response.status == 401 && site.naver && site.naver->kind == "cafe" &&
+    return response.status == 401 && site.owner_post && site.owner_post->kind == "cafe" &&
         response.content_type() == "application/json" &&
-        starts_with(url, site.naver->article_url.substr(0, site.naver->article_url.find('{')));
+        starts_with(url, site.owner_post->article_url.substr(0, site.owner_post->article_url.find('{')));
 }
 
 bool matches_legacy_item(const Spec& spec, const Extracted& ex, const EventRecord* event, const SeenItem& known) {

@@ -1,6 +1,7 @@
 // ghimera.watch/1 specs (byte-identical canonical form and digest to the Python core) and
 // ghimera.watch/2, the superset: /1 plus [sites.conversation] and a site's terms_decision.
 #pragma once
+#include "owner_post_config.hpp"
 #include <map>
 #include <optional>
 #include <string>
@@ -94,26 +95,6 @@ struct TelegramRecipe {
     bool audio = false;
 };
 
-struct NaverCommentRecipe {
-    std::string list_url, replies_url, permalink;
-    std::string rows, id, body, parent, author_id, author_name, published, next, total_pages, inline_replies, reply_count;
-    std::string body_format = "text", timezone = "Asia/Seoul", first = "1";
-    std::vector<int> revisit_after_seconds;
-    int pages_per_run = 20, items_per_run = 100, visits_per_run = 20;
-    int backfill_seconds = 86400;
-    long long max_page_bytes = 2 * 1024 * 1024;
-};
-
-struct NaverRecipe {
-    std::string kind, lead_pattern, next_pattern, public_url, article_url, author_scope;
-    std::string community_url, cafe_home_url, reactions_url;
-    std::string rss_url;
-    std::vector<std::string> rss_owners;
-    int search_pages = 5, max_attempts = 5, seen_retention_days = 30;
-    int rss_refresh_seconds = 3600, rss_per_run = 600, max_watch_blogs = 5000;
-    std::optional<NaverCommentRecipe> comments;
-};
-
 // Which hosts off a site's own list may be read. Each still needs a recorded terms decision.
 struct ElsewhereRule {
     std::vector<std::string> allow, deny;  // no allow list: any host
@@ -130,7 +111,7 @@ struct ApiLinks {
 
 struct Seed {
     std::string url, kind = "list";
-    std::string naver_query;
+    std::string owner_post_query;
     std::string query;  // search: what to ask; its answers are leads for this site, and for others with open_web
     int results = 10, every_seconds = 21600;
     std::string language;                    // search: ask in this language
@@ -368,7 +349,7 @@ struct Site {
     std::optional<Grounding> grounding;
     std::optional<ConversationRecipe> conversation;
     std::optional<ThreadRecipe> thread;  // conversation.dialect "selectors"
-    std::optional<NaverRecipe> naver;
+    std::optional<OwnerPostRecipe> owner_post;
     std::optional<FirstAlertRecipe> first_alert;
     MediaRecipe media;
     bool render_html = false;
@@ -425,7 +406,7 @@ struct Spec {
     bool jetstream_shards = false;
     bool publisher_articles = false;
     std::optional<PublisherRunLimits> publisher_limits;
-    int naver_max_items = 0;
+    int owner_post_max_items = 0;
     std::optional<SamePage> duplicates;
 
     SourceId source_id() const { return {record_source}; }

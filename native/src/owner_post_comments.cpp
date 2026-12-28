@@ -1,4 +1,5 @@
-#include "naver_comments.hpp"
+#include "compat/posts.hpp"
+#include "owner_post_comments.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -39,8 +40,9 @@ std::string parameter(const std::string& value) {
     static constexpr char hex[] = "0123456789ABCDEF";
     std::string encoded;
     for (const unsigned char c : value) {
-        if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
-            c == '-' || c == '_' || c == '.' || c == '~') encoded += static_cast<char>(c);
+        if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-' || c == '_' ||
+            c == '.' || c == '~')
+            encoded += static_cast<char>(c);
         else {
             encoded += '%';
             encoded += hex[c >> 4];
@@ -57,22 +59,23 @@ json::Value read_response(const std::string& bytes) {
     return jsonp_document(body);
 }
 
-NaverObservation observation(const json::Value& row, const NaverRecipe& recipe, const NaverLead& lead,
-                             const std::string& article_id, const std::string& inherited_parent,
-                             const json::Value& community) {
+OwnerPostObservation observation(const json::Value& row, const OwnerPostRecipe& recipe, const OwnerPostLead& lead,
+                                 const std::string& article_id, const std::string& inherited_parent,
+                                 const json::Value& community) {
     const auto& plan = *recipe.comments;
-    NaverObservation item;
+    OwnerPostObservation item;
     const auto id = text(row, plan.id);
     auto body = text(row, plan.body);
     if (!identifier(id) || py_strip(body).empty()) return item;
-    const auto article_url = naver_url(recipe.public_url, lead);
+    const auto article_url = owner_post_url(recipe.public_url, lead);
     if (plan.body_format == "html") {
         HtmlDoc doc("<div>" + body + "</div>");
         doc.drop("script,style");
         item.content.body = text_of(doc.body());
         for (const auto& [url, title] : anchors(doc, article_url, AnchorFragments::preserve))
             if (!public_http_host(url).empty()) item.content.links.push_back(url);
-    } else item.content.body = py_strip(body);
+    } else
+        item.content.body = py_strip(body);
     if (item.content.body.empty()) return {};
     std::set<std::string> linked(item.content.links.begin(), item.content.links.end());
     for (auto& url : plain_http_links(item.content.body))
@@ -80,14 +83,15 @@ NaverObservation observation(const json::Value& row, const NaverRecipe& recipe, 
     item.content.published = parse_date(text(row, plan.published), plan.timezone);
     item.content.language = "ko";
     item.content.language_source = "declared";
-    item.content.method = "naver_comment";
+    item.content.method = compat::posts::comment;
 
     auto parent = text(row, plan.parent);
     if (!identifier(parent) || parent == id) parent = inherited_parent;
     auto& event = item.event;
     const auto prefix = article_id + "/comment/";
     event.item_id = prefix + id;
-    event.url = plan.permalink.empty() ? article_url : replace_all(naver_url(plan.permalink, lead), "{comment}", parameter(id));
+    event.url = plan.permalink.empty() ? article_url
+                                       : replace_all(owner_post_url(plan.permalink, lead), "{comment}", parameter(id));
     event.language = "ko";
     event.community = community;
     event.collected_via = "comments";
@@ -116,28 +120,30 @@ NaverObservation observation(const json::Value& row, const NaverRecipe& recipe, 
 
 }  // namespace
 
-std::string naver_comment_url(const NaverCommentRecipe& plan, const NaverLead& lead,
-                              const std::string& parent, const std::string& cursor) {
-    auto url = naver_url(parent.empty() ? plan.list_url : plan.replies_url, lead);
+std::string owner_post_comment_url(const OwnerPostCommentRecipe& plan, const OwnerPostLead& lead,
+                                   const std::string& parent, const std::string& cursor) {
+    auto url = owner_post_url(parent.empty() ? plan.list_url : plan.replies_url, lead);
     url = replace_all(std::move(url), "{parent}", parameter(parent));
     return replace_all(std::move(url), "{cursor}", parameter(cursor));
 }
 
-NaverCommentPage naver_comment_page(const std::string& bytes, const NaverRecipe& recipe, const NaverLead& lead,
-                                    const std::string& article_id, const std::string& parent,
-                                    const std::string& cursor, const json::Value& community) {
+OwnerPostCommentPage owner_post_comment_page(const std::string& bytes, const OwnerPostRecipe& recipe,
+                                             const OwnerPostLead& lead, const std::string& article_id,
+                                             const std::string& parent, const std::string& cursor,
+                                             const json::Value& community) {
     const auto& plan = *recipe.comments;
     const auto document = read_response(bytes);
     if (const auto* success = document.find("success"); success && success->is_bool() && !success->as_bool())
-        throw std::invalid_argument("Naver returned an unsuccessful comment response");
+        throw std::invalid_argument("owner-post returned an unsuccessful comment response");
     const auto* rows = field(document, plan.rows);
-    if (!rows || !rows->is_array()) throw std::invalid_argument("Naver comment rows are unavailable");
-    NaverCommentPage page;
-    if (!plan.next.empty()) page.next = text(document, plan.next);
+    if (!rows || !rows->is_array()) throw std::invalid_argument("owner-post comment rows are unavailable");
+    OwnerPostCommentPage page;
+    if (!plan.next.empty())
+        page.next = text(document, plan.next);
     else if (!plan.total_pages.empty()) {
         const int current = integer(cursor);
         const int total = integer(text(document, plan.total_pages));
-        if (current < 0 || total < 0) throw std::invalid_argument("invalid Naver comment page count");
+        if (current < 0 || total < 0) throw std::invalid_argument("invalid owner-post comment page count");
         if (current < total) page.next = std::to_string(current + 1);
     }
     if (page.next.size() > 512 || page.next == cursor) page.next.clear();
@@ -162,7 +168,8 @@ NaverCommentPage naver_comment_page(const std::string& bytes, const NaverRecipe&
             }
         }
         if (!plan.replies_url.empty() && integer(text(row, plan.reply_count)) > static_cast<int>(inline_ids.size()) &&
-            queued.insert(id).second) page.parents.push_back(id);
+            queued.insert(id).second)
+            page.parents.push_back(id);
     }
     return page;
 }

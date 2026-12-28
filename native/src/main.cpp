@@ -55,6 +55,7 @@
 //              person keeps open, without the worker; [human_assistance] in it says how to ask them past a login)
 //          --documents FILE (ghimera.native-documents/1: read PDF, Word and picture files without Python, for sites
 //                          whose document_config_sha256 is this file's digest, and PDFs where no worker reads them)
+#include "compat/posts.hpp"
 #include "compat/events.hpp"
 #include "compat/messages.hpp"
 #include "compat/boards.hpp"
@@ -1124,7 +1125,7 @@ json::Value collection_capabilities(const Options& o, bool text_streams, const W
     capabilities.set("configurations", json::Array{"ghimera.watch/1", "ghimera.watch/2"});
     capabilities.set("modes", json::Array{"mission", "standing"});
     json::Array seeds{"item", "feed", "list", "sitemap", "records", "index", "api", "youtube_atom",
-                      "naver_search", "naver_rss", "naver_section", "first_alert", "ranked_html"};
+                      compat::posts::search, compat::posts::rss, compat::posts::section, "first_alert", "ranked_html"};
     if (text_streams) seeds.emplace_back("jetstream");
     const bool telegram = o.replay.empty() && worker && worker->supports("telegram_poll");
     if (telegram) seeds.emplace_back("telegram");
@@ -1195,8 +1196,8 @@ json::Value collection_capabilities(const Options& o, bool text_streams, const W
     capabilities.set("publisher_render_html", renders);
     capabilities.set("list_query_pagination", true);
     capabilities.set("publisher_run_limits", true);
-    capabilities.set("naver", true);
-    capabilities.set("naver_comments", true);
+    capabilities.set(compat::posts::field, true);
+    capabilities.set(compat::posts::comments, true);
     capabilities.set("first_alert_http", true);
     capabilities.set("first_alert_pageviews", true);
     capabilities.set(compat::events::supported, true);

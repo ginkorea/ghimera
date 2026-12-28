@@ -49,7 +49,7 @@ struct EventRecord;
 struct PublisherCommentPage;
 struct Extracted;
 struct CopyMatch;
-struct NaverLead;
+struct OwnerPostLead;
 struct Listing;
 
 struct RawBody {

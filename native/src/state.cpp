@@ -1,3 +1,4 @@
+#include "compat/posts.hpp"
 #include "state.hpp"
 #include "reader_layout.hpp"
 #include "revisit.hpp"
@@ -1165,7 +1166,7 @@ void State::set_item_validators(const std::string& watch, const std::string& key
     stmt.text(1, etag).text(2, last_modified).text(3, watch).text(4, key).step();
 }
 
-bool State::queue_naver_leads(const std::string& scope, const std::vector<std::pair<std::string, std::string>>& leads) {
+bool State::queue_owner_post_leads(const std::string& scope, const std::vector<std::pair<std::string, std::string>>& leads) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
     Stmt count(db_, "SELECT count(*) FROM native_post_leads WHERE scope=?");
     count.text(1, scope).step();
@@ -1180,7 +1181,7 @@ bool State::queue_naver_leads(const std::string& scope, const std::vector<std::p
     return true;
 }
 
-std::vector<std::pair<std::string, std::string>> State::naver_leads(const std::string& scope, int limit) {
+std::vector<std::pair<std::string, std::string>> State::owner_post_leads(const std::string& scope, int limit) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
     Stmt rows(db_, "SELECT key,payload FROM native_post_leads WHERE scope=? ORDER BY attempts,id LIMIT ?");
     rows.text(1, scope).integer(2, limit);
@@ -1189,20 +1190,20 @@ std::vector<std::pair<std::string, std::string>> State::naver_leads(const std::s
     return pending;
 }
 
-bool State::fail_naver_lead(const std::string& scope, const std::string& key, int max_attempts) {
+bool State::fail_owner_post_lead(const std::string& scope, const std::string& key, int max_attempts) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
     Stmt update(db_, "UPDATE native_post_leads SET attempts=attempts+1 WHERE scope=? AND key=? RETURNING attempts");
     update.text(1, scope).text(2, key);
     return update.step() && update.col_int(0) >= max_attempts;
 }
 
-void State::finish_naver_lead(const std::string& scope, const std::string& key) {
+void State::finish_owner_post_lead(const std::string& scope, const std::string& key) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
     Stmt drop(db_, "DELETE FROM native_post_leads WHERE scope=? AND key=?");
     drop.text(1, scope).text(2, key).step();
 }
 
-void State::watch_naver_blogs(const std::string& scope, const std::vector<std::string>& owners, int maximum, bool seed) {
+void State::watch_post_owners(const std::string& scope, const std::vector<std::string>& owners, int maximum, bool seed) {
     if (owners.empty()) return;
     std::lock_guard<std::recursive_mutex> lock(mu_);
     Stmt count(db_, "SELECT count(*) FROM native_post_owners WHERE scope=?");
@@ -1222,7 +1223,7 @@ void State::watch_naver_blogs(const std::string& scope, const std::vector<std::s
     }
 }
 
-std::vector<std::string> State::due_naver_blogs(const std::string& scope, double now, int limit) {
+std::vector<std::string> State::due_post_owners(const std::string& scope, double now, int limit) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
     Stmt rows(db_, "SELECT owner FROM native_post_owners WHERE scope=? AND due<=? AND active=1"
                    " ORDER BY seed DESC,hits DESC,due,owner LIMIT ?");
@@ -1232,31 +1233,31 @@ std::vector<std::string> State::due_naver_blogs(const std::string& scope, double
     return due;
 }
 
-void State::poll_naver_blog(const std::string& scope, const std::string& owner, double due, bool active) {
+void State::poll_post_owner(const std::string& scope, const std::string& owner, double due, bool active) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
     Stmt update(db_, "UPDATE native_post_owners SET due=?,active=? WHERE scope=? AND owner=?");
     update.real(1, due).integer(2, active).text(3, scope).text(4, owner).step();
 }
 
-void State::restore_naver_lead(const std::string& scope, const std::string& key, const std::string& payload, int attempts) {
+void State::restore_owner_post_lead(const std::string& scope, const std::string& key, const std::string& payload, int attempts) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
     Stmt insert(db_, "INSERT INTO native_post_leads(scope,key,payload,attempts) VALUES(?,?,?,?)");
     insert.text(1, scope).text(2, key).text(3, payload).integer(4, attempts).step();
 }
 
-void State::restore_naver_blog(const std::string& scope, const std::string& owner, double due, int hits, bool seed, bool active) {
+void State::restore_post_owner(const std::string& scope, const std::string& owner, double due, int hits, bool seed, bool active) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
     Stmt insert(db_, "INSERT INTO native_post_owners(scope,owner,due,hits,seed,active) VALUES(?,?,?,?,?,?)");
     insert.text(1, scope).text(2, owner).real(3, due).integer(4, hits).integer(5, seed).integer(6, active).step();
 }
 
-void State::queue_naver_thread(const std::string& scope, const std::string& article, double due, const std::string& payload) {
+void State::queue_owner_post_thread(const std::string& scope, const std::string& article, double due, const std::string& payload) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
     Stmt insert(db_, "INSERT OR IGNORE INTO native_post_threads(scope,article,due,payload) VALUES(?,?,?,?)");
     insert.text(1, scope).text(2, article).real(3, due).text(4, payload).step();
 }
 
-std::vector<std::pair<double, std::string>> State::due_naver_threads(const std::string& scope, double now, int limit) {
+std::vector<std::pair<double, std::string>> State::due_owner_post_threads(const std::string& scope, double now, int limit) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
     Stmt rows(db_, "SELECT due,article FROM native_post_threads WHERE scope=? AND due>=0 AND due<=? ORDER BY due,article LIMIT ?");
     rows.text(1, scope).real(2, now).integer(3, limit);
@@ -1265,25 +1266,25 @@ std::vector<std::pair<double, std::string>> State::due_naver_threads(const std::
     return due;
 }
 
-std::string State::naver_thread(const std::string& scope, const std::string& article) {
+std::string State::owner_post_thread(const std::string& scope, const std::string& article) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
     Stmt row(db_, "SELECT payload FROM native_post_threads WHERE scope=? AND article=?");
     row.text(1, scope).text(2, article);
-    if (!row.step()) throw std::runtime_error("missing Naver comment visit");
+    if (!row.step()) throw std::runtime_error("missing owner-post comment visit");
     return row.col_text(0);
 }
 
-void State::save_naver_thread(const std::string& scope, const std::string& article, double due, const std::string& payload) {
+void State::save_owner_post_thread(const std::string& scope, const std::string& article, double due, const std::string& payload) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
     Stmt update(db_, "UPDATE native_post_threads SET due=?,payload=? WHERE scope=? AND article=?");
     update.real(1, due).text(2, payload).text(3, scope).text(4, article).step();
 }
 
-void State::finish_naver_thread(const std::string& scope, const std::string& article) {
-    save_naver_thread(scope, article, -1, "{}");
+void State::finish_owner_post_thread(const std::string& scope, const std::string& article) {
+    save_owner_post_thread(scope, article, -1, "{}");
 }
 
-std::vector<std::pair<std::string, std::string>> State::naver_comment_candidates(const std::string& watch,
+std::vector<std::pair<std::string, std::string>> State::owner_post_comment_candidates(const std::string& watch,
     const std::string& kind, double since, int limit) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
     static const std::string query = "SELECT i.item_id,i.url FROM items AS i"
@@ -1294,8 +1295,8 @@ std::vector<std::pair<std::string, std::string>> State::naver_comment_candidates
                    " AND (?=0 OR json_extract(ack.value,'$.full_text')=1)"
                    " ORDER BY i.first_seen DESC,i.item_key DESC LIMIT ?";
     Stmt rows(db_, query.c_str());
-    const auto prefix = "naver:" + kind;
-    rows.text(1, watch + ":" + kind).text(2, "naver_delivery:" + watch).text(3, watch).real(4, since)
+    const auto prefix = compat::posts::item_key + kind;
+    rows.text(1, watch + ":" + kind).text(2, compat::posts::delivery_by_watch + watch).text(3, watch).real(4, since)
         .text(5, prefix + ":").text(6, prefix + ";").integer(7, kind == "cafe").integer(8, limit);
     std::vector<std::pair<std::string, std::string>> articles;
     while (rows.step()) articles.emplace_back(rows.col_text(0), rows.col_text(1));

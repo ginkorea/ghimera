@@ -31,7 +31,7 @@ Plan configure(SinkConfig& sink, const Spec& spec, State& state, int comment_cap
     Plan plan;
     plan.limit_primary =
         (spec.publisher_articles && spec.publisher_limits) || std::ranges::any_of(spec.sites, [](const Site& site) {
-            return site.naver ||
+            return site.owner_post ||
                    std::ranges::any_of(site.seeds, [](const Seed& seed) { return seed.telegram.has_value(); });
         });
     plan.check_first = format.extension == RecordExtension::change_stream;

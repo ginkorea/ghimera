@@ -241,21 +241,21 @@ public:
     void refresh_publisher_extraction(const std::string& watch, const std::string& site);
     void set_item_validators(const std::string& watch, const std::string& key,
                              const std::string& etag, const std::string& last_modified);
-    bool queue_naver_leads(const std::string& scope, const std::vector<std::pair<std::string, std::string>>& leads);
-    std::vector<std::pair<std::string, std::string>> naver_leads(const std::string& scope, int limit);
-    bool fail_naver_lead(const std::string& scope, const std::string& key, int max_attempts);
-    void finish_naver_lead(const std::string& scope, const std::string& key);
-    void watch_naver_blogs(const std::string& scope, const std::vector<std::string>& owners, int maximum, bool seed = false);
-    std::vector<std::string> due_naver_blogs(const std::string& scope, double now, int limit);
-    void poll_naver_blog(const std::string& scope, const std::string& owner, double due, bool active);
-    void restore_naver_lead(const std::string& scope, const std::string& key, const std::string& payload, int attempts);
-    void restore_naver_blog(const std::string& scope, const std::string& owner, double due, int hits, bool seed, bool active);
-    void queue_naver_thread(const std::string& scope, const std::string& article, double now, const std::string& payload);
-    std::vector<std::pair<double, std::string>> due_naver_threads(const std::string& scope, double now, int limit);
-    std::string naver_thread(const std::string& scope, const std::string& article);
-    void save_naver_thread(const std::string& scope, const std::string& article, double due, const std::string& payload);
-    void finish_naver_thread(const std::string& scope, const std::string& article);
-    std::vector<std::pair<std::string, std::string>> naver_comment_candidates(const std::string& watch,
+    bool queue_owner_post_leads(const std::string& scope, const std::vector<std::pair<std::string, std::string>>& leads);
+    std::vector<std::pair<std::string, std::string>> owner_post_leads(const std::string& scope, int limit);
+    bool fail_owner_post_lead(const std::string& scope, const std::string& key, int max_attempts);
+    void finish_owner_post_lead(const std::string& scope, const std::string& key);
+    void watch_post_owners(const std::string& scope, const std::vector<std::string>& owners, int maximum, bool seed = false);
+    std::vector<std::string> due_post_owners(const std::string& scope, double now, int limit);
+    void poll_post_owner(const std::string& scope, const std::string& owner, double due, bool active);
+    void restore_owner_post_lead(const std::string& scope, const std::string& key, const std::string& payload, int attempts);
+    void restore_post_owner(const std::string& scope, const std::string& owner, double due, int hits, bool seed, bool active);
+    void queue_owner_post_thread(const std::string& scope, const std::string& article, double now, const std::string& payload);
+    std::vector<std::pair<double, std::string>> due_owner_post_threads(const std::string& scope, double now, int limit);
+    std::string owner_post_thread(const std::string& scope, const std::string& article);
+    void save_owner_post_thread(const std::string& scope, const std::string& article, double due, const std::string& payload);
+    void finish_owner_post_thread(const std::string& scope, const std::string& article);
+    std::vector<std::pair<std::string, std::string>> owner_post_comment_candidates(const std::string& watch,
         const std::string& kind, double since, int limit);
     void retry_publisher_sitemap(const std::string& watch, const std::string& site, const std::string& url);
     void finish_publisher_sitemap(const std::string& watch, const std::string& site, long long pass,

@@ -284,7 +284,7 @@ void read_reach(const json::Value& raw, Model& m, Site& s, const std::string& w,
 }
 
 void check_reach(const Site& s, const std::string& w, bool publisher) {
-    const bool special = s.first_alert || s.naver || s.message_rows || !s.public_paths.empty();
+    const bool special = s.first_alert || s.owner_post || s.message_rows || !s.public_paths.empty();
     bool pages_only = !special;
     for (const auto& seed : s.seeds)
         pages_only &= seed.kind == "item" || seed.kind == "list" || seed.kind == "feed" || seed.kind == "sitemap" || seed.kind == "search" ||
@@ -326,5 +326,5 @@ void check_reach(const Site& s, const std::string& w, bool publisher) {
     if ((s.references || open_web) && (!pages_only || publisher || s.thread || s.conversation))
         refuse(w, "open_web and references are for ordinary pages, not forums or publisher watches");
     if (has("search") && publisher) refuse(w + ".seeds", "search seeds are for ordinary watches");
-    if (has("search") && (s.naver || s.first_alert)) refuse(w + ".seeds", "search seeds stand on their own");
+    if (has("search") && (s.owner_post || s.first_alert)) refuse(w + ".seeds", "search seeds stand on their own");
 }

@@ -3,7 +3,7 @@
 #include "bluesky.hpp"
 #include "first_alert.hpp"
 #include "item.hpp"
-#include "naver.hpp"
+#include "owner_post.hpp"
 #include "publisher_state.hpp"
 #include "record_contract.hpp"
 #include "sink.hpp"
@@ -71,7 +71,7 @@ const Rule video{position<youtube_delivery_checkpoint>};
 const Rule stream{position<bluesky_delivery_checkpoint>, nullptr, Scope::shard};
 const Rule channel{position<telegram_delivery_checkpoint>, telegram_delivery_counter};
 const Rule activity{position<first_alert_delivery_checkpoint>, activity_counter, Scope::activity};
-const Rule owner_post{naver_delivery_checkpoint, naver_delivery_counter};
+const Rule owner_post{owner_post_delivery_checkpoint, owner_post_delivery_counter};
 const Rule publisher{position<publisher_delivery_checkpoint>, publisher_delivery_counter, Scope::standing,
                      publisher_comment_delivery_counter};
 

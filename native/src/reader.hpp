@@ -54,7 +54,7 @@ public:
     void ranked(const Seed&);
     void messages(const Seed&);
     void alerts(const Seed&);
-    void discussion(const Seed&);
+    void owner_post(const Seed&);
     void stream(const Seed&);
     void channel(const Seed&);
     void video_channel(const Seed&);

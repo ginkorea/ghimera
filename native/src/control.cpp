@@ -1,3 +1,4 @@
+#include "compat/posts.hpp"
 #include "compat/events.hpp"
 #include "compat/messages.hpp"
 #include "compat/boards.hpp"
@@ -276,7 +277,7 @@ bool private_acquisition(const Value& collection, const Value& record) {
 bool native_stream_watch(const Spec& spec) {
     if (spec.publisher_articles || spec.sites.empty()) return false;
     return std::all_of(spec.sites.begin(), spec.sites.end(), [](const Site& site) {
-        if (site.render_html || !site.document_config_sha256.empty() || site.grounding || site.naver ||
+        if (site.render_html || !site.document_config_sha256.empty() || site.grounding || site.owner_post ||
             site.conversation || site.media.capture || !site.cookies.empty()) return false;
         if (site.first_alert) return site.first_alert->edit_stream.has_value();
         return !site.seeds.empty() && std::all_of(site.seeds.begin(), site.seeds.end(), [](const Seed& seed) {
@@ -288,7 +289,7 @@ bool native_stream_watch(const Spec& spec) {
 bool single_site_http(const Spec& spec) {
     if (spec.sites.size() != 1 || spec.publisher_articles || spec.output().extension == RecordExtension::channel_feed) return false;
     const auto& site = spec.sites.front();
-    if (site.render_html || !site.document_config_sha256.empty() || site.grounding || site.conversation || site.naver || site.first_alert ||
+    if (site.render_html || !site.document_config_sha256.empty() || site.grounding || site.conversation || site.owner_post || site.first_alert ||
         site.media.capture || !site.cookies.empty() || !site.session_headers.empty() || site.attended_browser || site.via_tor ||
         site.references) return false;
     return std::all_of(site.seeds.begin(), site.seeds.end(), [](const Seed& seed) {
@@ -299,7 +300,7 @@ bool single_site_http(const Spec& spec) {
 bool standing_http_batch(const Spec& spec) {
     return !spec.sites.empty() && !spec.publisher_articles &&
         std::all_of(spec.sites.begin(), spec.sites.end(), [](const Site& site) {
-            if (site.render_html || !site.document_config_sha256.empty() || site.grounding || site.naver ||
+            if (site.render_html || !site.document_config_sha256.empty() || site.grounding || site.owner_post ||
                 site.first_alert || site.media.capture || site.attended_browser || site.via_tor || site.references) return false;
             return !site.seeds.empty() && std::all_of(site.seeds.begin(), site.seeds.end(), [](const Seed& seed) {
                 return seed.kind == "item" || seed.kind == "list" || seed.kind == "feed" ||
@@ -365,7 +366,7 @@ bool standing_revision_allowed(const Spec& previous_spec, const Spec& spec) {
         for (size_t index = 0; index < spec.sites.size(); ++index) {
             auto& before = prior_sites.as_array()[index];
             auto& after = revised_sites.as_array()[index];
-            const auto& route = spec.sites[index].naver;
+            const auto& route = spec.sites[index].owner_post;
             if (!route || !route->comments || before.str("site_id") != after.str("site_id")) continue;
             const auto& admitted = previous_spec.sites[index].hosts;
             const auto& comments = *route->comments;
@@ -387,7 +388,7 @@ bool standing_revision_allowed(const Spec& previous_spec, const Spec& spec) {
                 for (const auto* option : {"retain_origin_evidence", "follow_growth_seconds",
                                            "growth_reads_per_run"})
                     conversation->erase(option);
-            if (auto* naver = site.find("naver")) naver->erase("comments");
+            if (auto* owner_post = site.find(compat::posts::field)) owner_post->erase("comments");
         }
     return prior_sites == revised_sites;
 }
@@ -2210,7 +2211,7 @@ void Control::prepare(Value collection, Value record, std::optional<Work>& slot,
                     continue;
                 }
                 site.seeds.clear();
-                site.naver.reset();
+                site.owner_post.reset();
                 site.first_alert.reset();
                 for (const auto& lead : leads->as_array()) {
                     if (site.site_id != lead.str("site_id")) continue;

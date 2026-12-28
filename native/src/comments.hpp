@@ -31,9 +31,9 @@ public:
                                  long long retained_id = 0);
     void read_publisher_comment_pages(Run& run, const Site& site, int& item_room, int& page_room,
                                       int& requested, int attempts);
-    void schedule_naver_comments(const Run& run, const Site& site, const std::string& article,
-                                 const NaverLead& lead, const json::Value& community);
-    void emit_naver_comments(Run& run, const Site& site);
+    void schedule_owner_post_comments(const Run& run, const Site& site, const std::string& article,
+                                 const OwnerPostLead& lead, const json::Value& community);
+    void emit_owner_post_comments(Run& run, const Site& site);
     void schedule_youtube_comments(Run& run, const Site& site, const YoutubeAtomRecipe& recipe,
                                    const EventRecord& item, bool known);
     void emit_youtube_comments(Run& run);

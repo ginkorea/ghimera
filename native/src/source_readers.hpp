@@ -26,7 +26,7 @@ public:
     std::optional<std::string> emit_message_rows(Run& run, const Site& site, const std::string& key,
                                                      const std::optional<SeenItem>& known, bool revisit,
                                                      const std::string& url, const Got& got, int& emitted);
-    void emit_naver(Run& run, const Site& site);
+    void emit_owner_post(Run& run, const Site& site);
     void emit_first_alert(Run& run, const Site& site);
     void emit_pageviews(Run& run, const Site& site);
     void emit_edit_events(Run& run, const Site& site);

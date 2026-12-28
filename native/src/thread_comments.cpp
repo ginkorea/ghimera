@@ -1,30 +1,31 @@
+#include "compat/posts.hpp"
 #include "comments.hpp"
 
 #include <algorithm>
 #include <climits>
 
-#include "naver_comments.hpp"
+#include "owner_post_comments.hpp"
 #include "revisit.hpp"
 #include "rx.hpp"
 #include "run_context.hpp"
 
 namespace ghn {
 
-void Comments::schedule_naver_comments(const Run& run, const Site& site, const std::string& article,
-                                     const NaverLead& origin, const json::Value& community) {
+void Comments::schedule_owner_post_comments(const Run& run, const Site& site, const std::string& article,
+                                     const OwnerPostLead& origin, const json::Value& community) {
     auto lead = origin;
-    const auto& kind = site.naver->kind;
+    const auto& kind = site.owner_post->kind;
     if (kind == "cafe") lead.club = community.str("id");
     const auto now = engine_.pacer_.now();
     auto thread = json::Value::object();
     thread.set("lead", lead.saved());
     thread.set("community", community);
     thread.set("started_at", now);
-    engine_.state_.queue_naver_thread(run.spec.watch_id + ":" + kind, article, now, json::dump(thread));
+    engine_.state_.queue_owner_post_thread(run.spec.watch_id + ":" + kind, article, now, json::dump(thread));
 }
 
-void Comments::emit_naver_comments(Run& run, const Site& site) {
-    const auto& recipe = *site.naver;
+void Comments::emit_owner_post_comments(Run& run, const Site& site) {
+    const auto& recipe = *site.owner_post;
     const auto& plan = *recipe.comments;
     const auto& watch = run.spec.watch_id;
     const auto scope = watch + ":" + recipe.kind;
@@ -33,13 +34,13 @@ void Comments::emit_naver_comments(Run& run, const Site& site) {
     const auto stopped = [&] { return engine_.options_.cancelled && engine_.options_.cancelled(); };
     if (plan.backfill_seconds && items_left > 0 && !stopped()) {
         const Regex lead_pattern(recipe.lead_pattern);
-        for (const auto& [article, url] : engine_.state_.naver_comment_candidates(watch, recipe.kind,
+        for (const auto& [article, url] : engine_.state_.owner_post_comment_candidates(watch, recipe.kind,
              engine_.pacer_.now() - plan.backfill_seconds, plan.visits_per_run)) {
-            const auto key = engine_.state_.control_get("naver_occurrence:" + watch, article);
+            const auto key = engine_.state_.control_get(compat::posts::occurrence_by_watch + watch, article);
             const auto parts = split(article, '/');
             const auto legacy = key ? split(*key, ':') : std::vector<std::string>{};
             if (parts.size() != 3 || parts[0] != recipe.kind) continue;
-            NaverLead lead;
+            OwnerPostLead lead;
             lead.post = parts[2];
             lead.owner = parts[1];
             if (recipe.kind == "cafe") {
@@ -50,23 +51,23 @@ void Comments::emit_naver_comments(Run& run, const Site& site) {
             if (const auto match = lead_pattern.search(url); match && match->named("post") == lead.post)
                 lead.owner = match->named("owner").value_or(lead.owner);
             lead.route = recipe.kind == "news" ? "section" : recipe.kind == "cafe" ? "search" : "rss";
-            if (!naver_lead(lead.saved())) continue;
+            if (!owner_post_lead(lead.saved())) continue;
             auto community = json::Value::object();
             community.set("id", parts[1]);
             community.set("kind", recipe.kind == "blog" ? "page" : recipe.kind == "cafe" ? "group" : "outlet");
-            if (key) if (const auto ack = engine_.state_.control_get("naver_delivery:" + watch, "naver:" + *key)) {
+            if (key) if (const auto ack = engine_.state_.control_get(compat::posts::delivery_by_watch + watch, compat::posts::item_key + *key)) {
                 const auto record = json::parse(*ack);
                 if (const auto* held = record.find("community")) community = *held;
             }
-            schedule_naver_comments(run, site, article, lead, community);
+            schedule_owner_post_comments(run, site, article, lead, community);
         }
     }
-    const auto due_threads = engine_.state_.due_naver_threads(scope, engine_.pacer_.now(), plan.visits_per_run);
+    const auto due_threads = engine_.state_.due_owner_post_threads(scope, engine_.pacer_.now(), plan.visits_per_run);
     for (const auto& [due, article] : due_threads) {
         if (items_left <= 0 || stopped()) break;
-        auto thread = json::parse(engine_.state_.naver_thread(scope, article));
-        const auto lead = naver_lead(*thread.find("lead"));
-        if (!lead) { run.count(site, "naver_comment_invalid_visit"); engine_.state_.finish_naver_thread(scope, article); continue; }
+        auto thread = json::parse(engine_.state_.owner_post_thread(scope, article));
+        const auto lead = owner_post_lead(*thread.find("lead"));
+        if (!lead) { run.count(site, compat::posts::comment_invalid_visit); engine_.state_.finish_owner_post_thread(scope, article); continue; }
         if (thread.str("recipe") != run.spec.digest) {
             thread.erase("progress");
             thread.set("recipe", run.spec.digest);
@@ -80,25 +81,25 @@ void Comments::emit_naver_comments(Run& run, const Site& site) {
             thread.set("progress", std::move(progress));
         }
         auto& progress = *thread.find("progress");
-        auto save = [&](double next_due) { engine_.state_.save_naver_thread(scope, article, next_due, json::dump(thread)); };
+        auto save = [&](double next_due) { engine_.state_.save_owner_post_thread(scope, article, next_due, json::dump(thread)); };
         auto finish_visit = [&] {
             const auto revisit = static_cast<size_t>(thread.integer("revisit"));
             const auto due_at = Revisit(plan.revisit_after_seconds).next(thread.find("started_at")->as_number(), revisit);
-            if (!due_at) engine_.state_.finish_naver_thread(scope, article);
+            if (!due_at) engine_.state_.finish_owner_post_thread(scope, article);
             else {
                 const auto next_due = std::max(engine_.pacer_.now() + 1, *due_at);
                 thread.set("revisit", revisit + 1);
                 thread.erase("progress");
                 save(next_due);
             }
-            run.count(site, "naver_comment_visits");
+            run.count(site, compat::posts::comment_visits);
         };
         while (items_left > 0 && !stopped()) {
             const bool replying = progress.find("parents")->size() != 0;
             if (!replying && progress.has("top_done")) { finish_visit(); break; }
             const auto parent = replying ? progress.find("parents")->as_array().front().as_string() : "";
             const auto cursor = progress.str(replying ? "reply_cursor" : "top_cursor", plan.first);
-            const auto url = naver_comment_url(plan, *lead, parent, cursor);
+            const auto url = owner_post_comment_url(plan, *lead, parent, cursor);
             auto* checkpoint = progress.find("page");
             Got got;
             double fetched_at = engine_.pacer_.now();
@@ -127,7 +128,7 @@ void Comments::emit_naver_comments(Run& run, const Site& site) {
                 --pages_left;
                 got = engine_.get(run, site, url, {}, false, nullptr, plan.max_page_bytes);
                 if (!got.ok) {
-                    run.count(site, "naver_comment_deferred");
+                    run.count(site, compat::posts::comment_deferred);
                     save(engine_.pacer_.now() + 60);
                     break;
                 }
@@ -142,7 +143,7 @@ void Comments::emit_naver_comments(Run& run, const Site& site) {
                     continue;
                 }
                 if (response.status != 200 || response.truncated || utf8_sanitize(response.body) != response.body) {
-                    run.refuse(url, "naver_comment_page_unavailable", "unexpected HTTP status, truncation, or encoding");
+                    run.refuse(url, compat::posts::comment_page_unavailable, "unexpected HTTP status, truncation, or encoding");
                     save(engine_.pacer_.now() + 60);
                     break;
                 }
@@ -159,12 +160,12 @@ void Comments::emit_naver_comments(Run& run, const Site& site) {
                 checkpoint = progress.find("page");
                 save(due);
             }
-            NaverCommentPage page;
+            OwnerPostCommentPage page;
             try {
-                page = naver_comment_page(got.response.body, recipe, *lead, article, parent, cursor, *thread.find("community"));
+                page = owner_post_comment_page(got.response.body, recipe, *lead, article, parent, cursor, *thread.find("community"));
             } catch (const std::exception&) {
                 progress.erase("page");
-                run.refuse(url, "naver_comment_page_unreadable", "response does not match the configured comment fields");
+                run.refuse(url, compat::posts::comment_page_unreadable, "response does not match the configured comment fields");
                 save(engine_.pacer_.now() + 60);
                 break;
             }
@@ -175,7 +176,7 @@ void Comments::emit_naver_comments(Run& run, const Site& site) {
             offset = batch.consume(offset, page.items.size(), Batch::Limit::stop, [&](size_t row) {
                 auto& item = page.items[row];
                 item.event.fetched_at = fetched_at;
-                const auto key = "naver-comment:" + item.event.item_id;
+                const auto key = compat::posts::comment_key + item.event.item_id;
                 batch.keep(key, engine_.state_.item(watch, key), true, item.event.url, std::move(item.content), item.event);
                 return true;
             });
@@ -183,7 +184,7 @@ void Comments::emit_naver_comments(Run& run, const Site& site) {
             if (offset < page.items.size()) {
                 checkpoint->set("row", offset);
                 save(due);
-                run.count(site, "naver_comment_pending");
+                run.count(site, compat::posts::comment_pending);
                 break;
             }
             auto& history = progress.find(replying ? "reply_history" : "history")->as_array();
@@ -192,7 +193,7 @@ void Comments::emit_naver_comments(Run& run, const Site& site) {
             if (history.size() >= 10000 || (!page.next.empty() && std::any_of(history.begin(), history.end(), [&](const auto& token) {
                     return token.as_string() == next_digest;
                 }))) {
-                run.refuse(url, "naver_comment_cursor_stalled", "repeated or overlong pagination");
+                run.refuse(url, compat::posts::comment_cursor_stalled, "repeated or overlong pagination");
                 page.next.clear();
             }
             if (replying) {
@@ -209,7 +210,7 @@ void Comments::emit_naver_comments(Run& run, const Site& site) {
             }
             progress.erase("page");
             save(due);
-            run.count(site, "naver_comment_pages");
+            run.count(site, compat::posts::comment_pages);
         }
     }
 }

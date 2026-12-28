@@ -1,3 +1,4 @@
+#include "compat/posts.hpp"
 #include "reader.hpp"
 
 #include <algorithm>
@@ -38,9 +39,9 @@ constexpr Reader readers[] = {
     {"youtube_atom", rows, dedicated, make<ProtocolReader<&Visit::video_channel>>},
     {"jetstream", stream, dedicated, make<ProtocolReader<&Visit::stream>>},
     {"telegram", channel, dedicated, make<ProtocolReader<&Visit::channel>>},
-    {"naver_search", pages, site, make<ProtocolReader<&Visit::discussion>>},
-    {"naver_rss", pages, site, make<ProtocolReader<&Visit::discussion>>},
-    {"naver_section", pages, site, make<ProtocolReader<&Visit::discussion>>},
+    {compat::posts::search, pages, site, make<ProtocolReader<&Visit::owner_post>>},
+    {compat::posts::rss, pages, site, make<ProtocolReader<&Visit::owner_post>>},
+    {compat::posts::section, pages, site, make<ProtocolReader<&Visit::owner_post>>},
     {"first_alert", rows, site, make<ProtocolReader<&Visit::alerts>>},
     {"ranked_html", rows, site, make<ProtocolReader<&Visit::ranked>>},
     {"search", pages, discovery}, {"json", pages, listing, nullptr, ResearchInput::structured},
@@ -64,7 +65,7 @@ constexpr AbilityRule abilities[] = {
      }},
     {Ability::comments, "comments", collect_comments, discussions,
      [](const Site& s) {
-         return s.publisher_comments.has_value() || (s.naver && s.naver->comments) ||
+         return s.publisher_comments.has_value() || (s.owner_post && s.owner_post->comments) ||
              std::any_of(s.seeds.begin(), s.seeds.end(), [](const Seed& seed) {
                  return seed.youtube_atom && seed.youtube_atom->comments;
              });
@@ -164,7 +165,7 @@ void Visit::read_seeds() {
 void Visit::messages(const Seed&) { SourceReaders(runner_).read_message_pages(run_, site); }
 void Visit::ranked(const Seed& seed) { SourceReaders(runner_).emit_ranked_chart(run_, site, seed); }
 void Visit::alerts(const Seed&) { SourceReaders(runner_).emit_first_alert(run_, site); }
-void Visit::discussion(const Seed&) { SourceReaders(runner_).emit_naver(run_, site); }
+void Visit::owner_post(const Seed&) { SourceReaders(runner_).emit_owner_post(run_, site); }
 void Visit::stream(const Seed& seed) { SourceReaders(runner_).emit_jetstream(run_, site, seed); }
 void Visit::channel(const Seed& seed) { SourceReaders(runner_).emit_telegram(run_, site, seed); }
 void Visit::video_channel(const Seed& seed) {

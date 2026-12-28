@@ -101,10 +101,10 @@ struct Runner::Run {
     std::string newest;
     std::mutex flush_mu;
     std::mutex youtube_channel_mu;
-    std::mutex naver_budget_mu;
+    std::mutex owner_post_budget_mu;
     std::mutex copies_mu;  // held from the look for a main copy until the page is kept as one
     std::optional<CopyIndex> copies;
-    int naver_attempts = -1;
+    int owner_post_attempts = -1;
     SearchUse search_use;
     std::set<std::string> undecided;  // hosts already named in the refusals as waiting for a decision
     struct ReferenceUse {
