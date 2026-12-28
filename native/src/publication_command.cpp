@@ -4,6 +4,8 @@
 #include <ostream>
 
 #include "publication_worker.hpp"
+#include "publication_archive.hpp"
+#include "publication_catalog.hpp"
 #include "publication_migration.hpp"
 #include "collector_lease.hpp"
 #include "credentials.hpp"
@@ -47,8 +49,31 @@ json::Value check_stream(const std::vector<std::string>& args) {
 int command(const std::vector<std::string>& args, const std::atomic<bool>& stop, std::ostream& out) {
     std::string code;
     try {
+        if (!args.empty() && args.front() == "archive-verify") {
+            require(args.size() == 3 || (args.size() == 5 && args[3] == "--restore"), "usage");
+            namespace fs = std::filesystem;
+            auto root = fs::absolute(args[1]).lexically_normal();
+            const auto restore = args.size() == 5 ? fs::absolute(args[4]).lexically_normal() : fs::path{};
+            out << json::dump(read_archive(root, args[2], restore)) << '\n';
+            return 0;
+        }
         if (!args.empty() && args.front() == "verify") {
             out << json::dump(check_stream(args)) << '\n';
+            return 0;
+        }
+        if (!args.empty() && (args[0] == "archive" || args[0] == "archive-receipts")) {
+            require(args.size() == 4 ||
+                        (args.size() == 6 && args[0] == "archive" && args[4] == "--apply" && digest(args[5])),
+                    "usage");
+            const auto p = Policy::load(args[1]);
+            const auto after = decimal(args[3]);
+            if (args[0] == "archive-receipts") {
+                State db(p.state, false, true);
+                Ledger(db).check(p);
+                out << json::dump(Catalog(db).receipts(args[2], after)) << '\n';
+            } else {
+                out << json::dump(archive_pass(p, args[2], after, args.size() == 6 ? args[5] : "")) << '\n';
+            }
             return 0;
         }
         if (!args.empty() && args[0] == "reclaim") {
@@ -139,7 +164,8 @@ int command(const std::vector<std::string>& args, const std::atomic<bool>& stop,
     if (code == "usage")
         error.set("usage",
                   "publish watch|recipe|request FILE | verify STREAM [--after N [--anchor SHA256]] [--through N] | "
-                  "prepare|review|check|status CONFIG | "
+                  "archive CONFIG DESTINATION AFTER [--apply SHA256] | archive-receipts CONFIG DESTINATION AFTER | "
+                  "archive-verify STREAM SHA256 [--restore PRIVATE_STREAM] | prepare|review|check|status CONFIG | "
                   "approve CONFIG SHA256 | transfer CONFIG SOURCE [--apply SHA256] | run|serve CONFIG | "
                   "reconcile CONFIG DELIVERY_ID | reclaim CONFIG DESTINATION AFTER [--bindings FILE] [--apply SHA256]");
     out << json::dump(error) << '\n';

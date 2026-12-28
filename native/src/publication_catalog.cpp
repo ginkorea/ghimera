@@ -1,0 +1,178 @@
+#include "publication_catalog.hpp"
+
+#include <sqlite3.h>
+#include "private_store.hpp"
+#include "record_json.hpp"
+#include "state.hpp"
+
+namespace ghn::publication {
+using ai::fields;
+using json::Value;
+
+void Catalog::install() {
+    if (installed()) return;
+    // Keep the old queue layout usable until an operator opts into archives.
+    state_.exec(R"SQL(
+ALTER TABLE publication_queue ADD COLUMN archive TEXT;
+CREATE INDEX publication_unpacked ON publication_queue(approval,sequence)
+    WHERE status='verified' AND archive IS NULL;
+CREATE INDEX publication_packed ON publication_queue(archive,sequence)
+    WHERE archive IS NOT NULL;
+CREATE TABLE publication_archive(
+    sha TEXT PRIMARY KEY, wire TEXT NOT NULL, destination TEXT NOT NULL, approval TEXT NOT NULL,
+    first INTEGER NOT NULL, last INTEGER NOT NULL, created REAL NOT NULL, confirmed REAL NOT NULL DEFAULT 0,
+    UNIQUE(destination,first)) WITHOUT ROWID;
+CREATE INDEX publication_sealing ON publication_archive(approval,first) WHERE confirmed=0;
+)SQL");
+}
+
+bool Catalog::installed() const {
+    std::lock_guard lock(state_.mu_);
+    const bool present = state_.has_column("publication_archive", "confirmed");
+    require(state_.has_column("publication_queue", "archive") == present, "missing_archive_catalog");
+    return present;
+}
+
+Value Catalog::status() const {
+    std::lock_guard lock(state_.mu_);
+    Sql rows(state_.db_, "SELECT count(*),sum(confirmed=0),sum(CASE WHEN confirmed>0 THEN last-first+1 ELSE 0 END),"
+                         "max(confirmed) FROM publication_archive");
+    require(rows.step(), "archive_catalog_error");
+    return fields({{"batches", rows.number(0)},
+                   {"unconfirmed", rows.number(1)},
+                   {"deliveries", rows.number(2)},
+                   {"last_confirmed_at", rows.real_at(3)}});
+}
+
+Value Catalog::receipts(const std::string& destination, long long after) const {
+    std::lock_guard lock(state_.mu_);
+    require(installed(), "archive_prepare_required");
+    Sql rows(
+        state_.db_,
+        "SELECT sha,wire,confirmed FROM publication_archive WHERE destination=? AND first>? ORDER BY first LIMIT 128");
+    rows.text(destination).integer(after);
+    auto array = Value::array();
+    while (rows.step()) {
+        auto seal = Seal::parse(rows.bytes(1), rows.bytes(0));
+        require(seal.destination == destination, "archive_catalog_error");
+        array.push(fields({{"first", seal.first},
+                           {"through", seal.first + seal.manifests.size() - 1},
+                           {"archive_sha256", rows.bytes(0)},
+                           {"confirmed_at", rows.real_at(2)},
+                           {"rows", seal.rows},
+                           {"encoding", seal.encoding},
+                           {"bytes", seal.bytes},
+                           {"expanded_bytes", seal.expanded}}));
+    }
+    return fields(
+        {{"schema", "ghimera.archive-receipts/1"}, {"destination", destination}, {"batches", std::move(array)}});
+}
+
+ArchiveBatch Catalog::batch(const std::string& sha) const {
+    std::lock_guard lock(state_.mu_);
+    Sql row(state_.db_,
+            "SELECT wire,confirmed,destination,approval,first,last,created FROM publication_archive WHERE sha=?");
+    require(row.text(sha).step(), "missing_archive_receipt");
+    ArchiveBatch result;
+    result.seal = Seal::parse(row.bytes(0), sha);
+    const auto& seal = result.seal;
+    result.confirmed = row.real_at(1);
+    result.pending = result.confirmed == 0;
+    require(result.confirmed >= 0 && row.real_at(6) > 0 && row.bytes(2) == seal.destination &&
+                row.bytes(3) == seal.approval && row.number(4) == seal.first &&
+                row.number(5) == seal.first + static_cast<long long>(seal.manifests.size()) - 1,
+            "archive_catalog_error");
+    Ledger ledger(state_);
+    Sql members(state_.db_, "SELECT delivery FROM publication_queue WHERE archive=? ORDER BY sequence");
+    members.text(sha);
+    size_t bytes = 0;
+    long long rows = 0;
+    while (members.step()) {
+        auto t = ledger.ticket(members.bytes(0));
+        seal.check(t, result.entries.size());
+        bytes += t.wire.size();
+        require(bytes <= max_manifest && t.verified_at > 0 && t.published_at > 0, "archive_receipt_mismatch");
+        rows += t.manifest.records;
+        result.entries.push_back(std::move(t));
+    }
+    require(seal.rows == rows && seal.manifests.size() == result.entries.size(), "archive_delivery_missing");
+    return result;
+}
+
+ArchiveBatch Catalog::next(const ArchivePolicy& policy, const Manifest& grant, long long after) const {
+    std::lock_guard lock(state_.mu_);
+    Sql pending(
+        state_.db_,
+        "SELECT sha FROM publication_archive WHERE approval=? AND confirmed=0 AND first>? ORDER BY first LIMIT 1");
+    pending.text(grant.approval.sha256).integer(after);
+    if (pending.step()) return batch(pending.bytes(0));
+    ArchiveBatch result;
+    Sql rows(state_.db_,
+             "SELECT delivery,sequence,bytes FROM publication_queue WHERE status='verified' AND archive IS NULL "
+             "AND approval=? AND sequence>? ORDER BY sequence LIMIT ?");
+    rows.text(grant.approval.sha256).integer(after).integer(policy.max_entries);
+    auto left = policy.max_read_bytes;
+    auto records = policy.max_rows;
+    long long manifest_limit = max_manifest;
+    while (rows.step()) {
+        const auto& current = result.entries;
+        if (!current.empty() && rows.number(1) - 1 != current.back().manifest.sequence) break;
+        auto t = Ledger(state_).ticket(rows.bytes(0));
+        records -= t.manifest.records;
+        left -= 3 * (rows.number(2) + static_cast<long long>(t.manifest.owner().size()));
+        manifest_limit -= t.wire.size();
+        if (!current.empty() &&
+            (records < 0 || left < 0 || manifest_limit < 0 || t.manifest.format != current.front().manifest.format))
+            break;
+        result.entries.push_back(std::move(t));
+    }
+    return result;
+}
+
+void Catalog::reserve(const Seal& seal, const std::vector<Ticket>& entries) {
+    const auto sha = seal.id();
+    state_.transaction([&] {
+        Sql(state_.db_,
+            "INSERT INTO publication_archive(sha,wire,destination,approval,first,last,created) VALUES(?,?,?,?,?,?,?)")
+            .text(sha)
+            .text(seal.wire())
+            .text(seal.destination)
+            .text(seal.approval)
+            .integer(seal.first)
+            .integer(seal.first + entries.size() - 1)
+            .real(now_seconds())
+            .run();
+        for (const auto& t : entries) {
+            Sql(state_.db_,
+                "UPDATE publication_queue SET archive=? WHERE delivery=? AND archive IS NULL AND status='verified'")
+                .text(sha)
+                .text(t.id)
+                .run();
+            require(sqlite3_changes(state_.db_) == 1, "archive_already_reserved");
+        }
+        batch(sha);
+    });
+}
+
+void Catalog::confirm(const Seal& seal) {
+    state_.transaction([&] {
+        Sql(state_.db_, "UPDATE publication_archive SET confirmed=? WHERE sha=? AND confirmed=0 AND wire=?")
+            .real(now_seconds())
+            .text(seal.id())
+            .text(seal.wire())
+            .run();
+        require(sqlite3_changes(state_.db_) == 1, "archive_receipt_conflict");
+    });
+}
+
+void Catalog::audit(Value& report) const {
+    std::lock_guard lock(state_.mu_);
+    Sql orphan(state_.db_, "SELECT 1 FROM publication_queue q LEFT JOIN publication_archive a ON q.archive=a.sha "
+                           "WHERE q.archive IS NOT NULL AND a.sha IS NULL LIMIT 1");
+    require(!orphan.step(), "missing_archive_receipt");
+    Sql rows(state_.db_, "SELECT sha FROM publication_archive");
+    while (rows.step())
+        batch(rows.bytes(0));
+    report.set("archive", status());
+}
+}  // namespace ghn::publication

@@ -1,0 +1,33 @@
+#pragma once
+
+#include "publication_archive.hpp"
+
+namespace ghn::publication {
+
+struct ArchiveBatch {
+    std::vector<Ticket> entries;
+    Seal seal;
+    bool pending = false;
+    double confirmed = 0;
+};
+
+class Catalog {
+public:
+    explicit Catalog(State& state) : state_(state) {}
+    void install();
+    bool installed() const;
+    json::Value status() const;
+    json::Value receipts(const std::string& destination, long long after) const;
+    ArchiveBatch next(const ArchivePolicy&, const Manifest& grant, long long after) const;
+    ArchiveBatch batch(const std::string& sha) const;
+    void reserve(const Seal&, const std::vector<Ticket>&);
+    void confirm(const Seal&);
+    void audit(json::Value&) const;
+
+private:
+    State& state_;
+};
+
+json::Value archive_pass(const Policy&, const std::string& destination, long long after, const std::string& review,
+                         bool automatic = false);
+}  // namespace ghn::publication

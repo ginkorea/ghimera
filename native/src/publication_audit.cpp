@@ -1,4 +1,5 @@
 #include "publication_research.hpp"
+#include "publication_catalog.hpp"
 
 #include <sqlite3.h>
 #include "private_store.hpp"
@@ -111,6 +112,7 @@ void Ledger::audit(const fs::path& root, bool bundled, json::Value& report) cons
         pending += t.status != "verified";
         ++count;
     }
+    if (Catalog catalog(state_); catalog.installed()) catalog.audit(report);
     report.set("publication", ai::fields({{"producer", p.producer},
                                           {"deliveries", count},
                                           {"pending", pending},

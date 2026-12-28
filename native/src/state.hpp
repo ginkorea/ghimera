@@ -23,7 +23,7 @@ namespace ghn {
 
 enum class PendingCollections { none, standing, missions, all };
 
-namespace publication { class Ledger; }
+namespace publication { class Ledger; class Catalog; }
 struct IndexWindow;
 namespace json { class Value; }
 
@@ -329,6 +329,7 @@ public:
 
 private:
     friend class publication::Ledger;
+    friend class publication::Catalog;
     bool has_column(const std::string& table, const std::string& name);
     long long publisher_pending(const std::string& watch, const std::string& site);
     void queue_publisher_sitemaps(const std::string& watch, const std::string& site, long long pass,

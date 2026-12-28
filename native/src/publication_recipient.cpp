@@ -19,6 +19,10 @@ constexpr auto directory_flags = O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW
 Descriptor parent_at(int root, const std::string& key, bool create) {
     Descriptor current;
     int fd = root;
+    if (fs::path(key).parent_path().empty()) {
+        current.reset(::fcntl(fd, F_DUPFD_CLOEXEC, 0));
+        require(static_cast<bool>(current), "recipient_unavailable");
+    }
     for (const auto& part : fs::path(key).parent_path()) {
         Descriptor next(::openat(fd, part.c_str(), directory_flags));
         if (!next && errno == ENOENT) {

@@ -1,0 +1,157 @@
+"""Production archival from a real publication queue, including offline restoration."""
+
+import argparse
+import contextlib
+import json
+import tempfile
+from pathlib import Path
+
+from archive_samples import ARCHIVE, TURN, inventory
+from portable_trial import (
+    deliver,
+    digest,
+    enable,
+    objects,
+    policy,
+    watch_grant,
+    watches,
+    write_policy,
+)
+
+
+def options(encoding, source="recipient", **limits):
+    return dict(encoding=encoding, input=source, grants=[TURN["grant"]], **limits)
+
+
+@contextlib.contextmanager
+def installation(directory, archive):
+    with watches.bench() as b:
+        watch = b.watch(TURN["watch"], extra="[sites.extraction]\nmin_body_chars=1")
+        config = policy(
+            b.root,
+            "a",
+            [dict(id="news", directory=str(directory), prefix="approved/")],
+            [watch_grant(b, watch)],
+            archive=archive,
+        )
+        yield b, watch, enable(b, config), config
+
+
+def stream_at(folder):
+    return Path(folder) / "approved/portable/v1/a/news"
+
+
+def expect(b, reason, *args):
+    (error,) = b.call("publish", *args, code=1)
+    assert error == {"ok": False, "reason": reason}, error
+
+
+def apply(b, config, after=0):
+    args = ("publish", "archive", config, "news", after)
+    (review,) = b.call(*args)
+    assert not review["applied"] and review["rows"] > 0, review
+    (report,) = b.call(*args, "--apply", review["review_sha256"])
+    assert report == dict(review, applied=True)
+    return report
+
+
+def offline(b, stream, archived, rows):
+    sha = archived["archive_sha256"]
+    command = ("archive-verify", stream, sha)
+    (result,) = b.call("publish", *command)
+    assert result["records"] == result["originals"] == rows
+    assert result["archive_sha256"] == sha and result["encoding"] == archived["encoding"]
+    with tempfile.TemporaryDirectory() as folder:
+        restored = Path(folder) / "a/news"
+        restored.parent.mkdir(mode=0o700)
+        for _ in range(2):
+            (readback,) = b.call("publish", *command, "--restore", restored)
+            assert readback == dict(result, restored=True)
+        (report,) = b.call("publish", "verify", restored)
+        assert report["records"] == rows
+        for seq in range(1, rows + 1):
+            source = stream / f"complete/{seq:020d}.json"
+            wire = (restored / f"complete/{seq:020d}.json").read_bytes()
+            assert wire == source.read_bytes()
+            m = json.loads(wire)
+            assert objects(restored, m) == objects(stream, m)
+    return result
+
+
+def smoke(encoding, source, sample=None):
+    with tempfile.TemporaryDirectory() as folder:
+        stream = stream_at(folder)
+        with installation(folder, options(encoding, source)) as (b, watch, config, data):
+            ids = [deliver(b, config, watch, f"watch-{i}", i) for i in range(1, 4)]
+            assert len(set(ids)) == 3
+            args = ("publish", "archive", config, "news", 0)
+            assert b.call(*args)[0]["rows"] == 0
+            b.call("publish", "run", config)
+            assert b.call(*args)[0]["rows"] == 3 and not (stream / "archive").exists()
+            expect(b, "stale_review", *args[1:], "--apply", "0" * 64)
+            assert not (stream / "archive").exists()
+            result = apply(b, config)
+            assert result["rows"] == 3 and result["first"] == 1 and result["through"] == 3
+            assert b.call(*args)[0]["rows"] == 0
+            (receipt,) = b.call("publish", "archive-receipts", config, "news", 0)
+            (batch,) = receipt["batches"]
+            assert batch["archive_sha256"] == result["archive_sha256"] and batch["confirmed_at"] > 0
+            (status,) = b.call("publish", "status", config)
+            assert status["publication"]["archive"]["deliveries"] == 3
+            config_data = dict(data, archive=dict(data["archive"], automatic=True))
+            write_policy(config, config_data)
+            expect(b, "approval_changed", "check", config)
+        # The producer's private roots are gone.
+        assert not b.root.exists()
+        with watches.bench() as consumer:
+            offline(consumer, stream, result, 3)
+            sha = result["archive_sha256"]
+            seal = stream / f"archive/v1/complete/{sha}.json"
+            wire = seal.read_bytes()
+            record = json.loads(wire)
+            assert digest(wire) == sha and len(record["manifest_sha256"]) == 3
+            table = stream / record["key"]
+            body = table.read_bytes()
+            assert digest(body) == record["sha256"]
+            if encoding == "parquet-zstd":
+                assert body.startswith(b"PAR1") and body.endswith(b"PAR1")
+            table.write_bytes(body[:-1] + bytes([body[-1] ^ 1]))
+            expect(consumer, "archive_table_mismatch", "archive-verify", stream, sha)
+            table.write_bytes(body)
+            seal.write_bytes(wire.replace(b"archive/1", b"archive/2"))
+            expect(consumer, "archive_digest_mismatch", "archive-verify", stream, sha)
+            seal.write_bytes(wire)
+            if sample:
+                import shutil
+
+                shutil.copytree(stream, sample / encoding / source)
+        return {
+            k: result[k]
+            for k in ("encoding", "input", "bytes", "manifest_bytes", "expanded_bytes", "rows")
+        }
+
+
+def unavailable():
+    with tempfile.TemporaryDirectory() as folder, watches.bench() as b:
+        watch = b.watch(TURN["watch"])
+        path = b.root / "publication.json"
+        data = policy(b.root, "a", [dict(id="news", directory=folder)], [watch_grant(b, watch)])
+        write_policy(path, dict(data, archive=options("parquet-zstd")))
+        expect(b, "archive_codec_unavailable", "prepare", path)
+        assert not list((b.root / "state").iterdir())
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("--sample", type=Path)
+    parser.add_argument("--without-parquet", action="store_true")
+    args = parser.parse_args()
+    watches.BINARY = args.binary.resolve()
+    inventory()
+    if args.without_parquet:
+        unavailable()
+    else:
+        for encoding in ARCHIVE["encodings"]:
+            for route in ("recipient", "direct"):
+                print(json.dumps(smoke(encoding, route, args.sample)), flush=True)

@@ -11,7 +11,7 @@ modules=(
     scripts/{capabilities,evidence_pressure,inode_pressure,qualification_portable,qualification_report,recovery_trial,verify_install}.py
     scripts/{sustained,compare_sustained,verify_sustained_inventory,sustained_report,profile_sustained,profile_publication,profile_target,check_sustained_report}.py
     scripts/benchmark_{archive,arrivals,artifacts,audit,confirmation,contention,delegation,handoff,health,history,interleaved,metadata,reclamation,retained,scheduled,service,storage,turnover,windows,writes}.py
-    scripts/trial_cost.py scripts/handoff_{receiver,watch}.py native/tests/portable_*.py
+    scripts/trial_cost.py scripts/handoff_{receiver,watch}.py native/tests/portable_*.py native/tests/archive_*.py
     src/ghimera/{continuation,journal,retained,result_archive}.py tests/test_retained.py
     native/tests/{artifact,resilience}_samples.py native/tests/relocated_{bundle,bursts,history}.py
     native/tests/control_{capacity,compaction,confirmation,disclosure,pressure,receivers,repack,resilience,storage,transfers,turnover,upgrade,versions}.py
@@ -29,6 +29,7 @@ bash -n scripts/check-inode-pressure.sh
 bash -n scripts/check-memory-arrivals.sh
 sh -n native/tests/guest/init
 "$python" native/tests/artifact_samples.py
+"$python" native/tests/archive_samples.py
 "$python" -m ruff check "${modules[@]}"
 "$python" -m ruff format --check "${modules[@]}"
 "$python" -m ruff check --select F,I native/tests/test_{control,records_python,service_command,golive_api,watch_command}.py

@@ -1,4 +1,5 @@
 #include "publication_queue.hpp"
+#include "publication_catalog.hpp"
 
 #include <sqlite3.h>
 #include <algorithm>
@@ -85,6 +86,7 @@ void Ledger::install(const Policy& p) {
             Sql(state_.db_, "INSERT INTO publication_identity VALUES(1,?)").text(p.installation()).run();
         }
         if (!state_.has_column("publication_copy", "delivery")) state_.exec(schema);
+        if (p.archive) Catalog(state_).install();
         check(p);
     });
 }
@@ -93,6 +95,7 @@ void Ledger::check(const Policy& p) const {
     std::lock_guard lock(state_.mu_);
     Sql row(state_.db_, "SELECT installation FROM publication_identity WHERE singleton=1");
     require(row.step() && row.bytes(0) == p.installation(), "queue_volume_mismatch");
+    if (p.archive) require(Catalog(state_).installed(), "archive_prepare_required");
 }
 
 bool Ledger::installed() const {
@@ -247,6 +250,7 @@ Value Ledger::status(const Limits& limits) const {
                                 {"action", rows.bytes(5) == "held" ? "inspect_and_reconcile" : "automatic_retry"}}));
     }
     info.set("oldest", std::move(unresolved));
+    if (Catalog catalog(state_); catalog.installed()) info.set("archive", catalog.status());
     return info;
 }
 
