@@ -50,8 +50,8 @@ cp -a "$cross/stage/deploy" root/opt/ghimera/current/
 cp "$cross/build/ghimera-native" root/opt/ghimera/current/bin/
 cp root/opt/ghimera/current/deploy/{decisions,service}.toml root/etc/ghimera/
 mkdir -p root/etc/systemd/system
-cp root/opt/ghimera/current/deploy/ghimera.service root/etc/systemd/system/
-(cd root/opt/ghimera/current && sha256sum bin/* deploy/* >SHA256SUMS)
+cp root/opt/ghimera/current/deploy/*.service root/etc/systemd/system/
+(cd root/opt/ghimera/current && find bin deploy -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum >SHA256SUMS)
 (
     cd root
     ln -s usr/lib lib
@@ -64,8 +64,9 @@ cp root/opt/ghimera/current/deploy/ghimera.service root/etc/systemd/system/
     ln -s /proc/self/mounts etc/mtab
     ln -s opt/ghimera/current stage
     printf '%s\n' 'root:x:0:0:root:/root:/bin/sh' 'ghimera:x:741:741:Ghimera:/var/lib/ghimera:/bin/false' \
+        'ghimera-edge:x:742:742:Instance:/var/lib/ghimera-edge:/bin/false' \
         'nobody:x:65534:65534:Nobody:/:/bin/false' >etc/passwd
-    printf '%s\n' 'root:x:0:' 'ghimera:x:741:' 'nobody:x:65534:' >etc/group
+    printf '%s\n' 'root:x:0:' 'ghimera:x:741:' 'ghimera-edge:x:742:' 'nobody:x:65534:' >etc/group
     printf '%s\n' '127.0.0.1 localhost localhost.localdomain test-host' '::1 localhost localhost.localdomain' >etc/hosts
     printf '%s\n' 'passwd: files' 'group: files' 'hosts: files' >etc/nsswitch.conf
     echo 'test-host' >etc/hostname
@@ -101,7 +102,7 @@ StandardOutput=tty
 StandardError=tty
 TTYPath=/dev/console
 ExecStart=/usr/bin/python3 -uB /native/tests/guest_trial.py systemd
-TimeoutStartSec=200
+TimeoutStartSec=380
 SERVICE
 )
 umask 077
@@ -121,5 +122,7 @@ sha256sum revision transfer.log guest.ext4 packages.sha256 packages/lib/modules/
     root/native/tests/fixtures/resilience-guest.json root/transfer/review.json tools/usr/bin/qemu-system-x86_64 \
     tools/usr/share/seabios/bios-256k.bin root/native/tests/fixtures/resilience-guest-transfer.json \
     root/native/tests/fixtures/resilience-guest-quota.json root/native/tests/guest_quota.py \
+    root/native/tests/fixtures/portable-units.json root/native/tests/guest_units.py \
+    root/opt/ghimera/current/deploy/*@.service root/opt/ghimera/current/SHA256SUMS \
     "${proofs[@]}" >SHA256SUMS
 echo "Boot with python3 scripts/qualify_guest.py $work"

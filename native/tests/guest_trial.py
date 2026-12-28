@@ -347,7 +347,10 @@ if __name__ == "__main__":
     elif mode in {"cut", "resume"}:
         result = power(mode == "cut")
     elif mode == "systemd":
+        import guest_units
+
         result = service()
+        result["instance"] = guest_units.check()
     else:
         raise SystemExit("unexpected guest mode")
     print("GHIMERA_VERIFIED", json.dumps(dict(mode=mode, **result)), flush=True)

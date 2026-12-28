@@ -51,7 +51,7 @@ emulate=("$GHN_CROSS_BINUTILS/qemu-x86_64-static" -L "$GHN_SYSROOT")
 "${emulate[@]}" build/ghimera-native version
 for group in all_candidate profile_catalog profile_trigger resource_reservations mission_archive_size waiting_schedulers \
     the_parts_a_layout a_table_s_tags a_map_of_the_text forum_growth_retains native_senders watch_alerts \
-    artifact_ delegation_ profile_research_admission a_question_sent_to_the_service a_run_in_the_service \
+    publication_ exclusive_publication_ state_group_ artifact_ delegation_ profile_research_admission a_question_sent_to_the_service a_run_in_the_service \
     a_run_cut_off_with_the_service a_model_call_nobody_knows a_finished_run_goes_into_the_store \
     delivery_reconciliation a_delivery_has_the_python a_queued_result_survives a_copy_that_arrived \
     a_result_whose_copy_is_gone a_failed_delivery_waits removal_by_age private_storage_refuses; do
@@ -61,12 +61,13 @@ done
 
 # The Python driver stays on the host. Execute every service and maintenance
 # process through the same emulator with the target sysroot.
-mkdir -p stage/bin
-cp -r "$src/deploy" stage/
+mkdir -p stage/bin stage/deploy/schemas
+cp -r "$src/deploy/." stage/deploy/
+cp "$src"/../docs/schemas/{publication-1,publication-config-1,publication-rows-1,research-evidence-1}.json stage/deploy/schemas/
 printf '#!/bin/bash\nexec %q -L %q %q "$@"\n' "${emulate[0]}" "$GHN_SYSROOT" \
     "$work/build/ghimera-native" > stage/bin/ghimera-native
 chmod 755 stage/bin/ghimera-native
-(cd stage && sha256sum bin/* deploy/* > SHA256SUMS)
+(cd stage && find bin deploy -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS)
 python3 "$src/../scripts/verify_install.py" "$work/stage"
 PYTHONPATH="$src/tests" python3 -c 'import test_service_command as t
 t.test_overdue_watch_waits_for_space_and_runs_once("stage/bin/ghimera-native")'

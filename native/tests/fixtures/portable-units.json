@@ -1,0 +1,24 @@
+{
+  "schema": "ghimera.publication-units/1",
+  "platform": "isolated-systemd-guest",
+  "account": "ghimera-edge",
+  "instance": "edge",
+  "uid": 742,
+  "units": {
+    "ghimera@edge.service": {"tasks": 128, "files": 2048, "memory": 536870912, "operation": "api"},
+    "ghimera-publisher@edge.service": {"tasks": 16, "files": 256, "memory": 268435456, "operation": "publish"}
+  },
+  "editions": ["X", "Y"],
+  "expected": {
+    "unit_count": 2,
+    "service_restarts": 1,
+    "publisher_restarts": 1,
+    "deliveries": 2,
+    "originals": 2,
+    "records": 2,
+    "pending": 0,
+    "second_publications": 0,
+    "python_services": 0,
+    "shutdown_status": 0
+  }
+}

@@ -292,7 +292,11 @@ def qualify(directory, readback, include_schedule):
     )
     plan = json.loads(Path("root/native/tests/fixtures/resilience-guest.json").read_bytes())
     service, capacity, reboot = results["systemd"], results["quota"], results["resume"]
-    require(service == dict(plan["service"], mode="systemd", verified=True), "unit limits changed")
+    installed = dict(plan["service"], mode="systemd", verified=True)
+    units = Path("root/native/tests/fixtures/portable-units.json")
+    if units.is_file():
+        installed["instance"] = json.loads(units.read_bytes())["expected"]
+    require(service == installed, "unit limits or publication evidence changed")
     require(
         capacity["errno"] == plan["quota"]["expected_error"]
         and capacity["hard_limit_kib"] == plan["quota"]["hard_limit_kib"]
