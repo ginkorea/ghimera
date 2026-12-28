@@ -129,7 +129,10 @@ if [[ "$1" == "api" || "$1" == "publish" && "$2" != "verify" ]]; then
     args+=(--share-net)
 fi
 names=(GHN_FIXTURE_TOKEN GHN_FIXTURE_MODEL GHIMERA_TEST_API_KEY GHIMERA_STATE_PAGE_BYTES)
-names+=(AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN)
+names+=(GHIMERA_OUTBOX_STORAGE GHIMERA_JOURNAL_STORAGE GHIMERA_RESULT_STORAGE)
+if [[ "${AWS_ACCESS_KEY_ID:-}" == synthetic-access ]]; then
+    names+=(AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN)
+fi
 for name in "${names[@]}"; do
     if [[ -v "$name" ]]; then
         args+=(--setenv "$name" "${!name}")

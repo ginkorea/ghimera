@@ -33,6 +33,9 @@ class Target(http.server.BaseHTTPRequestHandler):
         pass
 
     def response(self, code, data=b""):
+        if self.command == "GET":
+            self.server.read_status[code] += 1
+            self.server.read_bytes[code] += len(data)
         self.send_response(code)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -63,6 +66,7 @@ class Target(http.server.BaseHTTPRequestHandler):
         data = self.rfile.read(int(self.headers["Content-Length"]))
         assert self.headers["x-amz-content-sha256"] == hashlib.sha256(data).hexdigest()
         self.server.puts[self.path] += 1
+        self.server.put_bytes[self.path] += len(data)
         if self.server.offline:
             return self.response(503)
         if path.exists():
@@ -86,6 +90,9 @@ def receiver(root):
         server.root = root
         server.gets = Counter()
         server.puts = Counter()
+        server.read_status = Counter()
+        server.read_bytes = Counter()
+        server.put_bytes = Counter()
         server.committed = threading.Event()
         server.release = threading.Event()
         server.pause = "/complete/"
@@ -174,12 +181,25 @@ def s3(binary, boundary):
             assert sum(service.puts.values()) == 4
         (report,) = b.call("publish", "verify", stream)
         assert report["records"] == report["originals"] == 1
+        lengths = {
+            "/" + file.relative_to(root).as_posix(): file.stat().st_size
+            for file in stream.rglob("*")
+            if file.is_file()
+        }
+        assert lengths == service.put_bytes
+        assert service.read_status.total() == service.gets.total()
+        assert service.read_status[503] and service.read_status[404]
+        assert service.read_bytes[200] >= sum(lengths.values())
         return dict(
             boundary=boundary,
             puts=sum(service.puts.values()),
             reads=sum(service.gets.values()),
             duplicate_puts=0,
             originals=report["originals"],
+            uploaded_body_bytes=service.put_bytes.total(),
+            readback_body_bytes=service.read_bytes[200],
+            error_body_bytes=service.read_bytes.total() - service.read_bytes[200],
+            read_status=service.read_status,
         )
 
 

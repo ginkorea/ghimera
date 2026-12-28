@@ -73,6 +73,11 @@ def qualify(work, binary):
         and shipping["duplicate_puts"] == 0
         and shipping["puts"] == 4
         and shipping["originals"] == 1
+        and shipping["readback_body_bytes"] >= shipping["uploaded_body_bytes"] > 0
+        and shipping["reads"] == sum(shipping["read_status"].values())
+        and shipping["read_status"]["503"] >= 1
+        and shipping["read_status"]["404"] >= 1
+        and shipping["error_body_bytes"] == len(b"NoSuchKey") * shipping["read_status"]["404"]
         and research["records"] == research["deliveries"] == research["relationships"] == 1
         and research["originals"] == research["citations"] == 3,
         "incomplete independent readback",
