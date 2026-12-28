@@ -143,8 +143,9 @@ for the exact boundary of this check.
 
 ## Storage and recovery
 
-New watch databases use 2 KiB SQLite pages. Existing databases keep their
-original page size. No vacuum or rewrite is required. Schema installation
+New watch databases default to 512-byte SQLite pages. Existing databases
+keep their page size. Compare the [layout options](OPERATIONS.md#choose-the-layout-for-a-new-installation)
+on the intended workload before the first start. Schema installation
 and compatible upgrades run in one transaction. Keep the database and WAL
 sidecars together, use the verified backup procedure, and account for
 temporary WAL and checkpoint space separately from retained evidence.
@@ -152,6 +153,26 @@ The controller benchmark now reports startup write bytes, write calls,
 bytes submitted to write operations and WAL size in addition to throughput.
 Linux process counters include activity beyond the database. Measure
 physical media wear on the intended hardware.
+
+For an installation with native consumers, enable lossless compression
+in a service drop-in after reviewing the [compatibility and rollback
+procedure](RESILIENCE.md#convert-sealed-research-stores). Use the same
+settings for preflight and the collector. The publisher reads each
+format directly.
+
+```ini
+[Service]
+Environment=GHIMERA_OUTBOX_STORAGE=gzip
+Environment=GHIMERA_JOURNAL_STORAGE=gzip
+Environment=GHIMERA_RESULT_STORAGE=gzip
+```
+
+Each setting defaults to `plain`. Select them independently. Leave
+`GHIMERA_RESULT_STORAGE` unset for tools that open `result.json` by name.
+Inspect `runtime.outbox_storage`, `runtime.journal_storage`,
+`runtime.result_storage` and `runtime.new_state_page_bytes` in preflight.
+These choices affect new writes. The external evidence format is independent
+of all four settings.
 
 
 | Owner and location | Recovery and retention rule |

@@ -702,8 +702,14 @@ For installations dedicated to bulk imports, compare the smaller retained
 index and higher write volume with `GHIMERA_STATE_PAGE_BYTES=2048`. Allowed
 values are 512, 1024, 2048 and 4096. Check `runtime.new_state_page_bytes`
 in preflight. A restart or change to this setting never rebuilds an existing
-store. Passive checkpointing still targets approximately 2 MiB of pages
-at every size.
+store. Passive checkpointing targets approximately 2 MiB of pages at
+every size. SQLite runs in WAL mode with full synchronization. The
+2 MiB journal size limit controls reuse after a reset. It cannot cap an
+active transaction. At 8 MiB the controller tries a passive checkpoint
+and reports `checkpoint_pressure` if it cannot finish. End long readers,
+check free space and inspect operations again. Preserve the WAL. See
+[offline compaction](RESILIENCE.md#choose-a-compaction-method) for the
+separate decision to return unused database pages to the filesystem.
 
 ### Reduce local queue writes
 

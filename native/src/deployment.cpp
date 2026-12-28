@@ -83,6 +83,13 @@ void research_tools(const research::Recipe& recipe, const std::string& documents
     research::check_credentials(recipe, tools.files->services());
 }
 
+Value storage() {
+    return ai::fields({{"new_state_page_bytes", State::initial_page_bytes()},
+                       {"outbox_storage", retained::compress(retained::Store::outbox) ? "gzip" : "plain"},
+                       {"journal_storage", retained::compress(retained::Store::journal) ? "gzip" : "plain"},
+                       {"result_storage", retained::compress(retained::Store::result) ? "gzip" : "plain"}});
+}
+
 Value operations(const Value& native, bool native_only, bool plugin, bool sealed_pages, bool publication,
                  bool delivery_queue, bool s3, const Value& service) {
     auto selected = ai::fields({{"acquisition", "native"},
@@ -102,12 +109,10 @@ Value operations(const Value& native, bool native_only, bool plugin, bool sealed
         if (auto* corpus = service.find("corpus"); corpus && record::given(*corpus, "reranking"))
             selected.set("reranking", corpus->find("reranking")->str("runtime"));
     }
-    return ai::fields({{"schema", "ghimera.deployment/1"},
-                       {"native_only", native_only},
-                       {"operations", selected},
-                       {"new_state_page_bytes", State::initial_page_bytes()},
-                       {"outbox_storage", retained::compress(retained::Store::outbox) ? "gzip" : "plain"},
-                       {"journal_storage", retained::compress(retained::Store::journal) ? "gzip" : "plain"},
-                       {"result_storage", retained::compress(retained::Store::result) ? "gzip" : "plain"}});
+    auto runtime = storage();
+    runtime.set("schema", "ghimera.deployment/1");
+    runtime.set("native_only", native_only);
+    runtime.set("operations", std::move(selected));
+    return runtime;
 }
 }  // namespace ghn::deployment

@@ -448,6 +448,81 @@ new work was accepted after it. The handover protocol assumes trusted
 storage and physical exclusion of other writers. It cannot recover a
 deliberately reverted witness or grant simultaneous active replicas.
 
+## Convert sealed research stores
+
+For new runs, `GHIMERA_JOURNAL_STORAGE=gzip` writes a compressed header,
+checkpoints, controls and summary. Each complete line in the active
+`ledger.jsonl.bgz` is an independently decodable gzip member. The
+canonical bytes still determine the digest chain and byte limits.
+Resume uses the original ledger format. A partial member in an unsealed
+log leaves a readable prefix and an incomplete tail. Preserve the file
+for review. A damaged sealed ledger fails verification.
+`GHIMERA_RESULT_STORAGE=gzip` independently selects `result.json.gz`.
+The native and current Python readers recognize these representations
+and reject competing files for the same record.
+
+For an existing bundle, stop and fence both services, retain a verified
+backup and select an absent destination under a private directory.
+Keep enough free space and inodes for both installations, the workspace
+and operating reserves. The first command previews the conversion.
+
+```sh
+"$bin" maintenance bundle repack "$root" "$next" gzip
+"$bin" maintenance bundle repack "$root" "$next" gzip "$review_digest" --apply
+"$bin" maintenance bundle audit "$next"
+```
+
+Review `eligible_files`, `eligible_bytes`, `estimated_workspace_bytes`,
+the bound source and destination and `available_bytes`. Supply the exact
+`review_digest` from the preview. The converter changes only recognized
+records with both a journal summary and an archive receipt. A newly
+compressed sealed ledger uses one gzip stream in `ledger.jsonl.gz`.
+Existing compressed files and unfinished jobs keep their encoding.
+The command checks reconstructed bytes and the staged bundle, checks
+the input again and publishes the complete tree atomically. Match
+`converted_sha256` against the new audit. Keep the original fenced.
+Relocation or restoration still requires the current authority checks
+in [cold handover](#cold-handover-with-a-one-use-witness).
+
+After interruption preserve the hidden conversion directory and repeat
+the same reviewed command. It checks each existing member before reuse.
+If a completed destination exists without its staging seal, verify it
+independently. Never merge trees. For rollback, finish active compressed
+jobs with compatible software first, then repeat into a fresh destination
+with `plain` in both commands. Check for any remaining compressed files,
+[unpack pending outbox entries](OPERATIONS.md#reduce-local-queue-writes)
+and test the older executable against a fenced copy before cutover.
+Switching environment settings alone leaves existing records unchanged.
+
+## Choose a compaction method
+
+After [receipt compaction](OPERATIONS.md#maintain-history), SQLite can
+reuse free pages. A smaller logical history can occupy the same file.
+Leave those pages available to recurring arrivals unless an installation
+needs to return space. Stop writers and readers, fence the installation
+and check a current backup before physical compaction.
+
+```sh
+"$bin" maintenance bundle compact "$root" reuse 1048576 67108864
+"$bin" maintenance bundle compact "$root" incremental 1048576 67108864
+"$bin" maintenance bundle compact "$root" full 1048576 67108864
+```
+
+The last two arguments set the minimum reclaimable bytes and estimated
+rewrite budget. These examples use 1 MiB and 64 MiB. A `reuse` preview
+keeps all pages. An `incremental` pass requires an existing incremental
+database and handles at most 4,096 pages. A `full` pass rewrites the
+database with SQLite `VACUUM`. Review the free pages, workspace,
+temporary space, write estimate and eligibility reason. Budget estimates
+exclude filesystem metadata and unrelated processes.
+
+For an eligible plan only, repeat the chosen command with
+`"$review_digest" --apply` appended. Audit the bundle after every pass or
+interruption and obtain a fresh preview before another pass. Require a
+matching record digest, including receipts and replay keys. Compare file
+lengths and allocated blocks for the database **and** WAL separately.
+Snapshots and shared extents can further reduce the space actually freed.
+
 ## Capacity and reclamation
 
 In the collection HTTP `GET /health` response, `retained_archive_bytes`

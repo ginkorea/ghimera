@@ -50,7 +50,7 @@ def requires_native_helper(binary):
         )
 
 
-def initial_page_size(binary):
+def storage_settings(binary):
     watches.BINARY = binary
     with watches.bench() as b:
         recipe = b.watch("harbour")
@@ -66,9 +66,18 @@ def initial_page_size(binary):
             recipe,
         ]
         db = b.root / "state/watch-state.sqlite3"
+        for key in ("GHIMERA_OUTBOX_STORAGE", "GHIMERA_JOURNAL_STORAGE", "GHIMERA_RESULT_STORAGE"):
+            with patch.dict(os.environ, {key: "invalid-setting"}):
+                for command in (preflight, [binary, *args]):
+                    rejected = subprocess.run(command, capture_output=True, timeout=10)
+                    message = rejected.stdout + rejected.stderr
+                    assert rejected.returncode and key.encode() in message
+                    assert b"invalid-setting" not in message
+                    assert not db.parent.exists() and not b.delivered()
         with patch.dict(os.environ, GHIMERA_STATE_PAGE_BYTES="513"):
-            rejected = subprocess.run(preflight, capture_output=True)
-            assert rejected.returncode and not db.exists()
+            for command in (preflight, [binary, *args]):
+                rejected = subprocess.run(command, capture_output=True, timeout=10)
+                assert rejected.returncode and not db.exists()
         for size in ("2048", "512"):
             with patch.dict(os.environ, GHIMERA_STATE_PAGE_BYTES=size):
                 info = json.loads(subprocess.check_output(preflight))
@@ -130,7 +139,7 @@ def idle_publisher(binary):
 
 def watch_and_mission(binary, sample=None):
     requires_native_helper(binary)
-    initial_page_size(binary)
+    storage_settings(binary)
     watches.BINARY = binary
     with watches.bench() as b:
         recipe = b.watch("harbour")

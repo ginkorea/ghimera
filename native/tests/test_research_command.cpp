@@ -1,5 +1,7 @@
 // ghimera-native research: whole jobs from their files to the sealed result, on made-up pages, searches and models.
+#include <cstdlib>
 #include <iostream>
+#include <optional>
 #include <sstream>
 
 #include "model_log.hpp"
@@ -20,6 +22,24 @@ namespace {
 Value execution(const char* number, const char* operation) { return fields({{"schema", std::string("ghimera.command-execution/") + number}, {"operation", operation}}); }
 
 }  // namespace
+
+TEST(research_storage_options_are_checked_before_reservation_or_provider_use) {
+    for (const char* key : {"GHIMERA_RESULT_STORAGE", "GHIMERA_JOURNAL_STORAGE"}) {
+        Jobs d;
+        const auto job = d.job();
+        std::optional<std::string> prior;
+        if (const auto* value = std::getenv(key)) prior.emplace(value);
+        ::setenv(key, "invalid-setting", 1);
+        const auto code = d.run(job);
+        if (prior) ::setenv(key, prior->c_str(), 1);
+        else ::unsetenv(key);
+        CHECK(code != 0);
+        CHECK(d.complaint.find(key) != std::string::npos);
+        CHECK(d.complaint.find("invalid-setting") == std::string::npos);
+        CHECK(!std::filesystem::exists(d.dir + "/out"));
+        CHECK(d.wire.calls.empty() && d.asked.empty());
+    }
+}
 
 TEST(a_research_job_runs_from_its_files_to_a_sealed_answer) {
     Jobs d;

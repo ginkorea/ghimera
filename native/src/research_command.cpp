@@ -1,5 +1,6 @@
 #include "research_command.hpp"
 #include "deployment.hpp"
+#include "retained.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -212,6 +213,9 @@ Value run_job(const Value& raw, const JobOptions& options, const std::function<b
     if (options.decisions.empty() && !settles) throw std::invalid_argument("--decisions FILE says which sites may be read");
     std::unique_ptr<ai::RunTools> tools;
     if (!settles) {
+        // Standalone jobs can reserve an output and spend provider units without the API.
+        retained::compress(retained::Store::result);
+        if (recipe.journal) retained::compress(retained::Store::journal);
         ai::RunTools::Given with{.documents = options.documents, .assistance = {}, .local_documents = {},
                                  .now = world.clock, .connect = world.browser};
         if (given(job, "human_assistance")) with.assistance = *job.find("human_assistance");

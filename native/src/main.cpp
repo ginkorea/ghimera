@@ -2202,6 +2202,8 @@ int main(int argc, char** argv) {
         }
         if (cmd == "run" || cmd == "serve" || cmd == "request" || cmd == "api") {
             auto options = parse(argc, argv, 2);
+            // Apply the same checks as preflight before opening any service state.
+            deployment::storage();
             if (cmd != "run" && !options.run_id.empty()) throw std::runtime_error("--run-id names the run of the run command");
             if (cmd != "serve" && !options.requests_dir.empty()) throw std::runtime_error("--requests is for serve");
             if (cmd != "api" && !options.service.empty()) throw std::runtime_error("--service is for api");
