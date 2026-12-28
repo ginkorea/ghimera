@@ -26,6 +26,8 @@ if [[ ! -f "$cache/SHA256SUMS" ]]; then
 fi
 (cd "$cache" && sha256sum tools/*.rpm devel/*.rpm | cmp - SHA256SUMS)
 extract_packages() (
+    # Synthesized RPM parent directories must remain traversable inside the guest.
+    umask 022
     cd "$1"
     shift
     for package; do

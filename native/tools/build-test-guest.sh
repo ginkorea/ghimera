@@ -43,6 +43,9 @@ mkdir -p root/{dev,proc,sys,etc,run,tmp,var/tmp,var/lib,var/log,root,mnt,home,us
 cp -a --reflink=auto packages/usr/{bin,lib,lib64,share} root/usr/
 cp -a --reflink=auto packages/lib64/. root/usr/lib64/
 cp -a --reflink=auto "$cross/sysroot/usr/lib64/." root/usr/lib64/
+# Old cross-builds could inherit a private umask on the loader's parent.
+# Only the disposable system library directory needs system permissions.
+chmod 0755 root/usr/lib64
 cp "$cross/sysroot/usr/bin/ldconfig" root/usr/bin/
 (cd "$src" && git ls-files -z native/tests scripts examples | tar -cf - --null -T -) | tar -xf - -C root
 install -m 755 "$src/native/tests/guest/init" root/init
