@@ -351,10 +351,12 @@ long long Catalog::ready(const Manifest& grant, bool retiring, long long after, 
                          long long& held) const {
     const auto& approval = grant.approval.sha256;
     if (retiring) {
+        // Retirement verifies the whole seal. After a failure visit another seal or
+        // wrap to its first eligible member, never into the middle of the failed seal.
         Sql first(state_.db_,
                   "SELECT q.sequence,q.delivery FROM publication_queue q JOIN publication_archive a ON q.archive=a.sha "
-                  "WHERE q.archive IS NOT NULL AND q.retired_at=0 AND q.approval=? AND q.sequence>? AND "
-                  "a.confirmed>0 AND q.verified_at<=? ORDER BY q.sequence");
+                  "WHERE q.archive IS NOT NULL AND q.retired_at=0 AND q.approval=?1 AND q.sequence>?2 AND "
+                  "a.first>?2 AND a.confirmed>0 AND q.verified_at<=?3 ORDER BY q.sequence");
         first.text(approval).integer(after).real(now_seconds() - policy.retire->min_age_seconds);
         while (first.step()) {
             if (!policy.retire->holds.contains(first.bytes(1))) return first.number(0);

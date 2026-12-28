@@ -106,6 +106,42 @@ def packing_retry():
         assert b.call("publish", "verify", stream)[0]["records"] == 2
 
 
+def repaired_batch(later):
+    archive = settings(True)
+    archive["max_entries"] = 3
+    archive["retire"]["automatic"] = False
+    with (
+        tempfile.TemporaryDirectory() as folder,
+        installation(folder, archive) as (b, watch, config, data),
+    ):
+        stream = stream_at(folder)
+        run = ("publish", "run", config)
+        for number in range(3):
+            deliver(b, config, watch, f"batch-{number}", str(number))
+        assert b.call(*run)[0]["verified"] == 3
+        (first,) = (stream / "archive/v1/tables").iterdir()
+        if later:
+            deliver(b, config, watch, "later", "3")
+            assert b.call(*run)[0]["verified"] == 1
+        saved = first.read_bytes()
+        first.write_bytes(b"x" * len(saved))
+        archive["retire"]["automatic"] = True
+        enable(b, data)
+        blocked = b.call(*run, code=1)[0]["publication"]["archive"]
+        assert blocked["issues"][0]["reason"] == "archive_table_mismatch"
+        assert blocked["retired"] == 0
+        if later:
+            assert b.call(*run)[0]["maintenance"]["removed"] == 1
+        assert sorted(row["version"] for row in b.delivered()) == [1, 2, 3]
+        first.write_bytes(saved)
+        result = b.call(*run)[0]
+        assert result["verified"] == 0 and result["maintenance"]["removed"] == 3
+        assert not result["publication"]["archive"]["issues"]
+        assert not list((b.root / "out").rglob("*.gz"))
+        assert b.call(*run)[0]["maintenance"]["removed"] == 0
+        assert b.call("publish", "verify", stream)[0]["records"] == 3 + int(later)
+
+
 def repeated_passes(damaged):
     archive = settings(True)
     archive["max_entries"] = 1
@@ -236,6 +272,8 @@ if __name__ == "__main__":
     shared()
     shared_with_pending()
     packing_retry()
+    repaired_batch(False)
+    repaired_batch(True)
     repeated_passes(False)
     repeated_passes(True)
     serve()
