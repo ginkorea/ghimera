@@ -34,6 +34,7 @@ for check in upgrade outbox; do
     "$python" "native/tests/portable_$check.py" "$binary" "$previous" "$injected" \
         | tee "$work/portable-$check.log"
 done
+TMPDIR="$work" "$python" scripts/benchmark_reclamation.py "$binary" | tee "$work/reclamation.jsonl"
 for check in publication recovery processing archive projections; do
     scripts/check-pressure-cuts.sh "$stage" "$injected" "$previous" "--$check" \
         | tee "$work/$check-cuts.log"

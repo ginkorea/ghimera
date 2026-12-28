@@ -36,6 +36,46 @@ def interruptions(work, name, events, edges):
     return len(actual)
 
 
+def reclamation(work, binary):
+    plan = fixture("-reclamation")
+    checksum = digest(FIXTURES / "portable-reclamation.json")
+    binary_sha = digest(binary)
+    due = {(trial, grant) for trial in range(1, plan["trials"] + 1) for grant in plan["grants"]}
+    totals = Counter()
+    for line in (work / "reclamation.jsonl").read_text().splitlines():
+        row = json.loads(line)
+        identity = row["trial"], row["grant"]
+        require(
+            identity in due and row["binary_sha256"] == binary_sha and row["plan"] == checksum,
+            "wrong reclamation run",
+        )
+        due.remove(identity)
+        grant = plan["grants"][row["grant"]]
+        remote = row["receiver"]
+        removed = row["reclaimed"]
+        require(
+            row["versions"] == plan["distinct_versions"]
+            and grant["objects"] + plan["complete_manifests"] + 1 == remote["puts"]
+            and remote["puts"] == row["destination"]["files"]
+            and remote["uploaded"] == row["destination"]["logical"]
+            and remote["reads"]["503"] == plan["failure"]["attempts"],
+            "unexpected handoff or retry",
+        )
+        require(
+            removed["files"] == grant["reclaimed"]
+            and removed["apply_bytes"]
+            == removed["reserved_readback"]
+            == 2 * removed["preview_bytes"]
+            and bool(removed["files"]) == bool(removed["apply_bytes"])
+            and row["native"]["collect"]["starts"] == plan["observations"]
+            and row["offline_verifier"]["rchar"] > 0,
+            "reclamation budget or independent readback mismatch",
+        )
+        totals.update(trials=1, projections=removed["files"], versions=row["versions"])
+    require(not due, "missing reclamation trial")
+    return dict(totals)
+
+
 def qualify(work, binary):
     plan = fixture()
     log = (work / "native-image.log").read_text().splitlines()
@@ -128,4 +168,4 @@ def qualify(work, binary):
         and cuts["archive"] == archive["expected"]["recovered"],
         "unaccounted portable recoveries",
     )
-    return dict(image=image, upgrade=upgrade, pressure=cuts)
+    return dict(image=image, upgrade=upgrade, pressure=cuts, reclamation=reclamation(work, binary))

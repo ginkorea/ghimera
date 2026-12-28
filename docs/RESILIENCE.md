@@ -1122,6 +1122,25 @@ telemetry. Host-wide readings include concurrent work.
 Use the [full workflow](PRODUCTION.md#qualification) for the regression,
 installation, upgrade, failure injection and sanitizer gates.
 
+## Price publication and cleanup
+
+On Linux run `python scripts/benchmark_reclamation.py "$binary"` with
+`TMPDIR` on the trial volume. The [fixed inventory](../native/tests/fixtures/portable-reclamation.json)
+uses three repetitions each of original and metadata grants. Each starts
+a loopback object store, queues twelve editions, returns a 503, recovers
+the sender and verifies the handoff with the sender and store service
+stopped. Each run also rereads twelve private originals after cleanup.
+
+The report separates cold native commands by phase, receiver counters,
+offline verification, transferred object bodies, logical projection size
+and released file allocations. Native command costs include capturing
+their JSON responses. Sum `native` once for producer cost. Count network
+bodies in each direction separately. Headers, connection setup and test
+generation are outside those body counts. Use the concurrent handoff
+trial for long-lived operation. Both cleanup passes include the cost
+of checking producer ownership and every object. No real credentials
+or remote endpoints are needed.
+
 ## Compare mixed writes
 
 With `TMPDIR` on the trial volume, use the same frozen replay inputs and
