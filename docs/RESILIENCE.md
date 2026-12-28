@@ -1189,6 +1189,46 @@ measured status and any missing audit. A partial log cannot satisfy
 `--require-24h` or the equal-window comparison. Never add durations
 from independent runs or project successful recovery or evidence counts.
 
+### Compare completed record formats
+
+The optional Linux [native trial](../native/tests/parquet_trial.cpp)
+compares identical records at several batch sizes. It uses Arrow C++
+with JSON support, Parquet with Zstandard support, and libzstd. These
+dependencies are confined to the test executable. The existing Python
+test harness drives the synthetic service. It needs no Python Arrow
+package. Use the development build prerequisites in [NATIVE.md](NATIVE.md).
+
+From the repository root, set `TMPDIR` to an existing, writable directory
+on the volume to measure. A memory filesystem can show zero storage writes.
+
+```sh
+build=build/record-formats
+cmake -S native -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DBUILD_TESTING=ON -DGHN_PARQUET_TRIAL=ON
+cmake --build "$build" --target ghimera-native ghn_parquet_trial
+ctest --test-dir "$build" -V -R '^ghn_parquet_trial$'
+```
+
+The first JSON result measures the original collection. The next five
+compare encodings **after** collection. The service imports the frozen
+4,000-row ports dataset beside a changing watch and a second mission.
+Only the backfill's item rows enter the comparison. The harness checks
+their keys, coordinates, version and source digest and orders the original
+lines by source row. Each format gets the same file boundaries, including
+the final short file. Each file is created once, synced and read back.
+The trial reconstructs the exact original lines including nested fields
+and their ordering. A difference fails the trial. A separate negative
+check removes one publication date field and requires rejection if
+reading the file would introduce a null in its place.
+
+Each comparison reports total file lengths (`bytes`), allocated blocks
+in bytes (`allocated`) and Linux output accounting (`linux_writes`, the
+change in `ru_oublock` times 512 during file creation and sync). Compare
+the same field across formats. Directory metadata is outside the allocated
+file total. The fixture directory is temporary. Its removal, the original
+source objects, controller commits and destination traffic are outside
+the encoding measurements. See the [batch measurements and limits](COLLECTION-COVERAGE-PLAN.md#choose-the-record-format).
+
 ## Compare equal four-hour windows
 
 For the Milestone 13 engineering trial use a separate, unchanged checkout

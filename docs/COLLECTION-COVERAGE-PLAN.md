@@ -369,6 +369,10 @@ recipient. Leave the existing production Pi untouched. Use short, paired
 runs and explicit projections for development. Reserve uninterrupted
 windows for qualification of a selected candidate.
 
+Start with [compression and verified local deletion](#keep-local-storage-nearly-flat).
+Measure both the bytes retained on each collector and the cost of writing
+them. Qualify the resulting storage policy on the target hardware.
+
 | Priority | Work | Verification required |
 | --- | --- | --- |
 | 1. Close the physical gates | Exercise a physical x86-64 server, ARM64 server and 8 GB Pi 5 with separate ext4 system and data volumes. Test each intended storage medium, cooling arrangement, transport and optional library set. | Run the packaged systemd services for at least 86,400 continuous seconds per target at deployment load. Record power, temperatures, throttling, free space, inodes, memory, CPU, device and process counters. Verify startup, drain, automatic restart, every eligible original and relation, one delivery per identity and a complete final offline audit. No simulated result satisfies this gate. |
@@ -389,6 +393,114 @@ misses and p95 lag, and require a timely-version gain in every pair with
 no starved watch. Treat an unavailable hardware target or unqualified
 destination as open. Keep scheduling local unless a measured, approved
 load exceeds one optimized host.
+
+#### Keep local storage nearly flat
+
+The collector needs a bounded working set for all three execution modes.
+The [M13 snapshots](MILESTONE-13-RESULTS.json) under
+`early_stop.runs.aft.resources.storage` show allocated file space growing
+from 176,128 to 122,744,832 bytes in about two hours. This works out to
+**1.47 GB/day** at the same rate with no further cleanup. The **69.44 GB/day**
+[controller write estimate](MILESTONE-13.md#what-ran-and-what-was-extrapolated)
+measures repeated storage traffic. Deleting a file releases eligible
+space without undoing those writes.
+
+For a 4 TB collector, size recent history from the actual incoming byte
+rate. For example, 30 days at the synthetic rate would add about 44 GB.
+Treat the remaining usable capacity as headroom for large acquisitions,
+delivery outages and recovery. Make the retention window, byte limit,
+minimum free space and inode reserve configurable per volume. Apply the
+first limit reached. Keep automatic deletion opt-in.
+
+1. **Write less from the start.** Compress eligible records before their
+   first durable write. Group small records in bounded, independently
+   readable segments. Seal each segment once. Avoid recompressing media
+   with no measured savings or rewriting an entire archive for new data.
+   Batch compatible commits without delaying delivery or weakening
+   synchronization. Skip unchanged updates. Reuse SQLite pages before
+   any rewrite.
+2. **Verify the replacement.** For a local format change, verify byte-exact
+   reconstruction and switch the index atomically before retiring loose
+   copies. For removal from the collector, require a durable, separately
+   approved archive with verified readback and a tested restore path.
+   A metadata delivery cannot replace an original. Keep private recovery
+   material within its approved boundary. The existing
+   [projection cleanup](PUBLICATION.md#reclaim-only-reproducible-projections)
+   covers only reproducible copies.
+3. **Retire eligible copies in bounded batches.** Preview bytes, affected
+   references and blockers. Recheck approval, archive and local identity
+   before removal. Preserve pending, uncertain, shared or held evidence,
+   current authority, cursors, debits and exact replay identities. Account
+   for long-lived indexes and receipt history in the same limit. Where a
+   required lookup or archive is unavailable, defer affected work before
+   consuming the recovery reserve. Resume after verification.
+
+Test with a small synthetic volume and ten equal retention windows at
+fixed demand. After warm-up, require total allocated space and file count
+after each drain to stay within the configured bounds, including SQLite,
+WAL, archives, spool, indexes and scratch. Deliver enough unique input
+to exceed the local budget several times. Simulate a destination outage,
+corrupt readback, revoked approval and termination during each transition.
+Recover every eligible version, relationship and citation, replay all
+keys without duplicate effects and return to the prior operating range
+after drain. Report protected growth separately. Count all writes through
+cleanup and shutdown against the existing daily targets at equal work.
+Measure a quiet interval separately. With no work due, require zero
+recurring application writes after startup and drain. With an unchanged
+source, account for each necessary scheduling, observation or quota
+update and verify that it creates no redundant payload.
+
+#### Choose the record format
+
+Use **Parquet with Zstandard** for the first structured archive candidate.
+Keep SQLite for live transactions, queues, permissions and checkpoints.
+Retain the [version 1 handoff](PORTABLE-EVIDENCE.md). Preserve original
+responses, documents and media as byte-exact objects. Reference each by
+digest within its approved scope, even when several records share it.
+
+The [native trial](RESILIENCE.md#compare-completed-record-formats) used
+the same 4,000 synthetic mission records in each layout. These are medians
+of three short runs on the ARM64 laptop with Btrfs `compress=zstd:1`.
+Each run started with 8,405,349 bytes of expanded item rows. The comparison
+used gzip level 6, Zstandard level 3 and Arrow C++ 25.0.1 with one row
+group per Parquet file, statistics enabled and dictionary encoding off.
+
+| Rows per file, maximum | Files | gzip JSONL bytes | Zstandard JSONL bytes | Parquet Zstandard bytes | Parquet allocated bytes | Parquet Linux write bytes |
+|---:|---:|---:|---:|---:|---:|---:|
+| 64 | 63 | 436,775 | 382,172 | 1,400,106 | 1,544,192 | 10,244,096 |
+| 512 | 8 | 376,326 | 316,889 | 384,028 | 389,120 | 1,568,768 |
+| 1,000 | 4 | 371,363 | 317,078 | 312,649 | 327,680 | 933,888 |
+| 2,000 | 2 | 369,145 | 321,322 | 300,771 | 307,200 | 618,496 |
+| 4,000 | 1 | 367,954 | 323,233 | 266,583 | 270,336 | 434,176 |
+
+At one file, gzip allocated 368,640 bytes and incurred 532,480 bytes of
+Linux writes. Parquet reduced those figures by 26.7% and 18.5%. Batching
+alone cut the Parquet write charge by 95.8% from 63 files to one. The
+same change cut gzip charges from 9,146,368 to 532,480 bytes. These
+figures isolate final file creation. The running collector already
+batches records. Its separate median write charge during this import
+with concurrent work was 82,587,648 bytes. Do not apply the file savings
+to the entire service or to a Pi. The repeated structure of one dataset
+also makes a poor forecast for other sources.
+
+Before choosing defaults, verify the following on equivalent work.
+
+- Keep each sealed file within one producer, destination, schema and
+  approved disclosure scope. Bound rows, bytes, elapsed time and memory.
+  Keep small deliveries prompt. Compare compact Zstandard JSON Lines for
+  small batches and measure both direct writing and recipient-side packing.
+  Include temporary files and any second copy in total write costs.
+- Publish a versioned manifest last. Require an explicit schema and
+  exact reconstruction of missing fields, nulls, numbers, identifiers,
+  coordinates, relations, versions and provenance. Reject changed or
+  incomplete files. Preserve original handoff bytes wherever a receipt
+  commits to them. An archive must restore the complete approved evidence
+  before it can replace a local copy.
+- Use all three modes and three producers. Test short feeds, changing
+  articles, nested records, sealed studies and large originals. On each
+  target measure allocated space, total writes, CPU, peak memory and
+  lookup cost per verified version. Require byte-exact offline recovery,
+  unchanged delivery deadlines and no new mandatory runtime dependencies.
 
 ## How to measure the limit
 
