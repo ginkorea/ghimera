@@ -10,6 +10,7 @@
 #include "json.hpp"
 #include "language.hpp"
 #include "revisit.hpp"
+#include "record_contract.hpp"
 
 namespace ghn {
 
@@ -429,13 +430,6 @@ struct PublisherRunLimits {
     int max_discovery_requests, max_articles;
 };
 
-// How a source is treated beyond what its config says. The names stand here and nowhere else.
-struct SourceRules {
-    bool links_from_text = true;     // addresses written in a text are links too
-    bool public_paths_only = false;  // a row must point to one of the site's public paths
-    bool api_replay_only = false;    // its API is read from recorded answers, never asked
-};
-
 // Borrowed keys for exact state and authorization checks. A compatible
 // reader or an equivalent recipe cannot stand in for a different owner.
 struct SourceId {
@@ -470,7 +464,7 @@ struct Spec {
     SourceId source_id() const { return {record_source}; }
     WatchOwner owner() const { return {source_id(), watch_id}; }
 
-    SourceRules rules() const;
+    const RecordContract& output() const { return record_contract(record_source); }
     bool wants_ptt_origin_evidence() const;
 
     json::Value canonical_value;  // the defaulted model dump

@@ -1,0 +1,17 @@
+{
+  "news": "web_news",
+  "official": "official_media",
+  "stream": "bluesky",
+  "community": "reddit",
+  "video": "youtube",
+  "channel": "telegram",
+  "forum": "forum_web",
+  "activity": "first_alert",
+  "posts": "naver",
+  "messages": "discord",
+  "board": "ptt",
+  "outlet": "outlet_fetch",
+  "calendar": "calendar",
+  "ranking": "web_ranking",
+  "community_group": "subreddit"
+}

@@ -30,7 +30,11 @@ pkg_check_modules(MINIZIP REQUIRED IMPORTED_TARGET minizip)
 pkg_check_modules(OPENSSL REQUIRED IMPORTED_TARGET libcrypto)
 find_package(Threads REQUIRED)
 
+include(compatibility/labels.cmake)
+ghn_labels(records)
+
 add_library(ghn_core STATIC
+  src/record_contract.cpp
   src/json.cpp src/names.cpp src/util.cpp src/rx.cpp src/url.cpp src/schedule.cpp src/spec.cpp src/dates.cpp
   src/html.cpp src/publisher.cpp src/publisher_state.cpp src/sitemap.cpp src/index.cpp src/records.cpp src/api.cpp src/api_page.cpp src/bluesky.cpp src/bluesky_state.cpp src/youtube.cpp src/youtube_import.cpp src/telegram.cpp src/naver.cpp src/naver_comments.cpp src/naver_import.cpp src/first_alert.cpp src/first_alert_state.cpp src/state.cpp src/commit_group.cpp src/outbox_codec.cpp src/retained.cpp src/repack.cpp src/policy.cpp src/fetch.cpp src/pace.cpp src/forum.cpp src/forum_growth.cpp src/item.cpp
   src/sink.cpp src/media.cpp src/movement.cpp src/pageviews.cpp src/ranking.cpp src/sse.cpp src/runner.cpp src/runner_discovery.cpp src/reader.cpp src/picture_ability.cpp src/page_revisits.cpp
@@ -48,7 +52,7 @@ add_library(ghn_core STATIC
   src/run_steps.cpp src/run_vectors.cpp src/scoring.cpp src/judgment.cpp src/collect.cpp src/collect_scope.cpp src/references.cpp src/page_record.cpp
   src/research_records.cpp src/research_recipe.cpp src/research.cpp src/research_check.cpp src/research_command.cpp src/research_executor.cpp src/research_service.cpp src/result_archive.cpp src/source_rules.cpp src/profile_reader.cpp src/runner_pages.cpp src/question.cpp
   src/doc_tree.cpp src/docx.cpp src/pdf_layout.cpp src/page_models.cpp src/page_inference.cpp src/raster.cpp src/pdfium.cpp src/ocr.cpp src/document_helper.cpp src/documents.cpp src/document_command.cpp src/local_inputs.cpp src/vision.cpp src/page_transcriber.cpp src/picture_words.cpp src/picture_stage.cpp src/question_documents.cpp src/run_tools.cpp src/source_check.cpp)
-target_include_directories(ghn_core PUBLIC src)
+target_include_directories(ghn_core PUBLIC src "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(ghn_core PUBLIC PkgConfig::LIBXML2 PkgConfig::SQLITE3 PkgConfig::PCRE2 PkgConfig::ZLIB
   PkgConfig::OPENSSL PkgConfig::MINIZIP Threads::Threads ${CMAKE_DL_LIBS})
 

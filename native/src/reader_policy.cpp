@@ -1,4 +1,5 @@
 #include "reader_policy.hpp"
+#include "record_contract.hpp"
 
 #include <algorithm>
 
@@ -13,8 +14,7 @@
 namespace ghn {
 
 bool plain_article_source(const Spec& spec) {
-    return !spec.publisher_articles &&
-        (spec.record_source == "outlet_fetch" || spec.record_source == "official_media" || spec.record_source == "web_news");
+    return !spec.publisher_articles && spec.output().tracks_articles();
 }
 
 static bool wikimedia_watch(const Site& site) {
@@ -22,7 +22,7 @@ static bool wikimedia_watch(const Site& site) {
 }
 
 ReaderPolicy::ReaderPolicy(const Spec& spec, const Site& site)
-    : public_paths(spec.rules().public_paths_only), ranked(spec.record_source == "web_ranking"),
+    : public_paths(spec.output().public_paths()), ranked(!site.seeds.empty() && site.seeds.front().ranked_chart.has_value()),
       public_scope(public_paths || ranked || spec.publisher_articles || site.naver || site.elsewhere ||
                    site.first_alert || site.render_html),
       declared_agent(public_paths || wikimedia_watch(site) || (site.first_alert && site.first_alert->movement)),
@@ -64,7 +64,7 @@ bool item_access_refused(const Site& site, const std::string& url, const Respons
 }
 
 bool matches_legacy_item(const Spec& spec, const Extracted& ex, const EventRecord* event, const SeenItem& known) {
-    const bool matches_youtube = event && spec.record_source == "youtube" &&
+    const bool matches_youtube = event && spec.output().extension == RecordExtension::channel_feed &&
         (starts_with(known.content_sha256, "youtube-comment:") || starts_with(known.content_sha256, "youtube-video:")) &&
         (!event->item_id.empty() && known.content_sha256 == youtube_legacy_fingerprint(*event));
     const bool matches_bluesky = event && ex.method == "jetstream" &&

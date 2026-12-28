@@ -227,6 +227,37 @@ TEST(a_run_keeps_the_decisions_it_started_with) {
     CHECK_THROWS(DecisionBook({path}, false));
 }
 
+TEST(record_contracts_preserve_wire_names_and_publication_restrictions) {
+    const std::vector<std::string> prior = {
+        "web_news", "official_media", "bluesky", "reddit", "youtube", "telegram", "forum_web",
+        "first_alert", "naver", "discord", "ptt", "outlet_fetch", "calendar", "web_ranking"};
+    CHECK_EQ(record_contracts().size(), prior.size());
+    CHECK(item_sources().size() >= prior.size());
+    for (size_t i = 0; i < prior.size(); ++i) {
+        const auto& label = prior.at(i);
+        CHECK_EQ(item_sources().at(i), label);
+        const auto& rule = record_contract(label);
+        CHECK_EQ(rule.name, label);
+        CHECK_EQ(rule.public_paths(), label == "discord");
+        CHECK_EQ(rule.replay_only_api(), label == "discord");
+        CHECK_EQ(rule.links_from_text(), label != "ptt");
+        CHECK_EQ(rule.supports_restricted_origin(), label == "ptt");
+        CHECK_EQ(rule.queue == StandingQueue::disjoint_seeds, label == "ptt");
+        CHECK_EQ(rule.queue == StandingQueue::per_watch, label == "outlet_fetch");
+        CHECK_EQ(rule.published_articles(), label == "web_news" || label == "official_media");
+        CHECK_EQ(rule.refreshable, label == "web_news");
+        CHECK_EQ(rule.withdrawals == Withdrawal::stream, label == "bluesky");
+        CHECK_EQ(rule.withdrawals == Withdrawal::mapped_api, label == "discord");
+    }
+    CHECK_EQ(join(person_sources(), ","), "bluesky,reddit,youtube");
+    const auto& custom = record_contract("local_archive");
+    CHECK(custom.name.empty());
+    CHECK(custom.authors == AuthorScope::site);
+    CHECK(custom.extension == RecordExtension::none);
+    CHECK(custom.withdrawals == Withdrawal::none);
+    CHECK(!custom.published_articles() && !custom.refreshable && !custom.public_paths());
+}
+
 TEST(only_known_source_names_are_delivered_unless_asked) {
     Desk d;
     auto item = d.read(watch(site("a", kOverride)));

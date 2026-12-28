@@ -1,4 +1,5 @@
 #include "publisher_state.hpp"
+#include "record_contract.hpp"
 
 #include <algorithm>
 #include <climits>
@@ -79,8 +80,6 @@ json::Value write_version(const Version& version) {
     return value;
 }
 
-bool is_publisher_source(const std::string& name) { return name == "official_media" || name == "web_news"; }
-
 Snapshot load_snapshot(const std::vector<Spec>& recipes, const std::string& bytes) {
     require(!recipes.empty(), "supply the entire set of standing publisher recipes");
     Snapshot data;
@@ -100,7 +99,7 @@ Snapshot load_snapshot(const std::vector<Spec>& recipes, const std::string& byte
     std::map<std::string, std::string> digests;
     std::map<std::string, std::string> bare_hosts;
     for (const auto& spec : recipes) {
-        require(is_publisher_source(data.source) && spec.source_id() == SourceId{data.source} && spec.publisher_articles &&
+        require(record_contract(data.source).published_articles() && spec.source_id() == SourceId{data.source} && spec.publisher_articles &&
                 digests.emplace(spec.watch_id, spec.digest).second, "publisher recipes must share one source and have unique watch IDs");
         for (const auto& site : spec.sites) {
             const Route route{&spec, &site};

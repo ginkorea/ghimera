@@ -1,5 +1,6 @@
 #include "registry.hpp"
 #include "spec.hpp"
+#include "record_contract.hpp"
 #include "artifact_policy.hpp"
 
 #include <algorithm>
@@ -1406,15 +1407,8 @@ std::string canonical_bytes(const json::Value& canonical) {
     return json::dump(canonical, o);
 }
 
-SourceRules Spec::rules() const {
-    SourceRules rules;
-    if (record_source == "ptt") rules.links_from_text = false;
-    if (record_source == "discord") rules.public_paths_only = rules.api_replay_only = true;
-    return rules;
-}
-
 bool Spec::wants_ptt_origin_evidence() const {
-    return record_source == "ptt" && std::any_of(sites.begin(), sites.end(), [](const Site& site) {
+    return output().supports_restricted_origin() && std::any_of(sites.begin(), sites.end(), [](const Site& site) {
         return site.conversation && site.conversation->retain_origin_evidence;
     });
 }
@@ -1431,16 +1425,17 @@ Spec spec_from_value(const json::Value& raw, const std::string& path) {
     spec.record_source = m.str("record_source", "", true);
     static const Regex source("\\A[a-z][a-z0-9_]{0,40}\\Z");
     if (!source.search(spec.record_source)) refuse("spec.record_source", "is not [a-z][a-z0-9_]{0,40}");
+    const auto& output = spec.output();
     if (m.get("naver_max_items")) {
-        if (!v2 || spec.record_source != "naver") refuse("spec.naver_max_items", "requires a Naver watch/2 recipe");
+        if (!v2 || output.extension != RecordExtension::owner_posts) refuse("spec.naver_max_items", "requires a Naver watch/2 recipe");
         spec.naver_max_items = static_cast<int>(m.integer("naver_max_items", 0, 1, 1'000'000));
     }
     if (m.get("jetstream_shards")) {
-        if (!v2 || spec.record_source != "bluesky") refuse("spec.jetstream_shards", "requires a bluesky watch/2 recipe");
+        if (!v2 || output.extension != RecordExtension::change_stream) refuse("spec.jetstream_shards", "requires a bluesky watch/2 recipe");
         spec.jetstream_shards = m.boolean("jetstream_shards", false);
     }
     if (m.get("publisher_articles")) {
-        if (!v2 || (spec.record_source != "official_media" && spec.record_source != "web_news"))
+        if (!v2 || !output.published_articles())
             refuse("spec.publisher_articles", "requires an official_media or web_news watch/2 recipe");
         spec.publisher_articles = m.boolean("publisher_articles", false);
     }
@@ -1516,7 +1511,7 @@ Spec spec_from_value(const json::Value& raw, const std::string& path) {
                                           extraction_profiles, comment_profiles, site_out));
             const auto& configured = spec.sites.back();
             if (!ids.insert(configured.site_id).second) refuse("spec.sites", "site_id values repeat");
-            if (spec.record_source == "discord") {
+            if (output.public_paths()) {
                 if (!v2 || configured.terms_decision.empty() || configured.discord_public_paths.empty())
                     refuse("spec.sites", "Discord requires public page paths and a pinned terms decision");
                 for (const auto& path : configured.discord_public_paths)
@@ -1536,9 +1531,9 @@ Spec spec_from_value(const json::Value& raw, const std::string& path) {
             } else if (site.has("discord_public_paths") || configured.discord_messages) {
                 refuse("spec.sites", "Discord public paths and message mappings require the discord source");
             }
-            if (configured.naver && (spec.record_source != "naver" || !naver_kinds.insert(configured.naver->kind).second))
+            if (configured.naver && (output.extension != RecordExtension::owner_posts || !naver_kinds.insert(configured.naver->kind).second))
                 refuse("spec.sites", "use one site per native Naver content kind under source naver");
-            if (configured.first_alert && (spec.record_source != "first_alert" || sites->size() != 1))
+            if (configured.first_alert && (output.extension != RecordExtension::activity || sites->size() != 1))
                 refuse("spec.sites", "a First Alert provider uses a single site under source first_alert");
             if (spec.publisher_articles && (configured.conversation || configured.grounding || configured.media.capture ||
                                             !configured.item_id_pattern.empty()))
@@ -1547,7 +1542,7 @@ Spec spec_from_value(const json::Value& raw, const std::string& path) {
                                           !configured.seeds.front().jetstream->daily_cap))
                 refuse("spec.sites", "each Jetstream shard requires one seed and an independent daily cap");
             for (const auto& seed : configured.seeds) {
-                if ((spec.record_source == "web_ranking") != seed.ranked_chart.has_value())
+                if ((output.pages == PageContract::ranked_table) != seed.ranked_chart.has_value())
                     refuse("spec.sites.seeds", "ranked_html seeds use the web_ranking source");
                 if (seed.ranked_chart &&
                     (configured.seeds.size() != 1 || configured.hosts.size() != 1 ||
@@ -1556,7 +1551,7 @@ Spec spec_from_value(const json::Value& raw, const std::string& path) {
                      configured.grounding || configured.conversation || !configured.item_id_pattern.empty() ||
                      !configured.revisit_after_seconds.empty() || !configured.follow.empty() || !configured.paginate.empty()))
                     refuse("spec.sites", "ranked charts use one pinned HTTPS page with an exact host and a source decision");
-                if (spec.record_source == "discord") {
+                if (output.public_paths()) {
                     if (!configured.allows_discord_public_url(seed.url))
                         refuse("spec.sites.seeds", "Discord requires a seed within the approved public page paths");
                     if (configured.discord_messages && seed.kind != "item" && seed.kind != "list")
@@ -1569,17 +1564,17 @@ Spec spec_from_value(const json::Value& raw, const std::string& path) {
                         refuse("spec.sites.seeds", "Discord uses public HTML or unauthenticated structured replay");
                 }
                 if (seed.kind == "artifact") artifacts::check_site(spec, configured, seed);
-                if (seed.records && !seed.records->withdrawal_field.empty() && spec.record_source != "discord")
+                if (seed.records && !seed.records->withdrawal_field.empty() && output.withdrawals != Withdrawal::mapped_api)
                     refuse("spec.record_source", "the explicit API withdrawal mapping requires discord");
                 if (spec.publisher_articles && seed.kind != "list" && seed.kind != "feed" && seed.kind != "sitemap" && seed.kind != "item")
                     refuse("spec.sites", "publisher articles use list, feed, sitemap or item seeds");
                 if (seed.telegram) {
-                    if (telegram || spec.record_source != "telegram")
+                    if (telegram || output.extension != RecordExtension::channel_session)
                         refuse("spec.sites", "one Telegram session seed per telegram watch");
                     telegram = true;
                 }
                 if (seed.jetstream) {
-                    if (spec.record_source != "bluesky" || (jetstream && !spec.jetstream_shards))
+                    if (output.extension != RecordExtension::change_stream || (jetstream && !spec.jetstream_shards))
                         refuse("spec.sites", "multiple Jetstream shards require jetstream_shards = true on a bluesky watch");
                     jetstream = true;
                     if (seed.jetstream->daily_cap && !spec.jetstream_shards &&
@@ -1587,7 +1582,7 @@ Spec spec_from_value(const json::Value& raw, const std::string& path) {
                         refuse("spec.sites", "an independent Jetstream daily cap requires a dedicated watch");
                 }
                 if (!seed.youtube_atom) continue;
-                if (spec.record_source != "youtube")
+                if (output.extension != RecordExtension::channel_feed)
                     refuse("spec.record_source", "YouTube Atom publishes under the youtube source");
                 if (!youtube_channels.insert(seed.youtube_atom->channel_id).second)
                     refuse("spec.sites", "YouTube Atom channel IDs repeat");

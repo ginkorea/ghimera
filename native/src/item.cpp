@@ -1,4 +1,6 @@
 #include "item.hpp"
+#include "record_contract.hpp"
+#include "compat/records.hpp"
 
 #include <functional>
 #include <algorithm>
@@ -23,11 +25,9 @@ const std::vector<std::string> kItemFields = {
     "watch", "event", "grounding", "conversation", "context", "media_refs"};
 
 const std::vector<std::string>& item_sources() {
-    static const std::vector<std::string> s = {"web_news", "official_media", "bluesky", "reddit", "youtube",
-                                               "telegram", "forum_web", "first_alert", "naver", "discord", "ptt",
-                                               "outlet_fetch", "calendar", "web_ranking"};
     static const std::vector<std::string> all = [] {
-        auto list = s;
+        std::vector<std::string> list;
+        for (const auto& entry : record_contracts()) list.emplace_back(entry.name);
         list.insert(list.end(), names().official_sources.begin(), names().official_sources.end());
         return list;
     }();
@@ -58,8 +58,13 @@ bool person_ruling_given(const std::string& ruling) {
 }
 
 const std::vector<std::string>& person_sources() {
-    static const std::vector<std::string> s = {"bluesky", "reddit", "youtube"};
-    return s;
+    static const auto reviewed = [] {
+        std::vector<std::string> list;
+        for (const auto& entry : record_contracts())
+            if (entry.authors == AuthorScope::reviewed_platform) list.emplace_back(entry.name);
+        return list;
+    }();
+    return reviewed;
 }
 
 namespace {
@@ -202,8 +207,7 @@ static void validate_item(const json::Value& item, const std::string& schema, bo
             if (scope->as_string().find(':') != std::string::npos) refuse("author.scope", "has no ':'");
         one_of(a->find("kind"), {"person", "org", "media", "government", "bot", "unknown"}, "author.kind");
         for (const char* f : {"followers", "following", "posts_count"}) count(a->find(f), std::string("author.") + f);
-        bool platform_source = false;
-        for (const char* s : {"bluesky", "reddit", "youtube", "telegram"}) platform_source |= item.str("record_source") == s;
+        const bool platform_source = record_contract(source).authors != AuthorScope::site;
         if (!platform_source && (a->has("id") || a->has("handle")) && !a->has("scope"))
             refuse("author.scope", "names the site the account lives on whenever an account id or handle is given", "missing_field");
     }
@@ -219,7 +223,7 @@ static void validate_item(const json::Value& item, const std::string& schema, bo
         optional_text(c->find("id"), "community.id");
         optional_text(c->find("name"), "community.name");
         if (!c->has("id") && !c->has("name")) refuse("community", "names its id, its name or both");
-        one_of(c->find("kind"), {"group", "channel", "subreddit", "board", "page", "outlet"}, "community.kind");
+        one_of(c->find("kind"), {"group", "channel", compat::records::community_group, "board", "page", "outlet"}, "community.kind");
         check_url(c->find("url"), "community.url");
     }
     one_of(item.find("collected_via"), {"watchlist", "keyword", "replies", "comments"}, "collected_via");
@@ -250,8 +254,9 @@ static void validate_item(const json::Value& item, const std::string& schema, bo
         }
     }
     if (const auto* watch = item.find("watch"); watch && watch->str("change") == "withdrawn") {
-        const bool stream = item.str("record_source") == "bluesky" && watch->str("extraction") == "jetstream";
-        const bool message = item.str("record_source") == "discord" && watch->str("extraction") == "api";
+        const auto method = record_contract(source).withdrawals;
+        const bool stream = method == Withdrawal::stream && watch->str("extraction") == "jetstream";
+        const bool message = method == Withdrawal::mapped_api && watch->str("extraction") == "api";
         if (!(stream || message) || prov.str("collector") != "ghimera-native" || watch->str("watch_id").empty() ||
             item.str("url").empty() || item.str("published_at").empty())
             refuse("watch.change", "withdrawal requires a native message or stream deletion and a stable locator");

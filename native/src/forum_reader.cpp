@@ -208,7 +208,7 @@ void SourceReaders::emit_conversation(Run& run, const Site& site, const ForumAda
                                const Response& response, const Got& got, const IndexLink* index, int withheld_through) {
     const Spec& spec = run.spec;
     const ConversationRecipe& recipe = *site.conversation;
-    const bool retain_origin = spec.record_source == "ptt" && recipe.retain_origin_evidence &&
+    const bool retain_origin = spec.output().supports_restricted_origin() && recipe.retain_origin_evidence &&
                                engine_.options_.retain_origin_evidence;
     std::string charset;
     const bool described = site.thread.has_value();
@@ -522,7 +522,7 @@ void SourceReaders::emit_conversation(Run& run, const Site& site, const ForumAda
         for (const auto& post : snapshot) append_origin(thread_origin, post);
     if (thread_origin.size()) provider.set("ptt_origin", std::move(thread_origin));
     if (!rendered.is_null()) provider.set("render", rendered);
-    if (told.language_check.is_object() && spec.record_source != "ptt") provider.set("language_check", told.language_check);
+    if (told.language_check.is_object() && spec.output().links_from_text()) provider.set("language_check", told.language_check);
     if (!pages.sources.empty()) provider.set("pages_read", static_cast<long long>(pages.count));
     item.set("provider_record", std::move(provider));
     json::Value w = json::Value::object();

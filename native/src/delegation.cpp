@@ -33,7 +33,7 @@ Value validate(const profiles::Catalog& catalog, const std::string& name, const 
         refuse(m.where(), "the full original requires independent research_original approval");
     const bool channel = seed.youtube_atom && !seed.youtube_atom->enrichment && !seed.youtube_atom->comments;
     if (site.hosts.empty() || site.grounding || seed.elsewhere || site.render_html || site.media.capture ||
-        (seed.api && spec.rules().api_replay_only) || site.references || !site.read_linked.empty() ||
+        (seed.api && spec.output().replay_only_api()) || site.references || !site.read_linked.empty() ||
         !(seed.api || seed.jetstream || channel || seed.telegram || artifact || comments))
         refuse(m.where(), "select one fixed API, stream, channel feed, session channel or separate discussion endpoint "
                           "or approved artifact");

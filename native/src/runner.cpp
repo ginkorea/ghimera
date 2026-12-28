@@ -789,7 +789,7 @@ Got Runner::get_through(Run& run, const Site& site, const std::string& url, cons
             run.refuse(url, "redirect_out_of_scope", "redirect limit, scheme, or host scope");
             return {};
         }
-        if (!run.spec.rules().public_paths_only && !site.stop.empty()) {
+        if (!run.spec.output().public_paths() && !site.stop.empty()) {
             const auto destination = run.spec.publisher_articles ? publisher_url(target) : target;
             const auto archive_upgrade = [&] {
                 if (!index_archive) return false;
@@ -1387,7 +1387,7 @@ void Runner::site(Run& run, const Site& site) {
             }
         } else if (known && !continuing_comments && !document_refresh && !discord_refresh && !publisher_link_refresh && !plain_link_refresh &&
                    !site.media.capture && !site.render_html && !discovery_refresh &&
-                   (!spec.rules().public_paths_only || discord_has_validator(state_, spec, key, fetch_url, *known)) &&
+                   (!spec.output().public_paths() || discord_has_validator(state_, spec, key, fetch_url, *known)) &&
                    (!spec.publisher_articles || publisher_discovery.str("validator_binding") == binding)) {
             if (!known->etag.empty()) headers.emplace_back("If-None-Match", known->etag);
             if (!known->last_modified.empty()) headers.emplace_back("If-Modified-Since", known->last_modified);
@@ -1412,7 +1412,7 @@ void Runner::site(Run& run, const Site& site) {
         if (!got.ok) { complete = false; continue; }
         // Forum reads are unconditional. An incomplete response must leave the saved prefix and revisit due.
         if (got.response.status == 304 && known && !forum && !continuing_comments && !publisher_link_refresh && !discord_refresh && !discovery_refresh &&
-            ((!site.adaptive_revisit && !plain_articles && !spec.publisher_articles && !spec.rules().public_paths_only) ||
+            ((!site.adaptive_revisit && !plain_articles && !spec.publisher_articles && !spec.output().public_paths()) ||
              (!headers.empty() && !got.response.truncated && direct_response(got.response, fetch_url)))) {
             state_.touch_item(spec.watch_id, key, pacer_.now(), revisit);
             finish_lead();
@@ -1422,7 +1422,7 @@ void Runner::site(Run& run, const Site& site) {
             continue;
         }
         if (got.response.status != 200 ||
-            ((site.adaptive_revisit || forum || spec.publisher_articles || site.publisher_comments || spec.rules().public_paths_only || index || watch_lead ||
+            ((site.adaptive_revisit || forum || spec.publisher_articles || site.publisher_comments || spec.output().public_paths() || index || watch_lead ||
               discovery_refresh || plain_link_refresh) &&
              got.response.truncated)) {
             if (got.response.status == 404 || got.response.status == 410) {
@@ -1563,7 +1563,7 @@ void Runner::emit_page(Run& run, const Site& site, const std::string& key, const
         extracted.language_source = !site.extraction.language.empty() ? "declared" :
             !bcp47(extracted.language).empty() ? "detected" : "undetermined";
         extracted.method = "document_worker";
-        if (run.spec.rules().links_from_text) append_worker_links(extracted, result);
+        if (run.spec.output().links_from_text()) append_worker_links(extracted, result);
         return *evidence;
     };
     if (!document && !publisher_pdf(response.body, response.content_type())) {
@@ -1702,7 +1702,7 @@ void Runner::emit_page(Run& run, const Site& site, const std::string& key, const
             result = options_.documents->pdf_text(response.body, options_.cancelled);
         } else throw std::runtime_error("publisher PDF requires --documents with PDFium or a publisher_pdf worker");
         article.body = result.str("text");
-        if (run.spec.rules().links_from_text) append_worker_links(article, result);
+        if (run.spec.output().links_from_text()) append_worker_links(article, result);
         article.title = result.str("title", title);
         article.language = result.str("language", site.extraction.language);
         article.language_source = article.language.empty() ? "undetermined" : "declared";
@@ -1882,7 +1882,7 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
                 ex.method = "pdf";
                 if (!ex.published) ex.published = parse_date(py_prefix(ex.body, 2000), site.extraction.timezone);
             }
-            if (spec.rules().links_from_text) append_worker_links(ex, result);
+            if (spec.output().links_from_text()) append_worker_links(ex, result);
         } catch (const std::exception& e) {
             run.refuse(url, "worker_failed", e.what());
         }
@@ -1900,7 +1900,7 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
                     if (!ex.published)
                         ex.published = parse_date(py_prefix(ex.body, 2000), site.extraction.timezone);
                 }
-                if (spec.rules().links_from_text) append_worker_links(ex, result);
+                if (spec.output().links_from_text()) append_worker_links(ex, result);
             }
         } catch (const std::exception& e) {
             run.refuse(url, "worker_failed", e.what());
@@ -1912,7 +1912,7 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
     }
     std::erase_if(ex.links, [](const auto& link) { return !is_authored_http_url(link); });
     // The extracted and redacted body is the source of literal links.
-    if (spec.rules().links_from_text && (!event || event->provider.has("render") || event->provider.has("document_parse") || spec.publisher_articles ||
+    if (spec.output().links_from_text() && (!event || event->provider.has("render") || event->provider.has("document_parse") || spec.publisher_articles ||
                                         ex.method == "api" || ex.method == "records"))
         append_http_links(ex.links, plain_http_links(ex.body), static_cast<size_t>(site.extraction.max_links ? site.extraction.max_links : 200));
     std::string published_at = ex.published ? ex.published->iso : "";
@@ -1953,7 +1953,7 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
         version_digest = known->content_sha256;
     const bool rendered_publisher = spec.publisher_articles && event && event->provider.has("render");
     // HTTP validators describe the source bytes. Keep the next raw read unconditional if rendering is disabled.
-    const bool discord_summary = spec.rules().public_paths_only && !event;
+    const bool discord_summary = spec.output().public_paths() && !event;
     const bool defer_validators = rendered_publisher || (event && event->defer_validators) ||
         (discord_summary && !direct_response(response, url));
     std::string etag = defer_validators ? "" : response.header("etag");
@@ -2075,7 +2075,7 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
     item.set("text", ex.body);
     item.set("language", bcp47(ex.language));
     item.set("published_at", published_at);
-    if (!spec.rules().public_paths_only && !ex.author.empty()) {
+    if (!spec.output().public_paths() && !ex.author.empty()) {
         json::Value a = json::Value::object();
         a.set("name", ex.author);
         item.set("author", a);
@@ -2084,7 +2084,7 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
     if (event && !event->thread.is_null()) item.set("thread", event->thread);
     json::Value community = json::Value::object();
     community.set("id", site.site_id);
-    community.set("kind", spec.rules().public_paths_only ? "channel" : "outlet");
+    community.set("kind", spec.output().public_paths() ? "channel" : "outlet");
     if (event && !event->community.is_null()) community = event->community;
     item.set("community", community);
     if (event && !event->media.is_null()) item.set("media", event->media);
@@ -2109,7 +2109,7 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
     if (event && event->provider.is_object())
         for (const auto& [name, value] : event->provider.members()) provider.set(name, value);
     if (ex.reading.is_object()) provider.set("reading", ex.reading);
-    if (ex.language_check.is_object() && !withdrawn && spec.rules().links_from_text) provider.set("language_check", ex.language_check);
+    if (ex.language_check.is_object() && !withdrawn && spec.output().links_from_text()) provider.set("language_check", ex.language_check);
     if (duplicates.size()) provider.set("duplicates", std::move(duplicates));
     auto pictures = json::Value::array();
     for (const auto& position : ex.media) if (position.about.is_object()) pictures.push(position.about);

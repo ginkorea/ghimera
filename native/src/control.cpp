@@ -10,6 +10,7 @@
 #include "research_service.hpp"
 #include "triggers.hpp"
 #include "record_json.hpp"
+#include "record_contract.hpp"
 
 #include <poll.h>
 #include <sys/eventfd.h>
@@ -281,7 +282,7 @@ bool native_stream_watch(const Spec& spec) {
 }
 
 bool single_site_http(const Spec& spec) {
-    if (spec.sites.size() != 1 || spec.publisher_articles || spec.record_source == "youtube") return false;
+    if (spec.sites.size() != 1 || spec.publisher_articles || spec.output().extension == RecordExtension::channel_feed) return false;
     const auto& site = spec.sites.front();
     if (site.render_html || !site.document_config_sha256.empty() || site.grounding || site.conversation || site.naver || site.first_alert ||
         site.media.capture || !site.cookies.empty() || !site.session_headers.empty() || site.attended_browser || site.via_tor ||
@@ -336,7 +337,7 @@ MissionLeadScope mission_lead_scope(const Spec& spec, const std::string& site_id
     if (site == spec.sites.end() || !standard_port || parsed.netloc.find('@') != std::string::npos ||
         (parsed.scheme != "https" && parsed.scheme != "http"))
         return {nullptr, "lead_out_of_scope"};
-    if (spec.record_source == "discord") {
+    if (spec.output().public_paths()) {
         if (!site->allows_discord_public_url(url)) return {nullptr, "lead_out_of_scope"};
     } else if (!site->stop.empty()) {
         const auto target = spec.publisher_articles ? publisher_url(url) : url_defrag(url);
@@ -344,7 +345,7 @@ MissionLeadScope mission_lead_scope(const Spec& spec, const std::string& site_id
                 return Regex(pattern).search(target).has_value();
             })) return {nullptr, "lead_out_of_scope"};
     }
-    if (spec.record_source == "web_ranking" && url != site->seeds.front().url)
+    if (!site->seeds.empty() && site->seeds.front().ranked_chart && url != site->seeds.front().url)
         return {nullptr, "lead_out_of_scope"};
     return {&*site, nullptr};
 }
@@ -356,7 +357,7 @@ bool standing_revision_allowed(const Spec& previous_spec, const Spec& spec) {
         return false;
     auto prior_sites = *previous_spec.canonical_value.find("sites");
     auto revised_sites = *spec.canonical_value.find("sites");
-    if (spec.record_source == "naver" && prior_sites.size() == revised_sites.size()) {
+    if (prior_sites.size() == revised_sites.size()) {
         for (size_t index = 0; index < spec.sites.size(); ++index) {
             auto& before = prior_sites.as_array()[index];
             auto& after = revised_sites.as_array()[index];
@@ -391,7 +392,7 @@ const char* recipe_capability_refusal(const Spec& spec, const Value& capabilitie
     if (!mission && spec.wants_ptt_origin_evidence() && !flag(capabilities, "standing_ptt_origin_evidence"))
         return "recipe_requires_ptt_origin_evidence";
     const bool media = flag(capabilities, "watch_media") || (mission && flag(capabilities, "mission_media_admissions"));
-    const bool live_discord = spec.record_source == "discord" && !flag(capabilities, "discord_structured_replay");
+    const bool live_discord = spec.output().replay_only_api() && !flag(capabilities, "discord_structured_replay");
     for (const auto& site : spec.sites) {
         if (site.grounding && !flag(capabilities, "grounding")) return "recipe_requires_grounding_worker";
         if (site.dynamic && !flag(capabilities, "dynamic")) return "recipe_requires_native_browser";
@@ -1589,7 +1590,7 @@ Value Control::publisher_refresh(Value collection, const Value& body, bool previ
         if (field(body, "expected_revision") != desired) throw BadRequest(409, "revision_conflict");
         auto previous = fetch("revision:" + config_id, desired);
         auto base = spec_from_value(*previous.find("spec"));
-        if (base.record_source != "web_news" || !base.publisher_articles || !allowed(base))
+        if (!base.output().refreshable || !base.publisher_articles || !allowed(base))
             throw BadRequest(409, "publisher_refresh_requires_web_news");
 
         const auto recipe = field(body, "recipe");
@@ -2238,10 +2239,10 @@ void Control::prepare(Value collection, Value record, std::optional<Work>& slot,
     const bool allows_parallel_http = private_acquisition(collection, record) ||
         (!delivery_only && standing && native_stream_watch(spec));
     const bool ordinary_http = standing && !delivery_only && standing_http_batch(spec);
-    const bool shares_outlet_queue = ordinary_http && source == "outlet_fetch" &&
+    const bool shares_outlet_queue = ordinary_http && spec.output().queue == StandingQueue::per_watch &&
         flag(capabilities, "parallel_outlet_standing");
     std::optional<PttStandingScope> ptt_scope;
-    if (ordinary_http && source == "ptt" && flag(capabilities, "parallel_ptt_standing"))
+    if (ordinary_http && spec.output().queue == StandingQueue::disjoint_seeds && flag(capabilities, "parallel_ptt_standing"))
         ptt_scope = ptt_standing_scope(spec);
     auto cancel = std::make_shared<std::atomic<bool>>(false);
     auto stopped_for_restart = checkpoint_standing_on_stop && standing && !delivery_only ?
@@ -2639,7 +2640,7 @@ void Control::tick(bool stopping) {
                     int same_source = 0;
                     bool can_share = ordinary_http;
                     std::optional<PttStandingScope> ptt_scope;
-                    if (ordinary_http && spec.record_source == "ptt" && flag(capabilities, "parallel_ptt_standing"))
+                    if (ordinary_http && spec.output().queue == StandingQueue::disjoint_seeds && flag(capabilities, "parallel_ptt_standing"))
                         ptt_scope = ptt_standing_scope(spec);
                     for (const auto* slot : {&work, &standing_work, &extra_standing_work}) {
                         if (!*slot || !(*slot)->standing || (*slot)->source != spec.record_source) continue;

@@ -909,15 +909,15 @@ struct Core {
         sc.daily_cap = opt.daily_cap;
         sc.person_ruling = opt.person_ruling;
         sc.raw_store = opt.raw_store || spec.publisher_articles;
-        sc.ptt_origin_spool = private_collection.empty() && spec.record_source == "ptt" && opt.ptt_origin_spool;
+        sc.ptt_origin_spool = private_collection.empty() && spec.output().supports_restricted_origin() && opt.ptt_origin_spool;
         sc.state_dir = opt.state;
         const bool periodic_spool = opt.local_spool() && opt.parallel_standing_sources && resumable &&
                                     private_collection.empty() && watch_request_max_items == 0;
         // All controller runs commit the receipt with the outbox acknowledgement.
         if (resumable) sc.standing_run_id = run_id;
         if (periodic_spool) {
-            sc.shared_standing_queue = !delegation_request && ((opt.parallel_outlet_standing() && spec.record_source == "outlet_fetch") ||
-                                       (opt.parallel_ptt_standing && spec.record_source == "ptt"));
+            sc.shared_standing_queue = !delegation_request && ((opt.parallel_outlet_standing() && spec.output().queue == StandingQueue::per_watch) ||
+                                       (opt.parallel_ptt_standing && spec.output().queue == StandingQueue::disjoint_seeds));
         }
         if (!resumable) sc.shared_standing_queue = true;  // `run` and `serve` read watches of one source together
         if (opt.reload_decisions)
@@ -1679,7 +1679,7 @@ json::Value inspect_saved_collections(State& state, const Options& o, const json
                     check.set("watch_id", spec.watch_id);
                     check.set("record_source", spec.record_source);
                     check.set("spec_sha256", spec.digest);
-                    check.set("protected_destination_required", standing_output && spec.record_source == "ptt" &&
+                    check.set("protected_destination_required", standing_output && spec.output().supports_restricted_origin() &&
                               (o.raw_store || spec.wants_ptt_origin_evidence()));
                     check.set("reason", reason ? json::Value(reason) : json::Value());
                     check.set("seed_refusals", std::move(routes.seed_refusals));
@@ -1791,7 +1791,7 @@ int cmd_preflight(const Options& o) {
             row.set("record_source", spec.record_source);
             row.set("spec_sha256", spec.digest);
             row.set("sites", spec.sites.size());
-            row.set("protected_destination_required", spec.record_source == "ptt" &&
+            row.set("protected_destination_required", spec.output().supports_restricted_origin() &&
                     (o.raw_store || spec.wants_ptt_origin_evidence()));
             row.set("standing_refusal", standing ? json::Value(standing) : json::Value());
             row.set("mission_refusal", mission ? json::Value(mission) : json::Value());

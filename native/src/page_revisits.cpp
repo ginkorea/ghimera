@@ -22,7 +22,7 @@ PageRevisits::PageRevisits(Visit& visit, bool forum, const std::vector<State::Pu
     : visit_(visit), schedule_(visit.site.revisit_after_seconds) {
     if (visit.site.adaptive_revisit || !visit.site.revisit_after_seconds.empty() || visit.spec.publisher_articles)
         for (const auto& c : candidates) listed_.insert(std::get<0>(c));
-    if (forum && visit.spec.record_source == "ptt" && !visit.site.revisit_after_seconds.empty()) {
+    if (forum && visit.spec.output().pages == PageContract::board && !visit.site.revisit_after_seconds.empty()) {
         retry_scope_ = "ptt_revisit_retry:" + visit.spec.watch_id;
         retry_seconds_ = visit.site.revisit_after_seconds.front();
     }

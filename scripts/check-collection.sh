@@ -34,7 +34,7 @@ sh -n native/tests/guest/init
 "$python" -m ruff check "${modules[@]}"
 "$python" -m ruff format --check "${modules[@]}"
 "$python" -m ruff check --select F,I native/tests/test_{control,records_python,service_command,golive_api,watch_command}.py
-"$formatter" --dry-run --Werror native/src/{coverage,site_discovery,page_collector,profile_reader,run_reports}.{cpp,hpp} \
+"$formatter" --dry-run --Werror native/src/{record_contract,coverage,site_discovery,page_collector,profile_reader,run_reports}.{cpp,hpp} \
     native/src/{discovery_links,discovery_frontier,extraction_review,api_page,dynamic}.{cpp,hpp} native/src/runner_discovery.cpp \
     native/src/gzip_stream.hpp native/src/{compaction,retained,repack,outbox_codec}.{cpp,hpp} native/src/commit_group.cpp native/src/research_executor.cpp native/src/deployment.{cpp,hpp} native/src/publication_*.{cpp,hpp} native/tests/test_publication.cpp \
     native/src/{delegation,delegated_evidence,delegated_jobs}.{cpp,hpp} \

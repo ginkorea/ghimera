@@ -104,7 +104,7 @@ void DocumentReader::read(Visit& visit, const Seed& seed) {
         if (kept >= site.max_items_per_run) {
             const auto published = event->published ? event->published->iso : "";
             auto authored = event->links;
-            if (spec.rules().links_from_text) append_http_links(authored, plain_http_links(event->body), 200);
+            if (spec.output().links_from_text()) append_http_links(authored, plain_http_links(event->body), 200);
             auto links = json::Value::array();
             for (const auto& link : authored) links.push(link);
             if (attachments || !known || known->url != event->url ||
@@ -125,7 +125,7 @@ void ApiReader::read(Visit& visit, const Seed& seed) {
     const auto& [spec, site, state] = std::tie(visit.spec, visit.site, visit.state);
     const auto& api = *seed.api;
     const auto& mapping = *seed.records;
-    if (spec.rules().api_replay_only && !visit.replaying()) {
+    if (spec.output().replay_only_api() && !visit.replaying()) {
         visit.refuse(seed.url, spec.record_source + "_structured_replay_only");
         return;
     }
@@ -252,7 +252,7 @@ void ApiReader::read(Visit& visit, const Seed& seed) {
                 event->provider.set("api_record_key", event->key);
                 event->provider.set("api_row", static_cast<long long>(offset));
             }
-            if (spec.rules().public_paths_only && !site.allows_discord_public_url(event->url)) {
+            if (spec.output().public_paths() && !site.allows_discord_public_url(event->url)) {
                 visit.refuse(seed.url, spec.record_source + "_public_page_out_of_scope");
                 continue;
             }

@@ -89,7 +89,7 @@ Runner::candidates(Run& run, const Site& site, std::vector<std::function<void()>
     const Spec& spec = run.spec;
     const PageCollector collector(spec, site, *pages_);
     const PageNavigation navigation(site);
-    const bool bind_discovery_validators = spec.publisher_articles || spec.rules().public_paths_only;
+    const bool bind_discovery_validators = spec.publisher_articles || spec.output().public_paths();
     std::vector<std::tuple<std::string, std::string, std::string>> found;
     std::map<std::string, size_t> found_urls;
     using Q = DiscoveryPage;
@@ -187,9 +187,9 @@ Runner::candidates(Run& run, const Site& site, std::vector<std::function<void()>
         if (durable_discovery) {
             page_key = "watch discovery " + spec.watch_id + " " + site.site_id + " " + q.url;
         } else if (bind_discovery_validators || !site.document_config_sha256.empty()) {
-            const auto prefix = spec.publisher_articles          ? "publisher:"
-                                : spec.rules().public_paths_only ? "discord:"
-                                                                 : "document:";
+            const auto prefix = spec.publisher_articles        ? "publisher:"
+                                : spec.output().public_paths() ? "discord:"
+                                                               : "document:";
             const auto kind = bind_discovery_validators ? " discovery " : " ";
             page_key = prefix + spec.watch_id + ":" + site.site_id + kind + q.url;
         }

@@ -108,7 +108,7 @@ void check_site(const Spec& spec, const Site& site, const Seed& seed) {
     if (seed.artifact.has("size") &&
         std::min(seed.artifact.integer("chunk_bytes"), seed.artifact.integer("size")) > spec.max_body_bytes)
         refuse("site.artifact", "chunk exceeds the response limit");
-    if (spec.publisher_articles || spec.rules().public_paths_only || site.seeds.size() != 1 ||
+    if (spec.publisher_articles || spec.output().public_paths() || site.seeds.size() != 1 ||
         !site.allows(url_host(seed.url)) || site.render_html || site.grounding || site.thread ||
         site.attended_browser || site.references || !site.read_linked.empty() || !site.follow.empty() ||
         !site.paginate.empty() || !site.stop.empty() || !site.cookies.empty() || !site.session_headers.empty())
