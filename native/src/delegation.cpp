@@ -28,6 +28,7 @@ Value validate(const profiles::Catalog& catalog, const std::string& name, const 
     const auto& site = spec.sites.front();
     const auto& seed = site.seeds.front();
     const bool comments = seed.kind == "item" && site.thread && !site.thread->comments_url.empty();
+    const bool owner_pages = site.owner_post && site.owner_post->pages() && seed.kind == "owner_post";
     const bool messages = site.public_pages == PublicPages::archive && site.message_rows && seed.kind == "item";
     const bool artifact = seed.kind == "artifact" && seed.artifact.find("research_original")->as_bool();
     if (seed.kind == "artifact" && !artifact)
@@ -35,9 +36,9 @@ Value validate(const profiles::Catalog& catalog, const std::string& name, const 
     const bool channel = seed.youtube_atom && !seed.youtube_atom->enrichment && !seed.youtube_atom->comments;
     if (site.hosts.empty() || site.grounding || seed.elsewhere || site.render_html || site.media.capture ||
         (seed.api && spec.output().replay_only_api()) || site.references || !site.read_linked.empty() ||
-        !(seed.api || seed.jetstream || channel || seed.telegram || artifact || comments || messages))
+        !(seed.api || seed.jetstream || channel || seed.telegram || artifact || comments || messages || owner_pages))
         refuse(m.where(), "select one fixed API, stream, channel feed, session channel or separate discussion endpoint "
-                          "or approved archive");
+                          "or approved archive or owner-post page");
     if (m.boolean("enabled", false) && (!target.enabled || !caller.enabled))
         refuse(m.where(), "disable delegation before retiring a profile");
     m.str("approval", "");

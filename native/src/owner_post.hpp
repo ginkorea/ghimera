@@ -5,6 +5,7 @@
 
 namespace ghn {
 
+struct Response;
 struct OwnerPostLead {
     std::string owner, post, route, query, title, snippet, published, club;
     std::string key(const OwnerPostRecipe& recipe) const;
@@ -27,9 +28,8 @@ std::optional<OwnerPostLead> owner_post_lead(const json::Value& saved);
 std::vector<std::string> owner_post_linked_blogs(const OwnerPostRecipe& recipe, const std::vector<std::string>& links);
 OwnerPostDiscovery owner_post_discovery(const OwnerPostRecipe& recipe, const Seed& seed, const std::string& body);
 std::string owner_post_club_id(const std::string& body);
-std::optional<OwnerPostObservation> owner_post_observation(const OwnerPostRecipe& recipe, const OwnerPostLead& lead,
-                                                           const std::string& body, const std::string& final_url,
-                                                           int status);
+std::optional<OwnerPostObservation> owner_post_observation(const Site& site, const OwnerPostLead& lead,
+                                                           const Response& response, std::string& charset);
 std::string owner_post_reaction_query(const OwnerPostRecipe& recipe, const std::vector<std::string>& ids);
 std::string owner_post_reaction_id(const OwnerPostRecipe& recipe, const OwnerPostLead& lead);
 json::Value owner_post_reactions(const std::string& body);

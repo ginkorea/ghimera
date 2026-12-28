@@ -1125,7 +1125,7 @@ json::Value collection_capabilities(const Options& o, bool text_streams, const W
     capabilities.set("configurations", json::Array{"ghimera.watch/1", "ghimera.watch/2"});
     capabilities.set("modes", json::Array{"mission", "standing"});
     json::Array seeds{"item", "feed", "list", "sitemap", "records", "index", "api", "youtube_atom",
-                      compat::posts::search, compat::posts::rss, compat::posts::section, "first_alert", "ranked_html"};
+                      compat::posts::search, compat::posts::rss, compat::posts::section, "first_alert", "ranked_html", "owner_post"};
     if (text_streams) seeds.emplace_back("jetstream");
     const bool telegram = o.replay.empty() && worker && worker->supports("telegram_poll");
     if (telegram) seeds.emplace_back("telegram");
@@ -1196,6 +1196,7 @@ json::Value collection_capabilities(const Options& o, bool text_streams, const W
     capabilities.set("publisher_render_html", renders);
     capabilities.set("list_query_pagination", true);
     capabilities.set("publisher_run_limits", true);
+    capabilities.set("owner_post", true);
     capabilities.set(compat::posts::field, true);
     capabilities.set(compat::posts::comments, true);
     capabilities.set("first_alert_http", true);

@@ -39,6 +39,7 @@ constexpr Reader readers[] = {
     {"youtube_atom", rows, dedicated, make<ProtocolReader<&Visit::video_channel>>},
     {"jetstream", stream, dedicated, make<ProtocolReader<&Visit::stream>>},
     {"telegram", channel, dedicated, make<ProtocolReader<&Visit::channel>>},
+    {"owner_post", pages, site, make<ProtocolReader<&Visit::owner_post>>},
     {compat::posts::search, pages, site, make<ProtocolReader<&Visit::owner_post>>},
     {compat::posts::rss, pages, site, make<ProtocolReader<&Visit::owner_post>>},
     {compat::posts::section, pages, site, make<ProtocolReader<&Visit::owner_post>>},

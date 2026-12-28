@@ -828,7 +828,7 @@ std::string html_barrier(const std::string& content_type, const std::string& con
 
 Extracted extract_item(const std::string& body, const std::string& content_type_header, const std::string& url,
                        const std::string& link_text, const std::string& date_hint, const Extraction& x,
-                       const MediaRecipe* media, const FieldMemory* memory) {
+                       const MediaRecipe* media, const FieldMemory* memory, std::string* charset) {
     const std::string& zone = x.timezone;
     std::string content_type = ascii_lower(py_strip(split(content_type_header, ';')[0]));
     Extracted e;
@@ -848,6 +848,7 @@ Extracted extract_item(const std::string& body, const std::string& content_type_
     std::string encoding;
     const auto page = decode_body(cut ? body.substr(0, static_cast<size_t>(x.max_input_bytes)) : body, content_type_header,
                                   &encoding, x.default_encoding);
+    if (charset) *charset = encoding;
     HtmlDoc doc(page);
     const auto date = [&](const std::string& text) { return parse_date(x.all_date_forms ? utf8_nfkc(text) : text, zone); };
     auto fields = json::Value::object();

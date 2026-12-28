@@ -1118,7 +1118,7 @@ def profile_demo(f, server, base):
 
 
 @contextlib.contextmanager
-def research_fixture(binary, *, research_jobs=10):
+def research_fixture(binary, *, research_jobs=10, research_pages=None):
     golden = json.loads((Path(__file__).parent / "fixtures/research_golden.json").read_text())["runs"]
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Models)
     server.hold, server.waiting = None, threading.Event()
@@ -1127,6 +1127,8 @@ def research_fixture(binary, *, research_jobs=10):
         base = f"http://127.0.0.1:{server.server_port}"
         plan = dict(golden[0]["recipe"], **{key: golden[1]["recipe"][key] for key in ("continuation", "research_recovery", "source_work")})
         (f.root / "runs").mkdir(mode=0o700)
+        if research_pages is not None:
+            plan["research"]["max_pages_per_round"] = research_pages
         plan["research"]["allowed_ports"].append(server.server_port)
         plan["research"]["content_types"].append("application/rss+xml")
         plan["source_feeds"] = json.loads((Path(__file__).parent / "fixtures/source_feeds.json").read_text())[0]["policy"]

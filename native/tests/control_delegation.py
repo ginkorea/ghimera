@@ -532,6 +532,52 @@ def discussion(f, rule):
     )
 
 
+def owner_pages(f, rule):
+    host = "gallery.example.test"
+    decision(f, "outlet_fetch", host, "journal", "obey")
+    origin = "https://" + host
+    response(
+        f,
+        origin + "/section",
+        f'<a href="{origin}/entry/author/71">Edition</a>',
+        "text/html",
+    )
+    response(
+        f,
+        origin + "/entry/author/71",
+        "<h1>Report</h1><span class='writer'>Ada</span><time>2026-01-01T01:00:00Z</time>"
+        "<p>Advertisement</p><main>Original source material</main>",
+        "text/html",
+    )
+    response(
+        f,
+        origin + "/replies/author/71",
+        json.dumps(dict(data=[dict(id="r", text="Response", at="2026-01-01T02:00:00Z")])),
+    )
+    rule.update(max_requests=4, max_units=4)
+    address = origin + "/entry/{owner}/{post}"
+    return "outlet_fetch", dict(
+        hosts=[host],
+        seeds=[dict(kind="owner_post", url=origin + "/section")],
+        extraction=dict(
+            title=["h1"], author=[".writer"], published=["time"], body=["main"], language="en"
+        ),
+        owner_post=dict(
+            lead_pattern=r"https://gallery[.]example[.]test/entry/(?<owner>[a-z]+)/(?<post>[0-9]+)",
+            public_url=address,
+            article_url=address,
+            author_scope=host,
+            comments=dict(
+                list_url=origin + "/replies/{owner}/{post}",
+                rows="data",
+                id="id",
+                body="text",
+                published="at",
+            ),
+        ),
+    )
+
+
 def message_rows(f, rule):
     host = "bulletin.example.test"
     decision(f, "forum_web", host, "bulletin", "obey")
@@ -764,6 +810,15 @@ def check_inventory(fixture, rows):
         posts = {r["text"]: r["thread"] for r in rows if r["watch"]["item_kind"] == "forum_post"}
         assert set(posts) == set(INVENTORY["comments"]["eligible"])
         assert posts["reply"]["parent_id"] == posts["root"]["post_id"]
+    if fixture is owner_pages:
+        records = {row["item_id"]: row for row in rows}
+        assert set(records) == {"page.port/author/71", "page.port/author/71/comment/r"}
+        post = records["page.port/author/71"]
+        comment = records["page.port/author/71/comment/r"]
+        assert post["text"] == "Original source material" and post["title"] == "Report"
+        assert post["author"]["name"] == "Ada" and comment["text"] == "Response"
+        assert comment["thread"]["parent_id"] == post["item_id"]
+        assert all(row["language"] == "en" and row["watch"]["body_sha256"] for row in rows)
     if fixture is message_rows:
         by_id = {r["provider_record"]["public_message_id"]: r for r in rows}
         assert set(by_id) == {"root", "reply"}
@@ -791,9 +846,10 @@ def read_items(folder):
 
 
 def dedicated(binary, fixture):
-    with research_fixture(binary) as (f, server, base):
+    pages = 5 if fixture is owner_pages else 4
+    with research_fixture(binary, research_pages=pages) as (f, server, base):
         catalog, file, options = setup(f, server, base)
-        catalog["profiles"]["study"]["limits"]["max_pages_per_round"] = 4
+        catalog["profiles"]["study"]["limits"]["max_pages_per_round"] = pages
         if fixture is channel:
             catalog["profiles"]["study"]["delegation"] = "notices"
         rule = catalog["delegations"]["notices"]
@@ -824,7 +880,7 @@ def dedicated(binary, fixture):
 
             # Start a public archive on a cold robots cache. The approval pays for
             # the policy read plus each page, independently of later watches.
-            if fixture is not message_rows:
+            if fixture not in (message_rows, owner_pages):
                 watch = launch("monitor")
                 mission = launch("collect")
             if fixture is channel:
@@ -834,13 +890,14 @@ def dedicated(binary, fixture):
             rows = [row["item"] for row in evidence["records"]]
             assert len(rows) == (4 if fixture is stream else 2)
             check_inventory(fixture, rows)
-            if fixture in (discussion, session, message_rows):
+            if fixture in (discussion, session, message_rows, owner_pages):
                 assert all(edge["present"] for edge in evidence["relationships"])
-            if fixture is message_rows:
+            if fixture in (message_rows, owner_pages):
                 assert evidence["relationships"], evidence["omissions"]
-                assert evidence["usage"]["requests"] == evidence["usage"]["units"] == 3, evidence[
-                    "usage"
-                ]
+                expected = 4 if fixture is owner_pages else 3
+                assert evidence["usage"]["requests"] == evidence["usage"]["units"] == expected, (
+                    evidence["usage"]
+                )
                 watch = launch("monitor")
                 mission = launch("collect")
             f.reach(mission, "completed")
@@ -894,6 +951,7 @@ if __name__ == "__main__":
         "stream",
         "discussion",
         "message_rows",
+        "owner_pages",
         "session",
         "alternate",
     ]
@@ -908,6 +966,6 @@ if __name__ == "__main__":
     if "metered" in cases:
         metered(sys.argv[1])
         metered(sys.argv[1], interrupt=True)
-    for case in (channel, stream, discussion, message_rows, session, alternate):
+    for case in (channel, stream, discussion, message_rows, owner_pages, session, alternate):
         if case.__name__ in cases:
             dedicated(sys.argv[1], case)

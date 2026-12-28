@@ -323,7 +323,7 @@ Seed read_seed(const json::Value& raw, const std::string& where, json::Value& ou
         s.every_seconds = static_cast<int>(m.integer("every_seconds", 21600, 600, 604800));
         read_open_web(m, s);
     }
-    if (s.kind == compat::posts::search) s.owner_post_query = m.str(compat::posts::query, "", true);
+    read_owner_seed(m, s);
     s.index_pointer_pattern = m.str("index_pointer_pattern", "");
     s.index_delimiter = m.str("index_delimiter", "\t");
     s.index_url_column = static_cast<int>(m.integer("index_url_column", 4, 0));
@@ -1187,8 +1187,14 @@ Spec spec_from_value(const json::Value& raw, const std::string& path) {
             const auto& configured = spec.sites.back();
             if (!ids.insert(configured.site_id).second) refuse("spec.sites", "site_id values repeat");
             validate_public_pages(configured, output);
-            if (configured.owner_post && (output.extension != RecordExtension::owner_posts || !owner_post_kinds.insert(configured.owner_post->kind).second))
-                refuse("spec.sites", "use one site per owner-post layout under its approved output contract");
+            if (configured.owner_post) {
+                const auto& posts = *configured.owner_post;
+                const bool compatible = posts.pages() ? output.pages == PageContract::article
+                                                      : output.extension == RecordExtension::owner_posts;
+                if (!compatible || !owner_post_kinds.insert(posts.scope()).second)
+                    refuse("spec.sites", posts.pages() ? "owner_post pages require the general article output"
+                                                      : "use one site per owner-post layout under its approved output contract");
+            }
             if (configured.first_alert && (output.extension != RecordExtension::activity || sites->size() != 1))
                 refuse("spec.sites", "a First Alert provider uses a single site under source first_alert");
             if (spec.publisher_articles && (configured.conversation || configured.grounding || configured.media.capture ||

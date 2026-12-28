@@ -14,7 +14,7 @@ namespace ghn {
 void SourceReaders::emit_owner_post(Run& run, const Site& site) {
     const auto& recipe = *site.owner_post;
     const auto& watch = run.spec.watch_id;
-    const auto scope = watch + ":" + recipe.kind;
+    const auto scope = watch + ":" + recipe.scope();
     const auto seen_scope = compat::posts::seen_by_scope + scope;
     const auto search_scope = compat::posts::search_by_scope + scope;
     const auto start_scope = compat::posts::discovery_by_scope + scope;
@@ -71,7 +71,7 @@ void SourceReaders::emit_owner_post(Run& run, const Site& site) {
     std::vector<Seed> seeds;
     std::map<std::string, std::string> rss_owners;
     for (const auto& seed : site.seeds)
-        if (recipe.rss_url.empty() || seed.kind != compat::posts::rss) seeds.push_back(seed);
+        if (recipe.rss_url.empty() || seed.owner_route != PostRoute::feed) seeds.push_back(seed);
     if (!recipe.rss_url.empty()) {
         engine_.state_.transaction(
             [&] { engine_.state_.watch_post_owners(scope, recipe.rss_owners, recipe.max_watch_blogs, true); });
@@ -79,7 +79,8 @@ void SourceReaders::emit_owner_post(Run& run, const Site& site) {
             OwnerPostLead lead;
             lead.owner = owner;
             Seed seed;
-            seed.kind = compat::posts::rss;
+            seed.kind = recipe.pages() ? "owner_post" : compat::posts::rss;
+            seed.owner_route = PostRoute::feed;
             seed.url = owner_post_url(recipe.rss_url, lead);
             rss_owners.emplace(seed.url, owner);
             seeds.push_back(std::move(seed));
@@ -96,7 +97,7 @@ void SourceReaders::emit_owner_post(Run& run, const Site& site) {
         const auto& seed = seeds[at];
         at = (at + 1) % seeds.size();
         const auto next_seed = seeds[at].url;
-        const bool search = seed.kind == compat::posts::search;
+        const bool search = seed.owner_route == PostRoute::search;
         const auto rss = rss_owners.find(seed.url);
         const bool scheduled_rss = rss != rss_owners.end();
         auto& allowance = scheduled_rss ? rss_left : discovery_left;
@@ -157,7 +158,7 @@ void SourceReaders::emit_owner_post(Run& run, const Site& site) {
                 break;
             }
             try {
-                const auto body = seed.kind == compat::posts::rss
+                const auto body = seed.owner_route == PostRoute::feed
                                       ? response.body
                                       : decode_body(response.body, response.header("content-type"), nullptr,
                                                     site.extraction.default_encoding);
@@ -312,9 +313,7 @@ void SourceReaders::emit_owner_post(Run& run, const Site& site) {
         }
         try {
             std::string charset;
-            const auto text = decode_body(got.response.body, got.response.header("content-type"), &charset,
-                                          site.extraction.default_encoding);
-            auto item = owner_post_observation(recipe, *lead, text, got.response.final_url, status);
+            auto item = owner_post_observation(site, *lead, got.response, charset);
             if (!item) {
                 fail(key);
                 continue;

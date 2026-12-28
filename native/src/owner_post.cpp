@@ -7,6 +7,7 @@
 #include <set>
 
 #include "publisher.hpp"
+#include "fetch.hpp"
 #include "rx.hpp"
 #include "url.hpp"
 #include "util.hpp"
@@ -127,7 +128,7 @@ void describe(json::Value& result, const char* key, const std::string& value) {
 }  // namespace
 
 std::string OwnerPostLead::key(const OwnerPostRecipe& recipe) const {
-    return recipe.kind + ":" + (recipe.kind == "cafe" ? ascii_lower(owner) : owner) + "/" + post;
+    return recipe.scope() + ":" + (recipe.kind == "cafe" ? ascii_lower(owner) : owner) + "/" + post;
 }
 
 json::Value OwnerPostLead::saved() const {
@@ -179,7 +180,9 @@ std::vector<std::string> owner_post_linked_blogs(const OwnerPostRecipe& recipe, 
 OwnerPostDiscovery owner_post_discovery(const OwnerPostRecipe& recipe, const Seed& seed, const std::string& body) {
     OwnerPostDiscovery out;
     const Regex pattern(recipe.lead_pattern);
-    const auto route = seed.kind.substr(sizeof(compat::posts::prefix) - 1);
+    const std::string route = seed.owner_route == PostRoute::search ? "search"
+                              : seed.owner_route == PostRoute::feed ? "rss"
+                                                                    : "section";
     std::map<std::string, size_t> positions;
     auto remember = [&](OwnerPostLead lead) {
         if (!valid_lead(lead)) return;
@@ -218,8 +221,8 @@ OwnerPostDiscovery owner_post_discovery(const OwnerPostRecipe& recipe, const See
     }
     if (!out.next.empty()) {
         out.next = url_defrag(url_join(seed.url, out.next));
-        if (out.next.find("start=") == std::string::npos || url_split(out.next).scheme != "https" ||
-            public_http_host(out.next).empty())
+        if ((!recipe.pages() && out.next.find("start=") == std::string::npos) ||
+            url_split(out.next).scheme != "https" || public_http_host(out.next).empty())
             out.next.clear();
     }
     static const Regex gdid(R"(90000004_([a-fA-F0-9]{8})([a-fA-F0-9]{8}))");
@@ -326,16 +329,28 @@ json::Value owner_post_delivery_checkpoint(const json::Value& item, const std::s
     return row;
 }
 
-std::optional<OwnerPostObservation> owner_post_observation(const OwnerPostRecipe& recipe, const OwnerPostLead& lead,
-                                                           const std::string& body, const std::string& final_url,
-                                                           int status) {
+std::optional<OwnerPostObservation> owner_post_observation(const Site& site, const OwnerPostLead& lead,
+                                                           const Response& response, std::string& charset) {
+    const auto& recipe = *site.owner_post;
+    const auto& final_url = response.final_url;
+    const auto status = response.status;
+    const auto type = response.header("content-type");
     OwnerPostObservation observed;
     auto& out = observed.content;
     auto& row = observed.event;
-    out.language = "ko";
-    out.language_source = "declared";
-    out.method = compat::posts::prefix + recipe.kind;
-    row.language = "ko";
+    std::string body;
+    if (recipe.pages()) {
+        if (status != 200) return {};
+        out = extract_item(response.body, type, final_url, lead.title, lead.published, site.extraction, &site.media,
+                           nullptr, &charset);
+        if (out.body.empty()) return {};
+    } else {
+        body = decode_body(response.body, type, &charset, site.extraction.default_encoding);
+        out.language = recipe.language;
+        out.language_source = "declared";
+        out.method = compat::posts::prefix + recipe.kind;
+    }
+    row.language = out.language;
     row.collected_via = lead.route == "search" ? "keyword" : "watchlist";
     row.provider = json::Value::object();
     row.author = json::Value::object();
@@ -348,7 +363,13 @@ std::optional<OwnerPostObservation> owner_post_observation(const OwnerPostRecipe
     std::string name;
     auto community_lead = lead;
     const bool full = status == 200;
-    if (recipe.kind == "cafe") {
+    if (recipe.pages()) {
+        row.item_id = recipe.scope() + "/" + lead.owner + "/" + lead.post;
+        row.community.set("id", lead.owner);
+        row.community.set("kind", "page");
+        row.author.set("handle", lead.owner);
+        name = out.author;
+    } else if (recipe.kind == "cafe") {
         auto root = json::Value::object();
         try {
             root = json::parse(body);

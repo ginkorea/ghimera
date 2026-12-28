@@ -109,7 +109,8 @@ struct Extracted {
 
 Extracted extract_item(const std::string& body, const std::string& content_type_header, const std::string& url,
                        const std::string& link_text, const std::string& date_hint, const Extraction& extraction,
-                       const MediaRecipe* media = nullptr, const FieldMemory* memory = nullptr);
+                       const MediaRecipe* media = nullptr, const FieldMemory* memory = nullptr,
+                       std::string* charset = nullptr);
 
 struct HtmlMessage {
     std::string id, permalink;

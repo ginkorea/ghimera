@@ -112,6 +112,7 @@ struct ApiLinks {
 struct Seed {
     std::string url, kind = "list";
     std::string owner_post_query;
+    PostRoute owner_route = PostRoute::none;
     std::string query;  // search: what to ask; its answers are leads for this site, and for others with open_web
     int results = 10, every_seconds = 21600;
     std::string language;                    // search: ask in this language

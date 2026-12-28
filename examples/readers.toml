@@ -148,6 +148,8 @@ sites = ["outages"]
 record_source = "first_alert"
 schedule = "0 6 * * *"
 
+# The three legacy routes below preserve the wire settings of Naver news
+# and blog collectors. The synthetic origins keep this example offline.
 [sites.section]
 hosts = ["content.example.test"]
 seeds = [
@@ -177,6 +179,34 @@ mode = "standing"
 sites = ["section", "blog"]
 record_source = "naver"
 schedule = "0 7 * * *"
+
+# A general owner and post number pair, with ordinary page selectors.
+[sites.journal]
+hosts = ["gallery.example.test"]
+seeds = [{kind = "owner_post", discovery = "section", url = "https://gallery.example.test/section"}]
+[sites.journal.extraction]
+title = ["h1"]
+author = [".writer"]
+body = ["main"]
+published = ["time"]
+language = "en"
+[sites.journal.owner_post]
+lead_pattern = 'https://gallery[.]example[.]test/entry/(?<owner>[a-z]+)/(?<post>[0-9]+)'
+public_url = "https://gallery.example.test/entry/{owner}/{post}"
+article_url = "https://gallery.example.test/entry/{owner}/{post}"
+author_scope = "gallery.example.test"
+[sites.journal.owner_post.comments]
+list_url = "https://gallery.example.test/replies/{owner}/{post}"
+rows = "data"
+id = "id"
+body = "text"
+published = "at"
+[profiles.journals]
+mode = "standing"
+enabled = false
+record_source = "outlet_fetch"
+schedule = "0 7 * * *"
+sites = ["journal"]
 
 [sites.history]
 hosts = ["example.org"]

@@ -81,9 +81,9 @@ OwnerPostObservation observation(const json::Value& row, const OwnerPostRecipe& 
     for (auto& url : plain_http_links(item.content.body))
         if (linked.insert(url).second) item.content.links.push_back(std::move(url));
     item.content.published = parse_date(text(row, plan.published), plan.timezone);
-    item.content.language = "ko";
-    item.content.language_source = "declared";
-    item.content.method = compat::posts::comment;
+    item.content.language = recipe.language.empty() ? "und" : recipe.language;
+    item.content.language_source = recipe.language.empty() ? "undetermined" : "declared";
+    item.content.method = recipe.pages() ? "owner_post_comment" : compat::posts::comment;
 
     auto parent = text(row, plan.parent);
     if (!identifier(parent) || parent == id) parent = inherited_parent;
@@ -92,7 +92,7 @@ OwnerPostObservation observation(const json::Value& row, const OwnerPostRecipe& 
     event.item_id = prefix + id;
     event.url = plan.permalink.empty() ? article_url
                                        : replace_all(owner_post_url(plan.permalink, lead), "{comment}", parameter(id));
-    event.language = "ko";
+    event.language = item.content.language;
     event.community = community;
     event.collected_via = "comments";
     event.thread = json::Value::object();

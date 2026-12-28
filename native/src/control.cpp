@@ -388,6 +388,7 @@ bool standing_revision_allowed(const Spec& previous_spec, const Spec& spec) {
                 for (const auto* option : {"retain_origin_evidence", "follow_growth_seconds",
                                            "growth_reads_per_run"})
                     conversation->erase(option);
+            if (auto* posts = site.find("owner_post")) posts->erase("comments");
             if (auto* owner_post = site.find(compat::posts::field)) owner_post->erase("comments");
         }
     return prior_sites == revised_sites;

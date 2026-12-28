@@ -210,6 +210,8 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME ghn_parquet_trial COMMAND ${Python3_EXECUTABLE} ${GHN_PROJECT_ROOT}/scripts/benchmark_artifacts.py
       $<TARGET_FILE:ghimera-native> --parquet-trial $<TARGET_FILE:ghn_parquet_trial>)
   endif()
+  add_test(NAME ghn_reader_pages COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/reader_pages.py
+    $<TARGET_FILE:ghimera-native>)
   add_test(NAME ghn_reader_handoff COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/reader_handoff.py
     $<TARGET_FILE:ghimera-native>)
   add_test(NAME ghn_control COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_control.py
