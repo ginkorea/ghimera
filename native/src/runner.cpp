@@ -781,7 +781,7 @@ Got Runner::get_through(Run& run, const Site& site, const std::string& url, cons
             return {};
         }
         if (!site.public_archive() && !site.stop.empty()) {
-            const auto destination = run.spec.publisher_articles ? publisher_url(target) : target;
+            const auto destination = site.page_url(target);
             const auto archive_upgrade = [&] {
                 if (!index_archive) return false;
                 const auto from = url_split(previous);
@@ -1118,17 +1118,17 @@ void Runner::site(Run& run, const Site& site) {
     }
     std::set<std::string> watched;
     for (const auto& s : site.seeds)
-        if (s.kind == "item") watched.insert(spec.publisher_articles ? publisher_url(s.url) : s.url);
-    const bool publisher_import = spec.publisher_articles && options_.page_namespace.empty() &&
+        if (s.kind == "item") watched.insert(site.page_url(s.url));
+    const bool publisher_import = site.keeps_discovery_url() && options_.page_namespace.empty() &&
         has_publisher_import(state_, spec.record_source);
     const auto links_checked = "publisher_links_checked:" + spec.watch_id;
     const auto publisher_delivery = spec.record_source + "_delivery:" + spec.watch_id;
-    const bool plain_articles = plain_article_source(spec) && !forum && !site.message_rows;
+    const bool plain_articles = plain_article_source(spec, site) && !forum && !site.message_rows;
     const auto article_validators = "article_validators:" + spec.watch_id;
     const bool publication_hints = frontier.publication_hints;
-    const auto date_scope = publication_discovery_scope(spec);
+    const auto date_scope = publication_discovery_scope(spec, site);
     const auto parse_hint = [&](const std::string& hint) {
-        return spec.publisher_articles ? publisher_date(hint) : parse_date(hint, site.extraction.timezone);
+        return site.keeps_discovery_url() ? publisher_date(hint) : parse_date(hint, site.extraction.timezone);
     };
     int fetched = 0;
     int messages_emitted = 0;
@@ -1157,13 +1157,13 @@ void Runner::site(Run& run, const Site& site) {
             state_.control_get("document_policy:" + spec.watch_id, key) != site.document_config_sha256;
         const bool message_refresh = site.message_rows && known &&
             !starts_with(known->content_sha256, message_page_revision(spec));
-        const auto publisher_discovery = spec.publisher_articles && known
+        const auto publisher_discovery = site.keeps_discovery_url() && known
             ? json::parse(state_.control_get(date_scope, key).value_or("{}"))
             : json::Value::object();
         // Article validators cover its bytes. Discovery can change the fallback headline or date independently.
         bool date_refresh = false;
         if (known && publication_hints && !date_text.empty()) {
-            const auto prior = spec.publisher_articles ? publisher_discovery.str("published") :
+            const auto prior = site.keeps_discovery_url() ? publisher_discovery.str("published") :
                                                         state_.control_get(date_scope, key).value_or("");
             if (date_text != prior) {
                 const auto incoming = parse_hint(date_text);
@@ -1172,7 +1172,7 @@ void Runner::site(Run& run, const Site& site) {
                                             incoming->precision != previous->precision);
             }
         }
-        const bool headline_refresh = known && spec.publisher_articles && !link_text.empty() &&
+        const bool headline_refresh = known && site.keeps_discovery_url() && !link_text.empty() &&
             link_text != publisher_discovery.str("title");
         const bool discovery_refresh = date_refresh || headline_refresh;
         const auto growth = known ? grown.find(key) : grown.end();
@@ -1210,12 +1210,12 @@ void Runner::site(Run& run, const Site& site) {
             run.count(site, "deferred");
             continue;
         }
-        bool publisher_link_refresh = known && spec.publisher_articles && starts_with(known->content_sha256, "publisher:");
+        bool publisher_link_refresh = known && site.keeps_discovery_url() && starts_with(known->content_sha256, "publisher:");
         // Earlier builds could replace the imported digest without staging an external item.
         if (known && publisher_import && !publisher_link_refresh && !state_.control_get(links_checked, key) &&
             !state_.control_get(publisher_delivery, key))
             publisher_link_refresh = !state_.has_pending_watch(spec.record_source, spec.watch_id, site.site_id, known->item_id);
-        const auto binding = known && (plain_articles || spec.publisher_articles) ?
+        const auto binding = known && (plain_articles || site.keeps_discovery_url()) ?
             article_validator_binding(url, *known) : "";
         const bool plain_link_refresh = plain_articles && !binding.empty() &&
             state_.control_get(article_validators, key) != binding;
@@ -1236,7 +1236,7 @@ void Runner::site(Run& run, const Site& site) {
         } else if (known && !continuing_comments && !document_refresh && !message_refresh && !publisher_link_refresh && !plain_link_refresh &&
                    !site.media.capture && !site.render_html && !discovery_refresh &&
                    (!site.public_archive() || message_has_validator(state_, spec, key, fetch_url, *known)) &&
-                   (!spec.publisher_articles || publisher_discovery.str("validator_binding") == binding)) {
+                   (!site.keeps_discovery_url() || publisher_discovery.str("validator_binding") == binding)) {
             if (!known->etag.empty()) headers.emplace_back("If-None-Match", known->etag);
             if (!known->last_modified.empty()) headers.emplace_back("If-Modified-Since", known->last_modified);
         }
@@ -1249,7 +1249,7 @@ void Runner::site(Run& run, const Site& site) {
         }
         if (index) state_.attempt_index_link(spec.watch_id, site.site_id, raw_url, pacer_.now());
         if (watch_lead) state_.attempt_watch_lead(spec.watch_id, site.site_id, raw_url, pacer_.now());
-        if (spec.publisher_articles) state_.attempt_publisher_lead(spec.watch_id, site.site_id, raw_url, pacer_.now());
+        if (frontier.settled_with_item()) state_.attempt_publisher_lead(spec.watch_id, site.site_id, raw_url, pacer_.now());
         Got got = get(run, site, fetch_url, headers, false, nullptr, 0, nullptr, {}, false, /*item=*/true);
         struct Ending {  // its item is saved, or it is known why there is none
             RunLog* log;
@@ -1260,7 +1260,7 @@ void Runner::site(Run& run, const Site& site) {
         if (!got.ok) { complete = false; continue; }
         // Forum reads are unconditional. An incomplete response must leave the saved prefix and revisit due.
         if (got.response.status == 304 && known && !forum && !continuing_comments && !publisher_link_refresh && !message_refresh && !discovery_refresh &&
-            ((!site.adaptive_revisit && !plain_articles && !spec.publisher_articles && !site.public_archive()) ||
+            ((!site.adaptive_revisit && !plain_articles && !site.keeps_discovery_url() && !site.public_archive()) ||
              (!headers.empty() && !got.response.truncated && direct_response(got.response, fetch_url)))) {
             state_.touch_item(spec.watch_id, key, pacer_.now(), revisit);
             finish_lead();
@@ -1270,7 +1270,7 @@ void Runner::site(Run& run, const Site& site) {
             continue;
         }
         if (got.response.status != 200 ||
-            ((site.adaptive_revisit || forum || spec.publisher_articles || site.publisher_comments || site.public_archive() || index || watch_lead ||
+            ((site.adaptive_revisit || forum || site.keeps_discovery_url() || site.publisher_comments || site.public_archive() || index || watch_lead ||
               discovery_refresh || plain_link_refresh) &&
              got.response.truncated)) {
             if (got.response.status == 404 || got.response.status == 410) {
@@ -1416,15 +1416,15 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
                             bool publisher_link_refresh, const std::function<bool()>& reserve_delivery) {
     const Spec& spec = run.spec;
     const Response& response = got.response;
-    if (ex.method == "link_only" && !spec.publisher_articles)
+    if (ex.method == "link_only" && !site.keeps_discovery_url())
         read_pdf_text(run, options_, site, response, url, ex);
-    if (!spec.publisher_articles) {
+    if (!site.keeps_discovery_url()) {
         const auto why = tell_language(run, site, ex.body.empty() ? ex.title : ex.body, ex);
         if (!why.empty()) run.refuse(url, "worker_failed", why);
     }
     std::erase_if(ex.links, [](const auto& link) { return !is_authored_http_url(link); });
     // The extracted and redacted body is the source of literal links.
-    if (spec.output().links_from_text() && (!event || event->provider.has("render") || event->provider.has("document_parse") || spec.publisher_articles ||
+    if (spec.output().links_from_text() && (!event || event->provider.has("render") || event->provider.has("document_parse") || site.keeps_discovery_url() ||
                                         ex.method == "api" || ex.method == "records"))
         append_http_links(ex.links, plain_http_links(ex.body), static_cast<size_t>(site.extraction.max_links ? site.extraction.max_links : 200));
     std::string published_at = ex.published ? ex.published->iso : "";
@@ -1463,7 +1463,7 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
     if (withdrawn) version_digest = "withdrawn:" + version_digest;
     if (!captured && known && !ex.media.empty() && state_.control_get("media_observation", identity) == digest)
         version_digest = known->content_sha256;
-    const bool rendered_publisher = spec.publisher_articles && event && event->provider.has("render");
+    const bool rendered_publisher = site.keeps_discovery_url() && event && event->provider.has("render");
     // HTTP validators describe the source bytes. Keep the next raw read unconditional if rendering is disabled.
     const bool page_summary = site.public_archive() && !event;
     const bool defer_validators = rendered_publisher || (event && event->defer_validators) ||
@@ -1474,14 +1474,14 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
     const double fetched_at = event ? event->fetched_at.value_or(now) : now;
     // The incumbent fingerprint covers article text. Native links and pinned parse evidence
     // need a delivery even when that fingerprint still matches.
-    const bool matches_publisher = known && spec.publisher_articles && ex.method != "document_worker" &&
+    const bool matches_publisher = known && site.keeps_discovery_url() && ex.method != "document_worker" &&
         !rendered_publisher && ex.links.empty() &&
         starts_with(known->content_sha256, "publisher:") &&
         known->content_sha256 == "publisher:" + publisher_legacy_digest(url, ex.title, ex.body, bcp47(ex.language),
                                                                        published_at, ex.author);
     const bool publisher_comment = publisher_comment_method(ex.method);
     const auto state_watch = observation_scope(spec, site, ex);
-    const auto& state_url = spec.publisher_articles && event && !publisher_comment ? event->item_id : url;
+    const auto& state_url = site.keeps_discovery_url() && event && !publisher_comment ? event->item_id : url;
     std::string link_scope;
     bool authored_links_changed = false;
     if (event && event->authored_links_revision) {
@@ -1963,7 +1963,7 @@ RunResult Runner::read(const Spec& spec, const std::string& run_id, const Respon
     try {
         auto budget = Comments(*this).budget(run, site);
         emit_page(run, site, page_item_key(spec, site, url), std::nullopt, false, url, "", response, got,
-                  nullptr, nullptr, {}, false, spec.publisher_articles ? nullptr : &budget.items);
+                  nullptr, nullptr, {}, false, site.keeps_discovery_url() ? nullptr : &budget.items);
     } catch (const std::exception& e) {
         run.refuse(url, "extraction_failed", e.what());
     }

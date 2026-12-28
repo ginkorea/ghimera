@@ -605,6 +605,8 @@ struct Core {
             try { publishing->check_storage(); }
             catch (const std::exception&) { return error_line("publication_storage", "check the pinned volumes"); }
         }
+        if (private_collection.empty() && !opt.raw_store && spec.edition_sites() == EditionSites::mixed)
+            return error_line("mixed_pages_require_raw_store", "split the profile or approve originals for every site with --raw-store");
         if (private_collection.empty() && !opt.raw_store && artifacts::needs_originals(spec))
             return error_line("artifact_requires_raw_store", "approve full original delivery with --raw-store");
         if (private_collection.empty() && spec.wants_board_origin() && !opt.standing_board_origin())
@@ -658,7 +660,7 @@ struct Core {
         sc.prefix = opt.standing_prefix(spec.record_source);
         sc.daily_cap = opt.daily_cap;
         sc.person_ruling = opt.person_ruling;
-        sc.raw_store = opt.raw_store || spec.publisher_articles;
+        sc.raw_store = opt.raw_store || spec.edition_sites() == EditionSites::all;
         sc.board_origin_spool = private_collection.empty() && spec.output().supports_restricted_origin() && opt.board_origin_spool;
         sc.state_dir = opt.state;
         const bool periodic_spool = opt.local_spool() && opt.parallel_standing_sources && resumable &&
@@ -1310,7 +1312,7 @@ json::Value saved_lead_refusals(const Spec& spec, const json::Value& run, const 
         } else {
             const auto& site = *admission.site;
             const bool public_scope = (response_only && response_only->as_bool()) ||
-                (!capture && (spec.publisher_articles || site.render_html));
+                (!capture && (site.keeps_discovery_url() || site.render_html));
             const auto host = public_scope ? public_http_host(url) : url_host(url);
             row.set("site_id", site.site_id);
             if (host.empty() || !is_http_url(url)) {
@@ -1335,6 +1337,8 @@ const char* preflight_refusal(const Options& o, const Spec& spec, const json::Va
         std::find(o.watch_request_sources.begin(), o.watch_request_sources.end(), spec.record_source) ==
             o.watch_request_sources.end())
         return "watch_request_source_not_allowed";
+    if ((!mission || watch_request) && !o.raw_store && spec.edition_sites() == EditionSites::mixed)
+        return "mixed_pages_require_raw_store";
     if ((!mission || watch_request) && !o.raw_store && artifacts::needs_originals(spec))
         return "artifact_requires_raw_store";
     if ((!mission || watch_request) && spec.wants_board_origin() && !o.standing_board_origin())
@@ -1493,7 +1497,7 @@ int cmd_preflight(const Options& o) {
         row.set("recipe", std::filesystem::path(path).stem().string());
         try {
             const auto spec = load_spec_file(path);
-            if (publishing) publication::preflight(*publishing, "standing", spec, o.raw_store || spec.publisher_articles);
+            if (publishing) publication::preflight(*publishing, "standing", spec, o.raw_store || spec.edition_sites() == EditionSites::all);
             const auto* standing = preflight_refusal(o, spec, capabilities, false);
             const bool prefix_pending = !standing && state && !legacy_watch &&
                                         pending_prefix_change(*state, o, spec.record_source);

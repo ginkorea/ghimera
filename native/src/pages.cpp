@@ -203,7 +203,7 @@ public:
             return out;
         }
         if (op == "list") return given(read_list(site, body, type, url));
-        if (op == "feed") return given(read_entries(spec.publisher_articles, site.seeds.at(static_cast<size_t>(ask.integer("seed"))), body, url));
+        if (op == "feed") return given(read_entries(site.keeps_discovery_url(), site.seeds.at(static_cast<size_t>(ask.integer("seed"))), body, url));
         if (op == "comments") return given(read_comments(site, body, type, ask.str("root"), url));
         if (op == "messages") return given(read_messages(site, body, type, url));
         if (op == "chart") return given(read_chart(site, body, type, url, ask.str("day")));
@@ -348,7 +348,7 @@ FeedRead PageReader::listing(const Spec& spec, const Site& site, const std::stri
 }
 
 FeedRead PageReader::feed(const Spec& spec, const Site& site, const Seed& seed, const std::string& body, const std::string& url) const {
-    if (!sealed()) return read_entries(spec.publisher_articles, seed, body, url);
+    if (!sealed()) return read_entries(site.keeps_discovery_url(), seed, body, url);
     auto request = page_request(spec, site, body, "", url);
     size_t position = 0;
     while (position < site.seeds.size() && (site.seeds[position].url != seed.url || site.seeds[position].kind != seed.kind)) ++position;

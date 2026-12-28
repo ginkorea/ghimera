@@ -318,7 +318,7 @@ HeldWatch RunningApi::put(HeldWatch there, const Spec& spec, const std::string& 
         there.configuration = taken ? spec.watch_id.substr(0, 80) + "-" + spec.digest.substr(0, 12) : spec.watch_id;
     }
     const auto reply = ask("POST", "/v1/configurations", object({{"id", there.configuration}, {"mode", "standing"}, {"recipe", recipe}}));
-    outlets = reply.body.str("error") == "standing_revision_requires_backfill" && there.live() && spec.publisher_articles && yes(capabilities_, "publisher_refresh");
+    outlets = reply.body.str("error") == "standing_revision_requires_backfill" && there.live() && spec.edition_sites() == EditionSites::all && yes(capabilities_, "publisher_refresh");
     if (outlets) return refresh(there, spec.digest, recipe);
     if (reply.status != 201) refused(reply.body);
     if (reply.body.str("spec_sha256") != spec.digest) throw Refused("The running service read another config under the name " + recipe + ", so it was started with another --specs folder.");

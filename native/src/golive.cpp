@@ -539,7 +539,7 @@ static int golive(const std::vector<std::string>& arguments, std::ostream& out) 
         there = service->find(spec.watch_id);
         blocked = decision_unknown(*service, live, !block.empty());
         const auto* refreshes = service->capabilities().find("publisher_refresh");
-        const bool outlets = there.live() && spec.publisher_articles && refreshes && refreshes->as_bool();
+        const bool outlets = there.live() && spec.edition_sites() == EditionSites::all && refreshes && refreshes->as_bool();
         if (!there.configuration.empty() && there.configured != spec.digest && !outlets)
             if (const auto had = version_of(there.configured, spec.watch_id, live, history); had && !standing_revision_allowed(*had, spec)) throw Refused(kFixedSites);
     }

@@ -17,8 +17,8 @@
 
 namespace ghn {
 
-std::string publication_discovery_scope(const Spec& spec) {
-    return (spec.publisher_articles ? "publisher_discovery:" : "watch_discovery_date:") + spec.watch_id;
+std::string publication_discovery_scope(const Spec& spec, const Site& site) {
+    return (site.keeps_discovery_url() ? "publisher_discovery:" : "watch_discovery_date:") + spec.watch_id;
 }
 
 std::string article_validator_binding(const std::string& url, const SeenItem& item) {
@@ -254,7 +254,7 @@ void Runner::emit_page(Run& run, const Site& site, const std::string& key, const
                              (starts_with(kind, "a Word") && site.document_config_sha256.empty()
                                   ? "; document_config_sha256 names the document reader for it"
                                   : "");
-            if (run.spec.publisher_articles) throw std::runtime_error(why);
+            if (site.keeps_discovery_url()) throw std::runtime_error(why);
             run.refuse(url, "binary_document", why);
             if (known && site.adaptive_revisit) return;
             // Remembered without a version, so it is not downloaded again on every run.
@@ -269,10 +269,10 @@ void Runner::emit_page(Run& run, const Site& site, const std::string& key, const
     }
 
     const auto& spec = run.spec;
-    const bool edition = spec.publisher_articles;
+    const bool edition = site.keeps_discovery_url();
     const bool render = !document && renders(site, response);
     const auto& zone = site.extraction.timezone;
-    const auto date_scope = publication_discovery_scope(spec);
+    const auto date_scope = publication_discovery_scope(spec, site);
     const auto final_url = edition ? publisher_url(response.final_url) : url;
     EventRecord event;
     auto discovery = json::Value::object();
@@ -356,7 +356,7 @@ void Runner::emit_page(Run& run, const Site& site, const std::string& key, const
             return;
         }
         if (remember_date) state_.control_set(date_scope, key, published);
-        if (!plain_article_source(spec)) return;
+        if (!plain_article_source(spec, site)) return;
         const auto scope = "article_validators:" + run.spec.watch_id;
         const auto prior = state_.control_get(scope, key);
         const auto accepted = state_.item(run.spec.watch_id, key);
@@ -377,7 +377,7 @@ void Runner::emit_page(Run& run, const Site& site, const std::string& key, const
     const bool pending = mapped && (missing || !page.comments.rows.empty() || !page.comments.next.empty());
     if (edition) event.defer_validators = pending || !direct;
     std::function<void()> checkpoint;
-    if (edition || inline_comments || plain_article_source(spec) || remember_date)
+    if (edition || inline_comments || plain_article_source(spec, site) || remember_date)
         checkpoint = [&] {
             bind_validators();
             if (edition) {

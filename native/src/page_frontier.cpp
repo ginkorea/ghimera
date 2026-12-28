@@ -85,7 +85,7 @@ PageFrontier Runner::discover_pages(Run& run, const Site& site, const ForumAdapt
     const auto seeded = [&](std::string_view kind) {
         return std::ranges::any_of(site.seeds, [&](const Seed& seed) { return seed.kind == kind; });
     };
-    const bool editions = spec.publisher_articles;
+    const bool editions = site.keeps_discovery_url();
     const bool list = seeded("list"), direct = seeded("item");
     const bool entries = std::ranges::any_of(site.seeds, [](const auto& seed) { return seed.lists_entries(); });
     PageFrontier pages;

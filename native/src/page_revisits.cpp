@@ -16,12 +16,12 @@ void discover_revisits(Discovery& context) {
 
 std::string page_item_key(const Spec& spec, const Site& site, const std::string& listed) {
     const auto url = spec.duplicates ? without_tracking(listed, *spec.duplicates) : listed;
-    return spec.publisher_articles ? publisher_item_key(site, url) : item_key(site, url);
+    return site.keeps_discovery_url() ? publisher_item_key(site, url) : item_key(site, url);
 }
 
 PageRevisits::PageRevisits(Visit& visit, bool forum, const std::vector<State::PublisherLead>& candidates)
     : visit_(visit), schedule_(visit.site.revisit_after_seconds) {
-    if (visit.site.adaptive_revisit || !visit.site.revisit_after_seconds.empty() || visit.spec.publisher_articles)
+    if (visit.site.adaptive_revisit || !visit.site.revisit_after_seconds.empty() || visit.site.keeps_discovery_url())
         for (const auto& c : candidates) listed_.insert(std::get<0>(c));
     if (forum && visit.spec.output().pages == PageContract::board && !visit.site.revisit_after_seconds.empty()) {
         retry_scope_ = compat::boards::retry_prefix + visit.spec.watch_id;
@@ -36,7 +36,7 @@ void PageRevisits::discover(std::vector<State::PublisherLead>& candidates) {
                     [](const auto& seed) { return seed.kind == "records"; })) return;
     int deferred = 0;
     std::optional<PublisherScope> scope;
-    if (spec.publisher_articles) scope.emplace(site);
+    if (site.keeps_discovery_url()) scope.emplace(site);
     // Structured rows are revisited through their document. A legacy Python
     // key may enter this queue only if the URL still identifies the same item.
     const auto from_url = [&](const std::string& key, const std::string& url) {
@@ -87,7 +87,7 @@ void PageRevisits::discover(std::vector<State::PublisherLead>& candidates) {
 }
 
 bool PageRevisits::fresh_discovery(const std::string& url) const {
-    return visit_.spec.publisher_articles && listed_.count(url);
+    return visit_.site.keeps_discovery_url() && listed_.count(url);
 }
 
 bool PageRevisits::due(const SeenItem& item, double now) const {

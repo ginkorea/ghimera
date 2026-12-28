@@ -90,16 +90,15 @@ Runner::candidates(Run& run, const Site& site, std::vector<std::function<void()>
     const Spec& spec = run.spec;
     const PageCollector collector(spec, site, *pages_);
     const PageNavigation navigation(site);
-    const bool bind_discovery_validators = spec.publisher_articles || site.public_archive();
+    const bool bind_discovery_validators = site.keeps_discovery_url() || site.public_archive();
     std::vector<std::tuple<std::string, std::string, std::string>> found;
     std::map<std::string, size_t> found_urls;
     using Q = DiscoveryPage;
     std::vector<Q> queue;
     for (const auto& seed : site.seeds)
         if (const auto* reader = reader_for(site, seed);
-            reader && reader->route == Route::listing &&
-            !(spec.publisher_articles && spec.publisher_limits && seed.kind == "item"))
-            queue.push_back({&seed, spec.publisher_articles ? publisher_url(seed.url) : seed.url, false});
+            reader && reader->route == Route::listing && !(spec.publisher_limits && seed.kind == "item"))
+            queue.push_back({&seed, site.page_url(seed.url), false});
     if (index_first)
         std::stable_partition(queue.begin(), queue.end(),
                               [index_first](const Q& q) { return (q.seed->kind == "index") == *index_first; });
@@ -120,7 +119,7 @@ Runner::candidates(Run& run, const Site& site, std::vector<std::function<void()>
             }
     }
     const auto seed_scope = "publisher_seed_next:" + spec.watch_id;
-    if (spec.publisher_articles && spec.publisher_limits) {
+    if (spec.publisher_limits) {
         // A query-paginated archive shares the publisher budget with its listing heads.
         const auto count = query_pagination ? queue.size() : seed_count;
         const auto end = queue.begin() + count;
@@ -168,7 +167,7 @@ Runner::candidates(Run& run, const Site& site, std::vector<std::function<void()>
         visited.insert(q.url);
         if (frontier) frontier->served(q);
         if (seed.kind == "item") {
-            auto url = spec.publisher_articles ? publisher_url(q.url) : q.url;
+            auto url = site.page_url(q.url);
             if (!url.empty() && found_urls.emplace(url, found.size()).second) {
                 found.emplace_back(std::move(url), "", "");
                 if (durable_discovery)
@@ -188,9 +187,9 @@ Runner::candidates(Run& run, const Site& site, std::vector<std::function<void()>
         if (durable_discovery) {
             page_key = "watch discovery " + spec.watch_id + " " + site.site_id + " " + q.url;
         } else if (bind_discovery_validators || !site.document_config_sha256.empty()) {
-            const auto prefix = spec.publisher_articles ? "publisher:"
-                                : site.public_archive() ? compat::messages::page_keys
-                                                        : "document:";
+            const auto prefix = site.keeps_discovery_url() ? "publisher:"
+                                : site.public_archive()    ? compat::messages::page_keys
+                                                           : "document:";
             const auto kind = bind_discovery_validators ? " discovery " : " ";
             page_key = prefix + spec.watch_id + ":" + site.site_id + kind + q.url;
         }
@@ -318,8 +317,8 @@ Runner::candidates(Run& run, const Site& site, std::vector<std::function<void()>
         std::vector<std::pair<double, std::string>> sections;
         const auto page_start = found.size();
         for (const auto& [link, text, date_text] : links) {
-            const auto [target, section, article, next] =
-                navigation.classify(seed, response.final_url, link, text, spec.publisher_articles, durable_discovery);
+            const auto [target, section, article, next] = navigation.classify(
+                seed, response.final_url, link, text, site.keeps_discovery_url(), durable_discovery);
             if (frontier && navigation.stopped(link)) {
                 run.coverage.refuse(link, "navigation_excluded");
                 continue;
@@ -361,7 +360,7 @@ Runner::candidates(Run& run, const Site& site, std::vector<std::function<void()>
                     run.coverage.mark(target, "duplicate");
                     auto& lead = found[position->second];
                     auto& [prior_url, prior_title, prior_date] = lead;
-                    if (spec.publisher_articles && prior_title.empty()) prior_title = text;
+                    if (site.keeps_discovery_url() && prior_title.empty()) prior_title = text;
                     if (prior_date.empty() && !date.empty()) {
                         prior_date = std::move(date);
                         if (durable_discovery && position->second < page_start)
@@ -620,7 +619,7 @@ int Runner::discover_sitemaps(Run& run, const Site& site, const std::vector<std:
             std::vector<State::PublisherLead> articles;
             run.coverage.mark(work->url, response.status == 304 ? "unchanged" : "parsed");
             for (const auto& [link, published] : map.articles) {
-                auto url = spec.publisher_articles ? publisher_url(link) : url_defrag(link);
+                auto url = site.scope_url(link);
                 run.coverage.lead(url, work->url, digest);
                 if (site.discovery_depth && !navigation_query(url)) {
                     run.coverage.refuse(url, "unsafe_query");
@@ -637,7 +636,7 @@ int Runner::discover_sitemaps(Run& run, const Site& site, const std::vector<std:
                 }
                 articles.emplace_back(std::move(url), "", publisher_date(published) ? published : "");
             }
-            if (!spec.publisher_articles) {
+            if (!site.keeps_discovery_url()) {
                 // An ordinary watch keeps its leads in the queue its feeds and boards use.
                 queue_discoveries(state_, spec, site, articles, pacer_.now(), work->url, digest, "sitemap");
                 articles.clear();

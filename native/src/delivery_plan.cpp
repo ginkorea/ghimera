@@ -29,11 +29,11 @@ bool claim_watch(State& state, const Spec& spec) {
 Plan configure(SinkConfig& sink, const Spec& spec, State& state, int comment_cap) {
     const auto& format = spec.output();
     Plan plan;
-    plan.limit_primary =
-        (spec.publisher_articles && spec.publisher_limits) || std::ranges::any_of(spec.sites, [](const Site& site) {
-            return site.owner_post ||
-                   std::ranges::any_of(site.seeds, [](const Seed& seed) { return seed.mtproto.has_value(); });
-        });
+    plan.limit_primary = spec.publisher_limits.has_value() || std::ranges::any_of(spec.sites, [](const Site& site) {
+                             return site.owner_post || std::ranges::any_of(site.seeds, [](const Seed& seed) {
+                                        return seed.mtproto.has_value();
+                                    });
+                         });
     plan.check_first = format.extension == RecordExtension::change_stream;
     plan.site_receipts = spec.stream_shards;
     if (!sink.mission_evidence && format.extension == RecordExtension::channel_feed)

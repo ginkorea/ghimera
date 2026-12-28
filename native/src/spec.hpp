@@ -264,6 +264,9 @@ struct DynamicPolicy {
     bool operator==(const DynamicPolicy&) const = default;
 };
 
+enum class PageIdentity { site_key, discovery_url };
+enum class EditionSites { none, mixed, all };
+
 struct Site {
     std::string site_id;
     std::vector<std::string> hosts;
@@ -314,6 +317,10 @@ struct Site {
     std::string terms_decision;  // watch/2: the decision the site is collected under
     bool elsewhere = false;      // set by the runner for pages found off a site's list, never by a recipe
     PublicPages public_pages = PublicPages::none;
+    PageIdentity page_identity = PageIdentity::site_key;
+    bool keeps_discovery_url() const { return page_identity == PageIdentity::discovery_url; }
+    std::string page_url(const std::string& url) const;
+    std::string scope_url(const std::string& url) const;
     bool public_archive() const { return public_pages != PublicPages::none; }
     std::vector<std::string> public_paths;
     std::optional<HtmlMessages> message_rows;
@@ -360,7 +367,6 @@ struct Spec {
     long long max_header_bytes = 0;  // 0: libcurl's own limit
     int max_redirects = 5;
     bool stream_shards = false;
-    bool publisher_articles = false;
     std::optional<PublisherRunLimits> publisher_limits;
     int owner_post_max_items = 0;
     std::optional<SamePage> duplicates;
@@ -370,6 +376,8 @@ struct Spec {
 
     const RecordContract& output() const { return record_contract(record_source); }
     bool wants_board_origin() const;
+    EditionSites edition_sites() const;
+    bool same_page_identities(const Spec& proposed) const;
 
     json::Value canonical_value;  // the defaulted model dump
     std::string digest;           // sha256 of the canonical bytes

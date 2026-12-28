@@ -277,7 +277,7 @@ bool private_acquisition(const Value& collection, const Value& record) {
 }
 
 bool native_stream_watch(const Spec& spec) {
-    if (spec.publisher_articles || spec.sites.empty()) return false;
+    if (spec.edition_sites() != EditionSites::none || spec.sites.empty()) return false;
     return std::all_of(spec.sites.begin(), spec.sites.end(), [](const Site& site) {
         if (site.render_html || !site.document_config_sha256.empty() || site.grounding || site.owner_post ||
             site.conversation || site.media.capture || !site.cookies.empty()) return false;
@@ -289,7 +289,7 @@ bool native_stream_watch(const Spec& spec) {
 }
 
 bool single_site_http(const Spec& spec) {
-    if (spec.sites.size() != 1 || spec.publisher_articles || spec.output().extension == RecordExtension::channel_feed) return false;
+    if (spec.sites.size() != 1 || spec.sites.front().keeps_discovery_url() || spec.output().extension == RecordExtension::channel_feed) return false;
     const auto& site = spec.sites.front();
     if (site.render_html || !site.document_config_sha256.empty() || site.grounding || site.conversation || site.owner_post || site.first_alert ||
         site.media.capture || !site.cookies.empty() || !site.session_headers.empty() || site.attended_browser || site.via_tor ||
@@ -300,7 +300,7 @@ bool single_site_http(const Spec& spec) {
 }
 
 bool standing_http_batch(const Spec& spec) {
-    return !spec.sites.empty() && !spec.publisher_articles &&
+    return !spec.sites.empty() && spec.edition_sites() == EditionSites::none &&
         std::all_of(spec.sites.begin(), spec.sites.end(), [](const Site& site) {
             if (site.render_html || !site.document_config_sha256.empty() || site.grounding || site.owner_post ||
                 site.first_alert || site.media.capture || site.attended_browser || site.via_tor || site.references) return false;
@@ -347,7 +347,7 @@ MissionLeadScope mission_lead_scope(const Spec& spec, const std::string& site_id
     if (site->public_archive()) {
         if (!site->allows_public_url(url)) return {nullptr, "lead_out_of_scope"};
     } else if (!site->stop.empty()) {
-        const auto target = spec.publisher_articles ? publisher_url(url) : url_defrag(url);
+        const auto target = site->scope_url(url);
         if (std::any_of(site->stop.begin(), site->stop.end(), [&](const auto& pattern) {
                 return Regex(pattern).search(target).has_value();
             })) return {nullptr, "lead_out_of_scope"};
@@ -360,7 +360,7 @@ MissionLeadScope mission_lead_scope(const Spec& spec, const std::string& site_id
 // Schedule, pacing and presentation can change. Source and cursor identity stay exact.
 bool standing_revision_allowed(const Spec& previous_spec, const Spec& spec) {
     if (previous_spec.stream_shards != spec.stream_shards ||
-        previous_spec.publisher_articles != spec.publisher_articles)
+        !previous_spec.same_page_identities(spec))
         return false;
     auto prior_sites = *previous_spec.canonical_value.find("sites");
     auto revised_sites = *spec.canonical_value.find("sites");
@@ -742,10 +742,6 @@ Value Control::resolve_mission_site(const Value& config, const Value& body) {
         throw BadRequest(400, "invalid_mission_sites");
 
     const auto spec = spec_from_value(*config.find("spec"));
-    const auto identity = [&](const std::string& value) {
-        return spec.publisher_articles ? publisher_url(value) : url_defrag(value);
-    };
-    const auto target = identity(url);
     std::set<std::string> seen;
     std::vector<std::string> matches;
     for (const auto& choice : choices->as_array()) {
@@ -756,8 +752,9 @@ Value Control::resolve_mission_site(const Value& config, const Value& body) {
             return entry.site_id == id;
         });
         if (site == spec.sites.end() || !site->allows(host)) throw BadRequest(403, "lead_out_of_scope");
+        const auto target = site->scope_url(url);
         const bool seed = std::any_of(site->seeds.begin(), site->seeds.end(), [&](const auto& entry) {
-            return identity(entry.url) == target;
+            return site->scope_url(entry.url) == target;
         });
         const bool follow = std::any_of(site->follow.begin(), site->follow.end(), [&](const auto& pattern) {
             return Regex(pattern).search(target).has_value();
@@ -774,6 +771,8 @@ Value Control::resolve_mission_site(const Value& config, const Value& body) {
 }
 
 void Control::require_recipe_admission(const Spec& spec, bool mission) const {
+    if (!mission && !flag(settings.options, "raw_store") && spec.edition_sites() == EditionSites::mixed)
+        throw BadRequest(409, "mixed_pages_require_raw_store");
     if (!mission && !flag(settings.options, "raw_store") && artifacts::needs_originals(spec))
         throw BadRequest(409, "artifact_requires_raw_store");
     if (!allowed(spec)) throw BadRequest(403, "source_not_allowed");
@@ -847,7 +846,7 @@ void Control::apply_profile(Value& collection) {
         const auto& site = spec.sites[i];
         if (publisher_extraction_changed(prior[i], route))
             state.refresh_publisher_extraction(spec.watch_id, site.site_id);
-        state.refresh_discovery(spec.watch_id, site.site_id, spec.publisher_articles);
+        state.refresh_discovery(spec.watch_id, site.site_id, site.keeps_discovery_url());
     }
     for (auto field : {"revision", "profile_revision", "spec_sha256", "sites"})
         collection.set(field, *next.find(field));
@@ -1336,12 +1335,12 @@ Value Control::activate(const Value& body, const Value& config, const Spec& spec
                     const auto prior = std::find_if(routes.begin(), routes.end(), [&](const auto& route) {
                         return route.str("site_id") == site.site_id;
                     });
-                    if (spec.publisher_articles && prior != routes.end() &&
+                    if (site.keeps_discovery_url() && prior != routes.end() &&
                         publisher_extraction_changed(*prior, new_routes[i]))
                         state.refresh_publisher_extraction(spec.watch_id, site.site_id);
                     else if (!site.document_config_sha256.empty() &&
                              (prior == routes.end() || prior->str("document_config_sha256") != site.document_config_sha256))
-                        state.refresh_discovery(spec.watch_id, site.site_id, spec.publisher_articles);
+                        state.refresh_discovery(spec.watch_id, site.site_id, site.keeps_discovery_url());
                 }
             }
         }
@@ -1593,14 +1592,14 @@ Value Control::publisher_refresh(Value collection, const Value& body, bool previ
         if (field(body, "expected_revision") != desired) throw BadRequest(409, "revision_conflict");
         auto previous = fetch("revision:" + config_id, desired);
         auto base = spec_from_value(*previous.find("spec"));
-        if (!base.output().refreshable || !base.publisher_articles || !allowed(base))
+        if (!base.output().refreshable || base.edition_sites() != EditionSites::all || !allowed(base))
             throw BadRequest(409, "publisher_refresh_requires_web_news");
 
         const auto recipe = field(body, "recipe");
         Spec incoming;
         try { incoming = load_spec_file(specs + "/" + recipe + ".toml"); }
         catch (const std::exception&) { throw BadRequest(400, "invalid_recipe"); }
-        if (incoming.owner() != base.owner() || !incoming.publisher_articles)
+        if (incoming.owner() != base.owner() || incoming.edition_sites() != EditionSites::all)
             throw BadRequest(409, "configuration_identity_changed");
 
         const auto hosts_key = "publisher_host_owners:" + base.watch_id;
@@ -2191,8 +2190,9 @@ void Control::prepare(Value collection, Value record, std::optional<Work>& slot,
         spec.max_redirects = 0;
         spec.pace.max_retries = 0;
         for (auto& site : spec.sites) if (site.pace) site.pace->max_retries = 0;
-        spec.publisher_articles = false;
+        spec.publisher_limits.reset();
         for (auto& site : spec.sites) {
+            site.page_identity = PageIdentity::site_key;
             site.grounding.reset();
             site.media.capture = false;
             site.render_html = false;

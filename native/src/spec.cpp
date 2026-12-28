@@ -5,6 +5,7 @@
 #include "spec_checks.hpp"
 #include "owner_post_config.hpp"
 #include "record_contract.hpp"
+#include "publisher.hpp"
 #include "artifact_policy.hpp"
 
 #include <algorithm>
@@ -407,6 +408,14 @@ Site read_site(const json::Value& raw, const std::string& where, bool v2, bool p
                const json::Value* extraction_profiles, const json::Value* comment_profiles, json::Value& out) {
     Model m(raw, where);
     Site s;
+    if (m.get("page_identity")) {
+        if (!v2) refuse(where + ".page_identity", "site identity settings require watch/2 or later");
+        const auto identity = m.literal("page_identity", "", {"site_key", "discovery_url"});
+        if (publisher && identity != "discovery_url")
+            refuse(where + ".page_identity", "conflicts with the legacy discovery-URL setting");
+        publisher = identity == "discovery_url";
+    }
+    if (publisher) s.page_identity = PageIdentity::discovery_url;
     s.site_id = m.str("site_id", "", true);
     if (!id_pattern().search(s.site_id)) refuse(where + ".site_id", "'" + s.site_id + "' is not one path segment");
     std::string w = where + "[" + s.site_id + "]";
@@ -822,6 +831,24 @@ std::string canonical_bytes(const json::Value& canonical) {
     return json::dump(canonical, o);
 }
 
+std::string Site::page_url(const std::string& url) const {
+    return keeps_discovery_url() ? publisher_url(url) : url;
+}
+
+std::string Site::scope_url(const std::string& url) const {
+    return keeps_discovery_url() ? publisher_url(url) : url_defrag(url);
+}
+
+EditionSites Spec::edition_sites() const {
+    const auto count = std::ranges::count_if(sites, &Site::keeps_discovery_url);
+    if (!count) return EditionSites::none;
+    return static_cast<size_t>(count) == sites.size() ? EditionSites::all : EditionSites::mixed;
+}
+
+bool Spec::same_page_identities(const Spec& proposed) const {
+    return std::ranges::equal(sites, proposed.sites, {}, &Site::page_identity, &Site::page_identity);
+}
+
 bool Spec::wants_board_origin() const {
     return output().supports_restricted_origin() && std::any_of(sites.begin(), sites.end(), [](const Site& site) {
         return site.conversation && site.conversation->retain_origin_evidence;
@@ -849,13 +876,15 @@ Spec spec_from_value(const json::Value& raw, const std::string& path) {
         if (!v2 || output.extension != RecordExtension::change_stream) refuse("spec.jetstream_shards", "requires an AT Protocol watch/2 recipe");
         spec.stream_shards = m.boolean("jetstream_shards", false);
     }
+    // watch/2 specified one identity rule for the whole file. Expand
+    // it when reading the sites, keeping the approved bytes unchanged.
+    bool legacy_editions = false;
     if (m.get("publisher_articles")) {
         if (!v2 || !output.published_articles())
             refuse("spec.publisher_articles", "requires an official_media or web_news watch/2 recipe");
-        spec.publisher_articles = m.boolean("publisher_articles", false);
+        legacy_editions = m.boolean("publisher_articles", false);
     }
     if (auto* limits = m.get("publisher_limits")) {
-        if (!spec.publisher_articles) refuse("spec.publisher_limits", "requires publisher_articles");
         Model bounds(*limits, "spec.publisher_limits");
         if (!bounds.get("max_discovery_requests") || !bounds.get("max_articles"))
             refuse("spec.publisher_limits", "names max_discovery_requests and max_articles");
@@ -869,7 +898,6 @@ Spec spec_from_value(const json::Value& raw, const std::string& path) {
     const auto* extraction_profiles = m.get("publisher_extraction_profiles");
     if (extraction_profiles) {
         const std::string field = "spec.publisher_extraction_profiles";
-        if (!spec.publisher_articles) refuse(field, "requires publisher articles");
         if (!extraction_profiles->is_object()) refuse(field, "is a table of extraction profiles");
         // Only the resolved per-site rules belong in the canonical recipe.
         for (const auto& [name, profile] : extraction_profiles->members()) {
@@ -881,7 +909,6 @@ Spec spec_from_value(const json::Value& raw, const std::string& path) {
     const auto* comment_profiles = m.get("publisher_comment_profiles");
     if (comment_profiles) {
         const std::string field = "spec.publisher_comment_profiles";
-        if (!spec.publisher_articles) refuse(field, "requires publisher articles");
         if (!comment_profiles->is_object()) refuse(field, "is a table of comment profiles");
         for (const auto& [name, profile] : comment_profiles->members()) {
             if (!id_pattern().search(name)) refuse(field, "contains an invalid profile name");
@@ -922,7 +949,7 @@ Spec spec_from_value(const json::Value& raw, const std::string& path) {
                 for (const auto& [key, value] : shared)
                     if (!site.has(key) && !(key == std::string("tor") && site.str("route") != "tor")) site.set(key, value);
             json::Value site_out;
-            spec.sites.push_back(read_site(site, "sites[" + std::to_string(i++) + "]", v2, spec.publisher_articles,
+            spec.sites.push_back(read_site(site, "sites[" + std::to_string(i++) + "]", v2, legacy_editions,
                                           extraction_profiles, comment_profiles, site_out));
             const auto& configured = spec.sites.back();
             if (!ids.insert(configured.site_id).second) refuse("spec.sites", "site_id values repeat");
@@ -937,7 +964,9 @@ Spec spec_from_value(const json::Value& raw, const std::string& path) {
             }
             if (configured.first_alert && (output.extension != RecordExtension::activity || sites->size() != 1))
                 refuse("spec.sites", "a First Alert provider uses a single site under source first_alert");
-            if (spec.publisher_articles && (configured.conversation || configured.grounding || configured.media.capture ||
+            if (configured.keeps_discovery_url() && !output.published_articles())
+                refuse("spec.sites", "discovery_url requires a published article output contract");
+            if (configured.keeps_discovery_url() && (configured.conversation || configured.grounding || configured.media.capture ||
                                             !configured.item_id_pattern.empty()))
                 refuse("spec.sites", "publisher article routes have URL identity and source-scoped discovery");
             if (spec.stream_shards && (configured.seeds.size() != 1 || !configured.seeds.front().atproto_stream ||
@@ -956,7 +985,7 @@ Spec spec_from_value(const json::Value& raw, const std::string& path) {
                 if (seed.kind == "artifact") artifacts::check_site(spec, configured, seed);
                 if (seed.records && !seed.records->withdrawal_field.empty() && output.withdrawals != Withdrawal::mapped_api)
                     refuse("spec.record_source", "the selected output does not support API withdrawals");
-                if (spec.publisher_articles && seed.kind != "list" && seed.kind != "feed" && seed.kind != "sitemap" && seed.kind != "item")
+                if (configured.keeps_discovery_url() && seed.kind != "list" && seed.kind != "feed" && seed.kind != "sitemap" && seed.kind != "item")
                     refuse("spec.sites", "publisher articles use list, feed, sitemap or item seeds");
                 if (seed.mtproto) {
                     if (mtproto || output.extension != RecordExtension::channel_session)
@@ -982,6 +1011,11 @@ Spec spec_from_value(const json::Value& raw, const std::string& path) {
             }
             arr.push(site_out);
         }
+        const auto editions = spec.edition_sites();
+        if (spec.publisher_limits && editions != EditionSites::all)
+            refuse("spec.publisher_limits", "requires discovery_url identity on every site");
+        if ((extraction_profiles || comment_profiles) && editions == EditionSites::none)
+            refuse("spec.sites", "article profiles require sites with discovery_url identity");
         m.put("sites", arr);
     }
     {

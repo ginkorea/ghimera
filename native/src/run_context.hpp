@@ -118,8 +118,8 @@ struct Runner::Run {
     bool publisher_delivery_deferred = false;
 
     explicit Run(const Spec& s) : spec(s),
-        discovery("publisher_discovery_run", s.publisher_articles && s.publisher_limits ? s.publisher_limits->max_discovery_requests : 0),
-        articles("publisher_article_run", s.publisher_articles && s.publisher_limits ? s.publisher_limits->max_articles : 0) {}
+        discovery("publisher_discovery_run", s.publisher_limits ? s.publisher_limits->max_discovery_requests : 0),
+        articles("publisher_article_run", s.publisher_limits ? s.publisher_limits->max_articles : 0) {}
 
     json::Value& host(const std::string& name) {
         auto it = hosts.find(name);

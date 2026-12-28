@@ -19,7 +19,7 @@ struct ReaderPolicy {
     bool allows(Visit&, const std::string& url) const;
 };
 
-bool plain_article_source(const Spec&);
+bool plain_article_source(const Spec&, const Site&);
 bool item_access_refused(const Site&, const std::string& url, const Response&);
 bool matches_legacy_item(const Spec&, const Extracted&, const EventRecord*, const SeenItem&);
 std::string observation_scope(const Spec&, const Site&, const Extracted&);

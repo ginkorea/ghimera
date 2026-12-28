@@ -99,7 +99,7 @@ Snapshot load_snapshot(const std::vector<Spec>& recipes, const std::string& byte
     std::map<std::string, std::string> digests;
     std::map<std::string, std::string> bare_hosts;
     for (const auto& spec : recipes) {
-        require(record_contract(data.source).published_articles() && spec.source_id() == SourceId{data.source} && spec.publisher_articles &&
+        require(record_contract(data.source).published_articles() && spec.source_id() == SourceId{data.source} && spec.edition_sites() == EditionSites::all &&
                 digests.emplace(spec.watch_id, spec.digest).second, "publisher recipes must share one source and have unique watch IDs");
         for (const auto& site : spec.sites) {
             const Route route{&spec, &site};
@@ -328,7 +328,7 @@ json::Value export_publisher_state(const std::vector<Spec>& recipes, const std::
                 require(raw != nullptr, "publisher rollback cannot find the standing recipe");
                 active = spec_from_value(*raw);
                 aliases = *presented;
-                require(active.owner() == WatchOwner{SourceId{data.source}, spec.watch_id} && active.publisher_articles,
+                require(active.owner() == WatchOwner{SourceId{data.source}, spec.watch_id} && active.edition_sites() == EditionSites::all,
                         "publisher rollback standing recipe identity changed");
             }
         }

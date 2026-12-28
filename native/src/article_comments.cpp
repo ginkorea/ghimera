@@ -124,7 +124,7 @@ std::string pending_scope(const Spec& spec, const Site& site) {
 
 std::set<std::string> Comments::resume(Visit& visit, std::vector<State::PublisherLead>& leads) {
     std::set<std::string> pending;
-    if (!visit.site.publisher_comments || visit.spec.publisher_articles || engine_.options_.afresh) return pending;
+    if (!visit.site.publisher_comments || visit.site.keeps_discovery_url() || engine_.options_.afresh) return pending;
     std::vector<State::PublisherLead> prior;
     for (const auto& [key, url] : visit.state.control_list(pending_scope(visit.spec, visit.site), "", 500)) {
         if (page_item_key(visit.spec, visit.site, url) != key || !visit.site.allows(public_http_host(url))) continue;
@@ -178,7 +178,7 @@ bool Comments::emit_publisher_comments(Run& run, const Site& site, const Got& go
     if (page.unreadable) run.count(site, "publisher_comments_unreadable", page.unreadable);
     std::map<std::string, int> counts;
     for (const auto& comment : page.rows) ++counts[comment.id];
-    const bool fresh = engine_.options_.afresh && !spec.publisher_articles;
+    const bool fresh = engine_.options_.afresh && !site.keeps_discovery_url();
     const auto cursor = fresh ? std::nullopt : engine_.state_.control_get(cursor_scope, cursor_key);
     if (cursor && !cursor->empty() && counts[*cursor] == 1) {
         const auto processed = std::find_if(page.rows.begin(), page.rows.end(),

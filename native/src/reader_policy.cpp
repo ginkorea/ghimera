@@ -18,8 +18,8 @@
 
 namespace ghn {
 
-bool plain_article_source(const Spec& spec) {
-    return !spec.publisher_articles && spec.output().tracks_articles();
+bool plain_article_source(const Spec& spec, const Site& site) {
+    return !site.keeps_discovery_url() && spec.output().tracks_articles();
 }
 
 static bool activity_watch(const Site& site) {
@@ -28,7 +28,7 @@ static bool activity_watch(const Site& site) {
 
 ReaderPolicy::ReaderPolicy(const Spec& spec, const Site& site)
     : public_paths(site.public_archive()), ranked(!site.seeds.empty() && site.seeds.front().ranked_chart.has_value()),
-      public_scope(public_paths || ranked || spec.publisher_articles || site.owner_post || site.elsewhere ||
+      public_scope(public_paths || ranked || site.keeps_discovery_url() || site.owner_post || site.elsewhere ||
                    site.first_alert || site.render_html),
       declared_agent(public_paths || activity_watch(site) || (site.first_alert && site.first_alert->movement)),
       record_response(!site.first_alert), robots_limit(activity_watch(site) ? 512 * 1024 : 0) {}
