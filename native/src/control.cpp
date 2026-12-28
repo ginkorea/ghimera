@@ -24,6 +24,7 @@
 #include <atomic>
 #include <charconv>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <deque>
 #include <filesystem>
@@ -455,6 +456,12 @@ public:
     Fd completed{::eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)};
     std::pair<int, Value> dispatch(const Request& req);
     void tick(bool stopping);
+    int poll_timeout_ms() const {
+        const int idle = working() ? 100 : 1000;
+        if (!next_source_ready) return idle;
+        const double left = *next_source_ready - now_seconds();
+        return static_cast<int>(std::clamp(std::ceil(left * 1000), 0.0, static_cast<double>(idle)));
+    }
     bool working() const {
         return work || standing_work || extra_standing_work || private_work ||
                std::any_of(extra_missions.begin(), extra_missions.end(), [](const auto& slot) { return slot.has_value(); });
@@ -555,6 +562,7 @@ private:
     const std::string& specs;
     const Value& capabilities;
     const bool checkpoint_standing_on_stop;
+    std::optional<double> next_source_ready;
     std::atomic<bool> stop_standing{false};
     const std::function<bool(const Spec&)>& allowed;
     const std::function<bool(const Spec&)>& watch_request_allowed;
@@ -1154,13 +1162,17 @@ std::pair<int, Value> Control::profile_request(const Request& req, const std::ve
 }
 
 Value Control::configuration(const Value& body) {
-    fields(body, {"id", "mode", "recipe", "max_requests", "max_seconds"});
+    fields(body, {"id", "mode", "recipe", "max_requests", "max_seconds", "source_ready_delay_ms"});
     const auto id = field(body, "id"), mode = field(body, "mode"), recipe = field(body, "recipe");
     if (mode != "standing" && mode != "mission") throw BadRequest(400, "invalid_mode");
     const auto max_requests = body.integer("max_requests"), max_seconds = body.integer("max_seconds");
     if ((mode == "standing" && (body.has("max_requests") || body.has("max_seconds"))) ||
         (mode == "mission" && (max_requests < 1 || max_requests > 10000 || max_seconds < 1 || max_seconds > 86400)))
         throw BadRequest(400, "invalid_budget");
+    if (body.has("source_ready_delay_ms") &&
+        (mode != "mission" || body.integer("source_ready_delay_ms", -1) < 0 ||
+         body.integer("source_ready_delay_ms") > profiles::max_source_ready_delay_ms(max_seconds)))
+        throw BadRequest(400, "invalid_source_ready_delay");
     Spec spec;
     try { spec = load_spec_file(specs + "/" + recipe + ".toml"); }
     catch (const std::exception&) { throw BadRequest(400, "invalid_recipe"); }
@@ -1344,6 +1356,8 @@ Value Control::activate(const Value& body, const Value& config, const Spec& spec
     } else {
         collection.set("deadline", now + config.integer("max_seconds"));
         collection.set("max_requests", config.integer("max_requests"));
+        if (run_now && config.integer("source_ready_delay_ms") > 0)
+            collection.set("source_ready_at", now + config.integer("source_ready_delay_ms") / 1000.0);
         if (auto p = config.find("delegation")) {
             collection.set("authorization", p->str("approval"));
             collection.set("delegation", p->str("run_id"));
@@ -1913,6 +1927,7 @@ publication::Backlog Control::publication_backlog() {
 }
 
 std::string Control::blocked(const Value& collection, const publication::Backlog* snapshot) {
+    if (time_field(collection, "source_ready_at") > now_seconds()) return "source_availability";
     if (state.journal().held) return "checkpoint_pressure";
     if (settings.publication) {
         if (auto reason = settings.publication->pressure(collection.str("mode")); !reason.empty()) return reason;
@@ -2006,6 +2021,7 @@ Value Control::operations(const Request& req, const std::vector<std::string>& pa
         auto result = ops::inspect(state, collection);
         if (result.str("phase") == "queued") {
             auto why = blocked(collection);
+            if (why == "source_availability") result.set("source_ready_at", time_field(collection, "source_ready_at"));
             if (why.empty() && awaiting_worker(collection)) why = "worker_recovering";
             result.set("waiting_for", why.empty() ? "scheduler" : why);
         }
@@ -2435,6 +2451,7 @@ bool Control::awaiting_worker(const Value& collection) {
 }
 
 void Control::tick(bool stopping) {
+    next_source_ready.reset();
     if (stopping && checkpoint_standing_on_stop) stop_standing.store(true);
     for (auto* slot : slots()) finish(*slot);
     if (stopping) return;
@@ -2541,6 +2558,13 @@ void Control::tick(bool stopping) {
                 put("collections", id, collection);
             }
             if (record.is_null()) continue;
+            // Wait for a known publisher lag in the queue. Do not consume a worker,
+            // pace slot or request, or shift the admission clock and deadline.
+            const auto ready = time_field(collection, "source_ready_at");
+            if (ready > now) {
+                if (!next_source_ready || ready < *next_source_ready) next_source_ready = ready;
+                continue;
+            }
             // Use one snapshot for ranking. prepare() samples again before reserving each slot.
             if (!waiting_pressure) waiting_pressure = publication_backlog();
             if (!blocked(collection, &*waiting_pressure).empty()) continue;
@@ -2745,7 +2769,7 @@ void serve_control(State& state, const std::string& socket_path, const std::stri
             continue;
         }
         pollfd fds[]{{listener.fd.fd, POLLIN, 0}, {mailbox.wake.fd, POLLIN, 0}, {control.completed.fd, POLLIN, 0}};
-        if (::poll(fds, std::size(fds), control.working() ? 100 : 1000) <= 0) continue;
+        if (::poll(fds, std::size(fds), control.poll_timeout_ms()) <= 0) continue;
         if (fds[2].revents) {
             eventfd_t count{};
             while (::eventfd_read(control.completed.fd, &count) < 0 && errno == EINTR) {}

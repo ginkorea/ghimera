@@ -498,6 +498,38 @@ def test_missions_run_side_by_side_up_to_the_limit(binary):
                 f.items(missions[name])
 
 
+def test_source_availability_wait_survives_restart_and_leaves_capacity_free(binary):
+    with fixture(binary) as f:
+        f.settings("[jobs]\nmax_active_jobs = 1\n")
+        f.free("one")
+        f.free("two")
+        with f.running(kill=True):
+            recipe = dict(id="one", recipe="one", mode="mission", max_requests=10, max_seconds=10)
+            for delay in (-1, 10000, 1.5, True):
+                error = f.http("POST", "/v1/configurations",
+                               dict(recipe, source_ready_delay_ms=delay), status=400)
+                assert error["error"] == "invalid_source_ready_delay"
+            recipe["source_ready_delay_ms"] = 3000
+            config = f.http("POST", "/v1/configurations", recipe, status=201)
+            body = dict(configuration_id="one", revision=config["revision"], idempotency_key="wait")
+            job = f.http("POST", "/v1/collections", body, status=202)
+            waiting = f.http("GET", "/v1/operations/" + job["id"])
+            assert waiting["waiting_for"] == "source_availability"
+            assert waiting["source_ready_at"] == job["source_ready_at"]
+            assert abs(job["deadline"] - job["source_ready_at"] - 7) < 0.001
+            other = f.mission("two")
+            f.reach(other, "completed")
+            assert f.items(other)
+            assert not (f.root / "began-held-one").exists()
+        with f.running():
+            assert f.http("POST", "/v1/collections", body, status=202) == job
+            completed = f.reach(job, "completed")
+            assert completed["deadline"] == job["deadline"]
+            run = f.http("GET", f"/v1/collections/{job['id']}/runs/0000000000000001")
+            assert job["source_ready_at"] <= run["started_at"] < job["deadline"]
+            f.items(job)
+
+
 def test_dispatch_waits_for_the_whole_durable_start(binary):
     with fixture(binary) as f:
         f.settings("[jobs]\nmax_active_jobs = 1\n")

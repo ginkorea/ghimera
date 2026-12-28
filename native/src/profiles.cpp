@@ -128,7 +128,9 @@ Plan plan(const std::string& id, const Value& raw, const Value& definitions) {
         Model limits(table(model.get("limits"), model.where() + ".limits"), model.where() + ".limits");
         if (out.mode == "mission") {
             limits.integer("max_requests", 0, 1, 10000);
-            limits.integer("max_seconds", 0, 1, 86400);
+            const auto seconds = limits.integer("max_seconds", 0, 1, 86400);
+            if (limits.get("source_ready_delay_ms"))
+                limits.integer("source_ready_delay_ms", 0, 0, max_source_ready_delay_ms(seconds));
         } else {
             out.research = research_plan(model, out.spec, definitions);
             if (model.get("delegation")) {

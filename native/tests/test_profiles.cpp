@@ -35,6 +35,21 @@ TEST(profile_catalog_composes_and_versions_sites_across_three_modes) {
     for (const auto& [id, prior] : c.plans) CHECK(prior.revision != changed.plans.at(id).revision);
 }
 
+TEST(source_availability_is_pinned_to_one_bounded_profile) {
+    auto raw = example();
+    const auto before = profiles::compile(raw);
+    auto* limits = raw.find("profiles")->find("collect")->find("limits");
+    limits->set("source_ready_delay_ms", 95);
+    const auto after = profiles::compile(raw);
+    CHECK_EQ(after.plans.at("collect").limits.integer("source_ready_delay_ms"), 95);
+    for (const auto& [name, plan] : before.plans)
+        CHECK_EQ(plan.revision == after.plans.at(name).revision, name != "collect");
+    limits->set("source_ready_delay_ms", 60000);
+    CHECK_THROWS(profiles::compile(raw));
+    limits->set("source_ready_delay_ms", -1);
+    CHECK_THROWS(profiles::compile(raw));
+}
+
 TEST(profile_catalog_rejects_wider_access_limits_and_recursion) {
     for (auto patch : {fields({{"max_items_per_run", 9}}), fields({{"hosts", json::Array{"other.test"}}})}) {
         auto raw = example();

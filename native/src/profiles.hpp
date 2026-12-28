@@ -6,6 +6,10 @@
 namespace ghn::profiles {
 using json::Value;
 
+constexpr long long max_source_ready_delay_ms(long long seconds) {
+    return seconds > 60 ? 60000 : seconds * 1000 - 1;
+}
+
 struct Plan {
     Spec spec;
     std::string mode, revision;

@@ -40,6 +40,16 @@ revisions. They do not fetch pages. The service checks deployment policy too.
   `max_items_per_run` or `max_pages_per_run` for a selected site.
 - Bounded profiles require `limits.max_requests` from 1 to 10,000 and
   `limits.max_seconds` from 1 to 86,400. Scheduled revisits stay with watches.
+  If a notification reliably precedes the public update, set
+  `limits.source_ready_delay_ms` to the measured lag plus a small margin.
+  A value of `95` holds the initial acquisition for 95 ms from admission.
+  The field is optional, defaults to zero, cannot exceed 60,000 and must
+  leave time in the original deadline. A waiting mission occupies queue
+  capacity and uses no worker or request. Check `waiting_for` and
+  `source_ready_at` at `GET /v1/operations/JOB`. Restart retains the
+  original time. Direct mission configurations accept the same field
+  beside `max_seconds`. For notices sent after publication leave it unset.
+  A fixed offset cannot guarantee that an unpredictable source has changed.
 - Research requires `intent` and limits for `max_questions`,
   `max_queries_per_round` and `max_pages_per_round`. Set `languages` as
   needed. Each ceiling must fit the operator's research recipe. Its model,
