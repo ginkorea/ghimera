@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "native/tests"))
-from test_service_command import fixture  # noqa: E402
+from test_service_command import fixture, wait_until  # noqa: E402
 
 
 def distribution(values):
@@ -21,9 +21,8 @@ def distribution(values):
 
 
 def write_calls(pid):
-    io = (Path("/proc") / str(pid) / "io").read_text()
-    counters = dict(line.split(": ") for line in io.splitlines())
-    return int(counters["syscw"]), int(counters["wchar"])
+    counters = io_for_pid(pid)
+    return counters["syscw"], counters["wchar"]
 
 
 def usage(pid):
@@ -35,6 +34,27 @@ def usage(pid):
     return cpu, peak, writes
 
 
+def io_for_pid(pid):
+    counts = (Path("/proc") / str(pid) / "io").read_text().splitlines()
+    return {k: int(v) for k, v in (row.split(": ") for row in counts)}
+
+
+def io(proc):
+    return io_for_pid(proc.pid)
+
+
+def final_io(proc):
+    proc.terminate()
+    wait_until(
+        lambda: os.waitid(os.P_PID, proc.pid, os.WNOWAIT | os.WNOHANG | os.WEXITED),
+        bool,
+        timeout=30,
+    )
+    metrics = io(proc)
+    assert proc.wait() == 0
+    return metrics
+
+
 def measure(binary, workers, count, monitor, limits=False, idle=0):
     with fixture(binary) as f:
         policy = f"[resources]\nmax_active = {workers}\n" if limits else ""
@@ -43,11 +63,13 @@ def measure(binary, workers, count, monitor, limits=False, idle=0):
             f.free(name)
         start = time.perf_counter()
         with f.running() as proc:
-            startup = time.perf_counter() - start
             initial_cpu, _, startup_writes = usage(proc.pid)
+            startup = time.perf_counter() - start
+            initial = io(proc)
             if idle:
                 time.sleep(idle)
             idle_cpu = usage(proc.pid)[0] - initial_cpu
+            before_jobs = io(proc)
             configs = [
                 f.http(
                     "POST",
@@ -77,10 +99,12 @@ def measure(binary, workers, count, monitor, limits=False, idle=0):
             start = time.perf_counter()
             groups = {}
             latencies = []
+            admission = []
             jobs = []
             for i in range(count):
                 submitted = time.perf_counter()
                 jobs.append(admit(i))
+                admission.append(1000 * (time.perf_counter() - submitted))
                 if monitor:
                     groups = f.http("GET", "/v1/operations").get("group_commits", {})
                 latencies.append(1000 * (time.perf_counter() - submitted))
@@ -116,8 +140,18 @@ def measure(binary, workers, count, monitor, limits=False, idle=0):
                 name = f.names[i % len(f.names)]
                 for page in ("plain", f"held-{name}"):
                     page_bytes += (f.root / "bodies" / f"{name}-{page}").stat().st_size
+            wal_bytes = sum(file.stat().st_size for file in (f.root / "state").rglob("*-wal"))
+            settled = io(proc)
+            if idle:
+                time.sleep(idle)
+            drained = io(proc)
+            final = final_io(proc)
             return dict(
                 binary=binary,
+                idle_before={k: before_jobs[k] - initial[k] for k in ("wchar", "write_bytes")},
+                idle_after={k: drained[k] - settled[k] for k in ("wchar", "write_bytes")},
+                shutdown={k: final[k] - drained[k] for k in final},
+                total=final,
                 concurrency=workers,
                 monitor=monitor,
                 limits=limits,
@@ -127,6 +161,7 @@ def measure(binary, workers, count, monitor, limits=False, idle=0):
                 fixture_page_bytes=page_bytes,
                 idle_seconds=idle,
                 idle_cpu_seconds=idle_cpu,
+                admission=distribution(admission),
                 p95_submit_ms=sorted(latencies)[math.ceil(0.95 * count) - 1],
                 ready_ms=startup * 1000,
                 median_submit_ms=statistics.median(latencies),
@@ -142,7 +177,7 @@ def measure(binary, workers, count, monitor, limits=False, idle=0):
                 write_bytes=writes - written,
                 write_syscalls=after_calls - calls,
                 write_chars=after_chars - chars,
-                wal_bytes=sum(file.stat().st_size for file in (f.root / "state").rglob("*-wal")),
+                wal_bytes=wal_bytes,
             )
 
 
@@ -159,6 +194,11 @@ if __name__ == "__main__":
         help="concurrent collection limits, with the same three replay workers",
     )
     parser.add_argument("--pairs", type=int, default=3)
+    parser.add_argument(
+        "--monitor-all",
+        action="store_true",
+        help="poll operations after each submission for every build",
+    )
     parser.add_argument(
         "--monitor", action="store_true", help="poll operations on the last binary per submission"
     )
@@ -178,8 +218,8 @@ if __name__ == "__main__":
     if args.count < 1 or args.pairs < 1 or args.idle < 0:
         parser.error("use positive counts and nonnegative idle seconds")
     for width in args.widths:
-        runs = [(name, False, args.all_limits) for name in args.binaries]
-        if args.monitor:
+        runs = [(name, args.monitor_all, args.all_limits) for name in args.binaries]
+        if args.monitor and not args.monitor_all:
             runs.append((args.binaries[-1], True, args.all_limits))
         if args.limits and not args.all_limits:
             runs.append((args.binaries[-1], False, True))

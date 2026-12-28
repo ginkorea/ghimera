@@ -13,8 +13,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from benchmark_service import distribution, final_io, io, usage
 from benchmark_service import measure as service
-from benchmark_service import usage
 from control_delegation import read_items
 from control_resilience import fenced, maintenance
 from portable_research import native_service
@@ -46,6 +46,7 @@ def kind(path):
 
 def parse(folder, start, end):
     counters = collections.defaultdict(collections.Counter)
+    delays = collections.defaultdict(list)
     for file in folder.glob("trace.*"):
         with file.open() as stream:
             for line in stream:
@@ -70,27 +71,13 @@ def parse(folder, start, end):
                     nanos = round(float(seconds) * 1e9)
                     if call in {"fsync", "fdatasync"}:
                         target.update(syncs=1, sync_ns=nanos)
+                        delays[tag].append(nanos / 1e6)
                     else:
                         target.update(writes=1, logical=int(count), write_ns=nanos)
     assert counters["wal"]["syncs"] and counters["database"]["writes"]
+    for tag, samples in delays.items():
+        counters[tag]["p95_sync_ms"] = distribution(samples)["p95_ms"]
     return counters
-
-
-def io(proc):
-    counts = (Path("/proc") / str(proc.pid) / "io").read_text().splitlines()
-    return {k: int(v) for k, v in (row.split(": ") for row in counts)}
-
-
-def final_io(proc):
-    proc.terminate()
-    wait_until(
-        lambda: os.waitid(os.P_PID, proc.pid, os.WNOWAIT | os.WNOHANG | os.WEXITED),
-        bool,
-        timeout=30,
-    )
-    metrics = io(proc)
-    assert proc.wait() == 0
-    return metrics
 
 
 def db_stats(path):
@@ -128,13 +115,15 @@ def trace_command(root, tracer, binary):
     return str(path)
 
 
-def verify_editions(watches, missions, cycles):
+def verify_editions(watches, missions, cycles, unchanged=False):
     """Check each submitted page, including repeated observations in separate jobs."""
     plain = "https://one.test/plain"
     originals = expected(0)
     watch = collections.Counter(key for key in originals if key[0].startswith("https://one.test/"))
-    private = collections.Counter({key: 2 * cycles for key in originals if key[0] != plain})
-    for i in range(cycles):
+    private = collections.Counter(
+        {key: 2 * cycles for key in originals if unchanged or key[0] != plain}
+    )
+    for i in range(0 if unchanged else cycles):
         key = plain, sha(f"<article>Notice {i}</article>".encode())
         watch[key] += 1
         private[key] += 2
@@ -147,7 +136,9 @@ def verify_editions(watches, missions, cycles):
     return len(versions), sha(json.dumps(versions).encode())
 
 
-def measure(binary, cycles, tracer, slow_reader=False, monitor=False, native_only=False):
+def measure(
+    binary, cycles, tracer, slow_reader=False, monitor=False, native_only=False, unchanged=False
+):
     with tempfile.TemporaryDirectory(dir="/tmp") as work:
         command = trace_command(Path(work), tracer, binary) if tracer else binary
         with research_fixture(str(command)) as (f, _, _):
@@ -184,6 +175,8 @@ def measure(binary, cycles, tracer, slow_reader=False, monitor=False, native_onl
                 begin = time.time()
                 peak = 0
                 durations = []
+                waiting = 0
+                fds = 0
                 groups = {}
                 t0 = time.monotonic()
                 with contextlib.ExitStack() as stack:
@@ -194,14 +187,20 @@ def measure(binary, cycles, tracer, slow_reader=False, monitor=False, native_onl
                         reader.execute("BEGIN")
                         reader.execute("SELECT count(*) FROM items").fetchone()
                     for i in range(cycles):
-                        (f.root / "bodies/one-plain").write_text(f"<article>Notice {i}</article>")
+                        if not unchanged:
+                            (f.root / "bodies/one-plain").write_text(
+                                f"<article>Notice {i}</article>"
+                            )
                         f.http(
                             "POST",
                             route + "/actions",
                             dict(action="run_now", idempotency_key=f"refresh-{i}"),
                             status=202,
                         )
-                        durations.append(wave(f, i)[1])
+                        _, drain, queued = wave(f, i)
+                        durations.append(drain)
+                        waiting = max(waiting, queued)
+                        fds = max(fds, len(os.listdir(f"/proc/{proc.pid}/fd")))
                         if monitor:
                             for _ in f.names:
                                 groups = f.http("GET", "/v1/operations").get("group_commits", {})
@@ -212,15 +211,16 @@ def measure(binary, cycles, tracer, slow_reader=False, monitor=False, native_onl
                 after = io(proc)
                 cpu, rss, _ = usage(proc.pid)
                 final = final_io(proc)
+                through_exit = time.monotonic() - now
             watches = read_items(f.root / "out")
-            assert len(watches) == 2 + cycles, len(watches)
+            assert len(watches) == 2 + (0 if unchanged else cycles), len(watches)
             missions = []
             for folder in (f.root / "state/missions").iterdir():
                 rows = read_items(folder)
                 assert len(rows) == 2
                 missions.extend(rows)
             assert len(missions) == 12 * cycles
-            versions, inventory = verify_editions(watches, missions, cycles)
+            versions, inventory = verify_editions(watches, missions, cycles, unchanged)
             with fenced(f) as installation:
                 report = maintenance(binary, "bundle", "audit", installation)
                 assert report["checked_research_archives"] == cycles
@@ -235,6 +235,11 @@ def measure(binary, cycles, tracer, slow_reader=False, monitor=False, native_onl
                 reader=slow_reader,
                 native_only=native_only,
                 seconds=elapsed,
+                through_exit_seconds=through_exit,
+                unchanged=unchanged,
+                queue_peak=waiting,
+                sampled_fds=fds,
+                drain_time=distribution([t * 1000 for t in durations]),
                 ready_seconds=init,
                 cycles=cycles,
                 steady_cpu=cpu - usage_before[0],
@@ -277,7 +282,7 @@ def paired(args):
     for index in range(args.pairs):
         rows = []
         for role in reversed(binaries) if index % 2 else binaries:
-            codec = "plain" if role == "reference" else "gzip"
+            codec = args.reference_storage if role == "reference" else "gzip"
             os.environ.update(GHIMERA_JOURNAL_STORAGE=codec, GHIMERA_OUTBOX_STORAGE=codec)
             sample = measure(
                 binaries[role],
@@ -286,6 +291,7 @@ def paired(args):
                 args.slow_reader,
                 args.monitor,
                 args.native_only,
+                args.unchanged,
             )
             rows.append(dict(role=role, journal_and_outbox=codec, **sample))
         assert rows[0]["inventory_sha256"] == rows[1]["inventory_sha256"]
@@ -300,6 +306,8 @@ if __name__ == "__main__":
     parser.add_argument("--slow-reader", action="store_true")
     parser.add_argument("--monitor", action="store_true")
     parser.add_argument("--native-only", action="store_true")
+    parser.add_argument("--unchanged", action="store_true")
+    parser.add_argument("--reference-storage", choices=("plain", "gzip"), default="plain")
     parser.add_argument("--bounded", type=int)
     parser.add_argument("--against", type=Path, help="run alternating plain and gzip mixed trials")
     parser.add_argument("--pairs", type=int, help="repetitions with --against (default 3)")
@@ -308,6 +316,8 @@ if __name__ == "__main__":
         parser.error("enable assertions and use positive counts")
     if args.pairs is not None and (not args.against or args.pairs < 1):
         parser.error("use a positive --pairs value with --against")
+    if args.bounded and args.unchanged:
+        parser.error("--unchanged requires a mixed watch workload")
     if args.against:
         if args.bounded:
             parser.error("--against uses mixed work")
@@ -330,6 +340,7 @@ if __name__ == "__main__":
                 args.slow_reader,
                 args.monitor,
                 args.native_only,
+                args.unchanged,
             )
         )
     )

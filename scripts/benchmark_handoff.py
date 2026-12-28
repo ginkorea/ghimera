@@ -16,8 +16,7 @@ from pathlib import Path
 
 from benchmark_arrivals import PLAN as ARRIVALS
 from benchmark_arrivals import admit, drive, requests
-from benchmark_service import usage
-from benchmark_writes import final_io
+from benchmark_service import final_io, usage
 from handoff_receiver import CONCURRENT, HOUR, LIMITS, LOAD, PLAN, RULES, STREAM, checked
 from handoff_watch import OFFERS, OfferClock, anchor, edition_page, offset, scheduled, until, update
 from sustained import install
