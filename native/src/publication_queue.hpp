@@ -40,6 +40,7 @@ public:
     Backlog pending() const;
     std::string enqueue(Manifest manifest, const Policy&);
     json::Value status(const Limits&) const;
+    static bool pauses_destination(const std::string& reason);
     std::vector<std::string> due(int limit) const;
     Ticket ticket(const std::string& id) const;
     void each(const std::function<void(const Ticket&)>& visit, const std::string& source = {}) const;

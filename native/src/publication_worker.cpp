@@ -314,10 +314,9 @@ void attempt(Outcomes& result, const Policy& p, Ledger& queue, const std::string
         return;
     } catch (const Refusal& error) {
         reason = error.what();
-        retry = reason == "recipient_unavailable" || reason == "missing_producer" || reason == "stopping";
+        retry = reason == "missing_producer" || reason == "stopping";
     } catch (const SinkRefused& error) {
         reason = error.code();
-        retry = reason == "readback_failed" || reason == "store_failed";
     } catch (const DatabaseError&) {
         throw;
     } catch (const PrivateStoreError&) {
@@ -327,7 +326,10 @@ void attempt(Outcomes& result, const Policy& p, Ledger& queue, const std::string
         reason = "publication_failed";
         retry = true;
     }
-    if (reason == "recipient_unavailable") offline.insert(ticket.manifest.destination);
+    if (Ledger::pauses_destination(reason)) {
+        offline.insert(ticket.manifest.destination);
+        retry = true;
+    }
     if (!identifier(reason)) reason = "publication_failed";
     queue.defer(ticket, reason, retry && !ticket.verified_at ? now_seconds() + p.limits.retry_seconds : 0);
     ++result.deferred;

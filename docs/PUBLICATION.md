@@ -206,6 +206,13 @@ Choose capacity from observed publication rate, outage duration and
 workspace. Preserve separate free byte, inode and temporary reserves.
 A full queue defers affected work. Verify that single deliveries fit.
 Use `poll_seconds` and `retry_seconds` to bound service intervals.
+If a directory is unavailable or an S3 read or write fails, the
+publisher backs off that destination until the recorded retry time.
+Other destinations can progress. Already running transfers can finish.
+A restarted publisher honors the same deadline. One explicit
+reconciliation of the failed delivery can clear the delay after recovery.
+`unresolved` counts failed attempts in this invocation. The current
+`publication.pending` includes work still queued behind the delay.
 Set `wake_on_write: true` in the publication JSON to wake an idle
 publisher early on local Linux WAL activity. The publisher reads the
 durable queue again after a short debounce. Notifications carry no

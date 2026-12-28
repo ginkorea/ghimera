@@ -67,7 +67,7 @@ class Target(http.server.BaseHTTPRequestHandler):
         assert self.headers["x-amz-content-sha256"] == hashlib.sha256(data).hexdigest()
         self.server.puts[self.path] += 1
         self.server.put_bytes[self.path] += len(data)
-        if self.server.offline:
+        if self.server.offline or self.server.reject_writes:
             return self.response(503)
         if path.exists():
             return self.response(412)
@@ -97,6 +97,7 @@ def receiver(root):
         server.release = threading.Event()
         server.pause = "/complete/"
         server.offline = False
+        server.reject_writes = False
         background = threading.Thread(target=server.serve_forever)
         background.start()
         try:
@@ -203,5 +204,59 @@ def s3(binary, boundary):
         )
 
 
+def offline_batch(binary, *, reject_write):
+    watches.BINARY = binary
+    with (
+        tempfile.TemporaryDirectory() as remote,
+        tempfile.TemporaryDirectory() as local,
+        receiver(Path(remote)) as server,
+        watches.bench() as b,
+    ):
+        first = b.watch("remote-source")
+        second = b.watch("local-source", path="/b")
+        config = enable(
+            b,
+            policy(
+                b.root,
+                "node",
+                [target(server), dict(id="news", directory=local, prefix="approved/")],
+                [watch_grant(b, first, "remote"), watch_grant(b, second)],
+                retry_seconds=60,
+            ),
+        )
+        server.pause = "/none/"
+        server.offline = not reject_write
+        server.reject_writes = reject_write
+        ids = [deliver(b, config, first, f"edit-{i}", f"edition {i}") for i in range(12)]
+        other = deliver(b, config, second, "independent", "local", "https://one.test/b")
+        first_pass = send(binary, "run", config, code=1)
+        queue = first_pass["publication"]
+        assert first_pass["verified"] == first_pass["unresolved"] == 1
+        assert queue["pending"] == len(ids) and queue["retry_at"] > 0
+        assert queue["last_verified"]["delivery_id"] == other
+        assert queue["states"] == {"uncertain": 1, "queued": len(ids) - 1}
+        failure = next(row for row in queue["oldest"] if row["status"] == "uncertain")
+        assert failure["delivery_id"] == ids[0]
+        assert failure["reason"] == ("store_failed" if reject_write else "readback_failed")
+        # A new process must respect the same destination's outstanding deadline.
+        assert send(binary, "run", config)["publication"]["states"] == queue["states"]
+        failed = server.puts.total() if reject_write else server.read_status[503]
+        assert failed == 1
+        before = server.puts.copy()
+        server.reject_writes = server.offline = False
+        assert send(binary, "reconcile", config, ids[0])["verified"] == 1
+        drain = send(binary, "run", config)
+        assert drain["verified"] == len(ids) - 1 and drain["publication"]["queues_empty"]
+        assert set((server.puts - before).values()) == {1}
+        (received,) = b.call(
+            "publish", "verify", Path(remote) / "bucket/fixed/portable/v1/node/remote"
+        )
+        assert received["records"] == received["originals"] == received["deliveries"] == len(ids)
+        (received,) = b.call("publish", "verify", Path(local) / "approved/portable/v1/node/news")
+        assert received["records"] == received["originals"] == received["deliveries"] == 1
+
+
 if __name__ == "__main__":
+    for reject_write in (False, True):
+        offline_batch(sys.argv[1], reject_write=reject_write)
     print(json.dumps([s3(sys.argv[1], boundary) for boundary in ("/objects/", "/complete/")]))

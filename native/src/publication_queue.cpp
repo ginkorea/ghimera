@@ -2,6 +2,7 @@
 
 #include <sqlite3.h>
 #include <algorithm>
+#include <array>
 
 #include "private_store.hpp"
 #include "record_json.hpp"
@@ -12,6 +13,8 @@ using ai::fields;
 using json::Value;
 
 namespace {
+constexpr std::array outages{"recipient_unavailable", "readback_failed", "store_failed"};
+
 // Keep large immutable manifests off the hot receipt pages. The stream alias
 // is never silently rebound, even after all its deliveries were acknowledged.
 constexpr char schema[] = R"SQL(
@@ -194,15 +197,21 @@ Value Ledger::status(const Limits& limits) const {
     return info;
 }
 
+bool Ledger::pauses_destination(const std::string& reason) {
+    return std::ranges::find(outages, reason) != outages.end();
+}
+
 std::vector<std::string> Ledger::due(int limit) const {
     std::lock_guard lock(state_.mu_);
     require(limit >= 1 && limit <= 1024, "invalid_limit");
     Sql rows(state_.db_, "SELECT delivery FROM publication_queue WHERE status <> 'verified'"
                          " AND status <> 'held' AND retry_at<=?1"
                          " AND destination NOT IN (SELECT destination FROM publication_queue"
-                         " WHERE status <> 'verified' AND retry_at>?1 AND reason='recipient_unavailable')"
+                         " WHERE status <> 'verified' AND retry_at>?1 AND reason IN (?3,?4,?5))"
                          " ORDER BY created,sequence LIMIT ?2");
     rows.real(now_seconds()).integer(limit);
+    for (const auto* reason : outages)
+        rows.text(reason);
     std::vector<std::string> ids;
     while (rows.step())
         ids.push_back(rows.bytes(0));
