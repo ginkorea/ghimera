@@ -4,11 +4,13 @@ import argparse
 import json
 import sqlite3
 import time
+from contextlib import closing
 from pathlib import Path
 
 from benchmark_service import distribution, usage, write_calls
 from control_delegation import alternate, approve, read_items, research_fixture, setup
 from control_fixtures import request, wait_until
+from control_resilience import fenced, rollback_readers
 from profile_sustained import monitor as sample_tree
 
 
@@ -20,6 +22,9 @@ def upgrade(baseline, current):
         file.write_text(json.dumps(catalog))
         watch = None
         for index, binary in enumerate((baseline, current, baseline), start=1):
+            if index == 3 and current != baseline:
+                with fenced(f) as root:
+                    rollback_readers(current, root, bundle=True)
             f.binary = binary
             with f.running(*options):
                 if watch:
@@ -38,7 +43,7 @@ def upgrade(baseline, current):
                 )
                 assert status["run_count"] == index
                 assert sorted(r["title"] for r in read_items(f.root / "out")) == ["north", "south"]
-                with sqlite3.connect(f.root / "state/watch-state.sqlite3") as db:
+                with closing(sqlite3.connect(f.root / "state/watch-state.sqlite3")) as db:
                     (value,) = db.execute(
                         "SELECT value FROM native_control WHERE kind='api_quota_units'"
                     ).fetchone()
@@ -108,7 +113,7 @@ def measure(binary, count, delegated, cycles=1, *, relocate=False, tracer=None):
                     current = request(f.sock, "operations")
                     assert current["research"]["available"] == count
                     assert current["missions"]["jobs"] == 0
-                    with sqlite3.connect(f.root / "state/watch-state.sqlite3") as db:
+                    with closing(sqlite3.connect(f.root / "state/watch-state.sqlite3")) as db:
                         assert sum(
                             int(r[0])
                             for r in db.execute(
@@ -207,7 +212,7 @@ def burst(
                 409,
             )
             assert "research_capacity" in str(refusal), refusal
-        with sqlite3.connect(f.root / "state/watch-state.sqlite3") as db:
+        with closing(sqlite3.connect(f.root / "state/watch-state.sqlite3")) as db:
             spent = sum(
                 int(row[0])
                 for row in db.execute(

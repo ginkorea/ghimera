@@ -14,7 +14,7 @@ from artifact_samples import samples, sha
 from control_artifacts import EXPECTED, configure, launch, site
 from control_delegation import approve, read_items, research_fixture, returned
 from control_fixtures import request
-from control_resilience import fenced, maintenance, refused
+from control_resilience import fenced, maintenance, refused, rollback_readers
 from test_service_command import TOKEN, Models
 
 PRIVATE = b"not-selected-86B2"
@@ -204,6 +204,9 @@ def qualify(binary, previous):
             root.rename(f.root / "fenced-source")
             dest.rename(root)
         for index, executable in enumerate((binary, previous, binary)):
+            if executable == previous and previous != binary:
+                with fenced(f) as root:
+                    rollback_readers(binary, root, bundle=True)
             f.binary = executable
             with f.running(*options, replay=False):
                 denied(f, f"restart-{index}")

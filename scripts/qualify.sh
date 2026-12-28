@@ -75,6 +75,8 @@ run_qualification_trial integrity storage "$build/ghn_fault_cli"
 run_qualification_trial receiver receivers
 run_qualification_trial disclosure disclosure "$baseline/ghimera-native"
 run_qualification_trial rollover upgrade "$baseline/ghimera-native" --isolated
+"$python" scripts/benchmark_delegation.py "$baseline/ghimera-native" "$binary" --upgrade \
+    | tee "$work/watch-rollback.log"
 trace=()
 if [[ -n ${GHIMERA_QUALIFICATION_STRACE:-} ]]; then
     trace=(--strace "$GHIMERA_QUALIFICATION_STRACE")
