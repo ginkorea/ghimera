@@ -73,7 +73,7 @@ int command(const std::vector<std::string>& args, const std::atomic<bool>& stop,
                 out << json::dump(Catalog(db).receipts(args[2], after)) << '\n';
             } else {
                 const auto operation = args[0] == "retire" ? retire_pass : archive_pass;
-                out << json::dump(operation(p, args[2], after, args.size() == 6 ? args[5] : "", false)) << '\n';
+                out << json::dump(operation(p, args[2], after, args.size() == 6 ? args[5] : "", {})) << '\n';
             }
             return 0;
         }

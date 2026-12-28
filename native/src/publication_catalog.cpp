@@ -59,6 +59,8 @@ CREATE TABLE publication_archive(
     first INTEGER NOT NULL, last INTEGER NOT NULL, created REAL NOT NULL, confirmed REAL NOT NULL DEFAULT 0,
     UNIQUE(destination,first)) WITHOUT ROWID;
 CREATE INDEX publication_sealing ON publication_archive(approval,first) WHERE confirmed=0;
+CREATE TABLE publication_archive_issue(approval TEXT NOT NULL,retiring INTEGER NOT NULL,reason TEXT NOT NULL,
+    observed REAL NOT NULL,sequence INTEGER NOT NULL,PRIMARY KEY(approval,retiring)) WITHOUT ROWID;
 )SQL");
 }
 
@@ -79,7 +81,18 @@ Value Catalog::status() const {
     Sql copies(state_.db_, "SELECT count(*) FILTER(WHERE retired_at>0),count(*) FILTER(WHERE retired_at=0) FROM "
                            "publication_queue WHERE retirement IS NOT NULL");
     require(copies.step(), "archive_catalog_error");
-    return fields({{"retired", copies.number(0)},
+    auto issues = Value::array();
+    Sql alerts(
+        state_.db_,
+        "SELECT approval,retiring,reason,observed,sequence FROM publication_archive_issue ORDER BY observed LIMIT 32");
+    while (alerts.step())
+        issues.push(fields({{"approval_sha256", alerts.bytes(0)},
+                            {"operation", alerts.number(1) ? "retire" : "archive"},
+                            {"reason", alerts.bytes(2)},
+                            {"since", alerts.real_at(3)},
+                            {"sequence", alerts.number(4)}}));
+    return fields({{"issues", std::move(issues)},
+                   {"retired", copies.number(0)},
                    {"retiring", copies.number(1)},
                    {"batches", rows.number(0)},
                    {"unconfirmed", rows.number(1)},
@@ -205,6 +218,12 @@ void Catalog::confirm(const Seal& seal) {
             .text(seal.wire())
             .run();
         require(sqlite3_changes(state_.db_) == 1, "archive_receipt_conflict");
+        Sql(state_.db_,
+            "DELETE FROM publication_archive_issue WHERE approval=? AND retiring=0 AND sequence BETWEEN ? AND ?")
+            .text(seal.approval)
+            .integer(seal.first)
+            .integer(seal.first + seal.manifests.size() - 1)
+            .run();
     });
 }
 
@@ -293,6 +312,59 @@ void Catalog::mark(const Ticket& t, const std::string& identity, bool complete) 
             .run();
     }
     require(sqlite3_changes(state_.db_) == 1, "retirement_changed");
+    if (complete)
+        Sql(state_.db_, "DELETE FROM publication_archive_issue WHERE approval=? AND retiring=1 AND sequence=?")
+            .text(t.manifest.approval.sha256)
+            .integer(t.manifest.sequence)
+            .run();
+}
+
+long long Catalog::due(const Manifest& grant, bool retiring, long long after, const ArchivePolicy& policy) const {
+    std::lock_guard lock(state_.mu_);
+    const auto& approval = grant.approval.sha256;
+    if (retiring) {
+        Sql first(state_.db_,
+                  "SELECT q.sequence FROM publication_queue q JOIN publication_archive a ON q.archive=a.sha "
+                  "WHERE q.archive IS NOT NULL AND q.retired_at=0 AND q.approval=? AND q.sequence>? AND "
+                  "a.confirmed>0 AND q.verified_at<=? ORDER BY q.sequence LIMIT 1");
+        first.text(approval).integer(after).real(now_seconds() - policy.retire->min_age_seconds);
+        return first.step() ? first.number(0) : 0;
+    }
+    Sql pending(
+        state_.db_,
+        "SELECT first FROM publication_archive WHERE approval=? AND confirmed=0 AND first>? ORDER BY first LIMIT 1");
+    if (pending.text(approval).integer(after).step()) return pending.number(0);
+    Sql first(state_.db_,
+              "SELECT min(sequence),min(verified_at),count(*) FROM (SELECT sequence,verified_at FROM publication_queue "
+              "WHERE approval=? AND status='verified' AND archive IS NULL AND sequence>? ORDER BY sequence LIMIT ?)");
+    first.text(approval).integer(after).integer(policy.max_entries);
+    if (!first.step() || !first.number(2) ||
+        (first.number(2) < policy.max_entries && first.real_at(1) + policy.flush_seconds > now_seconds()))
+        return 0;
+    return first.number(0);
+}
+
+void Catalog::issue(const Manifest& m, bool retiring, long long sequence, const std::string& reason) {
+    if (reason.empty()) return;
+    std::lock_guard lock(state_.mu_);
+    const auto& approval = m.approval.sha256;
+    {
+        Sql current(state_.db_,
+                    "SELECT reason,sequence FROM publication_archive_issue WHERE approval=? AND retiring=?");
+        current.text(approval).integer(retiring);
+        if (current.step() &&
+            (current.number(1) < sequence || (current.number(1) == sequence && current.bytes(0) == reason)))
+            return;
+    }
+    state_.transaction([&] {
+        Sql(state_.db_, "INSERT OR REPLACE INTO publication_archive_issue VALUES(?,?,?,?,?)")
+            .text(approval)
+            .integer(retiring)
+            .text(reason)
+            .real(now_seconds())
+            .integer(sequence)
+            .run();
+    });
 }
 
 void Catalog::audit(Value& report) const {

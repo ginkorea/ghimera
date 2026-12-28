@@ -35,7 +35,10 @@ struct Candidate {
     std::string identity;
     bool resume;
     long long bytes = 0, allocated = 0;
+    std::set<size_t> retained;
 };
+
+const std::string keep_shared(64, '0');
 
 // A matching hash may be shared with an unrelated watch or an older
 // local-only writer. Inspect actual references, including .shipped batches.
@@ -44,7 +47,7 @@ public:
     explicit References(const ArchiveBatch& batch) {
         for (const auto& t : batch.entries)
             for (const auto& part : t.manifest.objects)
-                if (part.role == "raw") owners_.try_emplace(part.name, t.manifest.objects.front().name);
+                if (part.role == "raw") owners_.try_emplace(part.name, 0);
     }
 
     void inspect(const fs::path& root, const Retirement& policy) {
@@ -55,7 +58,7 @@ public:
             require(++files <= policy.max_scan_files, "reference_scan_limit");
             require(!entry.is_symlink(), "ambiguous_reference");
             if (!file.filename().string().ends_with(".items.jsonl.gz")) continue;
-            auto key = file.lexically_relative(root).string();
+            std::set<long long*> seen;
             require(entry.is_regular_file() && entry.file_size() <= static_cast<uintmax_t>(budget),
                     "reference_scan_limit");
             std::string line;
@@ -72,26 +75,37 @@ public:
                     const auto* raw = provider ? provider->find("raw") : nullptr;
                     if (raw && raw->has("key")) {
                         const auto it = owners_.find(raw->str("key"));
-                        if (it != owners_.end() && it->second != key) it->second.clear();
+                        if (it != owners_.end()) seen.insert(&it->second);
                     }
                     line.clear();
                     bytes.remove_prefix(end + 1);
                 }
             });
             require(line.empty(), "ambiguous_reference");
+            for (auto* count : seen)
+                ++*count;
         }
         expanded = policy.max_scan_bytes - budget;
     }
 
-    bool shared(const Member& member) const { return member.role == "raw" && owners_.at(member.name).empty(); }
+    // Deduct only a verified item that is about to disappear. Protected,
+    // pending, older and local-only batches keep their original.
+    bool release(const Member& member, bool present) {
+        auto& owners = owners_.at(member.name);
+        if (present) {
+            if (!owners) throw PrivateStoreError("inconsistent reference count");
+            --owners;
+        }
+        return owners == 0;
+    }
 
     long long files = 0, expanded = 0;
 
 private:
-    std::map<std::string, std::string> owners_;
+    std::map<std::string, long long> owners_;
 };
 
-Candidate inspect(const Policy& p, Catalog& catalog, const Ticket& t, const References& refs) {
+Candidate inspect(const Policy& p, Catalog& catalog, const Ticket& t, References& refs) {
     const auto& r = *p.archive->retire;
     const auto& m = t.manifest;
     const auto prior = catalog.retirement(t);
@@ -104,30 +118,40 @@ Candidate inspect(const Policy& p, Catalog& catalog, const Ticket& t, const Refe
                 !m.approval.protected_data && m.objects.front().role == "items" && m.objects.size() <= 4096,
             "local_replay_required");
     const auto locate = p.local(m);
-    Candidate result{&t, {}, !prior.empty()};
+    Candidate result{&t, {}, !prior.empty(), 0, 0, {}};
+    bool present = false;
+    std::vector<std::pair<long long, long long>> sizes;
     size_t index = 0;
     for (const auto& part : m.objects) {
         require((index == 0 && part.role == "items") || (index && part.role == "raw"), "local_replay_required");
         const auto path = locate(part);
-        require(path == p.out / part.name && !refs.shared(part), "shared_copy");
+        require(path == p.out / part.name, "shared_copy");
         refuse_symlinks(path);
+        const auto expected = result.resume ? prior.substr(64 * index, 64) : "";
         struct stat info{};
         if (::lstat(path.c_str(), &info)) {
-            require(errno == ENOENT && result.resume, "missing_copy");
-            result.identity += prior.substr(64 * index, 64);
+            require(errno == ENOENT && result.resume && !present, "missing_copy");
+            result.identity += expected;
         } else {
+            if (!index) present = true;
             require(S_ISREG(info.st_mode) && info.st_nlink == 1 && info.st_uid == ::geteuid(), "shared_copy");
             require(sha256_file(open_member(path, part.bytes).get(), part.bytes) == part.sha256, "local_substitution");
-            result.identity += stamp(info);
-            result.allocated += info.st_blocks * 512;
-            result.bytes += info.st_size;
+            result.identity += index && expected == keep_shared ? keep_shared : stamp(info);
         }
+        sizes.emplace_back(info.st_size, info.st_blocks * 512);
         ++index;
     }
-    if (result.resume)
-        require(prior == result.identity, "local_identity_changed");
-    else
-        verify(m, locate);
+    if (result.resume) require(prior == result.identity, "local_identity_changed");
+    if (present) verify(m, locate);
+    for (size_t i = 0; i < m.objects.size(); ++i) {
+        if (i && (!refs.release(m.objects[i], present) || result.identity.compare(i * 64, 64, keep_shared) == 0)) {
+            if (!result.resume) result.identity.replace(i * 64, 64, keep_shared);
+            result.retained.insert(i);
+            continue;
+        }
+        result.bytes += sizes[i].first;
+        result.allocated += sizes[i].second;
+    }
     return result;
 }
 
@@ -151,6 +175,7 @@ Plan plan(const Policy& p, Catalog& catalog, const ArchiveBatch& batch, long lon
             auto item = inspect(p, catalog, t, refs);
             entry.set("reason", item.resume ? "resume_retirement" : "verified_replacement");
             entry.set("identity_sha256", sha256_hex(item.identity));
+            entry.set("shared_originals", item.retained.size());
             bytes += item.bytes;
             allocated += item.allocated;
             result.selected.push_back(std::move(item));
@@ -217,12 +242,13 @@ void apply(const Policy& p, State& db, Catalog& catalog, const ArchiveBatch& bat
         auto ticket = Ledger(db).ticket(candidate.ticket->id);
         require(ticket.wire == candidate.ticket->wire, "copy_changed");
         auto checked = inspect(p, catalog, ticket, refs);
-        require(checked.resume && checked.identity == candidate.identity && checked.bytes == candidate.bytes,
+        require(checked.resume && checked.identity == candidate.identity && checked.bytes == candidate.bytes &&
+                    checked.retained == candidate.retained,
                 "copy_changed");
         p.authorize_archive(ticket.manifest);
-        size_t n = 0;
-        for (const auto& part : ticket.manifest.objects)
-            unlink_member(p, ticket, part, candidate.identity.substr(64 * n++, 64));
+        for (size_t i = 0; i < ticket.manifest.objects.size(); ++i)
+            if (!checked.retained.contains(i))
+                unlink_member(p, ticket, ticket.manifest.objects[i], candidate.identity.substr(64 * i, 64));
     }
     db.transaction([&] {
         for (const auto& item : plan.selected)
@@ -233,7 +259,8 @@ void apply(const Policy& p, State& db, Catalog& catalog, const ArchiveBatch& bat
 }  // namespace
 
 Value retire_pass(const Policy& p, const std::string& destination, long long after, const std::string& review,
-                  bool automatic) {
+                  const std::string& automatic_grant) {
+    const bool automatic = !automatic_grant.empty();
     require(p.archive && p.archive->retire && (!automatic || p.archive->retire->automatic), "retirement_disabled");
     require(after >= 0 && p.destinations.contains(destination), "invalid_destination");
     p.check_active();
@@ -245,6 +272,7 @@ Value retire_pass(const Policy& p, const std::string& destination, long long aft
     Catalog catalog(db);
     ArchiveBatch batch;
     for (const auto& grant : p.grants) {
+        if (automatic && automatic_grant != grant.approval.id) continue;
         if (grant.destination != destination || !p.archive->retire->grants.contains(grant.approval.id)) continue;
         auto next = catalog.retirement_batch(grant.approval.sha256, after);
         if (!next.entries.empty() && (batch.entries.empty() || next.seal.first < batch.seal.first))

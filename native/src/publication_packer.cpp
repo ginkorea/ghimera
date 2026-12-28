@@ -68,7 +68,8 @@ Value process(const Policy& p, Catalog& catalog, ArchiveBatch work, const std::s
 }  // namespace
 
 Value archive_pass(const Policy& p, const std::string& destination, long long after, const std::string& review,
-                   bool automatic) {
+                   const std::string& automatic_grant) {
+    const bool automatic = !automatic_grant.empty();
     require(p.archive && (!automatic || p.archive->automatic), "archive_disabled");
     require(p.destinations.contains(destination) && after >= 0, "invalid_destination");
     p.check_active();
@@ -80,6 +81,7 @@ Value archive_pass(const Policy& p, const std::string& destination, long long af
     Catalog catalog(db);
     ArchiveBatch chosen;
     for (const auto& m : p.grants) {
+        if (automatic && automatic_grant != m.approval.id) continue;
         if (m.destination != destination || !p.archive->grants.contains(m.approval.id)) continue;
         auto work = catalog.next(*p.archive, m, after);
         if (work.entries.empty()) continue;

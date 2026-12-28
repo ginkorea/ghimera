@@ -1,4 +1,5 @@
 #include "publication_worker.hpp"
+#include "publication_automation.hpp"
 #include "publication_recipient.hpp"
 
 #include <fcntl.h>
@@ -159,6 +160,8 @@ int work(const Policy& p, const std::string& action, const std::string& id, cons
     const bool reconcile = action == "reconcile";
     long long success = 0, unresolved = 0;
     if (reconcile) queue.ticket(id);
+    Maintenance maintenance(p, state);
+    if (continuous && maintenance.enabled()) maintenance.serve();
     do {
         p.check_storage();
         require(fs::equivalent(pinned(lease.get()), p.state), "producer_volume_mismatch");
@@ -168,11 +171,14 @@ int work(const Policy& p, const std::string& action, const std::string& id, cons
         unresolved += result.deferred;
         if (continuous && due.empty()) wait.idle(p.limits.poll_seconds, stop);
     } while (continuous && !stop);
+    if (!continuous && !reconcile && !stop && maintenance.enabled()) maintenance.drain();
+    auto progress = maintenance.finish();
     auto result = fields({{"producer", p.producer},
                           {"verified", success},
                           {"unresolved", unresolved},
                           {"publication", queue.status(p.limits)}});
+    if (maintenance.enabled() && !reconcile) result.set("maintenance", progress);
     out << json::dump(result) << '\n';
-    return !continuous && unresolved ? 1 : 0;
+    return !continuous && (unresolved || progress.integer("errors")) ? 1 : 0;
 }
 }  // namespace ghn::publication

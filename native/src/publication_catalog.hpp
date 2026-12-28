@@ -23,6 +23,8 @@ public:
     ArchiveBatch batch(const std::string& sha) const;
     void reserve(const Seal&, const std::vector<Ticket>&);
     void confirm(const Seal&);
+    long long due(const Manifest&, bool retiring, long long after, const ArchivePolicy&) const;
+    void issue(const Manifest&, bool retiring, long long sequence, const std::string& reason);
     void audit(json::Value&) const;
     ArchiveBatch retirement_batch(const std::string& approval, long long after) const;
     std::string retirement(const Ticket&) const;
@@ -37,7 +39,7 @@ private:
 json::Value inspection(const Policy&, State&);
 json::Value manage(const Policy&, State&, const std::string& action, const json::Value& request);
 json::Value retire_pass(const Policy&, const std::string& destination, long long after, const std::string& review,
-                        bool automatic = false);
+                        const std::string& automatic_grant = {});
 json::Value archive_pass(const Policy&, const std::string& destination, long long after, const std::string& review,
-                         bool automatic = false);
+                         const std::string& automatic_grant = {});
 }  // namespace ghn::publication

@@ -111,6 +111,8 @@ Value alerts(const Value& report) {
             for (const auto& volume : volumes->as_array())
                 if (!volume.str("reason").empty())
                     warn(volume.str("reason").c_str(), "Drain publication, verify eligible archives and inspect protected local evidence");
+        if (const auto* archive = publication->find("archive"); archive && archive->find("issues") && archive->find("issues")->size())
+            warn("archive_deferred", "Review the archive operation and grant before retrying");
         if (const auto* archive = publication->find("archive"); archive && archive->integer("unconfirmed"))
             warn("archive_unconfirmed", "Inspect the recipient and resume the pinned archive batch");
     }
