@@ -102,7 +102,7 @@ socket and starts no watches. Add reviewed source decisions and recipes to
 allowlist, worker options and service file before activating them.
 
 ```sh
-sudo -u ghimera /opt/ghimera/current/bin/ghimera-native preflight \
+sudo -u ghimera /opt/ghimera/current/bin/ghimera-native preflight --native-only \
   --specs /etc/ghimera/specs --decisions /etc/ghimera/decisions.toml \
   --service /etc/ghimera/service.toml --allow-sources web_news
 ```
@@ -152,9 +152,11 @@ model within the configured worker limits. It can create the private work
 directory and never opens the corpus. The package script expects compatible
 ONNX shared libraries on the target when that option is selected.
 
-Use `--native-only` on preflight and collection commands to reject external
-worker flags. See [native operation selection](WORKER-PROTOCOL.md#native-operation-selection)
-for the exact boundary of this check.
+The installed collector units pass `--native-only`. Match that selection
+during preflight. Check `runtime.native_only`, `runtime.operations` and
+the selected storage encodings. Configure a separate profile without
+this flag if an approved external worker is required. See
+[native operation selection](WORKER-PROTOCOL.md#native-operation-selection).
 
 ## Storage and recovery
 

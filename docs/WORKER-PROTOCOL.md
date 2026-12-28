@@ -63,9 +63,14 @@ The optional worker protocol and its `hello` message remain unchanged.
 Preflight and the control API's capabilities response expose
 `native_operations` separately from `worker_operations`. Site-specific
 rules can still restrict an operation. Use `--native-only` to reject
-`--worker` and `--worker-pool` before launching a plugin. This guard covers
-the external worker connection. Inspect separately configured research
-commands, model services and delivery programs independently.
+`--worker` and `--worker-pool` before launching a plugin. Preflight
+also checks selected native browser and isolation executables, research
+document bindings, configured model files and reranking support.
+Check `runtime.operations` for the selected implementations of research,
+publication, verification and maintenance. The [native publisher](PUBLICATION.md)
+runs separately and requires its own reviewed destination. Operators
+remain responsible for qualifying the packages, dynamic libraries,
+external services and any separately configured programs they install.
 
 The published worker accepts injected protocols. Deployments supply
 `telegram_poll` and `aisstream_window` separately. They are outside the

@@ -1,20 +1,27 @@
 # ghimera
 
-Intent-driven web research with your own local model services: discover sources,
-collect native-language evidence, follow gaps, and return a source-cited answer
-or an explicit partial result when evidence is insufficient.
+Ghimera collects source evidence through scheduled standing watches,
+bounded collection missions and goal-driven research. Research can follow
+gaps and return a source-cited answer or an explicit partial result.
 
-ghimera is an independent Python library and command-line application. You own
-the model services, search providers, authorized source sessions, networking and
-storage. It does not launch models, discover credentials, allocate compute or
-silently fall back to an external LLM.
+Start with the [native Linux package](docs/PRODUCTION.md). Its C++20
+executable can collect, publish, verify and maintain evidence without a
+Python runtime. For several installations, give each its own state and
+producer identity. The [background publisher](docs/PUBLICATION.md)
+delivers approved batches to a directory or S3-compatible store.
+A recipient can [verify the sample deliveries](docs/PORTABLE-EVIDENCE.md#first-read)
+with the collectors offline and no access to their databases.
 
-**Release 0.6.0.** In preparation: there is no tag or wheel yet. ghimera comes in two parts that share their formats: the Python
-library and commands, and `ghimera-native`, a C++20 collector for scheduled standing
-watches, bounded missions and research questions. The native collector implements 191 of the
-192 listed capabilities with optional inference libraries. A15 retains Python gateway recovery. See [remaining gaps](docs/FINISHING.md) and the
-[Linux installation and qualification guide](docs/PRODUCTION.md). Both are in this repository. See the
-[changelog](CHANGELOG.md).
+The Python library, CLI and optional workers remain available. You choose
+the model services, search providers, authorized source sessions, network
+and storage. Ghimera does not start model services, discover credentials,
+allocate compute infrastructure or silently switch to an external model.
+Native coverage includes 191 of the 192 listed capabilities with optional
+inference libraries. A15 retains Python gateway recovery. See
+[remaining gaps](docs/FINISHING.md).
+
+**Release 0.6.0.** This version is in preparation. No tag or wheel has been published.
+See the [changelog](CHANGELOG.md).
 
 The native collector combines [readers and abilities](docs/READERS.md) in reusable
 [site definitions and execution profiles](docs/PROFILES.md). Standing observations
@@ -35,6 +42,9 @@ one archive definition across a watch, a mission and an independently
 approved [research binding](docs/DELEGATION.md).
 
 ## Installation
+
+For a native installation follow the [Linux build and staging instructions](docs/PRODUCTION.md#build-and-stage).
+Install Python only for the Python interface or selected integrations.
 
 The Python package requires **3.11+**. Install the wheel in a dedicated environment.
 
@@ -59,15 +69,15 @@ binary and Bubblewrap; other operating systems have not been accepted for it.
 
 ## Native collector
 
-Install the companion C++20 executable separately using the
+Build the C++20 executable separately using the
 [native build and Raspberry Pi installation guide](native/BUILD.md). The
 [local collection API](docs/COLLECTION-API.md) covers configuration revisions,
 starting a standing watch or mission, and reading and controlling its runs.
 
 Reuse publisher extraction and comment profiles across outlets and override
 individual selectors or field mappings in each private recipe. Ordinary HTTP
-collection runs in the native process. Recipes can use configured Python workers
-for capabilities such as browser rendering and PDF text extraction. Supply the
+collection runs in the native process. Browser rendering and PDF extraction
+can use [native bindings or explicitly selected workers](docs/WORKER-PROTOCOL.md#native-operation-selection). Supply the
 site recipes, source decisions, and destination settings through deployment
 configuration. If the system that reads the output has its own names for formats and
 folders, give them in [one file](docs/NAMES.md).
