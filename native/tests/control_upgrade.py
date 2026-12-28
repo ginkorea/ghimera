@@ -1,4 +1,4 @@
-"""Upgrade an interrupted Milestone 11 range transfer and roll back with settled evidence."""
+"""Upgrade an interrupted Milestone 11 or 12 range transfer and roll back with settled evidence."""
 
 import argparse
 import json
@@ -9,6 +9,7 @@ import threading
 from pathlib import Path
 from unittest.mock import patch
 
+from artifact_samples import sha
 from control_artifacts import idle, launch
 from control_delegation import approve, read_items, research_fixture, returned
 from control_fixtures import request
@@ -29,7 +30,7 @@ def export_guest(binary, destination, root, stale, digest, run):
     )
 
 
-def qualify(binary, previous, *, isolated=False, alternate=None, guest=None):
+def qualify(binary, previous, *, isolated=False, alternate=None, guest=None, verified_prefix=False):
     with research_fixture(previous) as (f, server, base):
         server.RequestHandlerClass = Publisher
         server.calls, server.change = [], False
@@ -45,7 +46,10 @@ def qualify(binary, previous, *, isolated=False, alternate=None, guest=None):
                 server.go.set()
             saved = checkpoint(f)
             assert saved["offset"] == CHUNK and saved["etag"] == FILM["etag"]
-            assert "prefix" not in saved, "expected an unmodified Milestone 11 checkpoint"
+            if verified_prefix:
+                assert saved["prefix"] == sha(sha(server.video[:CHUNK]).encode())
+            else:
+                assert "prefix" not in saved, "expected an unmodified Milestone 11 checkpoint"
             assert not read_items(f.root / "out")
             with fenced(f) as root:
                 before = f.root / "before"
@@ -123,6 +127,14 @@ def qualify(binary, previous, *, isolated=False, alternate=None, guest=None):
             print(
                 json.dumps(
                     dict(
+                        **(
+                            dict(
+                                verified_prefix=saved["prefix"],
+                                previous_sha256=sha(Path(previous).read_bytes()),
+                            )
+                            if verified_prefix
+                            else {}
+                        ),
                         legacy_offset=CHUNK,
                         offsets=server.calls,
                         delivered=2,
@@ -147,6 +159,11 @@ if __name__ == "__main__":
     parser.add_argument(
         "--guest", type=Path, help="new private folder for the synthetic guest trial"
     )
+    parser.add_argument(
+        "--verified-prefix",
+        action="store_true",
+        help="require a Milestone 12 checkpoint with a correct first chunk digest chain",
+    )
     args = parser.parse_args()
     if not __debug__:
         parser.error("qualification requires assertions")
@@ -156,4 +173,5 @@ if __name__ == "__main__":
         isolated=args.isolated or args.alternate is not None,
         alternate=args.alternate,
         guest=args.guest,
+        verified_prefix=args.verified_prefix,
     )

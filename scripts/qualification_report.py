@@ -87,6 +87,11 @@ def inputs(baseline):
         endurance_seconds=int(os.getenv("GHIMERA_ENDURANCE_SECONDS", "3600")),
         tracked_changes=bool(git("status", "--porcelain", "--untracked-files=no")),
         previous_sha256={name: digest(baseline / name) for name in ("ghimera-native", "ghn_tests")},
+        installed_previous_sha256=digest(
+            Path(os.environ["GHIMERA_PREVIOUS_PACKAGE"]) / "bin/ghimera-native"
+        )
+        if os.getenv("GHIMERA_PREVIOUS_PACKAGE")
+        else None,
         fixtures={str(p.relative_to(ROOT)): digest(p) for p in files},
         platform=dict(
             system=platform.system(),
@@ -736,6 +741,29 @@ def pressure_cuts(path):
     return dict(points=proof, volume_bytes=spec["volume_bytes"], units=units)
 
 
+def transfer(upgrade, binary):
+    film = json.loads((FIXTURES / "resilience.json").read_bytes())["film"]
+    offsets = film["offsets"]
+    require(
+        upgrade["stale_refused"]
+        and not upgrade["rollback_replay_requests"]
+        and upgrade["legacy_offset"] == offsets[1]
+        and upgrade["offsets"]
+        == offsets[:1] + film["retry_after_interruption"] + offsets[1:] + offsets
+        and upgrade["delivered"] == 2 * film["deliveries_per_mode"]
+        and upgrade["originals"] == film["objects"],
+        "rollback or resumed range verification failed",
+    )
+    [local] = [run for run in upgrade["relocation"] if not run["emulated"]]
+    require(
+        local["checked_archives"] == 1
+        and local["checked_batches"] == local["references"] == 2
+        and local["substitution_refused"]
+        and local["binary_sha256"] == digest(binary),
+        "relocated evidence or executable mismatch",
+    )
+
+
 def recovery(work):
     cases = {}
     for name, expected in FAULTS.items():
@@ -823,17 +851,6 @@ def recovery(work):
         and damaged["pending"] == damaged["restored_pending"] == 1
         and damaged["raw_links"] == 4,
         "missing corruption or pending restore controls",
-    )
-    require(
-        upgrade["stale_refused"] and not upgrade["rollback_replay_requests"],
-        "rollback verification failed",
-    )
-    [local] = [run for run in upgrade["relocation"] if not run["emulated"]]
-    require(
-        local["checked_archives"] == 1
-        and local["checked_batches"] == local["references"] == 2
-        and local["substitution_refused"],
-        "relocated evidence mismatch",
     )
     return dict(
         points=cases,
@@ -998,10 +1015,7 @@ def summarize(work, sustained, physical):
         )
     if "native/tests/fixtures/resilience-inodes.json" in run["fixtures"]:
         recovery_checks["inode_pressure"] = inode_pressure(work / "inode-pressure.log")
-    (local,) = [item for item in recovery_checks["upgrade"]["relocation"] if not item["emulated"]]
-    require(
-        local["binary_sha256"] == digest(binary), "isolated restore used a different executable"
-    )
+    transfer(recovery_checks["upgrade"], binary)
     builds = {name: build_info(work / name) for name in ("core", "san")}
     require(
         builds["core"]["build"] == "Release" and builds["san"]["options"]["SANITIZE"] == "ON",
@@ -1017,7 +1031,23 @@ def summarize(work, sustained, physical):
     evidence_checks = coverage(work, run)
     portable = "native/tests/fixtures/portable.json" in run["fixtures"]
     if portable:
-        evidence_checks["portable"] = qualification_portable.qualify(work, binary)
+        handoff = qualification_portable.qualify(work, binary)
+        installed_previous = run.get("installed_previous_sha256")
+        require(
+            handoff["image"]["previous_sha256"]
+            == (installed_previous or run["previous_sha256"]["ghimera-native"]),
+            "unexpected prior portable executable",
+        )
+        if installed_previous:
+            checkpoint = single(work / "portable-transfer.log")
+            require(
+                checkpoint["previous_sha256"] == installed_previous
+                and re.fullmatch("[0-9a-f]{64}", checkpoint["verified_prefix"]),
+                "unverified previous installation checkpoint",
+            )
+            transfer(checkpoint, binary)
+            handoff["verified_transfer"] = checkpoint
+        evidence_checks["portable"] = handoff
     if "native/tests/fixtures/resilience-relocation.json" in run["fixtures"]:
         evidence_checks["relocated_history"] = relocated_history(
             work / "history-exhaustive.log", bool(run["strace_sha256"])

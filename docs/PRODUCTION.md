@@ -254,8 +254,18 @@ the tests run.
 
 ```sh
 export GHIMERA_CLANG_CHECKS=1
-scripts/qualify.sh PREVIOUS_BUILD
+export GHIMERA_PREVIOUS_PACKAGE=/absolute/path/to/isolated-milestone-12-package
+scripts/qualify.sh MILESTONE_11_BUILD
 ```
+
+Keep the two predecessors separate. The Milestone 11 build exercises an
+interrupted transfer without prefix digests. The installed Milestone 12
+package supplies the previous native image for migration, outbox rollback,
+publication and a second interrupted 8 MiB transfer with a verified prefix.
+Use a clean staging directory containing `bin/ghimera-native`, libraries
+and `SHA256SUMS`. No production data or services are needed. Omitting
+`GHIMERA_PREVIOUS_PACKAGE` selects the legacy single-build checks and
+leaves qualification of the Milestone 12 upgrade open.
 
 The command prints a new private `gate-work/qualification.*` directory.
 It checks the inventory against passing tests, runs regressions, builds a

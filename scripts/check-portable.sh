@@ -12,6 +12,7 @@ python=${GHIMERA_GATE_PYTHON:-$PWD/.venv/bin/python}
 second=${GHIMERA_SECOND_VOLUME:-/tmp}
 if [[ -n ${GHIMERA_PREVIOUS_PACKAGE:-} ]]; then
     prior=$(realpath "$GHIMERA_PREVIOUS_PACKAGE")
+    previous=$prior/bin/ghimera-native
 else
     # Preserve the previous executable's own library search path. The
     # image verifier maps only its resolved dependencies into the sandbox.
@@ -25,6 +26,10 @@ fi
 }
 "$python" scripts/verify_native_image.py "$stage" "$prior" --first "$work" --second "$second" \
     | tee "$work/native-image.log"
+if [[ -n ${GHIMERA_PREVIOUS_PACKAGE:-} ]]; then
+    "$python" native/tests/control_upgrade.py "$binary" "$previous" --isolated --verified-prefix \
+        | tee "$work/portable-transfer.log"
+fi
 for check in upgrade outbox; do
     "$python" "native/tests/portable_$check.py" "$binary" "$previous" "$injected" \
         | tee "$work/portable-$check.log"
