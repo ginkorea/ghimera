@@ -421,6 +421,13 @@ void Policy::check_active() const {
     active(*this);
 }
 
+std::string Policy::approval_digest() const {
+    check_storage();
+    refuse_symlinks(path);
+    require(sha256_hex(read_private_file(path, 1 << 20)) == source_hash_, "publication_changed");
+    return ai::content_digest_of(active(*this));
+}
+
 std::optional<Manifest> Policy::select(const std::string& mode, const std::string& source, const std::string& subject,
                                        const std::string& revision) const {
     bool wrong_revision = false;

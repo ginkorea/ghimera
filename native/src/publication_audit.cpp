@@ -134,6 +134,7 @@ void Ledger::audit(const fs::path& root, bool bundled, json::Value& report) cons
         ++count;
     }
     if (archives) catalog.audit(report);
+    report.set("publication_checkpoints", checkpoints());
     report.set("publication", ai::fields({{"producer", p.producer},
                                           {"deliveries", count},
                                           {"pending", pending},

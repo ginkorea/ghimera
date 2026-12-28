@@ -155,6 +155,20 @@ units stopped, use the following commands with the approved recipe.
 "$bin" publish status "$publication"
 ```
 
+### Compare checkpoints with the recipient
+
+Read `GET /v1/operations/publication/checkpoints` on the collection API
+for a read-only snapshot. It binds the approved review and installation
+digests. Each stream key is the lowercase hexadecimal SHA-256 of the
+UTF-8 producer name, a slash and the destination ID. `admitted` counts
+sealed manifests. `through` stops at the first gap in independently
+verified receipts, even if a later manifest has arrived. When it is zero
+the digest is empty. Otherwise compare `last_manifest_sha256` with the
+recipient's `publish verify STREAM --through N` result for that sequence.
+An offline bundle audit also returns these stream heads under
+`publication_checkpoints`. Hold a mismatch for reconciliation. A missing
+approval or changed publisher configuration invalidates the online sample.
+
 `run` keeps the existing local delivery receipt. Its batch
 `publication_id` is the handle for an external delivery.
 `publish run` processes a bounded pass of up to 64 due entries.

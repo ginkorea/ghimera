@@ -81,6 +81,7 @@ struct Policy {
     std::string installation() const;
     void check_storage() const;
     void check_active() const;
+    std::string approval_digest() const;
     void check_research(bool read_only = false) const;
     std::optional<Manifest> select(const std::string& mode, const std::string& source, const std::string& subject,
                                    const std::string& revision) const;

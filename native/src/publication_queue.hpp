@@ -46,6 +46,7 @@ public:
     bool full(const Limits& limits, const std::string& destination, long long extra_bytes = 0) const;
     std::string enqueue(Manifest manifest, const Policy&);
     json::Value status(const Limits&) const;
+    json::Value checkpoints() const;
     static bool pauses_destination(const std::string& reason);
     std::vector<std::string> due(int limit) const;
     Ticket ticket(const std::string& id) const;

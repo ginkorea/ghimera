@@ -180,6 +180,37 @@ std::string Ledger::enqueue(Manifest m, const Policy& p) {
     return id;
 }
 
+// The first unsettled entry stops the verifiable prefix even when later
+// receipts have arrived. One read snapshot spans all destination lookups.
+Value Ledger::checkpoints() const {
+    std::lock_guard lock(state_.mu_);
+    auto db = state_.db_;
+    Sql streams(db, R"SQL(SELECT s.producer,s.destination,
+        coalesce((SELECT max(sequence) FROM publication_queue WHERE destination=s.destination),0),
+        (SELECT min(sequence) FROM publication_queue INDEXED BY publication_open
+         WHERE status <> 'verified' AND destination=s.destination)
+        FROM publication_stream s ORDER BY s.destination)SQL");
+    auto out = Value::object();
+    while (streams.step()) {
+        const auto producer = streams.bytes(0), destination = streams.bytes(1);
+        const auto last = streams.number(2);
+        const auto through = streams.null(3) ? last : streams.number(3) - 1;
+        require(identifier(producer) && identifier(destination) && through >= 0 && through <= last,
+                "invalid_checkpoint");
+        std::string head;
+        if (through) {
+            Sql row(db, "SELECT m.digest FROM publication_queue q JOIN publication_manifest m USING(delivery)"
+                        " WHERE q.destination=? AND q.sequence=? AND q.status='verified' AND q.verified_at>0");
+            require(row.text(destination).integer(through).step(), "missing_checkpoint");
+            head = row.bytes(0);
+            require(digest(head), "invalid_checkpoint");
+        }
+        out.set(sha256_hex(producer + "/" + destination),
+                fields({{"admitted", last}, {"through", through}, {"last_manifest_sha256", head}}));
+    }
+    return out;
+}
+
 Value Ledger::status(const Limits& limits) const {
     std::lock_guard lock(state_.mu_);
     auto db = state_.db_;

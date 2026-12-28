@@ -1,6 +1,7 @@
 """Push actual watch and bounded runs through the Unix control API."""
 
 import contextlib
+import hashlib
 import json
 import os
 import shutil
@@ -217,6 +218,16 @@ def watch_and_mission(binary, sample=None, *, split=False, archive=None):
                 ids[mode] = feed["batches"][0]["publication_id"]
                 if mode == "standing":
                     route = f"collections/{collection['id']}"
+            head = "operations/publication/checkpoints"
+            queued = request(sock, head)
+            assert queued["schema"] == "ghimera.publication-checkpoints/1"
+            (review,) = b.call("publish", "review", config)
+            assert queued["approval_sha256"] == review["review_sha256"]
+            assert len(queued["streams"]) == 2
+            assert all(
+                tip == dict(admitted=1, through=0, last_manifest_sha256="")
+                for tip in queued["streams"].values()
+            )
             pressure = request(sock, "operations")["publication"]
             assert {row["delivery_id"] for row in pressure["oldest"]} == set(ids.values())
             assert pressure["pending"] == 2
@@ -252,6 +263,22 @@ def watch_and_mission(binary, sample=None, *, split=False, archive=None):
                 lambda: request(sock, route + "/runs/" + resume["id"]), lambda r: "receipt" in r
             )
             assert not result["receipt"]["feed"]["written"]
+            confirmed = request(sock, head)
+            assert dict(confirmed, streams=queued["streams"]) == queued
+            approval = b.root / "state/.ghimera-grants"
+            detached = approval.with_suffix(".detached")
+            approval.rename(detached)
+            try:
+                request(sock, head, None, 409)
+            finally:
+                detached.rename(approval)
+            original = config.read_bytes()
+            try:
+                config.write_bytes(original + b"\n")
+                request(sock, head, None, 409)
+            finally:
+                config.write_bytes(original)
+            assert request(sock, head) == confirmed
             settled = request(sock, "operations")["publication"]
             assert settled["pending"] == 0 and settled["queues_empty"]
             assert not settled["oldest"] and not settled["states"] and not settled["pressure"]
@@ -267,7 +294,12 @@ def watch_and_mission(binary, sample=None, *, split=False, archive=None):
         published = {}
         for auth in public, private:
             stream = target / "portable/v1/primary" / auth["destination"]
-            b.call("publish", "verify", stream)
+            (checked,) = b.call("publish", "verify", stream)
+            name = hashlib.sha256(("primary/" + auth["destination"]).encode()).hexdigest()
+            assert confirmed["streams"][name] == dict(
+                admitted=1, through=1, last_manifest_sha256=checked["last_manifest_sha256"]
+            )
+            assert confirmed["installation_sha256"] == checked["installation_sha256"]
             (path,) = (stream / "complete").glob("*.json")
             m = json.loads(path.read_bytes())
             assert m["approval"]["id"] == auth["id"]

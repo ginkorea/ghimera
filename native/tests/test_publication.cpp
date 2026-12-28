@@ -508,6 +508,34 @@ TEST(publication_atomic_queue_admission_pressure_and_reconciliation) {
     CHECK_THROWS(ledger.enqueue(m, renamed));
 }
 
+TEST(publication_checkpoint_stops_at_the_first_unresolved_receipt) {
+    Installation files;
+    const auto p = files.provision();
+    State state(files.state);
+    Ledger queue(state);
+    queue.install(p);
+    auto item = sample_manifest();
+    item.approval = p.grants.front().approval;
+    item.installation_sha256 = sha256_hex(p.installation());
+    const auto key = sha256_hex(item.producer + "/" + item.destination);
+    const auto first = queue.ticket(queue.enqueue(item, p));
+    item.objects[0].sha256 = sha256_hex("next edition");
+    const auto next = queue.ticket(queue.enqueue(item, p));
+    queue.begin(next);
+    queue.published(next);
+    queue.verified(next);
+    const auto pending = queue.checkpoints();
+    CHECK_EQ(pending.find(key)->integer("admitted"), 2);
+    CHECK_EQ(pending.find(key)->integer("through"), 0);
+    CHECK(pending.find(key)->str("last_manifest_sha256").empty());
+    queue.begin(first);
+    queue.published(first);
+    queue.verified(first);
+    const auto settled = queue.checkpoints();
+    CHECK_EQ(settled.find(key)->integer("through"), 2);
+    CHECK_EQ(settled.find(key)->str("last_manifest_sha256"), sha256_hex(next.wire));
+}
+
 TEST(publication_worker_readback_is_idempotent_and_refuses_lost_or_damaged_receipts) {
     using ai::fields;
     Installation files;

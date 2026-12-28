@@ -1901,6 +1901,18 @@ Value Control::operations(const Request& req, const std::vector<std::string>& pa
         }
         return result;
     }
+    if (get && path.size() == 5 && path[3] == "publication" && path[4] == "checkpoints") {
+        if (!settings.publication) throw BadRequest(409, "publication_disabled");
+        try {
+            const auto& p = *settings.publication;
+            return ai::fields({{"schema", "ghimera.publication-checkpoints/1"},
+                               {"approval_sha256", p.approval_digest()},
+                               {"installation_sha256", sha256_hex(p.installation())},
+                               {"streams", publication::Ledger(state).checkpoints()}});
+        } catch (const std::exception&) {
+            throw BadRequest(409, "publication_checkpoints_unavailable");
+        }
+    }
     if (!get && path.size() == 5 && path[3] == "publication") {
         if (!settings.publication) throw BadRequest(409, "publication_disabled");
         try {
