@@ -1,4 +1,4 @@
-// Search engines the collector asks directly (--search FILE): a SearXNG server, an Ahmia index, a
+// Search engines the collector asks directly (--search FILE): a SearXNG server, a private onion index, a
 // tool on an MCP server, Gemini with Google Search, and the store of pages kept in earlier runs.
 // One engine, several in order, or all at once.
 // An answer is a lead and nothing more: the page behind it is read under the ordinary rules.
@@ -21,7 +21,7 @@ namespace corpus { struct Library; }
 
 struct SearchHit {
     std::string url, title, snippet;
-    json::Value index;     // what an Ahmia index or the store of kept pages says about its entry, else null
+    json::Value index;     // what a private onion index or the store of kept pages says about its entry, else null
     std::string provider;  // who answered
 };
 
@@ -43,6 +43,7 @@ public:
     virtual ~SearchEngine() = default;
     virtual std::string identity() const = 0;
     virtual const ServicePolicy& service() const = 0;
+    virtual bool supports_open_web() const { return true; }
     // For an engine that is a store of kept pages: which one, in which state (a QueryCorpusBinding).
     virtual json::Value binding(const std::string& question) const { return {}; }
     // Throws ServiceError when the engine did not search; an empty list means that it found nothing.

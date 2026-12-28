@@ -1,4 +1,5 @@
 #include "search_history.hpp"
+#include "compat/index.hpp"
 
 #include <algorithm>
 #include <random>
@@ -412,7 +413,7 @@ Value SearchHistory::after(const SearchProvider& provider, const Value& query, c
             one.set("title", hit.title);
             one.set("snippet", hit.snippet);
             // What the store says about its entry stands in the kept answer itself.
-            if (hit.index.is_object() && hit.index.str("schema") == "ghimera.ahmia-hit/1") one.set("index_evidence", hit.index);
+            if (hit.index.is_object() && hit.index.str("schema") == compat::index::observation) one.set("index_evidence", hit.index);
             hits.push(std::move(one));
         }
         response = Value::object();

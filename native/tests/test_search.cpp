@@ -416,6 +416,26 @@ TEST(an_ahmia_index_is_asked_exactly_and_partly_answered_is_not_answered) {
     CHECK(says(refused(replace_all(kAhmia, "authorization = \"none\"", "authorization = \"api_key\"")), "credential_env"));
 }
 
+TEST(private_index_bindings_keep_their_reader_domain_even_when_renamed) {
+    const auto service = search_plan(toml_to_json(kAhmia));
+    CHECK(!service.providers.front().open_web && service.providers.front().onion);
+    const auto scoped = R"([discovery]
+schema = "ghimera.discovery/1"
+target_domains = ["onion"]
+allow_cross_domain_expansion = false
+[[discovery.providers]]
+id = "independent"
+domains = ["onion"]
+query_disclosure = "planned_query"
+use_contract = "crawl_and_retain"
+)" + replace_all(kAhmia, "[search", "[discovery.providers.binding");
+    const auto named = search_plan(toml_to_json(scoped));
+    CHECK(!named.providers.front().open_web && named.providers.front().onion);
+    CHECK_EQ(named.providers.front().engine->identity(), service.providers.front().engine->identity());
+    CHECK(says(refused(replace_all(scoped, "domains = [\"onion\"]", "domains = [\"open_web\"]")),
+               "supports onion addresses only"));
+}
+
 TEST(a_search_tool_is_called_through_its_route_or_an_mcp_session) {
     const std::string leads = R"({"data":{"query":"find ports","answer":"prose with https://not-a-lead.example/x","queries_used":["port research"],"notes":[],"leads":[{"url":"https://example.org/report","title":"港口調查","snippet":"s"}]}})";
     ::setenv("SEARCH_TEST_KEY", "k-secret-1", 1);

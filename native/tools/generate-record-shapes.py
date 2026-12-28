@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Write src/record_shapes.inc: the shape of every record the Python version keeps, read from its own models.
+"""Write compatibility/record_shapes.inc: the shape of every record the Python version keeps, read from its own models.
 
-Run with the Python package on the path:  python tools/generate-record-shapes.py > src/record_shapes.inc
+Run with the Python package on the path:  python tools/generate-record-shapes.py > compatibility/record_shapes.inc
 Fields stand in their declared order, because several digests are taken over that order.
 Beside the names that the Python version gives its browser driver stand those of this program's own.
 """

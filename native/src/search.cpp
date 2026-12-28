@@ -1,9 +1,8 @@
 #include "search.hpp"
 
+#include "compat/index.hpp"
 #include "credentials.hpp"
 #include "refusals.hpp"
-
-#include <arpa/inet.h>
 
 #include <arpa/inet.h>
 
@@ -157,10 +156,10 @@ private:
     bool html_;
 };
 
-class Ahmia : public SearchEngine {
+class OnionIndex final : public SearchEngine {
 public:
-    explicit Ahmia(Model& m) {
-        m.literal("schema", "", {"ghimera.ahmia/1"}, true);
+    explicit OnionIndex(Model& m) {
+        m.literal("schema", "", {compat::index::binding}, true);
         policy_ = read_service(m);
         if (policy_.reach != ServiceReach::private_network) refuse(m.where() + ".gateway", "is not for an index, which stays on a private address");
         index_ = m.str("index_name", "", true);
@@ -191,7 +190,8 @@ public:
         if (bounded) max_age_ = static_cast<double>(m.integer("max_observation_age_seconds", 0, 1));
         digest_ = sha256_hex(canonical_bytes(m.out()));
     }
-    std::string identity() const override { return "ahmia/index-search/1:" + digest_; }
+    std::string identity() const override { return compat::index::identity + digest_; }
+    bool supports_open_web() const override { return false; }
     const ServicePolicy& service() const override { return policy_; }
 
     std::vector<SearchHit> ask(ServiceWire& wire, const SearchAsk& ask) const override {
@@ -248,7 +248,7 @@ private:
                 !is_onion_v3(parts.hostname()) || !seen || *seen > now || (max_age_ && *seen < now - max_age_))
                 failed("an entry's address, index or age is not valid");
             auto evidence = json::Value::object();
-            evidence.set("schema", "ghimera.ahmia-hit/1");
+            evidence.set("schema", compat::index::observation);
             evidence.set("index_name", index_);
             evidence.set("index_revision", revision_);
             evidence.set("hit_id", id);
@@ -519,10 +519,11 @@ std::shared_ptr<const SearchEngine> read_engine(const json::Value& raw, const st
     }
     std::shared_ptr<const SearchEngine> engine;
     if (starts_with(name, "chimera.searxng/")) engine = std::make_shared<Searx>(m, tor_proxy);
-    else if (name == "ghimera.ahmia/1") engine = std::make_shared<Ahmia>(m);
+    else if (name == compat::index::binding) engine = std::make_shared<OnionIndex>(m);
     else if (name == "ghimera.mcp-leads/1") engine = std::make_shared<McpTool>(m);
     else if (name == "ghimera.gemini-grounding/1") engine = std::make_shared<Gemini>(m);
-    else refuse(m.where() + ".schema", "is chimera.searxng/1 or /2, ghimera.ahmia/1, ghimera.mcp-leads/1, ghimera.gemini-grounding/1 or ghimera.corpus-search/1");
+    else refuse(m.where() + ".schema", std::string("is chimera.searxng/1 or /2, ") + compat::index::binding +
+                ", ghimera.mcp-leads/1, ghimera.gemini-grounding/1 or ghimera.corpus-search/1");
     m.finish();
     if (written) *written = m.out();
     return engine;
@@ -551,7 +552,8 @@ SearchProvider read_provider(const json::Value& raw, const std::string& where, c
     if (!binding) refuse(where + ".binding", "says which engine this is");
     json::Value written;
     provider.engine = read_engine(*binding, where + ".binding", tor_proxy, store, &written);
-    if (starts_with(provider.engine->identity(), "ahmia/") && provider.open_web) refuse(where + ".domains", "an Ahmia index knows onion addresses only");
+    if (provider.open_web && !provider.engine->supports_open_web())
+        refuse(where + ".domains", "this index supports onion addresses only");
     m.put("binding", std::move(written));
     m.finish();
     provider.identity = "binding:" + provider.id + "/discovery-binding/1:" + sha256_hex(canonical_bytes(m.out()));
@@ -567,6 +569,7 @@ SearchPlan search_plan(const json::Value& raw, const std::string& tor_proxy, con
     const auto single = [&](const json::Value& binding, const std::string& where) {
         SearchProvider provider;
         provider.engine = read_engine(binding, where, tor_proxy, store);
+        provider.open_web = provider.engine->supports_open_web();
         provider.identity = provider.engine->identity();
         provider.id = provider.identity.substr(0, provider.identity.find('/'));
         plan.providers.push_back(std::move(provider));

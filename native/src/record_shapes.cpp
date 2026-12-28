@@ -18,7 +18,7 @@ namespace {
 const json::Value& shape_named(const std::string& name) {
     static const auto shapes = [] {
         const std::pair<const char*, const char*> written[] = {
-#include "record_shapes.inc"
+#include "../compatibility/record_shapes.inc"
         };
         std::map<std::string, json::Value> out;
         for (const auto& [name, text] : written) out.emplace(name, json::parse(text));

@@ -30,6 +30,7 @@ NATIVE = {
     "video_channel": "youtube_atom_resumes",
     "video_comments": "youtube_comment_visits",
     "catalog": "profile_catalog_composes",
+    "private_index": "an_ahmia_index_is_asked",
 }
 SERVICES = {
     "messages": services.test_discord_public_messages,
