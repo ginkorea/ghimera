@@ -94,8 +94,9 @@ def delta(before):
 def pairs(plan, measure, shared):
     for index in range(plan["pairs"]):
         for role in ("before", "after") if index % 2 == 0 else ("after", "before"):
+            storage = "gzip" if role == "after" else plan["reference_storage"]
             for key in ("GHIMERA_JOURNAL_STORAGE", "GHIMERA_OUTBOX_STORAGE"):
-                os.environ[key] = "gzip" if role == "after" else "plain"
+                os.environ[key] = storage
             os.sync()
             before = {name: disk(name) for name in ("vda", "vdb")}
             start = time.monotonic()
@@ -107,6 +108,7 @@ def pairs(plan, measure, shared):
                 event="pair",
                 index=index,
                 role=role,
+                journal_and_outbox=storage,
                 result=result,
                 full_seconds=time.monotonic() - start,
                 guest_disks=changes,

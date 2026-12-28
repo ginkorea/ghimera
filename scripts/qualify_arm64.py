@@ -153,6 +153,8 @@ def build(work, stages, args):
             arm64_window.PAIR,
         ):
             plan["fixtures"][name] = digest(root / name)
+    else:
+        plan["reference_storage"] = args.reference_storage
     (root / "ghimera-arm64.json").write_text(json.dumps(plan))
     data_mib = arm64_window.PROFILES["data_mib"] if args.window else 2048
     for drive, size in (("system", 1024), ("data", data_mib)):
@@ -301,6 +303,9 @@ def verify(work):
         role = "before" if i % 4 in (0, 3) else "after"
         result = row["result"]
         assert row["role"] == role and result["binary_sha256"] == plan["binaries"][role]
+        if "reference_storage" in plan:
+            encoding = plan["reference_storage"] if role == "before" else "gzip"
+            assert encoding in ("plain", "gzip") and row["journal_and_outbox"] == encoding
         assert result["native_only"] and result["stats"]["native_outbox"] == 0
         n = plan["cycles"]
         assert (
@@ -341,11 +346,14 @@ def main():
     )
     parser.add_argument("--cycles", type=int, default=8)
     parser.add_argument("--pairs", type=int, default=3)
+    parser.add_argument("--reference-storage", choices=("plain", "gzip"), default="plain")
     parser.add_argument(
         "--window", choices=("before", "after"), help="one frozen four-hour KVM window"
     )
     parser.add_argument("--pilot", action="store_true", help="short infrastructure test only")
     args = parser.parse_args()
+    if args.window and args.reference_storage != "plain":
+        parser.error("--reference-storage only applies to paired trials")
     if args.pilot and not args.window:
         parser.error("--pilot needs --window")
     if args.window:
