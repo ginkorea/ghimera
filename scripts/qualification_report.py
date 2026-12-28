@@ -1109,8 +1109,12 @@ def summarize(work, sustained, physical):
         evidence_checks["qualification_rehearsal"] = rehearsal(work, binary)
     portable = "native/tests/fixtures/portable.json" in run["fixtures"]
     if portable:
-        require(controls["portable_rejected"] >= 17, "missing portable report controls")
-        handoff = qualification_portable.qualify(work, binary)
+        expanded = "native/tests/fixtures/archive.json" in run["fixtures"]
+        require(
+            controls["portable_rejected"] >= (22 if expanded else 17),
+            "missing portable report controls",
+        )
+        handoff = qualification_portable.qualify(work, binary, expanded=expanded)
         installed_previous = run.get("installed_previous_sha256")
         require(
             handoff["image"]["previous_sha256"]

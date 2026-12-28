@@ -18,7 +18,9 @@ def check_portable(work, binary):
     qualify(work, binary)
     cuts = ("publication", "projections", "processing", "archive", "recovery")
     logs = [f"{name}-cuts.log" for name in cuts]
-    logs.extend(("portable-examples.log", "portable-outbox.log", "reclamation.jsonl"))
+    logs.extend(
+        ("portable-examples.log", "portable-outbox.log", "portable-layout.log", "reclamation.jsonl")
+    )
     with tempfile.TemporaryDirectory() as directory:
         trial = Path(directory)
         for name in [*logs, "native-image.log", "portable-upgrade.log"]:
@@ -46,6 +48,16 @@ def check_portable(work, binary):
             else:
                 lines.pop()
             refuse(name, "".join(lines))
+
+        outbox = (work / "portable-outbox.log").read_text()
+        lines = outbox.splitlines(keepends=True)
+        refuse("portable-outbox.log", "".join(lines[:3]))
+        refuse("portable-outbox.log", outbox.replace("requests 0", "requests 1", 1))
+        refuse("portable-outbox.log", "".join([*lines[:-1], lines[-2]]))
+        refuse(
+            "portable-layout.log",
+            (work / "portable-layout.log").read_text().replace("after", "before"),
+        )
 
         def replace(name, keys, value, index=-1):
             lines = (work / name).read_text().splitlines(keepends=True)

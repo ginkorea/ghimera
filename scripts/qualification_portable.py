@@ -77,7 +77,24 @@ def reclamation(work, binary):
     return dict(totals)
 
 
-def qualify(work, binary):
+def verify_compatibility(work, *, expanded):
+    outbox = ["verified native", "verified before-unpack", "verified after-unpack"]
+    if expanded:
+        for point in ("before-original-sync", "after-original-sync", "before-ack", "after-ack"):
+            for storage in ("plain", "gzip"):
+                outbox.append(f"verified {point} {storage} recovery requests 0")
+        require(
+            (work / "portable-layout.log").read_text().splitlines()
+            == [f"verified {edge} reader migration and rollback" for edge in ("before", "after")],
+            "incomplete reader migration and rollback",
+        )
+    require(
+        (work / "portable-outbox.log").read_text().splitlines() == outbox,
+        "incomplete outbox recovery or repeated request",
+    )
+
+
+def qualify(work, binary, *, expanded=True):
     plan = fixture()
     log = (work / "native-image.log").read_text().splitlines()
     images = [json.loads(line) for line in log if line.startswith("{")]
@@ -131,13 +148,12 @@ def qualify(work, binary):
         image["private_archive_refusals"] == len(archive["invalid"]),
         "missing private archive controls",
     )
+    verify_compatibility(work, expanded=expanded)
     upgrade = json.loads((work / "portable-upgrade.log").read_bytes())
     require(
         upgrade["upgrade_cuts"] == pressure["events"]["upgrade"]
         and upgrade["rollback"]
         and upgrade["revoked_during_staging"] == 2
-        and (work / "portable-outbox.log").read_text().splitlines()
-        == ["verified native", "verified before-unpack", "verified after-unpack"]
         and (work / "portable-examples.log").read_text().strip()
         == "Verified 15 unique deliveries and 27 member links",
         "incomplete portable compatibility checks",
