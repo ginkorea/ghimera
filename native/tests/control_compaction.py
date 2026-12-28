@@ -13,7 +13,7 @@ from unittest.mock import patch
 from control_artifacts import idle
 from control_delegation import read_items
 from control_fixtures import request
-from control_resilience import fenced, maintenance
+from control_resilience import fenced, maintenance, rollback_readers
 from test_service_command import fixture
 
 SPEC = json.loads((Path(__file__).parent / "fixtures/resilience-history.json").read_bytes())
@@ -122,6 +122,7 @@ def trial(binary, injected, previous, point):
             assert sum(remaining[0]) == SPEC["compressed_receipts"] - count
             assert pages(f, route, True) == remaining
             assert pages(f, route, True) == ([0] * len(estimate), 0)
+        rollback_readers(binary, f.root / "state")
         for executable in (previous, binary):
             f.binary = executable
             with f.running("--raw-store"):
@@ -171,6 +172,7 @@ def private_receipt(binary, previous):
             files = digests(f.root / "state/missions")
             assert len(read_items(f.root / "state/missions")) == 2
             assert ledger(f, job, expected=1)[0] == 1
+        rollback_readers(binary, f.root / "state")
         for f.binary in previous, binary:
             with f.running():
                 assert f.mission("one") == job
