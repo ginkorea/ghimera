@@ -155,7 +155,12 @@ def s3(binary, boundary):
                     assert report["publication"]["states"] == {"sending": 1}
                     assert send(binary, "run", config, code=1)["reason"] == "publisher_busy"
                     worker.send_signal(signal.SIGKILL)
-                    assert worker.wait(timeout=10) == -signal.SIGKILL
+                    # The image launcher can exit first. Hold the lost reply until the
+                    # publisher also closes its inherited pipe and releases the lease.
+                    output, _ = worker.communicate(timeout=10)
+                    assert worker.returncode == -signal.SIGKILL and not output
+                    interrupted = send(binary, "status", config)
+                    assert interrupted["publication"]["states"] == {"sending": 1}
                 finally:
                     service.release.set()
                     if worker.poll() is None:
