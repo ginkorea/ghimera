@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import test_watch_command as watches
 from control_fixtures import wait_until
-from control_resilience import fenced, maintenance, refused
+from control_resilience import fenced, maintenance, refused, rollback_readers
 from portable_trial import SHARED, deliver, enable, objects, policy, watch_grant, write_policy
 from test_service_command import fixture
 
@@ -181,6 +181,7 @@ def migration(current, old, fault, point):
             archived.write_bytes(b"x" * len(data))
             refused(current, "audit", root)
             archived.write_bytes(data)
+        rollback_readers(current, b.root / "state")
         watches.BINARY = old
         (unchanged,) = b.call("run", *b.options(), "--raw-store", recipe)
         assert unchanged["feed"]["written"] == 0
@@ -298,6 +299,7 @@ def queued(current, old):
         )
         (review,) = b.call("publish", "transfer", c, SOURCE)
         assert not review["applicable"]
+        rollback_readers(current, b.root / "state")
         watches.BINARY = old
         (drain,) = b.call("run", *b.options(), recipe)
         assert drain["feed"]["written"] == 1

@@ -30,7 +30,7 @@ if [[ -n ${GHIMERA_PREVIOUS_PACKAGE:-} ]]; then
     "$python" native/tests/control_upgrade.py "$binary" "$previous" --isolated --verified-prefix \
         | tee "$work/portable-transfer.log"
 fi
-for check in upgrade outbox; do
+for check in layout upgrade outbox; do
     "$python" "native/tests/portable_$check.py" "$binary" "$previous" "$injected" \
         | tee "$work/portable-$check.log"
 done

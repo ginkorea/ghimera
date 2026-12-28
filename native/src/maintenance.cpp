@@ -347,6 +347,7 @@ Value maintenance(const std::vector<std::string>& command) {
     const bool backup = action == "backup" || archiving, restoring = action == "restore", verify = action == "verify";
     const bool reclaim = bundled && action == "reclaim";
     const bool compact = action == "compact";
+    const bool readers = action == "reader-rollback";
     const bool unpack = action == "unpack-outbox";
     const bool repacking = bundled && action == "repack";
     const bool transfer = backup || restoring || repacking;
@@ -366,12 +367,12 @@ Value maintenance(const std::vector<std::string>& command) {
             apply = args.size() == options + 3 && args[options] == "--reconciled";
         else if (backup || releasing)
             apply = args.size() == options + 1;
-        else if (fencing || compact || repacking || reclaim || unpack)
+        else if (fencing || compact || repacking || reclaim || readers || unpack)
             apply = args.size() == options + 2 && !args[options].empty();
     }
-    const bool supported = fencing || releasing || action == "audit" || transfer || verify || reclaim || compact || unpack;
+    const bool supported = fencing || releasing || action == "audit" || transfer || verify || reclaim || compact || readers || unpack;
     require(supported && (apply || args.size() == options),
-            "use maintenance audit STATE [PREVIOUS_REPORT] | unpack-outbox STATE [REVIEW --apply] | "
+            "use maintenance audit STATE [PREVIOUS_REPORT] | reader-rollback STATE [REVIEW --apply] | unpack-outbox STATE [REVIEW --apply] | "
             "compact STATE reuse|incremental|full MIN_BYTES WRITE_ESTIMATE_LIMIT [REVIEW --apply] | "
             "backup STATE DEST [--apply] | bundle archive ROOT DEST [--apply] | "
             "verify SNAPSHOT DIGEST [--archive STREAM_SHA256] | restore SNAPSHOT DEST DIGEST [--archive STREAM_SHA256] "
@@ -546,9 +547,10 @@ Value maintenance(const std::vector<std::string>& command) {
             if (bundled) bundle.capacity(report, old, interval);
         } else if (bundled) bundle.capacity(report);
     }
-    if (compact || unpack) {
+    if (compact || unpack || readers) {
         const auto state = bundled ? root / "state" : root;
-        if (unpack) unpack_outbox(state, args, report);
+        if (readers) rollback_readers(state, args, report);
+        else if (unpack) unpack_outbox(state, args, report);
         else compact_database(state, args, report);
         if (apply) {
             Bundle updated(root);

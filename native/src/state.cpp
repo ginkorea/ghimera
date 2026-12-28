@@ -1,4 +1,5 @@
 #include "state.hpp"
+#include "reader_layout.hpp"
 #include "revisit.hpp"
 #include "outbox_codec.hpp"
 #include "compat/records.hpp"
@@ -48,8 +49,6 @@ CREATE TABLE IF NOT EXISTS items (
     first_seen REAL NOT NULL, last_seen REAL NOT NULL, last_changed REAL NOT NULL,
     revisits INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (watch_id, item_key));
-CREATE INDEX IF NOT EXISTS native_naver_article_recency ON items(watch_id,first_seen,item_key)
-    WHERE item_key >= 'naver:' AND item_key < 'naver;';
 CREATE TABLE IF NOT EXISTS pages (
     url TEXT PRIMARY KEY, etag TEXT NOT NULL DEFAULT '', last_modified TEXT NOT NULL DEFAULT '',
     body_sha256 TEXT NOT NULL DEFAULT '', checked_at REAL NOT NULL, response_url TEXT NOT NULL DEFAULT '');
@@ -124,27 +123,6 @@ CREATE TABLE IF NOT EXISTS native_publisher_sitemaps (
 CREATE INDEX IF NOT EXISTS native_publisher_sweep ON native_publisher_sitemaps(watch_id,site_id,pass,id);
 CREATE INDEX IF NOT EXISTS native_publisher_maps_pending
     ON native_publisher_sitemaps(watch_id,site_id,pass,id) WHERE pending=1;
-CREATE TABLE IF NOT EXISTS native_naver_leads (
-    id INTEGER PRIMARY KEY, scope TEXT NOT NULL, key TEXT NOT NULL, payload TEXT NOT NULL,
-    attempts INTEGER NOT NULL DEFAULT 0, UNIQUE(scope,key));
-CREATE INDEX IF NOT EXISTS native_naver_leads_pending ON native_naver_leads(scope,attempts,id);
-CREATE TABLE IF NOT EXISTS native_naver_blogs (
-    scope TEXT NOT NULL, owner TEXT NOT NULL, due REAL NOT NULL DEFAULT 0,
-    hits INTEGER NOT NULL DEFAULT 1, seed INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1,
-    PRIMARY KEY(scope,owner));
-CREATE INDEX IF NOT EXISTS native_naver_blogs_due ON native_naver_blogs(scope,due) WHERE active=1;
-CREATE TABLE IF NOT EXISTS native_naver_threads (
-    scope TEXT NOT NULL, article TEXT NOT NULL, due REAL NOT NULL, payload TEXT NOT NULL,
-    PRIMARY KEY(scope,article));
-CREATE INDEX IF NOT EXISTS native_naver_threads_due ON native_naver_threads(scope,due,article) WHERE due>=0;
-CREATE TABLE IF NOT EXISTS native_youtube_visits (
-    scope TEXT NOT NULL, video TEXT NOT NULL, due REAL NOT NULL, payload TEXT NOT NULL,
-    PRIMARY KEY(scope,video));
-CREATE INDEX IF NOT EXISTS native_youtube_visits_due ON native_youtube_visits(scope,due,video) WHERE due >= 0;
-CREATE TABLE IF NOT EXISTS native_youtube_videos (
-    scope TEXT NOT NULL, video TEXT NOT NULL, signature TEXT NOT NULL, due REAL NOT NULL,
-    enriched INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(scope,video));
-CREATE INDEX IF NOT EXISTS native_youtube_videos_due ON native_youtube_videos(scope,due,video) WHERE due >= 0;
 CREATE TABLE IF NOT EXISTS archive_delivery_runs (
     watch_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, spool_root TEXT NOT NULL,
     receipt TEXT NOT NULL, complete INTEGER NOT NULL DEFAULT 0);
@@ -288,6 +266,7 @@ State::State(const std::string& directory, bool create, bool read_only) {
             if (page_bytes == 512) exec((std::string(control_table) + " WITHOUT ROWID").c_str());
             else exec(control_table);
             exec(kSchema);
+            reader_layout::install(db_, false);
             if (!has_column("native_outbox", "item_total")) exec("ALTER TABLE native_outbox ADD COLUMN item_total INTEGER");
             if (!has_column("native_outbox", "private_mission"))
                 exec("ALTER TABLE native_outbox ADD COLUMN private_mission INTEGER NOT NULL DEFAULT 0"
@@ -299,6 +278,8 @@ State::State(const std::string& directory, bool create, bool read_only) {
             if (!has_column("native_publisher_sitemaps", "validator_binding"))
                 exec("ALTER TABLE native_publisher_sitemaps ADD COLUMN validator_binding TEXT NOT NULL DEFAULT ''");
         });
+    } else {
+        reader_layout::install(db_, true);
     }
     initializing.release();
 }
@@ -1186,10 +1167,10 @@ void State::set_item_validators(const std::string& watch, const std::string& key
 
 bool State::queue_naver_leads(const std::string& scope, const std::vector<std::pair<std::string, std::string>>& leads) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
-    Stmt count(db_, "SELECT count(*) FROM native_naver_leads WHERE scope=?");
+    Stmt count(db_, "SELECT count(*) FROM native_post_leads WHERE scope=?");
     count.text(1, scope).step();
     auto room = 50'000 - count.col_int(0);
-    Stmt insert(db_, "INSERT OR IGNORE INTO native_naver_leads(scope,key,payload) VALUES(?,?,?)");
+    Stmt insert(db_, "INSERT OR IGNORE INTO native_post_leads(scope,key,payload) VALUES(?,?,?)");
     for (const auto& [key, payload] : leads) {
         if (room <= 0) return false;
         insert.text(1, scope).text(2, key).text(3, payload).step();
@@ -1201,7 +1182,7 @@ bool State::queue_naver_leads(const std::string& scope, const std::vector<std::p
 
 std::vector<std::pair<std::string, std::string>> State::naver_leads(const std::string& scope, int limit) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
-    Stmt rows(db_, "SELECT key,payload FROM native_naver_leads WHERE scope=? ORDER BY attempts,id LIMIT ?");
+    Stmt rows(db_, "SELECT key,payload FROM native_post_leads WHERE scope=? ORDER BY attempts,id LIMIT ?");
     rows.text(1, scope).integer(2, limit);
     std::vector<std::pair<std::string, std::string>> pending;
     while (rows.step()) pending.emplace_back(rows.col_text(0), rows.col_text(1));
@@ -1210,25 +1191,25 @@ std::vector<std::pair<std::string, std::string>> State::naver_leads(const std::s
 
 bool State::fail_naver_lead(const std::string& scope, const std::string& key, int max_attempts) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
-    Stmt update(db_, "UPDATE native_naver_leads SET attempts=attempts+1 WHERE scope=? AND key=? RETURNING attempts");
+    Stmt update(db_, "UPDATE native_post_leads SET attempts=attempts+1 WHERE scope=? AND key=? RETURNING attempts");
     update.text(1, scope).text(2, key);
     return update.step() && update.col_int(0) >= max_attempts;
 }
 
 void State::finish_naver_lead(const std::string& scope, const std::string& key) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
-    Stmt drop(db_, "DELETE FROM native_naver_leads WHERE scope=? AND key=?");
+    Stmt drop(db_, "DELETE FROM native_post_leads WHERE scope=? AND key=?");
     drop.text(1, scope).text(2, key).step();
 }
 
 void State::watch_naver_blogs(const std::string& scope, const std::vector<std::string>& owners, int maximum, bool seed) {
     if (owners.empty()) return;
     std::lock_guard<std::recursive_mutex> lock(mu_);
-    Stmt count(db_, "SELECT count(*) FROM native_naver_blogs WHERE scope=?");
+    Stmt count(db_, "SELECT count(*) FROM native_post_owners WHERE scope=?");
     count.text(1, scope).step();
     auto total = count.col_int(0);
-    Stmt existing(db_, "UPDATE native_naver_blogs SET hits=hits+?,seed=max(seed,?) WHERE scope=? AND owner=?");
-    Stmt add(db_, "INSERT INTO native_naver_blogs(scope,owner,seed) VALUES(?,?,?)");
+    Stmt existing(db_, "UPDATE native_post_owners SET hits=hits+?,seed=max(seed,?) WHERE scope=? AND owner=?");
+    Stmt add(db_, "INSERT INTO native_post_owners(scope,owner,seed) VALUES(?,?,?)");
     for (const auto& owner : owners) {
         existing.integer(1, seed ? 0 : 1).integer(2, seed).text(3, scope).text(4, owner).step();
         const bool known = sqlite3_changes(db_) != 0;
@@ -1243,7 +1224,7 @@ void State::watch_naver_blogs(const std::string& scope, const std::vector<std::s
 
 std::vector<std::string> State::due_naver_blogs(const std::string& scope, double now, int limit) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
-    Stmt rows(db_, "SELECT owner FROM native_naver_blogs WHERE scope=? AND due<=? AND active=1"
+    Stmt rows(db_, "SELECT owner FROM native_post_owners WHERE scope=? AND due<=? AND active=1"
                    " ORDER BY seed DESC,hits DESC,due,owner LIMIT ?");
     rows.text(1, scope).real(2, now).integer(3, limit);
     std::vector<std::string> due;
@@ -1253,31 +1234,31 @@ std::vector<std::string> State::due_naver_blogs(const std::string& scope, double
 
 void State::poll_naver_blog(const std::string& scope, const std::string& owner, double due, bool active) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
-    Stmt update(db_, "UPDATE native_naver_blogs SET due=?,active=? WHERE scope=? AND owner=?");
+    Stmt update(db_, "UPDATE native_post_owners SET due=?,active=? WHERE scope=? AND owner=?");
     update.real(1, due).integer(2, active).text(3, scope).text(4, owner).step();
 }
 
 void State::restore_naver_lead(const std::string& scope, const std::string& key, const std::string& payload, int attempts) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
-    Stmt insert(db_, "INSERT INTO native_naver_leads(scope,key,payload,attempts) VALUES(?,?,?,?)");
+    Stmt insert(db_, "INSERT INTO native_post_leads(scope,key,payload,attempts) VALUES(?,?,?,?)");
     insert.text(1, scope).text(2, key).text(3, payload).integer(4, attempts).step();
 }
 
 void State::restore_naver_blog(const std::string& scope, const std::string& owner, double due, int hits, bool seed, bool active) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
-    Stmt insert(db_, "INSERT INTO native_naver_blogs(scope,owner,due,hits,seed,active) VALUES(?,?,?,?,?,?)");
+    Stmt insert(db_, "INSERT INTO native_post_owners(scope,owner,due,hits,seed,active) VALUES(?,?,?,?,?,?)");
     insert.text(1, scope).text(2, owner).real(3, due).integer(4, hits).integer(5, seed).integer(6, active).step();
 }
 
 void State::queue_naver_thread(const std::string& scope, const std::string& article, double due, const std::string& payload) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
-    Stmt insert(db_, "INSERT OR IGNORE INTO native_naver_threads(scope,article,due,payload) VALUES(?,?,?,?)");
+    Stmt insert(db_, "INSERT OR IGNORE INTO native_post_threads(scope,article,due,payload) VALUES(?,?,?,?)");
     insert.text(1, scope).text(2, article).real(3, due).text(4, payload).step();
 }
 
 std::vector<std::pair<double, std::string>> State::due_naver_threads(const std::string& scope, double now, int limit) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
-    Stmt rows(db_, "SELECT due,article FROM native_naver_threads WHERE scope=? AND due>=0 AND due<=? ORDER BY due,article LIMIT ?");
+    Stmt rows(db_, "SELECT due,article FROM native_post_threads WHERE scope=? AND due>=0 AND due<=? ORDER BY due,article LIMIT ?");
     rows.text(1, scope).real(2, now).integer(3, limit);
     std::vector<std::pair<double, std::string>> due;
     while (rows.step()) due.emplace_back(rows.col_real(0), rows.col_text(1));
@@ -1286,7 +1267,7 @@ std::vector<std::pair<double, std::string>> State::due_naver_threads(const std::
 
 std::string State::naver_thread(const std::string& scope, const std::string& article) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
-    Stmt row(db_, "SELECT payload FROM native_naver_threads WHERE scope=? AND article=?");
+    Stmt row(db_, "SELECT payload FROM native_post_threads WHERE scope=? AND article=?");
     row.text(1, scope).text(2, article);
     if (!row.step()) throw std::runtime_error("missing Naver comment visit");
     return row.col_text(0);
@@ -1294,7 +1275,7 @@ std::string State::naver_thread(const std::string& scope, const std::string& art
 
 void State::save_naver_thread(const std::string& scope, const std::string& article, double due, const std::string& payload) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
-    Stmt update(db_, "UPDATE native_naver_threads SET due=?,payload=? WHERE scope=? AND article=?");
+    Stmt update(db_, "UPDATE native_post_threads SET due=?,payload=? WHERE scope=? AND article=?");
     update.real(1, due).text(2, payload).text(3, scope).text(4, article).step();
 }
 
@@ -1305,13 +1286,14 @@ void State::finish_naver_thread(const std::string& scope, const std::string& art
 std::vector<std::pair<std::string, std::string>> State::naver_comment_candidates(const std::string& watch,
     const std::string& kind, double since, int limit) {
     std::lock_guard<std::recursive_mutex> lock(mu_);
-    Stmt rows(db_, "SELECT i.item_id,i.url FROM items AS i"
-                   " LEFT JOIN native_naver_threads AS t ON t.scope=? AND t.article=i.item_id"
+    static const std::string query = "SELECT i.item_id,i.url FROM items AS i"
+                   " LEFT JOIN native_post_threads AS t ON t.scope=? AND t.article=i.item_id"
                    " LEFT JOIN native_control AS ack ON ack.kind=? AND ack.id=i.item_key"
-                   " WHERE i.watch_id=? AND i.first_seen>=? AND i.item_key>='naver:' AND i.item_key<'naver;'"
+                   " WHERE i.watch_id=? AND i.first_seen>=? AND " + reader_layout::article_range() +
                    " AND i.item_key>=? AND i.item_key<? AND t.article IS NULL"
                    " AND (?=0 OR json_extract(ack.value,'$.full_text')=1)"
-                   " ORDER BY i.first_seen DESC,i.item_key DESC LIMIT ?");
+                   " ORDER BY i.first_seen DESC,i.item_key DESC LIMIT ?";
+    Stmt rows(db_, query.c_str());
     const auto prefix = "naver:" + kind;
     rows.text(1, watch + ":" + kind).text(2, "naver_delivery:" + watch).text(3, watch).real(4, since)
         .text(5, prefix + ":").text(6, prefix + ";").integer(7, kind == "cafe").integer(8, limit);
@@ -1343,14 +1325,14 @@ void State::finish_publisher_sitemap(const std::string& watch, const std::string
 
 void State::queue_youtube_visit(const std::string& scope, const std::string& video, double due, const std::string& payload) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
-    Stmt stmt(db_, "INSERT INTO native_youtube_visits(scope,video,due,payload) VALUES(?,?,?,?)"
+    Stmt stmt(db_, "INSERT INTO native_video_visits(scope,video,due,payload) VALUES(?,?,?,?)"
                    " ON CONFLICT(scope,video) DO NOTHING");
     stmt.text(1, scope).text(2, video).real(3, due).text(4, payload).step();
 }
 
 std::vector<std::pair<double, std::string>> State::due_youtube_visits(const std::string& scope, double now, int limit) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
-    Stmt stmt(db_, "SELECT due,video FROM native_youtube_visits WHERE scope=? AND due >= 0 AND due <= ? ORDER BY due,video LIMIT ?");
+    Stmt stmt(db_, "SELECT due,video FROM native_video_visits WHERE scope=? AND due >= 0 AND due <= ? ORDER BY due,video LIMIT ?");
     stmt.text(1, scope).real(2, now).integer(3, limit);
     std::vector<std::pair<double, std::string>> result;
     while (stmt.step()) result.emplace_back(stmt.col_real(0), stmt.col_text(1));
@@ -1359,7 +1341,7 @@ std::vector<std::pair<double, std::string>> State::due_youtube_visits(const std:
 
 std::string State::youtube_visit(const std::string& scope, const std::string& video) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
-    Stmt stmt(db_, "SELECT payload FROM native_youtube_visits WHERE scope=? AND video=?");
+    Stmt stmt(db_, "SELECT payload FROM native_video_visits WHERE scope=? AND video=?");
     stmt.text(1, scope).text(2, video);
     if (!stmt.step()) throw std::runtime_error("state: missing YouTube visit");
     return stmt.col_text(0);
@@ -1367,7 +1349,7 @@ std::string State::youtube_visit(const std::string& scope, const std::string& vi
 
 std::vector<State::YoutubeVisit> State::youtube_visits(const std::string& scope) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
-    Stmt stmt(db_, "SELECT video,payload,due FROM native_youtube_visits WHERE scope=? ORDER BY video");
+    Stmt stmt(db_, "SELECT video,payload,due FROM native_video_visits WHERE scope=? ORDER BY video");
     stmt.text(1, scope);
     std::vector<YoutubeVisit> visits;
     while (stmt.step()) visits.push_back({stmt.col_text(0), stmt.col_text(1), stmt.col_real(2)});
@@ -1376,44 +1358,44 @@ std::vector<State::YoutubeVisit> State::youtube_visits(const std::string& scope)
 
 void State::save_youtube_visit(const std::string& scope, const std::string& video, double due, const std::string& payload) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
-    Stmt stmt(db_, "UPDATE native_youtube_visits SET due=?,payload=? WHERE scope=? AND video=?");
+    Stmt stmt(db_, "UPDATE native_video_visits SET due=?,payload=? WHERE scope=? AND video=?");
     stmt.real(1, due).text(2, payload).text(3, scope).text(4, video).step();
 }
 
 YoutubeVideoWork State::queue_youtube_video(const std::string& scope, const std::string& video,
                                              const std::string& signature, double due) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
-    Stmt queue(db_, "INSERT INTO native_youtube_videos(scope,video,signature,due) VALUES(?,?,?,?)"
+    Stmt queue(db_, "INSERT INTO native_channel_videos(scope,video,signature,due) VALUES(?,?,?,?)"
                      " ON CONFLICT(scope,video) DO UPDATE SET signature=excluded.signature,"
-                     " due=CASE WHEN native_youtube_videos.signature='' THEN native_youtube_videos.due ELSE excluded.due END"
-                     " WHERE native_youtube_videos.signature<>excluded.signature");
+                     " due=CASE WHEN native_channel_videos.signature='' THEN native_channel_videos.due ELSE excluded.due END"
+                     " WHERE native_channel_videos.signature<>excluded.signature");
     queue.text(1, scope).text(2, video).text(3, signature).real(4, due).step();
     return youtube_video(scope, video).value();
 }
 
 std::optional<YoutubeVideoWork> State::youtube_video(const std::string& scope, const std::string& video) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
-    Stmt read(db_, "SELECT due,enriched FROM native_youtube_videos WHERE scope=? AND video=?");
+    Stmt read(db_, "SELECT due,enriched FROM native_channel_videos WHERE scope=? AND video=?");
     if (!read.text(1, scope).text(2, video).step()) return std::nullopt;
     return YoutubeVideoWork{read.col_real(0), read.col_int(1) != 0};
 }
 
 void State::import_youtube_video(const std::string& scope, const std::string& video, double due, bool enriched) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
-    Stmt stmt(db_, "INSERT INTO native_youtube_videos(scope,video,signature,due,enriched) VALUES(?,?,'',?,?)");
+    Stmt stmt(db_, "INSERT INTO native_channel_videos(scope,video,signature,due,enriched) VALUES(?,?,'',?,?)");
     stmt.text(1, scope).text(2, video).real(3, due).integer(4, enriched).step();
 }
 
 bool State::has_youtube_work(const std::string& video_scope, const std::string& comment_scope) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
-    Stmt stmt(db_, "SELECT 1 FROM native_youtube_videos WHERE scope=? UNION ALL"
-                   " SELECT 1 FROM native_youtube_visits WHERE scope=? LIMIT 1");
+    Stmt stmt(db_, "SELECT 1 FROM native_channel_videos WHERE scope=? UNION ALL"
+                   " SELECT 1 FROM native_video_visits WHERE scope=? LIMIT 1");
     return stmt.text(1, video_scope).text(2, comment_scope).step();
 }
 
 std::vector<std::string> State::due_youtube_videos(const std::string& scope, double now, int limit) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
-    Stmt stmt(db_, "SELECT video FROM native_youtube_videos WHERE scope=? AND due>=0 AND due<=? ORDER BY due,video LIMIT ?");
+    Stmt stmt(db_, "SELECT video FROM native_channel_videos WHERE scope=? AND due>=0 AND due<=? ORDER BY due,video LIMIT ?");
     stmt.text(1, scope).real(2, now).integer(3, limit);
     std::vector<std::string> result;
     while (stmt.step()) result.push_back(stmt.col_text(0));
@@ -1422,7 +1404,7 @@ std::vector<std::string> State::due_youtube_videos(const std::string& scope, dou
 
 void State::finish_youtube_video(const std::string& scope, const std::string& video, bool enriched) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
-    Stmt stmt(db_, "UPDATE native_youtube_videos SET due=-1,enriched=max(enriched,?) WHERE scope=? AND video=?");
+    Stmt stmt(db_, "UPDATE native_channel_videos SET due=-1,enriched=max(enriched,?) WHERE scope=? AND video=?");
     stmt.integer(1, enriched).text(2, scope).text(3, video).step();
 }
 

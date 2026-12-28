@@ -110,6 +110,35 @@ TEST(state_schema_updates_are_atomic_and_preserve_existing_page_size) {
     CHECK_EQ(State(dir).control_get("example","id").value(),std::string("two"));
 }
 
+TEST(reader_layout_preflight_reads_old_post_and_video_queues_without_changing_the_file) {
+    const auto dir = temp_dir();
+    const auto path = dir + "/watch-state.sqlite3";
+    sqlite3* raw = nullptr;
+    CHECK_EQ(sqlite3_open(path.c_str(), &raw), SQLITE_OK);
+    std::unique_ptr<sqlite3, decltype(&sqlite3_close)> db(raw, sqlite3_close);
+    const char* prior = R"SQL(
+        CREATE TABLE native_naver_leads(id INTEGER PRIMARY KEY, scope TEXT, key TEXT, payload TEXT, attempts INTEGER);
+        INSERT INTO native_naver_leads VALUES(1,'space','key','{}',2);
+        CREATE TABLE native_youtube_visits(scope TEXT, video TEXT, due REAL, payload TEXT, PRIMARY KEY(scope,video));
+        INSERT INTO native_youtube_visits VALUES('space','video',12.5,'{"remaining":2}');
+    )SQL";
+    CHECK_EQ(sqlite3_exec(raw, prior, nullptr, nullptr, nullptr), SQLITE_OK);
+    db.reset();
+    const auto before = read_file(path);
+    {
+        State state(dir, false, true);
+        auto pending = state.naver_leads("space", 4);
+        CHECK_EQ(pending.size(), 1u);
+        CHECK_EQ(pending.front().first, std::string("key"));
+        CHECK_EQ(state.youtube_visit("space", "video"), std::string(R"({"remaining":2})"));
+        CHECK_THROWS(state.finish_naver_lead("space", "key"));
+    }
+    CHECK_EQ(read_file(path), before);
+    State upgraded(dir);
+    CHECK_EQ(upgraded.naver_leads("space", 4).size(), 1u);
+    CHECK_EQ(upgraded.youtube_visit("space", "video"), std::string(R"({"remaining":2})"));
+}
+
 TEST(state_group_commits_are_bounded_and_isolate_local_refusals) {
     const auto dir = temp_dir();
     State state(dir);

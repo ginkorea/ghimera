@@ -24,6 +24,15 @@ def maintenance(binary, *args):
     return json.loads(result.stdout)
 
 
+def rollback_readers(binary, directory):
+    args = ("reader-rollback", directory)
+    plan = maintenance(binary, *args)
+    if plan["review"]["required"]:
+        result = maintenance(binary, *args, plan["review_digest"], "--apply")
+        assert result["records_verified"] and result["applied"]
+        assert not maintenance(binary, *args)["review"]["required"]
+
+
 def verified_backup(cli, injected):
     with fixture(cli) as f:
         f.settings()

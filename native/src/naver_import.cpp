@@ -1,3 +1,4 @@
+#include "compat/layout.hpp"
 #include "naver_import.hpp"
 
 #include <climits>
@@ -24,7 +25,7 @@ void need(bool condition, const char* message) {
 
 class Rows {
 public:
-    Rows(sqlite3* db, const char* query) : row_(prepare(db, query), sqlite3_finalize) {}
+    Rows(sqlite3* db, const std::string& query) : row_(prepare(db, query.c_str()), sqlite3_finalize) {}
     bool next() {
         const auto status = sqlite3_step(row_.get());
         need(status == SQLITE_ROW || status == SQLITE_DONE, "Naver SQLite snapshot read failed");
@@ -359,7 +360,7 @@ json::Value export_naver_state(const Spec& spec, const std::string& database, co
             remove_pending.bind(1, route.kind + ":");
             remove_pending.bind(2, route.kind + ";");
             remove_pending.apply();
-            Rows queue(db.get(), "SELECT key,payload,attempts FROM native.native_naver_leads WHERE scope=? ORDER BY id");
+            Rows queue(db.get(), std::string("SELECT key,payload,attempts FROM native.") + compat::layout::leads + " WHERE scope=? ORDER BY id");
             queue.bind(1, scope);
             while (queue.next()) {
                 const auto key = queue.text(0);
@@ -399,9 +400,9 @@ json::Value export_naver_state(const Spec& spec, const std::string& database, co
             remove_terminal.apply();
             pending -= sqlite3_changes64(db.get());
             if (route.kind == "blog") {
-                Rows update(db.get(), "INSERT INTO watch(blog_id,origin,added,hits,polled,active)"
+                Rows update(db.get(), std::string("INSERT INTO watch(blog_id,origin,added,hits,polled,active)"
                             " SELECT owner,CASE seed WHEN 1 THEN 'seed' ELSE 'link' END,?1,hits,max(0,due-?2),active"
-                            " FROM native.native_naver_blogs WHERE scope=?3"
+                            " FROM native.") + compat::layout::owners + " WHERE scope=?3"
                             " ON CONFLICT(blog_id) DO UPDATE SET origin=CASE excluded.origin WHEN 'seed' THEN 'seed' ELSE watch.origin END,"
                             " hits=excluded.hits,polled=excluded.polled,active=excluded.active");
                 update.bind(1, today);

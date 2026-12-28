@@ -11,6 +11,7 @@
 #include "private_store.hpp"
 #include "outbox_codec.hpp"
 #include "record_json.hpp"
+#include "reader_layout.hpp"
 #include "util.hpp"
 
 namespace ghn::ops {
@@ -157,6 +158,48 @@ std::string records(sqlite3* db, bool unpack = false) {
     return digest.finish();
 }
 }  // namespace
+
+void rollback_readers(const fs::path& state, const std::vector<std::string>& args, Value& report) {
+    const auto path = state / "watch-state.sqlite3";
+    const FileUsage file(path);
+    auto db = open_database(path, false);
+    auto fingerprint = [&](bool current) {
+        const auto layout = reader_layout::inspect(db.get());
+        need(layout.current == current, "reader layout changed");
+        Sha256 digest;
+        for (const auto& name : layout.tables) {
+            need(!name.empty() && digest.update("table"), "incomplete reader state");
+            rows(db.get(), "SELECT rowid,* FROM " + quote(name) + " ORDER BY rowid", digest);
+        }
+        return digest.finish();
+    };
+    const auto current = reader_layout::inspect(db.get()).current;
+    const auto before = fingerprint(current);
+    db.reset();
+    auto review = fields({{"schema", "ghimera.reader-rollback/1"},
+                          {"source", report.str("sha256")},
+                          {"root_id", sha256_hex(state.string())},
+                          {"records_sha256", before},
+                          {"required", current}});
+    const auto token = ai::content_digest_of(review);
+    report.set("review", review);
+    report.set("review_digest", token);
+    if (args.size() != 4) return;
+    need(args.at(2) == token, "reader state changed, preview again");
+    if (!current) return;
+
+    db = open_database(path, true);
+    Sql(db.get(), "BEGIN EXCLUSIVE").run();
+    need(fingerprint(true) == before, "reader state changed before rollback");
+    reader_layout::rollback(db.get());
+    need(fingerprint(false) == before, "reader rollback changed records");
+    need(sqlite3_exec(db.get(), "COMMIT", nullptr, nullptr, nullptr) == SQLITE_OK,
+         "reader rollback interrupted, audit and preview again");
+    db.reset();
+    sync_directory(state);
+    report.set("applied", true);
+    report.set("records_verified", true);
+}
 
 void unpack_outbox(const fs::path& state, const std::vector<std::string>& args, Value& report) {
     const auto path = state / "watch-state.sqlite3";

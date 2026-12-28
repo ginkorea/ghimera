@@ -1,0 +1,10 @@
+{
+  "leads": "native_naver_leads",
+  "owners": "native_naver_blogs",
+  "threads": "native_naver_threads",
+  "visits": "native_youtube_visits",
+  "videos": "native_youtube_videos",
+  "recency": "native_naver_article_recency",
+  "first": "naver:",
+  "past": "naver;"
+}

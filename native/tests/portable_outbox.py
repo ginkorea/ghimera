@@ -14,7 +14,7 @@ from unittest.mock import patch
 import test_watch_command as watches
 from artifact_samples import sha
 from control_delegation import read_items
-from control_resilience import maintenance
+from control_resilience import maintenance, rollback_readers
 from control_turnover import requests
 from portable_upgrade import cut
 from test_service_command import fixture
@@ -91,6 +91,7 @@ def exercise(binary, previous, injected, point):
             assert maintenance(binary, *args)["review"]["entries"] == 0
             decoded, *after = pending(db)
             assert after == reservation and decoded.encode() == original
+            rollback_readers(binary, state)
             maintenance(previous, "audit", state)
         b.call(*options)
         assert len(b.delivered()) == 1 and published.read_bytes() == held

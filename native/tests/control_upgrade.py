@@ -14,7 +14,7 @@ from control_artifacts import idle, launch
 from control_delegation import approve, read_items, research_fixture, returned
 from control_fixtures import request
 from control_ranges import Publisher
-from control_resilience import fenced, maintenance, refused
+from control_resilience import fenced, maintenance, refused, rollback_readers
 from control_transfers import CHUNK, FILM, checkpoint, film_source
 from relocated_bundle import verify_offline
 
@@ -107,6 +107,7 @@ def qualify(binary, previous, *, isolated=False, alternate=None, guest=None, ver
                 root.rename(f.root / "fenced-source")
                 dest.rename(root)
 
+            rollback_readers(binary, f.root / "state")
             for f.binary in (previous, binary):
                 with f.running(*options, replay=False):
                     assert request(f.sock, "profiles")["delegations"]["notices"]["enabled"]
