@@ -2,6 +2,7 @@
 # Fedora ARM64 host. Build the offline x86-64 qualification image as a regular user.
 # Usage: build-test-guest.sh NEW_WORK CROSS_BUILD HOST_BINARY PREVIOUS_BINARY [RPM_CACHE]
 set -euo pipefail
+source "$(dirname "$0")/extract-rpm.sh"
 umask 077
 [[ $EUID -ne 0 && $# -ge 4 && $# -le 5 ]] || { echo "See usage in $0" >&2; exit 2; }
 src=$(realpath "$(dirname "$0")/../..")
@@ -32,7 +33,7 @@ extract() (
         rpmkeys --checksig "$rpm"
         files=()
         [[ $rpm != */coreutils-*.rpm ]] || files=(./usr/bin/sha256sum)
-        rpm2cpio "$rpm" | cpio --quiet -idmu --no-absolute-filenames "${files[@]}"
+        extract_build_rpm "$rpm" -u "${files[@]}"
     done
 )
 umask 022

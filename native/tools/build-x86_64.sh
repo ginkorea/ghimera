@@ -2,6 +2,7 @@
 # Cross-check the lightweight x86-64 build from ARM64 Fedora. No system install.
 # Usage: build-x86_64.sh EMPTY_WORK_DIRECTORY [FEDORA_45_RPM_CACHE]
 set -euo pipefail
+source "$(dirname "$0")/extract-rpm.sh"
 src=$(realpath "$(dirname "$0")/..")
 work=$(realpath -m "${1:?provide an empty build directory}")
 cache=$(realpath -m "${2:-$work/packages}")
@@ -32,7 +33,7 @@ extract_packages() (
     shift
     for package; do
         rpmkeys --checksig "$package"
-        rpm2cpio "$package" | cpio --quiet -idmu --no-absolute-filenames
+        extract_build_rpm "$package" -u
     done
 )
 extract_packages tools "$cache"/tools/*.rpm

@@ -8,6 +8,7 @@
 # WORK_DIR receives: sysroot/, binutils/, curl-impersonate/, build/, lib/, and bundle/ (bin/ + lib/),
 # which is what goes to the target machine. Tests can run under qemu-aarch64-static -L WORK_DIR/sysroot.
 set -euo pipefail
+source "$(dirname "$0")/extract-rpm.sh"
 WORK=$(realpath -m "$1"); SRC=$(realpath "${2:-$(dirname "$0")/..}")
 CI_VERSION=v2.3.2   # curl-impersonate (lexiforest), released 30 Oct 2026; chrome145 profile
 DEBIAN=https://deb.debian.org/debian
@@ -19,7 +20,7 @@ mkdir -p "$WORK"/{debs,sysroot,binutils,curl-impersonate}
 cd "$WORK"
 if [ ! -x binutils/usr/bin/aarch64-linux-gnu-ld ]; then
   dnf download --destdir . binutils-aarch64-linux-gnu >/dev/null
-  (cd binutils && rpm2cpio ../binutils-aarch64-linux-gnu-*.rpm | cpio -idm 2>/dev/null)
+  (cd binutils && extract_build_rpm ../binutils-aarch64-linux-gnu-*.rpm)
 fi
 if [ ! -f sysroot/usr/lib/aarch64-linux-gnu/libminizip.so ]; then
   if [ -f sysroot/usr/lib/aarch64-linux-gnu/libxml2.so ]; then PKGS="libminizip1t64 libminizip-dev"; fi
