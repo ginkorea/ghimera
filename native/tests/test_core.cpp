@@ -200,6 +200,38 @@ TEST(state_group_join_preserves_writer_identity_and_the_outer_boundary) {
     }
 }
 
+TEST(state_commits_writers_that_arrive_during_a_peer_update) {
+    const auto dir = temp_dir();
+    State state(dir);
+    State observer(dir, false, true);
+    std::jthread peer;
+    bool declined = false;
+    state.grouped_write([&] {
+        state.control_set("late", "leader", "accepted");
+        peer = std::jthread([&] {
+            try {
+                state.grouped_write([&] {
+                    state.control_set("late", "peer", "refused");
+                    throw std::invalid_argument("refused");
+                });
+            } catch (const std::invalid_argument&) {
+                declined = observer.control_get("late", "leader") == "accepted";
+            }
+        });
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (state.commit_stats().waiting < 2 && std::chrono::steady_clock::now() < until)
+            std::this_thread::yield();
+        CHECK_EQ(state.commit_stats().waiting, 2);
+        CHECK(!observer.control_get("late", "leader"));
+    });
+    peer.join();
+    CHECK(declined);
+    CHECK(!observer.control_get("late", "peer"));
+    CHECK_EQ(state.commit_stats().commits, 1);
+    CHECK_EQ(state.commit_stats().max_group, 2);
+    CHECK_EQ(state.commit_stats().writes, 1);
+}
+
 TEST(state_group_rollback_rejects_every_submitter) {
     const auto dir = temp_dir();
     State state(dir);

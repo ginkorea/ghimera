@@ -29,27 +29,37 @@ CommitStats State::commit_stats() {
 void State::commit_ready(Write* leader, const std::function<void()>& primary) {
     std::array<Write*, 8> batch{leader};
     size_t count = leader ? 1 : 0;
+    const size_t limit = batch.size() - (primary ? 1 : 0);
+    const auto take_ready = [&] {
+        if (count == limit) return;
+        std::lock_guard queue(writers_mu_);
+        while (count < limit && count < writers_.size()) {
+            batch[count] = writers_[count];
+            ++count;
+        }
+    };
     std::exception_ptr failure;
     try {
         transaction([&] {
             if (primary) primary();
-            {
-                std::lock_guard queue(writers_mu_);
-                count = std::min(batch.size() - (primary ? 1 : 0), writers_.size());
-                std::copy_n(writers_.begin(), count, batch.begin());
-            }
-            if (count == 1 && leader) return leader->apply();
+            take_ready();
             for (size_t i = 0; i < count; ++i) {
-                try {
-                    transaction(batch[i]->apply);
-                } catch (const DatabaseError&) {
-                    throw;
-                } catch (...) {
-                    // A local refusal rolls back its savepoint. A lost outer
-                    // transaction invalidates every member, including earlier ones.
-                    if (sqlite3_get_autocommit(db_)) throw;
-                    batch[i]->error = std::current_exception();
+                if (i == 0 && leader && count == 1) {
+                    leader->apply();
+                } else {
+                    try {
+                        transaction(batch[i]->apply);
+                    } catch (const DatabaseError&) {
+                        throw;
+                    } catch (...) {
+                        // A local refusal rolls back its savepoint. A lost outer
+                        // transaction invalidates every member, including earlier ones.
+                        if (sqlite3_get_autocommit(db_)) throw;
+                        batch[i]->error = std::current_exception();
+                    }
                 }
+                // Include arrivals during this batch without waiting for more.
+                if (i + 1 == count) take_ready();
             }
         });
     } catch (...) {
