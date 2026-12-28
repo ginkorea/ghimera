@@ -32,6 +32,15 @@ struct ReadItem {
     json::Value& refs;
     json::Value* readings;
 };
+// Paginated discussions keep the article validators pinned until all
+// inline rows are settled and the next page is durably queued.
+struct ArticleDiscussion {
+    PublisherCommentPage& comments;
+    const std::string& scope;
+    const std::string& url;
+    bool missing, pending, direct, revisit;
+    std::function<void()> bind_validators;
+};
 struct RelatedItems {
     Runner& engine;
     Visit::RunState& run;
@@ -44,6 +53,7 @@ struct RelatedItems {
     const std::string* rendered;
     const EventRecord* event;
     int* room;
+    ArticleDiscussion* discussion = nullptr;
 };
 
 void discover_revisits(Discovery&);

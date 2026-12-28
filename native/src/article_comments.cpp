@@ -14,9 +14,70 @@ namespace ghn {
 
 void collect_comments(RelatedItems& page) {
     if (!page.room || !page.site.publisher_comments) return;
+    if (page.discussion) return Comments(page.engine).complete_page(page);
     const auto identity = page.known ? page.known->item_id : item_identity(page.run.spec, page.key);
     Comments(page.engine).inline_page(page.run, page.site, page.got, page.raw, page.charset, page.key, identity,
                                       page.rendered, page.event, *page.room);
+}
+
+void Comments::complete_page(RelatedItems& page) {
+    auto& discussion = *page.discussion;
+    auto& run = page.run;
+    const auto& site = page.site;
+    const auto& event = *page.event;
+    const auto& key = page.key;
+    const auto& response = page.got.response;
+    const auto& final_url = discussion.url;
+    const auto& cursor_scope = discussion.scope;
+    if (discussion.comments.ambiguous_next) run.refuse(final_url, "publisher_comment_pagination_ambiguous");
+    if (discussion.comments.next_out_of_scope) run.refuse(final_url, "publisher_comment_next_out_of_scope");
+    if (discussion.missing) {
+        run.refuse(final_url, "publisher_comment_page_unavailable",
+                   "resumed HTML page did not contain mapped comments");
+        return;
+    }
+    if (!discussion.pending) {
+        if (discussion.comments.unreadable)
+            run.count(site, "publisher_comments_unreadable", discussion.comments.unreadable);
+        return;
+    }
+    if (!emit_publisher_comments(run, site, page.got, page.raw, page.charset, event, final_url, key,
+                                 discussion.comments, *page.room))
+        return;
+    bool queued = true;
+    engine_.state_.transaction([&] {
+        if (!discussion.comments.next.empty()) {
+            auto progress = json::Value::object();
+            progress.set("root", final_url);
+            progress.set("entry", discussion.comments.next);
+            progress.set("next", discussion.comments.next);
+            progress.set("revision", site.publisher_comments->revision);
+            progress.set("visited", json::Value::array());
+            const auto now = now_seconds();
+            if (!site.publisher_comments->revisit_after_seconds.empty() && engine_.options_.page_namespace.empty() &&
+                !engine_.options_.watch_request_max_items) {
+                progress.set("started_at", page.known ? std::min(now, page.known->first_seen) : now);
+            }
+            const auto result =
+                engine_.state_.queue_publisher_comment_page(run.spec.watch_id + ":" + site.site_id, event.item_id,
+                                                            std::move(progress), now, cursor_scope, key + "\n");
+            if (!result.admitted) {
+                queued = false;
+                return;
+            }
+            if (!result.replaced_page.empty())
+                engine_.state_.control_erase(cursor_scope, key + "\n" + sha256_hex(result.replaced_page));
+        }
+        engine_.state_.control_erase(cursor_scope, key);
+        if (discussion.direct && !event.provider.has("render")) {
+            engine_.state_.set_item_validators(run.spec.watch_id, key, response.header("etag"),
+                                               response.header("last-modified"));
+            discussion.bind_validators();
+        }
+        if (discussion.revisit) engine_.state_.touch_item(run.spec.watch_id, key, engine_.pacer_.now(), true);
+        engine_.state_.finish_publisher_lead(run.spec.watch_id, site.site_id, event.item_id);
+    });
+    if (!queued) run.count(site, "publisher_comment_frontier_full");
 }
 
 static void checkpoint_publisher_comment_budget(State& state, const std::string& scope, const std::string& site,

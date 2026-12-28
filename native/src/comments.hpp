@@ -7,6 +7,7 @@ namespace ghn {
 
 // Format adapters own response parsing, pagination and persisted cursor shapes.
 // Batch owns row admission, item delivery, counting and raw evidence retention.
+struct RelatedItems;
 class Comments {
     using Run = Runner::Run;
     Runner& engine_;
@@ -20,6 +21,7 @@ public:
     // recoverable even after the listing that pointed to it has rolled away.
     std::set<std::string> resume(Visit&, std::vector<State::PublisherLead>&);
     void mark_pending(const Spec&, const Site&, const std::string& key, const std::string& url);
+    void complete_page(RelatedItems& page);
     void inline_page(Run&, const Site&, const Got&, const RawBody&, const std::string& charset,
                      const std::string& key, const std::string& parent_id, const std::string* rendered,
                      const EventRecord* parent, int& room);

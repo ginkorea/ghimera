@@ -50,7 +50,5 @@ public:
 std::string message_page_revision(const Spec&);
 bool message_has_validator(State&, const Spec&, const std::string& key, const std::string& url, const SeenItem&);
 void save_message_validator(State&, const Spec&, const std::string& key, const Response&, const std::string& observation);
-std::string http_validator_binding(const std::string& url, const std::string& etag, const std::string& modified,
-                                   const std::string& observation);
 
 }  // namespace ghn

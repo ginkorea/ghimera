@@ -94,6 +94,8 @@ public:
 };
 
 std::optional<ApiCredential> api_credential(const ApiRecipe& api);
+std::string http_validator_binding(const std::string& url, const std::string& etag, const std::string& modified,
+                                   const std::string& observation);
 bool direct_response(const Response& response, const std::string& requested_url);
 json::Value event_fields(const EventRecord& event);
 std::string observed_content_digest(const std::string& title, const std::string& published, const std::string& body,
