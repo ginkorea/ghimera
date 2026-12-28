@@ -133,7 +133,14 @@ TEST(retained_records_require_one_bounded_member_and_exact_framing) {
 TEST(a_run_log_is_chained_sealed_and_checked) {
     Journal j;
     {
+        // This test edits individual uncompressed lines. The next test
+        // damages gzip members at their independent recovery boundaries.
+        constexpr auto key = "GHIMERA_JOURNAL_STORAGE";
+        const auto previous = env(key);
+        CHECK_EQ(::setenv(key, "plain", 1), 0);
         auto log = j.start();
+        CHECK_EQ(previous.empty() ? ::unsetenv(key) : ::setenv(key, previous.c_str(), 1), 0);
+        CHECK(!log->compressed());
         auto row = ledger_row("policy", "first observation");
         row.set("latency_seconds", 1);  // a whole number where the record holds a fraction
         CHECK_EQ(log->append(row), 0LL);
@@ -150,8 +157,8 @@ TEST(a_run_log_is_chained_sealed_and_checked) {
     CHECK_EQ(report.entries.size(), size_t(3));
     CHECK_EQ(report.entries[0].find("latency_seconds")->kind() == Value::Kind::Float, true);
     CHECK(says(why([&] { j.again(); }), "sealed"));
-    struct stat info;
-    ::stat(j.file("ledger.jsonl").c_str(), &info);
+    struct stat info{};
+    CHECK_EQ(::stat(j.file("ledger.jsonl").c_str(), &info), 0);
     CHECK_EQ(info.st_mode & 0777, 0600u);
 
     // Any change to a line, their order or their number shows.

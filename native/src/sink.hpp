@@ -20,6 +20,7 @@
 namespace ghn {
 
 namespace publication { struct Policy; }
+class DurableLinks;
 
 class ObjectStore {
 public:
@@ -38,6 +39,7 @@ public:
 class DirectoryStore : public ObjectStore {
 public:
     explicit DirectoryStore(std::string root);
+    void stage_original(DurableLinks& group, const std::string& key, const std::string& bytes);
     bool put_new(const std::string& key, const std::string& payload, const std::string& content_type) override;
     bool put_new_file(const std::string& key, std::FILE* data, uint64_t bytes, const std::string& digest,
                       const std::string& content_type) override;

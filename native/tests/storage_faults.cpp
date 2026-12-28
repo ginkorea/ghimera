@@ -163,6 +163,13 @@ int __wrap_fsync(int fd) {
         return result;
     }
     struct stat info{};
+    if (selected.ends_with("original-sync") && descriptor_matches(fd, "/evidence/raw/") && !::fstat(fd, &info) &&
+        S_ISDIR(info.st_mode)) {
+        interrupt("before-", "original-sync");
+        auto result = __real_fsync(fd);
+        if (!result) interrupt("after-", "original-sync");
+        return result;
+    }
     const bool stalled_copy = (selected == "stall-copy" || selected == "stall-named-copy") &&
                               descriptor_matches(fd, "/portable/v1/") && descriptor_matches(fd, "/objects/") &&
                               !::fstat(fd, &info) && S_ISREG(info.st_mode);

@@ -4,6 +4,7 @@ import argparse
 import gzip
 import json
 import os
+import signal
 import sqlite3
 import subprocess
 from contextlib import closing
@@ -12,8 +13,11 @@ from unittest.mock import patch
 
 import test_watch_command as watches
 from artifact_samples import sha
+from control_delegation import read_items
 from control_resilience import maintenance
+from control_turnover import requests
 from portable_upgrade import cut
+from test_service_command import fixture
 
 
 def blocked(binary, *args):
@@ -94,6 +98,45 @@ def exercise(binary, previous, injected, point):
         print("verified", point)
 
 
+def original_links(binary, injected, edge, storage):
+    """Kill a real mission after both files have been linked, before the item file."""
+    with fixture(injected) as f:
+        f.settings()
+        with (
+            patch.dict(
+                os.environ, GHIMERA_OUTBOX_STORAGE=storage, GHN_FAULT=edge + "-original-sync"
+            ),
+            f.running("--raw-store") as proc,
+        ):
+            job = f.mission("one")
+            f.began("one")
+            f.free("one")
+            assert proc.wait(timeout=10) == -signal.SIGKILL
+        state = f.root / "state"
+        output = state / "missions" / job["id"]
+        expected = {p.read_bytes() for p in (f.root / "bodies").glob("one-*")}
+        raw = {p: p.read_bytes() for p in output.rglob("*.gz")}
+        assert len(raw) == len(expected) == 2
+        assert {gzip.decompress(body) for body in raw.values()} == expected
+        with closing(sqlite3.connect(state / "watch-state.sqlite3")) as db:
+            assert db.execute(
+                "SELECT count(*),sum(attempt_count) FROM native_outbox"
+            ).fetchone() == (2, 2)
+        before = requests(f)
+        f.binary = binary
+        for _ in range(2):
+            with f.running("--raw-store"):
+                assert f.mission("one") == job
+                f.reach(job, "completed")
+            items = read_items(output)
+            assert len(items) == 2
+            assert {item["watch"]["body_sha256"] for item in items} == {sha(v) for v in expected}
+            assert len(list(output.rglob("*.items.jsonl.gz"))) == 1
+            assert all(path.read_bytes() == data for path, data in raw.items())
+            assert maintenance(binary, "audit", state)["pending_deliveries"] == 0
+        print("verified", edge, "original-sync", storage, "recovery requests", requests(f) - before)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("current", "previous", "injected"):
@@ -103,3 +146,6 @@ if __name__ == "__main__":
         parser.error("verification requires assertions")
     for point in ("native", "before-unpack", "after-unpack"):
         exercise(args.current, args.previous, args.injected, point)
+    for edge in ("before", "after"):
+        for storage in ("plain", "gzip"):
+            original_links(args.current, args.injected, edge, storage)

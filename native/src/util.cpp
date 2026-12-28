@@ -1,5 +1,6 @@
 #include "util.hpp"
 
+#include "durable_links.hpp"
 #include "private_store.hpp"
 
 #include <array>
@@ -455,14 +456,15 @@ bool install_new(const std::string& scratch, const std::string& path) {
 }
 
 bool publish_object(const std::string& path, unsigned mode, Publication policy,
-                    const std::function<void(int)>& write_object) {
+                    const std::function<void(int)>& write_object, int shared_parent = -1) {
     const auto slash = path.rfind('/');
     const std::string parent = slash == std::string::npos ? "." : path.substr(0, slash + 1);
     const auto leaf = path.substr(slash == std::string::npos ? 0 : slash + 1);
-    const Descriptor directory(::open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
-    if (!directory || leaf.empty()) throw std::runtime_error("cannot open object directory");
+    const Descriptor opened(shared_parent < 0 ? ::open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1);
+    const int directory = shared_parent < 0 ? opened.get() : shared_parent;
+    if (directory < 0 || leaf.empty()) throw std::runtime_error("cannot open object directory");
     const auto sync_parent = [&] {
-        if (::fsync(directory.get())) throw std::runtime_error("cannot sync object directory");
+        if (shared_parent < 0 && ::fsync(directory)) throw std::runtime_error("cannot sync object directory");
     };
 
     int fd = -1;
@@ -471,12 +473,13 @@ bool publish_object(const std::string& path, unsigned mode, Publication policy,
     if (policy == Publication::exclusive) {
         // An earlier writer may have died after linking but before syncing.
         struct stat st{};
-        if (!::fstatat(directory.get(), leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW)) {
+        if (!::fstatat(directory, leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW)) {
+            if (!S_ISREG(st.st_mode)) throw std::runtime_error("existing object is not a regular file");
             sync_parent();
             return false;
         }
         if (errno != ENOENT) throw std::runtime_error("cannot inspect object");
-        fd = ::openat(directory.get(), ".", O_TMPFILE | O_WRONLY | O_CLOEXEC, 0600);
+        fd = ::openat(directory, ".", O_TMPFILE | O_WRONLY | O_CLOEXEC, 0600);
         if (fd >= 0) {
             std::snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
             if (::access(link, F_OK)) {
@@ -498,7 +501,7 @@ bool publish_object(const std::string& path, unsigned mode, Publication policy,
         if (::fsync(fd) != 0) throw std::runtime_error("cannot sync staged object");
         bool created = true;
         if (temporary.empty()) {
-            created = !::linkat(AT_FDCWD, link, directory.get(), leaf.c_str(), AT_SYMLINK_FOLLOW);
+            created = !::linkat(AT_FDCWD, link, directory, leaf.c_str(), AT_SYMLINK_FOLLOW);
             if (!created && errno != EEXIST) throw std::runtime_error("cannot link staged object");
         }
         const int status = ::close(fd);
@@ -520,6 +523,27 @@ bool publish_object(const std::string& path, unsigned mode, Publication policy,
 }
 
 }  // namespace
+
+bool DurableLinks::stage(const std::string& path, const std::function<std::string()>& encode) {
+    const auto slash = path.rfind('/');
+    const auto parent = slash == std::string::npos ? "." : path.substr(0, slash);
+    if (!directory_) {
+        parent_ = parent;
+        directory_.reset(::open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
+        if (!directory_) throw std::runtime_error("cannot open original directory");
+    }
+    if (parent != parent_) throw std::logic_error("an original batch spans directories");
+    return publish_object(path, 0600, Publication::exclusive, [&](int fd) { write_all(fd, encode()); }, directory_.get());
+}
+
+void DurableLinks::seal() {
+    if (!directory_) return;
+    struct stat held{}, named{};
+    if (::fsync(directory_.get()) || ::fstat(directory_.get(), &held) || ::lstat(parent_.c_str(), &named) ||
+        held.st_dev != named.st_dev || held.st_ino != named.st_ino)
+        throw std::runtime_error("cannot confirm durable original directory");
+    directory_.reset();
+}
 
 void write_file_atomic(const std::string& path, const std::string& data, unsigned mode) {
     publish_object(path, mode, Publication::replace, [&](int fd) { write_all(fd, data); });
@@ -597,6 +621,8 @@ std::string sha256_file(std::FILE* file, uint64_t bytes) {
 }
 
 void make_dirs(const std::string& path, unsigned mode) {
+    struct stat st{};
+    if (!::stat(path.c_str(), &st) && S_ISDIR(st.st_mode)) return;
     std::string cur;
     for (const auto& part : split(path, '/')) {
         cur += part;

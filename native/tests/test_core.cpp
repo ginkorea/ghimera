@@ -14,6 +14,7 @@
 #include "api.hpp"
 #include "collector_lease.hpp"
 #include "dates.hpp"
+#include "durable_links.hpp"
 #include "fetch.hpp"
 #include "gzip_stream.hpp"
 #include "html.hpp"
@@ -1219,4 +1220,26 @@ TEST(exclusive_publication_keeps_one_complete_winner_and_never_overwrites_it) {
     CHECK(!create_exclusive(path, "different"));
     CHECK_THROWS(create_exclusive(dir + "/short", anonymous_file(dir).get(), 100));
     for (const auto& p : fs::directory_iterator(dir)) CHECK(p.path() == path);
+}
+
+TEST(original_links_reuse_encoded_siblings_and_refuse_directory_substitution) {
+    const auto root = temp_dir();
+    const auto dir = root + "/originals";
+    make_dirs(dir);
+    int encoded = 0;
+    auto next = [&] { return std::to_string(++encoded); };
+    DurableLinks batch;
+    CHECK(batch.stage(dir + "/a", next));
+    CHECK(batch.stage(dir + "/b", next));
+    CHECK(!batch.stage(dir + "/a", next));
+    CHECK_THROWS(batch.stage(root + "/elsewhere", next));
+    CHECK_EQ(encoded, 2);
+    batch.seal();
+    CHECK_EQ(read_file(dir + "/a"), std::string("1"));
+    CHECK_EQ(read_file(dir + "/b"), std::string("2"));
+    CHECK(!batch.stage(dir + "/b", next));
+    CHECK_EQ(encoded, 2);
+    std::filesystem::rename(dir, root + "/previous");
+    make_dirs(dir);
+    CHECK_THROWS(batch.seal());
 }

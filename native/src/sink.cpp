@@ -1,5 +1,6 @@
 #include "sink.hpp"
 #include "coverage.hpp"
+#include "durable_links.hpp"
 #include "bluesky.hpp"
 
 #include <curl/curl.h>
@@ -115,6 +116,10 @@ std::string DirectoryStore::output_path(const std::string& key) {
 
 bool DirectoryStore::put_new(const std::string& key, const std::string& payload, const std::string&) {
     return create_exclusive(output_path(key), payload);
+}
+
+void DirectoryStore::stage_original(DurableLinks& group, const std::string& key, const std::string& bytes) {
+    group.stage(output_path(key), [&] { return gzip_deterministic(bytes); });
 }
 
 bool DirectoryStore::put_new_file(const std::string& key, std::FILE* data, uint64_t bytes,
@@ -696,7 +701,8 @@ json::Value FeedSink::write_batch(const std::string& source, std::vector<json::V
     // Keep the interval between writing a raw object and linking its item
     // batch indivisible to local retirement, including local-only writers.
     Descriptor spool;
-    if (auto* directory = dynamic_cast<DirectoryStore*>(&store_)) {
+    auto* directory = dynamic_cast<DirectoryStore*>(&store_);
+    if (directory) {
         const auto path = directory->describe().substr(4);
         if (!::access((path + "/.ghimera-producer").c_str(), F_OK) || errno != ENOENT) {
             spool.reset(::open(path.c_str(), O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW | O_RDONLY));
@@ -717,13 +723,15 @@ json::Value FeedSink::write_batch(const std::string& source, std::vector<json::V
     }
     // raw bytes first, so an item never names a raw object that is not there
     std::map<std::string, std::string> raw_keys;
+    DurableLinks originals;
     auto needs_original = [&](const std::string& sha) {
         return (!restricted_only || restricted_digests.contains(sha)) && !raw_keys.contains(sha);
     };
     auto store_original = [&](const std::string& sha, const std::string& type, const std::string& bytes) {
         const std::string ext = type == "text/html" ? "html" : type == "application/pdf" ? "pdf" : "bin";
         const std::string key = config_.prefix + "raw/" + source + "/" + day_path + "/" + sha + "." + ext + ".gz";
-        store_.put_new(key, gzip_deterministic(bytes), "application/gzip");
+        if (directory) directory->stage_original(originals, key, bytes);
+        else store_.put_new(key, gzip_deterministic(bytes), "application/gzip");
         if (sha256_hex(gunzip(store_.read(key))) != sha)
             throw SinkRefused("readback_mismatch", key + " does not read back as the bytes fetched");
         raw_keys.emplace(sha, key);
@@ -735,6 +743,7 @@ json::Value FeedSink::write_batch(const std::string& source, std::vector<json::V
             if (!delivery.raw_sha.empty() && needs_original(delivery.raw_sha))
                 store_original(delivery.raw_sha, delivery.raw_type, state_.delivery_raw_body(delivery));
     }
+    originals.seal();
     if (restricted_only && raw_keys.size() != restricted_digests.size())
         throw SinkRefused("origin_evidence_original", "protected PTT evidence requires its fetched original");
     for (auto& it : items) {
