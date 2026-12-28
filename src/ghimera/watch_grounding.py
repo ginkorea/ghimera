@@ -252,20 +252,20 @@ def grounding_from(
 
 
 def _configured_search(binding: Path, bearer: str) -> tuple[GroundedSearch, str]:
-    """The search engine a full Ghimera configuration names: SearXNG or an Ahmia index."""
+    """Resolve the search binding in a full Ghimera configuration."""
     from pydantic import SecretStr
 
-    from ghimera.ahmia import AhmiaIndexSearch
-    from ghimera.ahmia_config import AhmiaConfig
     from ghimera.config import GhimeraConfig
+    from ghimera.onion_index import OnionIndexSearch
+    from ghimera.onion_index_config import OnionIndexConfig
     from ghimera.search_config import SearxConfig
     from ghimera.searxng import SearxHtmlSearch, SearxSearch
 
     config = GhimeraConfig.from_toml(binding)
-    if isinstance(config.search, AhmiaConfig):
+    if isinstance(config.search, OnionIndexConfig):
         credential = SecretStr(bearer) if config.search.authorization != "none" else None
-        return AhmiaIndexSearch(config.search, credential=credential), "Ahmia index"
+        return OnionIndexSearch(config.search, credential=credential), "onion index"
     if isinstance(config.search, SearxConfig):
         html = config.search.response_format == "html"
         return (SearxHtmlSearch if html else SearxSearch)(config, config.search), "SearXNG"
-    raise ValueError("a search binding names SearXNG, an Ahmia index, Gemini or an MCP lead tool")
+    raise ValueError("a search binding names SearXNG, an onion index, Gemini or an MCP lead tool")

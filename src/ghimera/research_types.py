@@ -7,8 +7,6 @@ from urllib.parse import urlsplit
 
 from pydantic import AwareDatetime, Field, field_validator, model_validator
 
-from ghimera.ahmia_config import AhmiaConfig
-from ghimera.ahmia_wire import AhmiaHitEvidence, decode_ahmia
 from ghimera.corpus_search_config import CorpusSearchConfig
 from ghimera.corpus_search_wire import CorpusSearchWire
 from ghimera.corpus_types import BoundCorpusDocument
@@ -18,6 +16,8 @@ from ghimera.graph_types import GraphVisualAnchor
 from ghimera.local_input_types import LocalDocumentSeed
 from ghimera.model_types import ModelCallEvidence
 from ghimera.models import Document, Harvest, LedgerRow, ModelIdentity, Record
+from ghimera.onion_index_config import OnionIndexConfig
+from ghimera.onion_index_wire import IndexHitEvidence, decode_index
 from ghimera.reference_types import SearchReference
 from ghimera.research_reuse import ResearchRetrievalReport, RetainedSourceNotice, validate_notices
 from ghimera.transport_types import TransportEvidence
@@ -239,7 +239,7 @@ class SearchHit(ResearchRecord):
     url: Text
     title: str
     snippet: str
-    index_evidence: AhmiaHitEvidence | None = Field(default=None, exclude_if=lambda v: v is None)
+    index_evidence: IndexHitEvidence | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class SearchRequest(ResearchRecord):
@@ -615,7 +615,7 @@ class ResearchResult(ResearchRecord):
     def retained_discovery(self) -> "ResearchResult":
         if self.schema_version == "chimera.research-result/1":
             if self.harvest.receipt.effective_config.discovery is not None or isinstance(
-                self.harvest.receipt.effective_config.search, (AhmiaConfig, CorpusSearchConfig)
+                self.harvest.receipt.effective_config.search, (OnionIndexConfig, CorpusSearchConfig)
             ):
                 raise ValueError("bound discovery results require retained discovery responses")
             if self.search_observations:
@@ -648,7 +648,7 @@ class ResearchResult(ResearchRecord):
             raise ValueError("discovery result requires its original strategy identity")
         single_binding = self.harvest.receipt.effective_config.search
         if (
-            isinstance(single_binding, (AhmiaConfig, CorpusSearchConfig))
+            isinstance(single_binding, (OnionIndexConfig, CorpusSearchConfig))
             and (self.search_provider, self.search_revision) != single_binding.identity
         ):
             raise ValueError("retained index result requires its recorded binding identity")
@@ -686,15 +686,15 @@ class ResearchResult(ResearchRecord):
                 if discovery is not None
                 else self.harvest.receipt.effective_config.search
             )
-            if isinstance(binding, AhmiaConfig):
+            if isinstance(binding, OnionIndexConfig):
                 if any(hit.index_evidence is None for hit in response.hits):
-                    raise ValueError("retained Ahmia hits require their index observations")
+                    raise ValueError("retained index hits require their index observations")
                 # The original response and binding, not a model, own normalized leads.
                 if response.index_retrieved_at is None:
                     raise ValueError(
-                        "Ahmia response requires its retrieval timestamp, even when empty"
+                        "Index response requires its retrieval timestamp, even when empty"
                     )
-                native = decode_ahmia(
+                native = decode_index(
                     response.raw,
                     binding,
                     limit=policy.results_per_query,
@@ -710,7 +710,7 @@ class ResearchResult(ResearchRecord):
                     for lead in native
                 )
                 if expected != response.hits:
-                    raise ValueError("retained Ahmia hits must match the native index response")
+                    raise ValueError("retained index hits must match the native index response")
             if isinstance(binding, CorpusSearchConfig):
                 from ghimera.corpus_search import corpus_leads
 

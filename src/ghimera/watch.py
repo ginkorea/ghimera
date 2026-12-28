@@ -28,6 +28,7 @@ from itertools import zip_longest
 from typing import Literal
 from urllib.parse import urlsplit, urlunsplit
 
+from ghimera._compatibility import contracts
 from ghimera.http import html_barrier
 from ghimera.refusals import GhimeraRefused
 from ghimera.research_types import SearchQuery, SearchRequest
@@ -94,11 +95,10 @@ def page_number(url: str) -> int | None:
 
 
 def next_page(current: str, links: Sequence[str], order: str) -> str | None:
-    """The list page after ``current``: the nearest page number in the site's paging direction.
+    """Find the nearest page number in the site's paging direction.
 
-    ``ascending`` (``index_1.htm``, ``/list/2`` follow the first page, which may carry no
-    number: 0) or ``descending`` (PTT's ``index39121.html`` precedes ``index.html``, which
-    carries none: the newest).
+    An ascending list can start with an unnumbered page before ``index_1.htm``.
+    A descending archive can link from ``index.html`` to ``index39121.html``.
     """
     here = page_number(current)
     numbered = [(number, link) for link in links if (number := page_number(link)) is not None]
@@ -199,7 +199,8 @@ def item_identity(spec: WatchSpec, key: str) -> str:
 
 def _resumable_discovery(spec: WatchSpec, site: WatchSite) -> bool:
     return any(
-        seed.kind == "feed" or (seed.kind == "list" and spec.record_source in ("forum_web", "ptt"))
+        seed.kind == "feed"
+        or (seed.kind == "list" and spec.record_source in contracts["listing_contracts"])
         for seed in site.seeds
     )
 

@@ -3,6 +3,10 @@
 from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
+from ghimera._compatibility import install_aliases as _install_aliases
+
+_install_aliases(__name__)
+
 if TYPE_CHECKING:
     from ghimera.browser_pagination_types import BrowserPaginationAction as BrowserPaginationAction
     from ghimera.browser_tor import BrowserTorConfig as BrowserTorConfig

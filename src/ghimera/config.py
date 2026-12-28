@@ -8,7 +8,6 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from ghimera.ahmia_config import AhmiaConfig
 from ghimera.browser_config import BrowserConfig
 from ghimera.cadence_config import CadenceConfig
 from ghimera.challenge_config import ChallengeConfig
@@ -29,6 +28,7 @@ from ghimera.mcp_lead_config import McpLeadConfig
 from ghimera.model_config import ModelBindingsConfig
 from ghimera.model_retry import DEFAULT_MODEL_RETRY, ModelRetryPolicy
 from ghimera.model_work_types import ModelWorkConfig
+from ghimera.onion_index_config import OnionIndexConfig
 from ghimera.page_transcription_config import PdfTranscriptionConfig
 from ghimera.reference_config import ReferenceConfig
 from ghimera.removed_ceilings import REMOVED_RUN_CEILINGS, refuse_removed
@@ -169,7 +169,7 @@ class GhimeraConfig(BaseModel):
     document_judgment: DocumentJudgmentConfig | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
-    search: SearxConfig | McpLeadConfig | AhmiaConfig | CorpusSearchConfig | None = Field(
+    search: SearxConfig | McpLeadConfig | OnionIndexConfig | CorpusSearchConfig | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
     discovery: DiscoveryConfig | None = Field(default=None, exclude_if=lambda value: value is None)

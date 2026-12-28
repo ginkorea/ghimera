@@ -6,8 +6,7 @@ from typing import Literal
 
 from pydantic import SecretStr
 
-from ghimera.ahmia import AhmiaIndexSearch
-from ghimera.ahmia_config import AhmiaConfig
+from ghimera._compatibility import accept_index_keyword
 from ghimera.browser import IsolatedBrowserRenderer
 from ghimera.config import GhimeraConfig
 from ghimera.corpus import EvidenceCorpus
@@ -36,6 +35,8 @@ from ghimera.model_reconciliation_types import (
     ModelUnknownObservation,
 )
 from ghimera.models import Goal, Harvest, Scope
+from ghimera.onion_index import OnionIndexSearch
+from ghimera.onion_index_config import OnionIndexConfig
 from ghimera.page_renderer import PdfPageRenderer
 from ghimera.page_transcriber import LocalPageTranscriber
 from ghimera.pdf_transcription import PdfTranscriptionStage
@@ -66,6 +67,7 @@ class Collector:
     the same native model-client and exact role-policy admission.
     """
 
+    @accept_index_keyword
     def __init__(
         self,
         config: GhimeraConfig,
@@ -83,7 +85,7 @@ class Collector:
         human_browser_session: AuthorizedBrowserSession | None = None,
         mcp_client: McpLeadClient | None = None,
         discovery_clients: Mapping[str, McpLeadClient] | None = None,
-        ahmia_credential: SecretStr | None = None,
+        index_credential: SecretStr | None = None,
         discovery_credentials: Mapping[str, SecretStr] | None = None,
         vision_credential: SecretStr | None = None,
         visual_reviewer_credential: SecretStr | None = None,
@@ -137,8 +139,8 @@ class Collector:
                 "research content types require matching configured extraction adapters"
             )
         search: GroundedSearch | DiscoveryProviders
-        if ahmia_credential is not None and not isinstance(config.search, AhmiaConfig):
-            raise ValueError("single Ahmia credentials require an Ahmia search binding")
+        if index_credential is not None and not isinstance(config.search, OnionIndexConfig):
+            raise ValueError("Single index credentials require an onion index search binding")
         if discovery_credentials is not None and config.discovery is None:
             raise ValueError("discovery credentials require a discovery recipe")
         if (
@@ -170,7 +172,7 @@ class Collector:
             expected_credentials = {
                 p.id
                 for p in config.discovery.providers
-                if isinstance(p.binding, AhmiaConfig) and p.binding.authorization != "none"
+                if isinstance(p.binding, OnionIndexConfig) and p.binding.authorization != "none"
             }
             if set(credentials) != expected_credentials:
                 raise ValueError(
@@ -195,8 +197,8 @@ class Collector:
                     adapters[provider.id] = CorpusLeadSearch(
                         binding, corpora[provider.id], run_policy=config.research.reranking
                     )
-                elif isinstance(binding, AhmiaConfig):
-                    adapters[provider.id] = AhmiaIndexSearch(
+                elif isinstance(binding, OnionIndexConfig):
+                    adapters[provider.id] = OnionIndexSearch(
                         binding, credential=credentials.get(provider.id), resolver=source_resolver
                     )
                 else:
@@ -208,14 +210,14 @@ class Collector:
         elif discovery_clients is not None:
             raise ValueError("discovery clients require a discovery recipe")
         elif isinstance(config.search, CorpusSearchConfig):
-            if corpus is None or mcp_client is not None or ahmia_credential is not None:
+            if corpus is None or mcp_client is not None or index_credential is not None:
                 raise ValueError("corpus discovery requires its own explicit, borrowed corpus")
             search = CorpusLeadSearch(config.search, corpus, run_policy=config.research.reranking)
-        elif isinstance(config.search, AhmiaConfig):
+        elif isinstance(config.search, OnionIndexConfig):
             if mcp_client is not None:
-                raise ValueError("Ahmia index search does not borrow an MCP credential/client")
-            search = AhmiaIndexSearch(
-                config.search, credential=ahmia_credential, resolver=source_resolver
+                raise ValueError("onion index search does not borrow an MCP credential/client")
+            search = OnionIndexSearch(
+                config.search, credential=index_credential, resolver=source_resolver
             )
         elif isinstance(config.search, McpLeadConfig):
             if mcp_client is None:
@@ -324,6 +326,7 @@ class Collector:
         self._config, self._collection, self._research = config, collection, research
 
     @classmethod
+    @accept_index_keyword
     def from_toml(
         cls,
         path: Path,
@@ -341,7 +344,7 @@ class Collector:
         human_browser_session: AuthorizedBrowserSession | None = None,
         mcp_client: McpLeadClient | None = None,
         discovery_clients: Mapping[str, McpLeadClient] | None = None,
-        ahmia_credential: SecretStr | None = None,
+        index_credential: SecretStr | None = None,
         discovery_credentials: Mapping[str, SecretStr] | None = None,
         vision_credential: SecretStr | None = None,
         visual_reviewer_credential: SecretStr | None = None,
@@ -364,7 +367,7 @@ class Collector:
             human_browser_session=human_browser_session,
             mcp_client=mcp_client,
             discovery_clients=discovery_clients,
-            ahmia_credential=ahmia_credential,
+            index_credential=index_credential,
             discovery_credentials=discovery_credentials,
             vision_credential=vision_credential,
             visual_reviewer_credential=visual_reviewer_credential,

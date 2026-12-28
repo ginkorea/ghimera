@@ -1,17 +1,18 @@
-"""Decode the upstream Ahmia Elasticsearch mapping; never turn snippets into evidence."""
+"""Decode index observations from a read-only Elasticsearch response."""
 
 from datetime import datetime, timedelta
-from typing import Annotated, Literal
+from typing import Annotated
 from urllib.parse import urlsplit
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from ghimera.ahmia_config import AhmiaConfig
+from ghimera._compatibility import ObservationSchema, contracts
+from ghimera.onion_index_config import OnionIndexConfig
 
 
-class AhmiaHitEvidence(BaseModel):
+class IndexHitEvidence(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, serialize_by_alias=True)
-    schema_version: Literal["ghimera.ahmia-hit/1"] = Field(alias="schema")
+    schema_version: ObservationSchema = Field(alias="schema")
     index_name: str
     index_revision: str
     hit_id: Annotated[str, Field(min_length=1)]
@@ -58,17 +59,17 @@ class _Wire(BaseModel):
     hits: _Hits
 
 
-class AhmiaLead(BaseModel):
+class IndexLead(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     url: str
     title: str
     snippet: str
-    index_evidence: AhmiaHitEvidence
+    index_evidence: IndexHitEvidence
 
 
-def decode_ahmia(
-    raw: bytes, policy: AhmiaConfig, *, limit: int, retrieved_at: datetime
-) -> tuple[AhmiaLead, ...]:
+def decode_index(
+    raw: bytes, policy: OnionIndexConfig, *, limit: int, retrieved_at: datetime
+) -> tuple[IndexLead, ...]:
     from ghimera.transport import is_onion_v3
 
     wire = _Wire.model_validate_json(raw)
@@ -78,7 +79,7 @@ def decode_ahmia(
         or wire.shards.failed != 0
         or wire.shards.successful != wire.shards.total
     ):
-        raise ValueError("Ahmia search is partial or exceeds the requested result cap")
+        raise ValueError("Index search is partial or exceeds the requested result cap")
     leads = []
     for hit in wire.hits.hits:
         source = hit.source
@@ -100,14 +101,14 @@ def decode_ahmia(
                 < retrieved_at - timedelta(seconds=policy.max_observation_age_seconds)
             )
         ):
-            raise ValueError("Ahmia hit has an invalid locator, index or observation age")
+            raise ValueError("Index hit has an invalid locator, index or observation age")
         leads.append(
-            AhmiaLead(
+            IndexLead(
                 url=source.url,
                 title=source.title,
                 snippet=(source.meta or source.content)[: policy.snippet_chars],
-                index_evidence=AhmiaHitEvidence(
-                    schema="ghimera.ahmia-hit/1",
+                index_evidence=IndexHitEvidence(
+                    schema=contracts["index_evidence"],
                     index_name=hit.index,
                     index_revision=policy.index_revision,
                     hit_id=hit.id,

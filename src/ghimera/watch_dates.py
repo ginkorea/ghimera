@@ -1,13 +1,9 @@
 """Publication dates as publishers write them, read into ISO 8601 with an offset.
 
-Covered: ISO 8601 and its common space-separated form; ``YYYY-MM-DD``,
-``YYYY/MM/DD`` and ``YYYY.MM.DD`` with an optional time; ``YYYY年M月D日``
-with ``HH:MM`` or ``HH時MM分``; the Republic of China calendar
-(``中華民國115年11月6日``, ``民國115年``, and the dotted ``115.11.07``);
-Japan's eras (``令和8年11月5日``); RFC 2822 dates; ``ctime`` stamps
-(``Sat Nov  7 09:12:33 2026``, PTT's); and English month names
-(``Nov 7, 2026``, ``7 November 2026``). A value with no zone is read in the
-site's zone. A value that is not a date returns ``None``; nothing is guessed.
+Recognizes ISO 8601, numeric dates, Chinese and Japanese dates, local eras,
+RFC 2822, ctime stamps such as ``Sat Nov  7 09:12:33 2026`` and English month
+names. Read a date without a zone in the site's zone. Invalid dates return
+``None``.
 """
 
 import re

@@ -1,4 +1,4 @@
-"""Read-only Ahmia index leads; no hosted-site scraping or hidden index writes."""
+"""Read leads from an operator's private onion index."""
 
 import json
 from datetime import UTC, datetime, timedelta
@@ -6,8 +6,9 @@ from typing import Protocol
 
 from pydantic import JsonValue, SecretStr, ValidationError
 
-from ghimera.ahmia_config import AhmiaConfig
-from ghimera.ahmia_wire import decode_ahmia
+from ghimera._compatibility import contracts
+from ghimera.onion_index_config import OnionIndexConfig
+from ghimera.onion_index_wire import decode_index
 from ghimera.private_json import JsonResponse, JsonWireCancelled, JsonWireFailure, PinnedJsonHttp
 from ghimera.refusals import FetchCancelled, FetchFailure, RefusalCode
 from ghimera.research_types import SearchHit, SearchRequest, SearchResponse
@@ -15,36 +16,36 @@ from ghimera.search import GroundedSearch
 from ghimera.transport import Resolver
 
 
-class AhmiaHttpPort(Protocol):
+class IndexHttpPort(Protocol):
     @property
-    def config(self) -> AhmiaConfig: ...
+    def config(self) -> OnionIndexConfig: ...
 
     async def post(
         self, body: bytes, *, max_bytes: int | None = None, timeout_seconds: float | None = None
     ) -> JsonResponse: ...
 
 
-class AhmiaIndexSearch(GroundedSearch):
-    name = "ahmia"
+class OnionIndexSearch(GroundedSearch):
+    name = contracts["index_name"]
     revision = "index-search/1"
 
     def __init__(
         self,
-        config: AhmiaConfig,
+        config: OnionIndexConfig,
         *,
         credential: SecretStr | None = None,
         resolver: Resolver | None = None,
-        http: AhmiaHttpPort | None = None,
+        http: IndexHttpPort | None = None,
     ) -> None:
-        self._config = AhmiaConfig.model_validate(config.model_dump())
+        self._config = OnionIndexConfig.model_validate(config.model_dump())
         if http is not None and credential is not None:
-            raise ValueError("an injected Ahmia transport owns its credential boundary")
+            raise ValueError("an injected index transport owns its credential boundary")
         self._http = http or PinnedJsonHttp(self._config, credential=credential, resolver=resolver)
         if self._http.config != self._config:
-            raise ValueError("Ahmia transport must match its recorded index recipe")
+            raise ValueError("Index transport must match its recorded index recipe")
 
     @property
-    def config(self) -> AhmiaConfig:
+    def config(self) -> OnionIndexConfig:
         return self._config
 
     @property
@@ -54,7 +55,7 @@ class AhmiaIndexSearch(GroundedSearch):
     async def request(self, request: SearchRequest) -> SearchResponse:
         request = SearchRequest.model_validate(request.model_dump())
         if self._http.config != self.config:
-            raise ValueError("Ahmia transport changed its recorded recipe")
+            raise ValueError("Index transport changed its recorded recipe")
         retrieved_at = datetime.now(UTC)
         filters: list[JsonValue] = [{"term": {"is_banned": False}}]
         if self.config.max_observation_age_seconds is not None:
@@ -113,8 +114,8 @@ class AhmiaIndexSearch(GroundedSearch):
                 or response.content_type != "application/json"
                 or len(response.body) > min(request.max_bytes, self.config.max_response_bytes)
             ):
-                raise ValueError("Ahmia index did not return a bounded JSON search")
-            leads = decode_ahmia(response.body, self.config, limit=limit, retrieved_at=retrieved_at)
+                raise ValueError("onion index did not return a bounded JSON search")
+            leads = decode_index(response.body, self.config, limit=limit, retrieved_at=retrieved_at)
         except (ValueError, ValidationError):
             raise FetchFailure(
                 RefusalCode.SEARCH_UNAVAILABLE, min(len(response.body), request.max_bytes)
@@ -144,7 +145,7 @@ class AhmiaIndexSearch(GroundedSearch):
         for hit in response.hits:
             evidence = hit.index_evidence
             if evidence is None:
-                raise ValueError("Ahmia lead requires its index observation")
+                raise ValueError("Index lead requires its index observation")
             leads.append(
                 {
                     "url": hit.url,

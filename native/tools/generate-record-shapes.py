@@ -12,6 +12,7 @@ import sys
 from pydantic import BaseModel
 from pydantic_core import to_jsonable_python
 
+from ghimera._compatibility import contracts
 from ghimera import (
     collection_service,
     command,
@@ -152,8 +153,12 @@ def bounded(kind: str, node: dict, keys: tuple[str, ...]) -> object:
     return {"t": kind, **held} if held else kind
 
 
+# Retain public class names used by the recorded schema.
+wire_names = {current: original for original, current in contracts["names"].items()}
+
+
 def model(cls: type[BaseModel], definitions: dict) -> str:
-    name = cls.__name__
+    name = wire_names.get(cls.__name__, cls.__name__)
     if classes.setdefault(name, cls) is not cls:
         name = cls.__module__.rsplit(".", 1)[-1] + "." + name
         classes[name] = cls
