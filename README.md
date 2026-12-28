@@ -63,9 +63,10 @@ Install the adapters you intend to configure:
 python -m pip install './ghimera-1.0.0rc1-py3-none-any.whl[html,documents,browser]'
 ```
 
-The base package supplies typed collection/research contracts, HTTP/Tor
-transport, search and self-hosted model/embedding clients. Extras add HTML,
-document and Patchright dependencies. They do **not** install an inference
+The base Python package includes the CSS and XPath engines used by
+`ghimera-watch check examples/watch.toml`, collection and research contracts,
+HTTP/Tor transport, search and self-hosted model clients. Extras add further
+HTML adapters, document support and Patchright. They do **not** install an inference
 server, browser binary, Tor daemon or PDF/OCR model artifacts. The isolated
 browser adapter requires Linux, an explicitly supplied compatible Chromium
 binary and Bubblewrap; other operating systems have not been accepted for it.

@@ -108,10 +108,8 @@ def compile_selector(text: str) -> Selector:
         except etree.XPathSyntaxError as error:
             raise ValueError(f"xpath does not compile: {error}") from None
         return lambda element: list(compiled(element))
-    try:
-        from lxml.cssselect import CSSSelector
-    except ImportError:  # pragma: no cover - the html extra installs cssselect
-        raise ValueError("CSS selectors need the html extra (cssselect)") from None
+    from lxml.cssselect import CSSSelector
+
     try:
         css = CSSSelector(text)
     except Exception as error:  # cssselect raises SelectorSyntaxError and ExpressionError

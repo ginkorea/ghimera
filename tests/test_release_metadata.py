@@ -23,6 +23,8 @@ def test_release_identity_license_and_readme_are_declared():
     assert "Permission is hereby granted" in (root / "LICENSE").read_text()
     assert project["urls"]["Repository"] == "https://github.com/ginkorea/ghimera"
     assert project["scripts"]["ghimera"] == "ghimera.command:main"
+    assert project["scripts"]["ghimera-watch"] == "ghimera.watch_command:main"
+    assert {"cssselect", "lxml"} <= {dep["name"] for dep in locked["dependencies"]}
 
 
 def test_legacy_root_api_refers_to_the_same_implementation():

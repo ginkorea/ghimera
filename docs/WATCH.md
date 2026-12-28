@@ -1,6 +1,11 @@
 # Standing watches: scheduled, targeted, incremental collection
 
-Release 0.4.18. A **watch** (`ghimera.watch/1`) is a recipe for coming back to the
+This guide covers the Python compatibility command. The base wheel
+includes the parsers for CSS and XPath. Run `ghimera-watch check examples/watch.toml`
+offline before starting collection. For native deployments, see [reader
+configuration](READERS.md) and [execution profiles](PROFILES.md).
+
+A **watch** (`ghimera.watch/1`) is a recipe for coming back to the
 same sources on a schedule and collecting only what is new or changed. It is
 an addition: research, collection, the service, delivery and every other
 capability are unchanged, and nothing existing is removed or reconfigured.
