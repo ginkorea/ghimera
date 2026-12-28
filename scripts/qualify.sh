@@ -26,6 +26,7 @@ cmake --build "$work/core" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
 scripts/package-native.sh "$work/core" "$work/one" | tee "$work/package-one.log"
 (umask 022; scripts/package-native.sh "$work/core" "$work/two") | tee "$work/package-two.log"
 cmp "$work/one.tar.gz" "$work/two.tar.gz"
+"$python" scripts/check_package_pair.py "$work/one" "$work/two.tar.gz" --machine "$(uname -m)" > "$work/package-pair.json"
 # A successful corpus test must leave no SQLite files or temporary directories.
 bwrap --unshare-all --die-with-parent --new-session --clearenv \
     --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 \

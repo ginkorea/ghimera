@@ -34,6 +34,23 @@ Python on the qualification host. The staged process runs without Python,
 a worker or library path overrides. It starts idle with no approved decisions,
 checks two service configurations, replays a bounded mission and tests restore.
 
+For a candidate, repeat the build in a separate empty directory at the
+same commit, with the same compiler, SDK, flags and package settings.
+Compare the tested installation, the original tarball beside it and the
+second tarball together. This development check runs with Python 3.11 or
+later and accepts either supported target machine.
+
+```sh
+python3 scripts/check_package_pair.py gate-work/staged gate-work/rebuilt.tar.gz \
+    --machine aarch64 >gate-work/arm-package.json
+```
+
+Retain that JSON independently with the build record. Before any trial,
+compare the package, executable and installed checksum manifest digests
+with the three hashes from [the native qualification plan](QUALIFICATION-WINDOW.md).
+The file comparison also checks ownership in the archive, installed modes,
+extra files and the target architecture of every packaged ELF library.
+
 ### Optional native archive package
 
 For a recipient or producer that needs the [archive codecs](ARCHIVE.md),
@@ -107,6 +124,8 @@ RPM cache, compiler and source revision.
 ```sh
 native/tools/build-x86_64.sh gate-work/check-x86-again gate-work/check-x86/packages
 cmp gate-work/check-x86/package.tar.gz gate-work/check-x86-again/package.tar.gz
+python3 scripts/check_package_pair.py gate-work/check-x86/package \
+    gate-work/check-x86-again/package.tar.gz --machine x86_64 >gate-work/x86-package.json
 ```
 
 To check a relocated archive in both architectures on this machine, use
