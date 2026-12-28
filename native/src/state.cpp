@@ -1,6 +1,7 @@
 #include "state.hpp"
 #include "revisit.hpp"
 #include "outbox_codec.hpp"
+#include "compat/records.hpp"
 
 #include <sqlite3.h>
 #include <sys/stat.h>
@@ -1609,11 +1610,11 @@ std::string State::delivery_raw_body(const PendingDelivery& delivery) {
 void State::move_unreserved_youtube_comments(const std::string& from, const std::string& to) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
     // Do not disturb the membership or key of a batch that may already have reached the store.
-    Stmt stmt(db_, "UPDATE native_outbox SET destination=? WHERE destination=? AND source='youtube' AND attempt_count=0"
-                   " AND json_extract(items,'$[0].collected_via')='comments'"
-                   " AND NOT EXISTS (SELECT 1 FROM json_each(ghimera_rows(native_outbox.items)) AS item"
-                   " WHERE json_extract(item.value,'$.collected_via') IS NOT 'comments')");
-    stmt.text(1, to).text(2, from).step();
+    // Decode once. Only a non-empty array made entirely of comments can move.
+    Stmt stmt(db_, "UPDATE native_outbox SET destination=? WHERE destination=? AND source=? AND attempt_count=0"
+                   " AND (SELECT min(item.key)=0 AND min(json_extract(item.value,'$.collected_via') IS 'comments')"
+                   " FROM json_each(ghimera_rows(native_outbox.items)) AS item)");
+    stmt.text(1, to).text(2, from).text(3, compat::records::video).step();
 }
 
 long long State::pending_delivery_items(const std::string& destination, const std::string& source) {

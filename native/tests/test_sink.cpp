@@ -515,6 +515,49 @@ TEST(outbox_retries_an_unresolved_media_manifest_before_settling_the_batch) {
     CHECK(!binding.has("vendor_url"));
 }
 
+TEST(comment_queue_migration_reads_compressed_rows_and_preserves_reserved_and_mixed_batches) {
+    struct CompressedQueue {
+        const char* name = "GHIMERA_OUTBOX_STORAGE";
+        std::string previous = env(name);
+        CompressedQueue() { setenv(name, "gzip", 1); }
+        ~CompressedQueue() {
+            if (previous.empty()) unsetenv(name);
+            else setenv(name, previous.c_str(), 1);
+        }
+    };
+    const auto dir = temp_dir();
+    const auto row = [&](const char* stream) {
+        auto item = item_n(1);
+        item.set("record_source", "youtube");
+        item.set("collected_via", stream);
+        item.set("text", std::string(8192, 'w'));
+        return json::dump(item);
+    };
+    const auto comment = row("comments");
+    const auto other = row("watchlist");
+    {
+        State state(dir + "/state", true);
+        {
+            CompressedQueue enabled;
+            state.stage_delivery("old", "youtube", "[" + comment + "]", 1, "", "", "");
+            const auto pending = state.pending_deliveries("old", "youtube");
+            state.prepare_delivery(pending.at(0).id, 1, 100);
+            state.stage_delivery("old", "youtube", "[" + comment + "," + other + "]", 2, "", "", "");
+            state.stage_delivery("old", "youtube", "[" + comment + "," + comment + "]", 2, "", "", "");
+            state.stage_delivery("old", "another", "[" + comment + "]", 1, "", "", "");
+        }
+        state.stage_delivery("old", "youtube", R"([{"collected_via":"comments"}])", 1, "", "", "");
+    }
+    State reopened(dir + "/state");
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        reopened.move_unreserved_youtube_comments("old", "new");
+        CHECK_EQ(reopened.pending_delivery_items("new", "youtube"), 3);
+        CHECK_EQ(reopened.pending_delivery_items("old", "youtube"), 3);
+        CHECK_EQ(reopened.pending_delivery_items("old", "another"), 1);
+        CHECK_EQ(reopened.pending_deliveries("old", "youtube").at(0).count, 1);
+    }
+}
+
 TEST(youtube_outbox_preserves_an_old_batch_and_drains_each_capped_stream) {
     const auto dir = temp_dir();
     Decisions decisions;
