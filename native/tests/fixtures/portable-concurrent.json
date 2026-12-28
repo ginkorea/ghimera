@@ -7,6 +7,14 @@
     "repeated_observations": 0,
     "missed_edits": 0
   },
+  "idle": {
+    "poll_seconds": 20,
+    "arrival_after_idle_seconds": 0.5,
+    "max_observation_seconds": 5,
+    "editions": ["X", "Y"],
+    "deliveries": 2,
+    "originals": 2
+  },
   "turnover": {
     "inventory": "resilience-retention.json",
     "occurrences_per_publisher": 2,

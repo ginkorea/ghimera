@@ -7,11 +7,13 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import time
+from pathlib import Path
 from unittest.mock import patch
 
 import test_watch_command as watches
 from control_fixtures import request, service, wait_until
-from portable_trial import enable, objects, policy, watch_grant
+from portable_trial import deliver, enable, objects, policy, watch_grant
 
 
 def requires_native_helper(binary):
@@ -74,6 +76,55 @@ def initial_page_size(binary):
             with contextlib.closing(sqlite3.connect(db)) as state:
                 assert state.execute("PRAGMA page_size").fetchone() == (2048,)
         assert len(b.delivered()) == 1
+
+
+def idle_publisher(binary):
+    plan = json.loads((Path(__file__).parent / "fixtures/portable-concurrent.json").read_bytes())[
+        "idle"
+    ]
+    watches.BINARY = binary
+    with watches.bench() as b:
+        recipe = b.watch("harbour")
+        target = b.root / "receiver"
+        target.mkdir(mode=0o700)
+        dest = dict(id="news", directory=str(target))
+        config = enable(
+            b,
+            policy(
+                b.root,
+                "primary",
+                [dest],
+                [watch_grant(b, recipe)],
+                poll_seconds=plan["poll_seconds"],
+                wake_on_write=True,
+            ),
+        )
+        first, second = plan["editions"]
+        initial = deliver(b, config, recipe, "first", first)
+        stream = target / "portable/v1/primary/news"
+        child = subprocess.Popen([binary, "publish", "serve", config], stdout=subprocess.PIPE)
+
+        def confirmed(n):
+            manifests = wait_until(
+                lambda: sorted((stream / "complete").glob("*.json")),
+                lambda files: len(files) == n,
+                timeout=plan["max_observation_seconds"],
+            )
+            return json.loads(manifests[-1].read_bytes())["delivery_id"]
+
+        try:
+            assert confirmed(1) == initial
+            time.sleep(plan["arrival_after_idle_seconds"])
+            update = deliver(b, config, recipe, "second", second)
+            assert confirmed(2) == update
+        finally:
+            child.terminate()
+            result, _ = child.communicate(timeout=10)
+            assert child.returncode == 0
+        assert json.loads(result)["verified"] == plan["deliveries"]
+        (proof,) = b.call("publish", "verify", stream)
+        for key in ("deliveries", "originals"):
+            assert proof[key] == plan[key]
 
 
 def watch_and_mission(binary, sample=None):
@@ -176,5 +227,6 @@ def watch_and_mission(binary, sample=None):
 
 
 if __name__ == "__main__":
+    idle_publisher(sys.argv[1])
     watch_and_mission(sys.argv[1])
     print("OK independent watch and mission grants with API backpressure")

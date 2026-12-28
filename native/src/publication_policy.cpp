@@ -217,7 +217,7 @@ Policy Policy::load(const fs::path& path) {
     require(identifier(p.producer) && !inside(p.state, p.out), "invalid_installation");
     p.limits = {config.integer("max_pending", 256, 1, 100000), config.integer("max_bytes", 1LL << 30, 1, 1LL << 44),
                 config.integer("retry_seconds", 30, 1, 86400), config.integer("poll_seconds", 5, 1, 3600),
-                config.integer("directory_workers", 1, 1, 4)};
+                config.integer("directory_workers", 1, 1, 4),  config.boolean("wake_on_write", false)};
     if (const auto* raw_policy = config.get("retention")) {
         strict::Model policy(*raw_policy, "retention");
         auto& retention = p.retention.emplace();

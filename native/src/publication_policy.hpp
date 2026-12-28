@@ -17,6 +17,7 @@ struct Destination {
 struct Limits {
     long long deliveries, bytes, retry_seconds, poll_seconds;
     long long directory_workers = 1;
+    bool wake_on_write = false;
 };
 
 struct Retention {

@@ -1,7 +1,9 @@
 #include "publication_worker.hpp"
 
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/file.h>
+#include <sys/inotify.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -250,6 +252,49 @@ void transfer(const Policy& p, Ledger& queue, const Ticket& t, const std::atomic
     recipient.check();
 }
 
+// Notifications are hints only. A write can precede the SQLite commit,
+// belong to another task or disappear with the old WAL. The bounded poll
+// always remains in force and only the durable queue can select work.
+class QueueWait {
+    Descriptor events_;
+    bool follow_up_ = false;
+
+public:
+    QueueWait(const fs::path& state, bool serve) {
+        if (!serve) return;
+        events_.reset(::inotify_init1(IN_NONBLOCK | IN_CLOEXEC));
+        if (events_ && ::inotify_add_watch(events_.get(), (state / "watch-state.sqlite3-wal").c_str(),
+                                           IN_MODIFY | IN_DONT_FOLLOW) < 0)
+            events_.reset();
+    }
+
+    void idle(long long seconds, const std::atomic<bool>& stop) {
+        using namespace std::chrono_literals;
+        pollfd event{events_.get(), POLLIN, 0};
+        const auto rounds = follow_up_ ? 1 : seconds * 5;
+        follow_up_ = false;
+        for (long long i = 0; i < rounds && !stop; ++i) {
+            if (!events_) {
+                std::this_thread::sleep_for(200ms);
+                continue;
+            }
+            const auto ready = ::poll(&event, 1, 200);
+            if (!ready || (ready < 0 && errno == EINTR)) continue;
+            if (ready < 0 || !(event.revents & POLLIN)) {
+                events_.reset();
+                continue;
+            }
+            // Coalesce a burst. IN_MODIFY can arrive while the writer is
+            // syncing, so allow one early retry if its commit is still pending.
+            std::this_thread::sleep_for(25ms);
+            alignas(inotify_event) char buffer[1024];
+            if (::read(events_.get(), buffer, sizeof buffer) < 0 && errno != EINTR && errno != EAGAIN) events_.reset();
+            follow_up_ = true;
+            return;
+        }
+    }
+};
+
 struct Outcomes {
     long long verified = 0, deferred = 0;
 };
@@ -337,6 +382,7 @@ int work(const Policy& p, const std::string& action, const std::string& id, cons
     Ledger queue(state);
     queue.check(p);
     const bool continuous = action == "serve";
+    QueueWait wait(p.state, continuous && p.limits.wake_on_write);
     const bool reconcile = action == "reconcile";
     long long success = 0, unresolved = 0;
     if (reconcile) queue.ticket(id);
@@ -347,9 +393,7 @@ int work(const Policy& p, const std::string& action, const std::string& id, cons
         auto result = drain(p, queue, due, stop);
         success += result.verified;
         unresolved += result.deferred;
-        if (continuous && due.empty())
-            for (long long i = 0; i < p.limits.poll_seconds * 5 && !stop; ++i)
-                std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        if (continuous && due.empty()) wait.idle(p.limits.poll_seconds, stop);
     } while (continuous && !stop);
     auto result = fields({{"producer", p.producer},
                           {"verified", success},

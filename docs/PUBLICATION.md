@@ -201,6 +201,13 @@ Choose capacity from observed publication rate, outage duration and
 workspace. Preserve separate free byte, inode and temporary reserves.
 A full queue defers affected work. Verify that single deliveries fit.
 Use `poll_seconds` and `retry_seconds` to bound service intervals.
+Set `wake_on_write: true` in the publication JSON to wake an idle
+publisher early on local Linux WAL activity. The publisher reads the
+durable queue again after a short debounce. Notifications carry no
+authority and cannot make retries eligible early. Timed polling covers
+missed or unavailable notifications. The default is false. Early wakeups
+can improve latency for intermittent feeds but reduce batching and
+increase filesystem writes under sustained load.
 `directory_workers` ranges from 1 to 4 for directory-only publication.
 S3 uses one. Unrelated producer installations use their own queues.
 
