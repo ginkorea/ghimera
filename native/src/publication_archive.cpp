@@ -192,7 +192,13 @@ Value read_archive(const fs::path& stream, const std::string& trusted, const fs:
         const auto& m = entry.manifest;
         const auto& body = m.objects.front();
         auto bytes = reconstruct(groups[n], body, [&] { return bounded_read(locate(body), body.bytes); });
-        if (!restore.empty()) restore_one(restore, locate, entry, bytes);
+        if (!restore.empty()) {
+            const auto primary = locate(body);
+            if (fs::exists(fs::symlink_status(primary)))
+                require(sha256_file(open_member(primary, body.bytes).get(), body.bytes) == body.sha256,
+                        "archive_source_mismatch");
+            restore_one(restore, locate, entry, bytes);
+        }
         auto checked = verify(m, restore.empty() ? locate : published(restore));
         total.records += checked.records;
         total.originals += checked.originals;

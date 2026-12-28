@@ -309,6 +309,9 @@ void restore_member(const fs::path& folder, const Ticket& t, const std::string& 
                 require(!remaining && hash.finish() == sha, "archive_member_mismatch");
             },
             validate);
+    } else {
+        // A valid prior restore cannot vouch for today's archive.
+        stream([](std::string_view) {});
     }
     validate();
     require(sha256_file(open_member(path, size).get(), size) == sha, "restore_conflict");

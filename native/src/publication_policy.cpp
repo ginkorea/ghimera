@@ -456,9 +456,15 @@ const Destination& Policy::authorize(const Manifest& m) const {
                 current.originals == originals,
             "producer_volume_mismatch");
     const auto& destination = destinations.at(m.destination);
-    if (!destination.directory.empty())
-        require(proof.find("volumes")->str(m.destination) == marker(destination.directory),
-                "recipient_volume_mismatch");
+    if (!destination.directory.empty()) {
+        try {
+            require(proof.find("volumes")->str(m.destination) == marker(destination.directory),
+                    "recipient_volume_mismatch");
+        } catch (const DatabaseError&) {
+            // A detached recipient is a route outage. A local ledger failure must still stop the worker.
+            throw Refusal("recipient_unavailable");
+        }
+    }
     return destination;
 }
 

@@ -75,6 +75,20 @@ def offline(b, stream, archived, rows):
             assert wire == source.read_bytes()
             m = json.loads(wire)
             assert objects(restored, m) == objects(stream, m)
+        for part in m["objects"]:
+            member = stream / part["key"]
+            original = member.read_bytes()
+            member.write_bytes(b"!" * len(original))
+            expect(b, "archive_source_mismatch", *command, "--restore", restored)
+            member.write_bytes(original)
+        # Reconstruct a missing legacy gzip from the sealed rows in a fresh directory.
+        original_key = stream / m["objects"][0]["key"]
+        gzip_bytes = original_key.read_bytes()
+        original_key.unlink()
+        (restored / m["objects"][0]["key"]).unlink()
+        b.call("publish", *command, "--restore", restored)
+        assert (restored / m["objects"][0]["key"]).read_bytes() == gzip_bytes
+        original_key.write_bytes(gzip_bytes)
     return result
 
 
