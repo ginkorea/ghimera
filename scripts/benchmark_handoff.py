@@ -19,7 +19,7 @@ from benchmark_arrivals import admit, drive, requests
 from benchmark_service import usage
 from benchmark_writes import final_io
 from handoff_receiver import CONCURRENT, HOUR, LIMITS, LOAD, PLAN, RULES, STREAM, checked
-from handoff_watch import anchor, edition_page, offset, scheduled, until, update
+from handoff_watch import OFFERS, OfferClock, anchor, edition_page, offset, scheduled, until, update
 from sustained import install
 from sustained_report import digest, distribution
 
@@ -156,14 +156,14 @@ def configure(f, target, portable, workers, watches, hourly, *, limits=LIMITS, w
     return options, shipper
 
 
-def changes(f, start, rate, offered):
+def changes(f, start, rate, offered, offers):
     delays = []
     for i in range(offered):
         at = start + i / rate
         until(at)
         for name, (_, body) in pages(i):
             update(f.root / "bodies" / name, body)
-        delays.append(1000 * (time.monotonic() - at))
+        delays.append(1000 * (offers.publish() - at))
     return distribution(delays)
 
 
@@ -296,9 +296,20 @@ def verify_history(folder):
     return len(data)
 
 
-def verify(f, target, clock, metrics, admitted, history, editions, period, watches, hourly):
+def verify(
+    f, target, clock, metrics, admitted, history, editions, period, watches, hourly, keys, offers
+):
     local = collections.Counter()
     jobs = f.root / "state/missions"
+    eligible = {
+        (url, digest_bytes(body)): number
+        for number in range(metrics["offered"])
+        for _, (url, body) in pages(number)
+    }
+    assert len(eligible) == metrics["offered"] * 2
+    requested = {job: number for _, number, job in keys}
+    assert set(requested) == set(admitted)
+    observations = []
     assert {p.name for p in jobs.iterdir()} == set(admitted) | {history["id"]}
     for job, name in admitted.items():
         rows = list(records(jobs / job))
@@ -306,6 +317,8 @@ def verify(f, target, clock, metrics, admitted, history, editions, period, watch
         assert {r[1][1] for r in rows} == {
             f"https://{name}.test/{p.format(site=name)}" for p in PLAN["paths"]
         }
+        for _, (_, url, _, sha, _) in rows:
+            observations.append((requested[job], eligible[url, sha]))
         local.update(rows)
     local.update(records(f.root / "out", watches))
     assert sum(local.values()) == len(local) == len(admitted) * 2 + editions
@@ -317,11 +330,6 @@ def verify(f, target, clock, metrics, admitted, history, editions, period, watch
     assert local == collections.Counter(
         (entry["run"], tuple(row)) for entry in receipts for row in entry["records"]
     )
-    eligible = {}
-    for number in range(metrics["offered"]):
-        for _, (url, body) in pages(number):
-            eligible[url, digest_bytes(body)] = number / metrics["per_second"]
-    assert len(eligible) == metrics["offered"] * 2
     seen = set()
     timely = collections.Counter()
     collected = collections.Counter()
@@ -340,7 +348,7 @@ def verify(f, target, clock, metrics, admitted, history, editions, period, watch
                 due = offset(number, period, hourly)
             else:
                 assert version == 1 and (url, sha) in eligible
-                due = eligible[url, sha]
+                due = eligible[url, sha] / metrics["per_second"]
                 if (url, sha) in seen:
                     continue
                 seen.add((url, sha))
@@ -355,6 +363,7 @@ def verify(f, target, clock, metrics, admitted, history, editions, period, watch
     assert all(timely[p] >= LOAD["min_progress_each"] for p in [*PLAN["publishers"], *watches])
     watch_ontime = sum(timely[name] for name in watches)
     return dict(
+        offer_editions=offers.report(observations),
         versions_by_cutoff=timely.total() - watch_ontime,
         watch_by_cutoff=watch_ontime,
         eligible_versions=len(eligible),
@@ -400,7 +409,19 @@ def configure_research(f, policy):
     recipe_path.write_text("".join(f"{k} = {toml(v)}\n" for k, v in recipe.items()))
 
 
-def measure(binary, portable, seconds, rate, workers, hourly=False, scoped=False, *, wake=False):
+def measure(
+    binary,
+    portable,
+    seconds,
+    rate,
+    workers,
+    hourly=False,
+    scoped=False,
+    *,
+    wake=False,
+    after_publication=False,
+):
+    offers = OfferClock(after_publication)
     watches = {w["name"]: w for w in (HOUR["watches"] if hourly else [WATCH])}
     period = HOUR["period_seconds"] if hourly else WATCH["interval_seconds"]
     editions = ((seconds + period - 1) // period + int(hourly)) * len(watches)
@@ -425,7 +446,7 @@ def measure(binary, portable, seconds, rate, workers, hourly=False, scoped=False
             ThreadPoolExecutor(1) as pool,
         ):
             start = anchor() if hourly else time.monotonic() + 0.35
-            source = tasks.submit(changes, f, start, rate, seconds * rate)
+            source = tasks.submit(changes, f, start, rate, seconds * rate, offers)
             outage = tasks.submit(resume_target, target, start)
             if hourly:
                 monitors = {
@@ -448,6 +469,7 @@ def measure(binary, portable, seconds, rate, workers, hourly=False, scoped=False
                 sample_seconds=1,
                 clock=start,
                 retained_elsewhere=1,
+                on_offer=offers.offer,
             )
             watch_ms = (
                 {k: v.result() for k, v in monitors.items()} if hourly else live_task.result()
@@ -475,7 +497,18 @@ def measure(binary, portable, seconds, rate, workers, hourly=False, scoped=False
             (final,) = Commands(f).call("publish", "verify", target / STREAM)
             assert final["deliveries"] == report["verified"], final
         evidence = verify(
-            f, target, start, metrics, admitted, history, editions, period, watches, hourly
+            f,
+            target,
+            start,
+            metrics,
+            admitted,
+            history,
+            editions,
+            period,
+            watches,
+            hourly,
+            keys,
+            offers,
         )
         repeated = replay(f, opts, keys, target, portable)
         with fenced(f) as bundle:
@@ -526,6 +559,11 @@ def main():
     profiles.add_argument("--quick", action="store_true")
     profiles.add_argument("--hour", choices=("pilot", "full"))
     parser.add_argument(
+        "--after-publication",
+        action="store_true",
+        help="trigger missions after both pages change, charging all delay to the same tick",
+    )
+    parser.add_argument(
         "--scoped",
         action="store_true",
         help="restrict the hourly research recipe to an independent publisher",
@@ -552,6 +590,8 @@ def main():
         parser.error("--additional-rate requires --hour and --scoped")
     if args.scoped and not args.hour:
         parser.error("--scoped requires --hour")
+    if args.after_publication and not args.scoped:
+        parser.error("--after-publication requires --hour and --scoped")
     if args.hour:
         assert args.workers == HOUR["directory_workers"] and args.only != "legacy"
         assert all(HOUR[k] == LOAD[k] for k in ("outage_seconds", "slow_receiver_ms"))
@@ -581,6 +621,7 @@ def main():
             True,
             args.scoped,
             wake=args.wake_on_write,
+            after_publication=args.after_publication,
         )
         print(
             json.dumps(
@@ -605,6 +646,17 @@ def main():
                 == CONCURRENT["hour"]["repeated_observations"]
             )
             assert e["all_verified_versions"] == e["eligible_versions"]
+            editions = e["offer_editions"]
+            assert (
+                editions["current"]
+                == m["verified"] * OFFERS["expected"]["observations_per_admission"]
+            )
+            assert (
+                editions["later"]
+                == editions["older_after_publication"]
+                == editions["older_before_publication"]
+                == 0
+            )
         if args.hour == "full":
             if args.scoped:
                 assert e["all_verified_versions"] == distinct

@@ -1,11 +1,68 @@
 """Exercise the scheduler on independent publishers sharing one overloaded collector."""
 
+import collections
+import json
+import threading
 import time
+from pathlib import Path
 
 from handoff_receiver import HOUR, PLAN
 
 from control_fixtures import request, wait_until  # isort: skip
 from sustained_report import distribution
+
+OFFERS = json.loads(
+    (
+        Path(__file__).resolve().parents[1] / "native/tests/fixtures/portable-offers.json"
+    ).read_bytes()
+)
+
+
+class OfferClock:
+    """Observe independent edits and offers, optionally submitting on publication."""
+
+    def __init__(self, after_publication):
+        self.after_publication = after_publication
+        self.published = []
+        self.started = []
+        self.ready = threading.Condition()
+
+    def publish(self):
+        with self.ready:
+            self.published.append(time.monotonic())
+            self.ready.notify()
+            return self.published[-1]
+
+    def offer(self, number):
+        if self.after_publication:
+            with self.ready:
+                if not self.ready.wait_for(
+                    lambda: len(self.published) > number, OFFERS["max_startup_wait_seconds"]
+                ):
+                    raise TimeoutError("source did not publish the scheduled edition")
+        assert len(self.started) == number
+        self.started.append(time.monotonic())
+
+    def report(self, observations):
+        assert len(self.started) == len(self.published)
+        counts = collections.Counter()
+        for requested, observed in observations:
+            if observed < requested:
+                early = self.started[requested] < self.published[requested]
+                counts["older_before_publication" if early else "older_after_publication"] += 1
+            else:
+                counts["current" if observed == requested else "later"] += 1
+        early = sum(a < b for a, b in zip(self.started, self.published, strict=True))
+        if self.after_publication:
+            assert not early
+        return dict(
+            schedule="after_publication" if self.after_publication else "independent",
+            offered_before_publication=early,
+            current=counts["current"],
+            older_before_publication=counts["older_before_publication"],
+            older_after_publication=counts["older_after_publication"],
+            later=counts["later"],
+        )
 
 
 def anchor():

@@ -870,6 +870,40 @@ work. Keep a control window and report them separately from per-process
 logical writes and kernel write accounting. They cannot measure physical
 flash wear.
 
+### Measure portable delivery under a changing source
+
+Use a private scratch volume with the packaged reference and candidate
+executables. The benchmark starts synthetic providers and a recipient on
+the test host. Use development Python for the driver. Keep the publisher
+and collector native in the candidate arm.
+
+```sh
+export GHIMERA_JOURNAL_STORAGE=gzip GHIMERA_OUTBOX_STORAGE=gzip
+python scripts/benchmark_handoff.py "$old" "$new" --pairs 3
+python scripts/benchmark_handoff.py "$old" "$new" --hour full --scoped
+python scripts/benchmark_handoff.py "$old" "$new" --hour full --scoped --after-publication
+```
+
+The first command measures both routes under oversubscription. The
+hourly trials run six missions per second, two scheduled watches,
+one import, one restricted study and a receiver outage. The default
+schedule releases offers and fixture edits independently on the same
+tick. `--after-publication` sends an offer only once the publisher has
+replaced both pages. The source still advances at the original rate
+and waits, refusals and completion times count against the same deadlines.
+Use `--hour pilot` for a two-minute diagnostic or add `--additional-rate 2`
+for a separate two-per-second profile. Keep the six-per-second result.
+
+Inspect `evidence.offer_editions` alongside unique versions. An older
+edition from an early request, an older one after publication and a later
+edition from an overloaded queue need different investigations. A clean
+admission count alone cannot prove capture of every edition. Independent
+and publication-triggered trials both require each intended edition,
+zero client misses, no refusals, complete receiver verification and
+request-free replay. Compare the `combined` process counters to the
+separate `receiver` and `offline_replay.cost` counters. Report rates and
+storage use per fixture, including the effects of the source schedule.
+
 ## Offline x86-64 compatibility and interruption
 
 On an ARM64 Fedora 45 test host, use a regular account. Supply the

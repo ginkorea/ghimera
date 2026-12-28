@@ -184,6 +184,7 @@ def drive(
     sample_seconds=0,
     clock=None,
     retained_elsewhere=0,
+    on_offer=None,
 ):
     configs = [
         request(
@@ -207,6 +208,9 @@ def drive(
         due = start + number / rate
         if (pause := due - time.monotonic()) > 0:
             time.sleep(pause)
+        if on_offer is not None:
+            # Charge any wait to the original offer and the unchanged cutoff.
+            on_offer(number)
         now = time.monotonic()
         if now >= start + seconds or (now - due) * rate > POLICY["max_client_backlog"]:
             missed += 1
