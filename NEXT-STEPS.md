@@ -65,8 +65,11 @@ and [publication guide](docs/PUBLICATION.md) for independent producers.
 A receiving system can verify approved batches offline without collector
 SQLite files. Database design and enrichment belong to that platform.
 
-The [Milestone 14 priorities](docs/COLLECTION-COVERAGE-PLAN.md#milestone-14--qualify-sustained-delivery-on-deployment-hardware)
-start with [compression and verified local deletion](docs/COLLECTION-COVERAGE-PLAN.md#keep-local-storage-nearly-flat).
+[Milestone 14](docs/COLLECTION-COVERAGE-PLAN.md#milestone-14--qualify-sustained-delivery-on-deployment-hardware)
+is the last stage of the current roadmap. Follow the
+[completion criteria](docs/COLLECTION-COVERAGE-PLAN.md#how-to-finish-the-modernization)
+to finish the software and qualify the same build for deployment.
+Start with [compression and verified local deletion](docs/COLLECTION-COVERAGE-PLAN.md#keep-local-storage-nearly-flat).
 Use the [native format trial](docs/RESILIENCE.md#compare-completed-record-formats)
 to size Parquet batches with Zstandard for structured records. Keep
 original files byte-exact. Bound the working set on every collector and

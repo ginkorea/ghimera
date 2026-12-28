@@ -2,7 +2,8 @@
 
 The original collection plan at `d1c2443` now covers Milestones 7–13.
 [Milestone 14](#milestone-14--qualify-sustained-delivery-on-deployment-hardware)
-sets out the recommended qualification work.
+is the last numbered stage. See [how to finish the modernization](#how-to-finish-the-modernization)
+for the proposed sequence and completion criteria.
 The [Milestone 7 implementation goal](MILESTONE-7-GOAL.md) defines the shared acquisition baseline.
 The [Milestone 7 results and reader matrix](MILESTONE-7.md) and
 [Milestone 8 discovery results](MILESTONE-8.md),
@@ -369,9 +370,50 @@ recipient. Leave the existing production Pi untouched. Use short, paired
 runs and explicit projections for development. Reserve uninterrupted
 windows for qualification of a selected candidate.
 
-Start with [compression and verified local deletion](#keep-local-storage-nearly-flat).
-Measure both the bytes retained on each collector and the cost of writing
-them. Qualify the resulting storage policy on the target hardware.
+#### How to finish the modernization
+
+Finish Milestone 14 in two parts. Use the checks below for both decisions.
+Keep new source families, downstream processing and central database design
+outside this work. After the feature freeze, limit changes to fixing
+demonstrated failures against the agreed requirements.
+
+**14A — Finish the software.** Use short comparisons and label projections.
+
+1. Implement [compressed storage and verified local deletion](#keep-local-storage-nearly-flat)
+   across watches and both mission types. The [Parquet trial](#choose-the-record-format)
+   measures file creation only. Prove bounded local space over ten retention
+   windows and measure total writes through delivery and cleanup.
+2. Address repeated SQLite and file writes and missed editions under load.
+   Verify the write targets and determine the highest rate that passes
+   the completeness and freshness checks for each workload.
+3. Close the [original redesign checklist](../NEXT-STEPS.md#the-work-in-order).
+   At `eaaab69` the `record_source` check still matched 47 lines in
+   14 files. Some compare identities for authorization or migration.
+   Preserve those checks with typed identities. Move source selection
+   into registered readers and policies. Recheck the original criterion
+   and add a supported site by configuration alone across all applicable
+   modes. Test old recipes, state migration and rollback.
+4. Freeze one candidate revision. Pass the complete software qualification
+   on that revision, including the three-producer offline audit. Verify
+   all 192 capabilities and the Python-free standard installation.
+   Report [A15](../CHALLANGE-HANDOFF.md#what-remains-open) separately.
+   Its existing Python recovery path remains supported. Full native parity
+   remains open while that dependency exists.
+
+**14B — Qualify the candidate.** Run the formal comparisons, sustained
+workloads, power interruptions and second-host recovery checks below on
+disposable targets. Record a verdict for each hardware and destination
+combination. Keep unavailable combinations unqualified. Fix failures and
+repeat affected checks against the final candidate.
+
+Close the modernization when the software and all intended deployment
+targets pass. Record the supported rates, resource limits, recovery
+procedure and remaining compatibility dependencies with the exact
+packages tested. Release and production cutover each require explicit
+approval. Further enhancements belong in maintenance or a newly agreed
+scope. There is no automatic follow-on milestone.
+
+#### Qualification checklist
 
 | Priority | Work | Verification required |
 | --- | --- | --- |
