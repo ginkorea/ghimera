@@ -27,6 +27,7 @@ private:
 };
 
 Locate published(const std::filesystem::path& stream);
+using VerifiedManifest = std::function<void(const Manifest&, const std::string&, const Counts&)>;
 json::Value verify_stream(const std::filesystem::path& stream, long long after, long long through,
-                          const std::string& anchor = {});
+                          const std::string& anchor = {}, const VerifiedManifest& visit = {});
 }  // namespace ghn::publication

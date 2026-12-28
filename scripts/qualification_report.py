@@ -74,6 +74,7 @@ def inputs(baseline):
     files = [
         *sorted(FIXTURES.glob("resilience*.json")),
         *sorted(FIXTURES.glob("portable*.json")),
+        *sorted(FIXTURES.glob("archive*.json")),
         FIXTURES / "artifacts/inventory.json",
         FIXTURES / "delegation.json",
         FIXTURES / "retention.hosts",
@@ -156,6 +157,54 @@ def verify_compaction(path):
         "incomplete compaction trial",
     )
     return first, compaction
+
+
+def rehearsal(work, binary):
+    late, result = rows(work / "qualification-window.jsonl")
+    report = result["verified"]
+    plan = report["plan"]
+    build = plan["build"]
+    require(
+        late["reason"] == "insufficient_load"
+        and report["kind"] == plan["limits"]["kind"] == "rehearsal"
+        and report["status"] == "verified_observations"
+        and report["physical_pass"] is report["deployment_approved"] is False
+        and report["unobserved_editions"] == "unknown"
+        and build["package_sha256"] == digest(work / "one.tar.gz")
+        and build["manifest_sha256"] == digest(work / "one/SHA256SUMS")
+        and build["binary_sha256"] == digest(binary)
+        and report["samples"] >= 16
+        and report["elapsed_ms"] >= 15000
+        and report["max_gap_ms"] <= 2000
+        and report["audit"]["checked_local"] == 3
+        and report["recipient"]["least_verified_in_period"]
+        == dict(standing=1, mission=1, research=1),
+        "incomplete trial rehearsal",
+    )
+    for name, count in (("standing", 2), ("mission", 2), ("research", 1)):
+        mode = report["recipient"]["modes"][name]
+        require(
+            mode["deliveries"] == 1 and mode["originals"] == mode["records"] == count,
+            "incomplete recipient recovery",
+        )
+    require(
+        report["recipient"]["modes"]["research"]["citations"] == 3
+        and {
+            "log_digest_mismatch",
+            "broken_sequence",
+            "sample_gap",
+            "joined_runs",
+            "changed_plan",
+            "incomplete_log",
+            "reserve_breached",
+            "counter_regressed",
+            "recipient_verification_failed",
+            "incomplete_local_audit",
+            "changed_authorization",
+        }.issubset(result["refused"]),
+        "missing negative checks",
+    )
+    return result
 
 
 def single(path):
@@ -1045,6 +1094,8 @@ def summarize(work, sustained, physical):
         if path.is_file() and path.suffix in (".log", ".jsonl") and path.name != "sustained.jsonl"
     }
     evidence_checks = coverage(work, run)
+    if "native/tests/fixtures/archive.json" in run["fixtures"]:
+        evidence_checks["qualification_rehearsal"] = rehearsal(work, binary)
     portable = "native/tests/fixtures/portable.json" in run["fixtures"]
     if portable:
         require(controls["portable_rejected"] >= 17, "missing portable report controls")

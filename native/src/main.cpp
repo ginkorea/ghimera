@@ -59,6 +59,7 @@
 #include "compat/video.hpp"
 #include "compat/boards.hpp"
 #include "publication_command.hpp"
+#include "qualification.hpp"
 #include "deployment.hpp"
 #include "record_shapes.hpp"
 #include "publication_feed.hpp"
@@ -1708,7 +1709,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (argc < 2) {
-        std::cerr << "usage: ghimera-native maintenance|profiles|check|try|golive|question|research|preflight|run|serve|request|api|publish|delivery|gateway-status|document|selectors|copies|refusals|store|run-log|originals|source-versions|model-calls|probe|graph|import-FORMAT-state|export-FORMAT-state|version ...\n";
+        std::cerr << "usage: ghimera-native maintenance|qualification|profiles|check|try|golive|question|research|preflight|run|serve|request|api|publish|delivery|gateway-status|document|selectors|copies|refusals|store|run-log|originals|source-versions|model-calls|probe|graph|import-FORMAT-state|export-FORMAT-state|version ...\n";
         return 2;
     }
     std::string cmd = argv[1];
@@ -1761,6 +1762,11 @@ int main(int argc, char** argv) {
         if (auto receipt = state_handoff(cmd, {argv + 2, argv + argc})) {
             emit(*receipt);
             return 0;
+        }
+        if (cmd == "qualification") {
+            signal(SIGTERM, on_signal);
+            signal(SIGINT, on_signal);
+            return qualification::command({argv + 2, argv + argc}, g_stop, std::cout);
         }
         if (cmd == "publish") {
             signal(SIGTERM, on_signal);

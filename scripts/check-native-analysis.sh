@@ -13,7 +13,7 @@ for name in resources operations maintenance recovery_bundle recovery_archive re
             delivery delivery_command state research_service research_command research_check \
             triggers delegated_jobs delegated_evidence artifact_store artifact_reader artifact_policy \
             bulk warc published_media control runner commit_group compaction deployment \
-            retained repack outbox_codec sink util url json rx research_executor native/src/publication_*.cpp; do
+            retained repack outbox_codec sink util url json rx research_executor native/src/publication_*.cpp native/src/qualification*.cpp; do
     name=${name##*/}
     name=${name%.cpp}
     clang++ -std=c++20 --analyze -Inative/src "${xml_flags[@]}" -Xanalyzer -analyzer-output=text \

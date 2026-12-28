@@ -43,6 +43,7 @@ struct Approval {
     std::string id, sha256, expires_at;
     std::string originals;
     bool media = false, protected_data = false;
+    bool operator==(const Approval&) const = default;
 };
 
 struct Manifest {

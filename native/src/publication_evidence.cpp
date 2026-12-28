@@ -206,7 +206,8 @@ Locate published(const fs::path& root) {
     return [root](const Member& member) { return root / object_key(member.sha256); };
 }
 
-Value verify_stream(const fs::path& root, long long after, long long through, const std::string& anchor) {
+Value verify_stream(const fs::path& root, long long after, long long through, const std::string& anchor,
+                    const VerifiedManifest& visit) {
     require(anchor.empty() || (after > 0 && digest(anchor)), "invalid_anchor");
     require(after >= 0 && (through == 0 || through > after), "invalid_window");
     refuse_symlinks(root / "complete");
@@ -254,6 +255,7 @@ Value verify_stream(const fs::path& root, long long after, long long through, co
         total.citations += n.citations;
         total.relationships += n.relationships;
         last = sha256_hex(bytes);
+        if (visit) visit(m, last, n);
     }
     return ai::fields({{"schema", "ghimera.publication-verification/1"},
                        {"producer", producer},

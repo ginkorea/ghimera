@@ -70,6 +70,7 @@ target_link_libraries(ghn_core PUBLIC PkgConfig::LIBXML2 PkgConfig::SQLITE3 PkgC
 include(CTest)
 option(GHN_PARQUET "Enable the native Parquet/Zstandard publication archive" OFF)
 option(GHN_ZSTD "Enable the native JSON Lines/Zstandard publication archive" ${GHN_PARQUET})
+target_sources(ghn_core PRIVATE src/qualification.cpp src/qualification_plan.cpp src/qualification_sample.cpp src/qualification_verify.cpp)
 target_sources(ghn_core PRIVATE src/publication_codec.cpp src/publication_recipient.cpp
     src/publication_archive.cpp src/publication_seal.cpp src/publication_catalog.cpp src/publication_packer.cpp src/publication_retirement.cpp
     src/publication_volume.cpp src/publication_automation.cpp)

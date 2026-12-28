@@ -48,6 +48,7 @@ systemd-analyze verify "$work"/*.service
 "$python" scripts/verify_install.py "$work/one" | tee "$work/fresh.log"
 scripts/check-storage-pressure.sh "$work/one" | tee "$work/storage.log"
 scripts/check-recovery.sh "$work/one" | tee "$work/recovery.log"
+"$python" native/tests/qualification_window.py "$work/one" | tee "$work/qualification-window.jsonl"
 scripts/check-evidence-pressure.sh "$work/one" | tee "$work/evidence-pressure.log"
 scripts/check-inode-pressure.sh "$work/one" | tee "$work/inode-pressure.log"
 cmake --build "$build" --target ghn_fault_cli --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
