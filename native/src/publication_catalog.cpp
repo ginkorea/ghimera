@@ -14,6 +14,9 @@ void Catalog::install() {
     // Keep the old queue layout usable until an operator opts into archives.
     state_.exec(R"SQL(
 ALTER TABLE publication_queue ADD COLUMN archive TEXT;
+ALTER TABLE publication_queue ADD COLUMN retirement TEXT;
+ALTER TABLE publication_queue ADD COLUMN retired_at REAL NOT NULL DEFAULT 0;
+CREATE INDEX publication_resident ON publication_queue(approval,sequence) WHERE archive IS NOT NULL AND retired_at=0;
 CREATE INDEX publication_unpacked ON publication_queue(approval,sequence)
     WHERE status='verified' AND archive IS NULL;
 CREATE INDEX publication_packed ON publication_queue(archive,sequence)
@@ -29,7 +32,9 @@ CREATE INDEX publication_sealing ON publication_archive(approval,first) WHERE co
 bool Catalog::installed() const {
     std::lock_guard lock(state_.mu_);
     const bool present = state_.has_column("publication_archive", "confirmed");
-    require(state_.has_column("publication_queue", "archive") == present, "missing_archive_catalog");
+    require(state_.has_column("publication_queue", "retirement") == present &&
+                state_.has_column("publication_queue", "archive") == present,
+            "missing_archive_catalog");
     return present;
 }
 
@@ -38,7 +43,12 @@ Value Catalog::status() const {
     Sql rows(state_.db_, "SELECT count(*),sum(confirmed=0),sum(CASE WHEN confirmed>0 THEN last-first+1 ELSE 0 END),"
                          "max(confirmed) FROM publication_archive");
     require(rows.step(), "archive_catalog_error");
-    return fields({{"batches", rows.number(0)},
+    Sql copies(state_.db_, "SELECT count(*) FILTER(WHERE retired_at>0),count(*) FILTER(WHERE retired_at=0) FROM "
+                           "publication_queue WHERE retirement IS NOT NULL");
+    require(copies.step(), "archive_catalog_error");
+    return fields({{"retired", copies.number(0)},
+                   {"retiring", copies.number(1)},
+                   {"batches", rows.number(0)},
                    {"unconfirmed", rows.number(1)},
                    {"deliveries", rows.number(2)},
                    {"last_confirmed_at", rows.real_at(3)}});
@@ -163,6 +173,93 @@ void Catalog::confirm(const Seal& seal) {
             .run();
         require(sqlite3_changes(state_.db_) == 1, "archive_receipt_conflict");
     });
+}
+
+ArchiveBatch Catalog::retirement_batch(const std::string& approval, long long after) const {
+    std::lock_guard lock(state_.mu_);
+    Sql eligible(state_.db_, "SELECT q.archive FROM publication_queue q JOIN publication_archive a ON a.sha=q.archive "
+                             "WHERE q.archive IS NOT NULL AND q.retired_at=0 AND q.approval=? AND q.sequence>? "
+                             "AND a.confirmed>0 ORDER BY q.sequence LIMIT 1");
+    if (!eligible.text(approval).integer(after).step()) return {};
+    return batch(eligible.bytes(0));
+}
+
+namespace {
+std::string retirement_proof(const Ticket& t, const std::string& seal) {
+    return sha256_hex("ghimera.retirement/1\n" + seal + "\n" + t.wire);
+}
+}  // namespace
+
+std::string Catalog::retirement(const Ticket& t) const {
+    std::lock_guard lock(state_.mu_);
+    Sql row(state_.db_, "SELECT q.retirement,q.retired_at,a.sha,a.wire,a.confirmed FROM publication_queue q "
+                        "LEFT JOIN publication_archive a ON a.sha=q.archive WHERE q.delivery=?");
+    require(row.text(t.id).step(), "missing_delivery");
+    const auto when = row.real_at(1);
+    if (row.null(0)) {
+        require(!when, "missing_retirement");
+        return {};
+    }
+    const auto& m = t.manifest;
+    require(row.real_at(4) > 0 && t.verified_at > 0 && (m.mode == "standing" || m.mode == "request") &&
+                m.approval.originals == "required" && !m.approval.protected_data,
+            "unconfirmed_retirement");
+    const auto seal = Seal::parse(row.bytes(3), row.bytes(2));
+    require(m.sequence >= seal.first, "retirement_sequence");
+    seal.check(t, m.sequence - seal.first);
+    const auto proof = retirement_proof(t, row.bytes(2));
+    if (when > 0) {
+        require(row.bytes(0) == proof, "retirement_receipt_mismatch");
+        return "removed";
+    }
+    const auto intent = row.bytes(0);
+    require(!when && intent.size() == 65 + 64 * m.objects.size() && intent[64] == ':' &&
+                intent.find_first_not_of("0123456789abcdef", 65) == std::string::npos && intent.substr(0, 64) == proof,
+            "retirement_intent_mismatch");
+    return intent.substr(65);
+}
+
+bool Catalog::retired_receipt(const std::string& delivery, const Value& key) const {
+    if (!digest(delivery) || !installed()) return false;
+    auto t = Ledger(state_).ticket(delivery);
+    if (retirement(t).empty()) return false;
+    const auto& part = t.manifest.objects.front();
+    require(part.role == "items" && key.str("key") == part.name && key.integer("bytes", -1) == part.bytes &&
+                key.str("sha256") == part.sha256,
+            "retirement_batch_mismatch");
+    return true;
+}
+
+bool Catalog::busy(const std::string& source) const {
+    std::lock_guard lock(state_.mu_);
+    Sql row(state_.db_, "SELECT 1 FROM native_outbox WHERE source=? AND attempt_count>0 LIMIT 1");
+    return row.text(source).step();
+}
+
+void Catalog::mark(const Ticket& t, const std::string& identity, bool complete) {
+    std::lock_guard lock(state_.mu_);
+    Sql row(state_.db_, "SELECT archive FROM publication_queue WHERE delivery=?");
+    require(row.text(t.id).step() && digest(row.bytes(0)) && identity.size() == 64 * t.manifest.objects.size() &&
+                identity.find_first_not_of("0123456789abcdef") == std::string::npos,
+            "invalid_retirement");
+    const auto proof = retirement_proof(t, row.bytes(0));
+    const auto intent = proof + ":" + identity;
+    if (complete) {
+        Sql(state_.db_, "UPDATE publication_queue SET retired_at=?,retirement=? WHERE delivery=? AND "
+                        "retirement=? AND retired_at=0 AND status='verified'")
+            .real(now_seconds())
+            .text(proof)
+            .text(t.id)
+            .text(intent)
+            .run();
+    } else {
+        Sql(state_.db_, "UPDATE publication_queue SET retirement=? WHERE delivery=? AND retirement IS NULL "
+                        "AND retired_at=0 AND status='verified'")
+            .text(intent)
+            .text(t.id)
+            .run();
+    }
+    require(sqlite3_changes(state_.db_) == 1, "retirement_changed");
 }
 
 void Catalog::audit(Value& report) const {

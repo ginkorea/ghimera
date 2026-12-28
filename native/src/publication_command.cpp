@@ -61,9 +61,9 @@ int command(const std::vector<std::string>& args, const std::atomic<bool>& stop,
             out << json::dump(check_stream(args)) << '\n';
             return 0;
         }
-        if (!args.empty() && (args[0] == "archive" || args[0] == "archive-receipts")) {
+        if (!args.empty() && (args[0] == "archive" || args[0] == "retire" || args[0] == "archive-receipts")) {
             require(args.size() == 4 ||
-                        (args.size() == 6 && args[0] == "archive" && args[4] == "--apply" && digest(args[5])),
+                        (args.size() == 6 && args[0] != "archive-receipts" && args[4] == "--apply" && digest(args[5])),
                     "usage");
             const auto p = Policy::load(args[1]);
             const auto after = decimal(args[3]);
@@ -72,7 +72,8 @@ int command(const std::vector<std::string>& args, const std::atomic<bool>& stop,
                 Ledger(db).check(p);
                 out << json::dump(Catalog(db).receipts(args[2], after)) << '\n';
             } else {
-                out << json::dump(archive_pass(p, args[2], after, args.size() == 6 ? args[5] : "")) << '\n';
+                const auto operation = args[0] == "retire" ? retire_pass : archive_pass;
+                out << json::dump(operation(p, args[2], after, args.size() == 6 ? args[5] : "", false)) << '\n';
             }
             return 0;
         }
@@ -162,12 +163,13 @@ int command(const std::vector<std::string>& args, const std::atomic<bool>& stop,
     }
     auto error = ai::fields({{"ok", false}, {"reason", code}});
     if (code == "usage")
-        error.set("usage",
-                  "publish watch|recipe|request FILE | verify STREAM [--after N [--anchor SHA256]] [--through N] | "
-                  "archive CONFIG DESTINATION AFTER [--apply SHA256] | archive-receipts CONFIG DESTINATION AFTER | "
-                  "archive-verify STREAM SHA256 [--restore PRIVATE_STREAM] | prepare|review|check|status CONFIG | "
-                  "approve CONFIG SHA256 | transfer CONFIG SOURCE [--apply SHA256] | run|serve CONFIG | "
-                  "reconcile CONFIG DELIVERY_ID | reclaim CONFIG DESTINATION AFTER [--bindings FILE] [--apply SHA256]");
+        error.set(
+            "usage",
+            "publish watch|recipe|request FILE | verify STREAM [--after N [--anchor SHA256]] [--through N] | "
+            "archive|retire CONFIG DESTINATION AFTER [--apply SHA256] | archive-receipts CONFIG DESTINATION AFTER | "
+            "archive-verify STREAM SHA256 [--restore PRIVATE_STREAM] | prepare|review|check|status CONFIG | "
+            "approve CONFIG SHA256 | transfer CONFIG SOURCE [--apply SHA256] | run|serve CONFIG | "
+            "reconcile CONFIG DELIVERY_ID | reclaim CONFIG DESTINATION AFTER [--bindings FILE] [--apply SHA256]");
     out << json::dump(error) << '\n';
     return 1;
 }

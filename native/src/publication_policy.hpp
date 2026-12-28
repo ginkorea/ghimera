@@ -33,7 +33,15 @@ struct Retention {
     bool operator==(const Retention&) const = default;
 };
 
+struct Retirement {
+    std::set<std::string> grants, holds;
+    long long min_age_seconds, max_scan_files, max_scan_bytes;
+    bool automatic;
+    bool operator==(const Retirement&) const = default;
+};
+
 struct ArchivePolicy {
+    std::optional<Retirement> retire;
     std::string encoding, input;
     std::set<std::string> grants;
     long long max_entries, max_rows, max_file_bytes, max_read_bytes, flush_seconds;

@@ -72,6 +72,7 @@ Value archive_pass(const Policy& p, const std::string& destination, long long af
     require(p.archive && (!automatic || p.archive->automatic), "archive_disabled");
     require(p.destinations.contains(destination) && after >= 0, "invalid_destination");
     p.check_active();
+    require_unfenced(p.state);
     auto lease = open_private_file(p.state / ".ghimera-producer", O_RDONLY, 1024);
     require(!::flock(lease.get(), LOCK_EX | LOCK_NB), "archive_busy");
     State db(p.state, false, !automatic && review.empty());

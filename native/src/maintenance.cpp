@@ -16,6 +16,7 @@
 #include "operations.hpp"
 #include "private_store.hpp"
 #include "publication_queue.hpp"
+#include "publication_catalog.hpp"
 #include "publication_io.hpp"
 #include "recovery_archive.hpp"
 #include "recovery_bundle.hpp"
@@ -142,7 +143,9 @@ void check_db(const fs::path& root, Value& report, Bundle* bundle = nullptr) {
         }
         report.set("checked_pending_originals", checked);
     }
-    long long packed = 0, verified = 0, external = 0;
+    State snapshot(root, false, true);
+    publication::Catalog catalog(snapshot);
+    long long packed = 0, verified = 0, external = 0, archived = 0;
     const auto check_batch = [&](const Value& batch) {
         const auto store = batch.str("store");
         auto folder = starts_with(store, "dir:/") ?
@@ -156,7 +159,13 @@ void check_db(const fs::path& root, Value& report, Bundle* bundle = nullptr) {
         }
         if (const auto* keys = batch.find("keys"))
             for (const auto& item : keys->as_array()) {
-                verify_batch(bundle ? root.parent_path() : root, folder, item);
+                const auto& base = bundle ? root.parent_path() : root;
+                if (folder.filename() == "out" && publication::relative_key(item.str("key")) && !fs::exists(fs::symlink_status(base / folder / item.str("key"))) &&
+                    catalog.retired_receipt(batch.str("publication_id"), item)) {
+                    ++archived;
+                    continue;
+                }
+                verify_batch(base, folder, item);
                 ++verified;
             }
     };
@@ -175,6 +184,7 @@ void check_db(const fs::path& root, Value& report, Bundle* bundle = nullptr) {
         for (const auto& batch : batches->as_array()) check_batch(batch);
     });
     report.set("checked_batches", verified);
+    if (archived) report.set("archived_batches", archived);
     report.set("external_batches", external);
     query("SELECT json_array(id,json(value)) FROM native_control WHERE kind='catalog-snapshots'", [](const auto& row) {
         const auto pair = json::parse(row);
@@ -199,7 +209,6 @@ void check_db(const fs::path& root, Value& report, Bundle* bundle = nullptr) {
             bundle->item(json::parse(row));
         });
     }
-    State snapshot(root, false, true);
     publication::Ledger(snapshot).audit(root, bundle != nullptr, report);
     report.set("checked_receipts", packed);
     report.set("database", "ok");

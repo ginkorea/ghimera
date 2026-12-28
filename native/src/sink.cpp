@@ -3,6 +3,10 @@
 #include "bluesky.hpp"
 
 #include <curl/curl.h>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#include "private_store.hpp"
 
 #include <algorithm>
 #include <fstream>
@@ -669,6 +673,17 @@ json::Value FeedSink::write_batch(const std::string& source, std::vector<json::V
                                  const std::vector<PendingDelivery>& pending, bool comments) {
     check_source(source);
     const bool outbox = !pending.empty();
+    // Keep the interval between writing a raw object and linking its item
+    // batch indivisible to local retirement, including local-only writers.
+    Descriptor spool;
+    if (auto* directory = dynamic_cast<DirectoryStore*>(&store_)) {
+        const auto path = directory->describe().substr(4);
+        if (!::access((path + "/.ghimera-producer").c_str(), F_OK) || errno != ENOENT) {
+            spool.reset(::open(path.c_str(), O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW | O_RDONLY));
+            if (!spool || ::flock(spool.get(), LOCK_SH | LOCK_NB))
+                throw SinkRefused("publication_busy", "local evidence is being retired");
+        }
+    }
     for (size_t i = 0; i < items.size(); ++i) check(source, items[i], i);
     std::string day = utc_day(now);
     std::string day_path = replace_all(day, "-", "/");

@@ -56,7 +56,7 @@ include(CTest)
 option(GHN_PARQUET "Enable the native Parquet/Zstandard publication archive" OFF)
 option(GHN_ZSTD "Enable the native JSON Lines/Zstandard publication archive" ${GHN_PARQUET})
 target_sources(ghn_core PRIVATE src/publication_codec.cpp src/publication_recipient.cpp
-    src/publication_archive.cpp src/publication_seal.cpp src/publication_catalog.cpp src/publication_packer.cpp)
+    src/publication_archive.cpp src/publication_seal.cpp src/publication_catalog.cpp src/publication_packer.cpp src/publication_retirement.cpp)
 if(GHN_ZSTD OR GHN_PARQUET OR (BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux"))
   pkg_check_modules(ZSTD QUIET IMPORTED_TARGET libzstd)
 endif()
@@ -204,6 +204,8 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME ghn_service_command COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_service_command.py
     $<TARGET_FILE:ghimera-native>)
   if(GHN_PARQUET)
+    add_test(NAME ghn_archive_retirement COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/archive_retirement.py
+      $<TARGET_FILE:ghimera-native>)
     add_test(NAME ghn_archive COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/archive_trial.py
       $<TARGET_FILE:ghimera-native>)
   else()

@@ -161,6 +161,34 @@ ArchivePolicy read_archive(const Value& raw, const Policy& p) {
                                      [&](const Manifest& m) { return m.approval.id == grant.as_string(); });
         require(it != p.grants.end(), "archive_grants");
     }
+    if (const auto* raw_retire = config.get("retire")) {
+        strict::Model settings(*raw_retire, "retire");
+        auto& r = a.retire.emplace();
+        r.automatic = settings.boolean("automatic", false);
+        r.min_age_seconds = settings.integer("min_age_seconds", 604800, 0, 315576000);
+        r.max_scan_files = settings.integer("max_scan_files", 10000, 1, 1000000);
+        r.max_scan_bytes = settings.integer("max_scan_bytes", 256LL << 20, 4096, 1LL << 40);
+        const auto* selected = settings.get("grants");
+        require(selected && selected->is_array() && selected->size() && selected->size() <= a.grants.size(),
+                "retirement_grants");
+        for (const auto& grant : selected->as_array()) {
+            require(grant.is_string() && a.grants.contains(grant.as_string()) &&
+                        r.grants.insert(grant.as_string()).second,
+                    "retirement_grants");
+            const auto it = std::find_if(p.grants.begin(), p.grants.end(),
+                                         [&](const auto& m) { return m.approval.id == grant.as_string(); });
+            require((it->mode == "standing" || it->mode == "request") && it->approval.originals == "required" &&
+                        !it->approval.protected_data,
+                    "retirement_replay_required");
+        }
+        if (const auto* holds = settings.get("holds")) {
+            require(holds->is_array() && holds->size() <= 4096, "invalid_archive_hold");
+            for (const auto& hold : holds->as_array())
+                require(hold.is_string() && digest(hold.as_string()) && r.holds.insert(hold.as_string()).second,
+                        "invalid_archive_hold");
+        }
+        settings.finish();
+    }
     config.finish();
     return a;
 }
@@ -225,15 +253,25 @@ Value ArchivePolicy::review() const {
     auto selected = Value::array();
     for (const auto& id : grants)
         selected.push(id);
-    return fields({{"encoding", encoding},
-                   {"grants", std::move(selected)},
-                   {"input", input},
-                   {"automatic", automatic},
-                   {"flush_seconds", flush_seconds},
-                   {"max_rows", max_rows},
-                   {"max_entries", max_entries},
-                   {"max_file_bytes", max_file_bytes},
-                   {"max_read_bytes", max_read_bytes}});
+    auto result = fields({{"encoding", encoding},
+                          {"grants", std::move(selected)},
+                          {"input", input},
+                          {"automatic", automatic},
+                          {"flush_seconds", flush_seconds},
+                          {"max_rows", max_rows},
+                          {"max_entries", max_entries},
+                          {"max_file_bytes", max_file_bytes},
+                          {"max_read_bytes", max_read_bytes}});
+    if (retire) {
+        const auto& r = *retire;
+        result.set("retire", fields({{"automatic", r.automatic},
+                                     {"min_age_seconds", r.min_age_seconds},
+                                     {"max_scan_files", r.max_scan_files},
+                                     {"max_scan_bytes", r.max_scan_bytes},
+                                     {"holds", ai::strings({r.holds.begin(), r.holds.end()})},
+                                     {"grants", ai::strings({r.grants.begin(), r.grants.end()})}}));
+    }
+    return result;
 }
 
 std::string Destination::fingerprint() const {

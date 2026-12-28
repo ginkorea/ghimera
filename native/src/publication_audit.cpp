@@ -63,6 +63,8 @@ void Ledger::audit(const fs::path& root, bool bundled, json::Value& report) cons
     if (bundled) require(p.installation() == owner, "producer_volume_mismatch");
 
     auto* db = state_.db_;
+    Catalog catalog(state_);
+    const bool archives = catalog.installed();
     Sql pin(db, "SELECT installation FROM publication_identity WHERE singleton=1");
     require(pin.step() && pin.bytes(0) == owner, "queue_volume_mismatch");
     for (const auto* table : {"publication_manifest", "publication_copy"}) {
@@ -108,11 +110,30 @@ void Ledger::audit(const fs::path& root, bool bundled, json::Value& report) cons
             reclaiming += copy == "removing";
             removed += copy == "removed";
         }
-        if (bundled) check_local(p, m, copy);
+        const auto retirement = archives ? catalog.retirement(t) : "";
+        if (bundled && retirement.empty()) check_local(p, m, copy);
+        if (bundled && !retirement.empty()) {
+            const auto locate = p.local(m);
+            bool present = false;
+            for (const auto& member : m.objects) {
+                require(member.role == "items" || member.role == "raw", "invalid_retirement_member");
+                const auto path = locate(member);
+                refuse_symlinks(path);
+                if (member.role == "items") present = fs::exists(fs::symlink_status(path));
+                if (!fs::exists(fs::symlink_status(path))) {
+                    require(!present, "missing_live_original");
+                    continue;
+                }
+                require(member.role == "raw" || retirement != "removed", "unexpected_retired_batch");
+                require(sha256_file(open_member(path, member.bytes).get(), member.bytes) == member.sha256,
+                        "retired_member_changed");
+            }
+            if (present) verify(m, locate);
+        }
         pending += t.status != "verified";
         ++count;
     }
-    if (Catalog catalog(state_); catalog.installed()) catalog.audit(report);
+    if (archives) catalog.audit(report);
     report.set("publication", ai::fields({{"producer", p.producer},
                                           {"deliveries", count},
                                           {"pending", pending},

@@ -61,6 +61,10 @@ std::string_view boundary(sqlite3_stmt* stmt) {
         sqlite3_free(statement);
         return finishing ? "copy-settle" : "copy-intent";
     }
+    if (sql.starts_with("INSERT INTO publication_archive(")) return "archive-seal";
+    if (sql.starts_with("UPDATE publication_archive SET confirmed=")) return "archive-ack";
+    if (sql.starts_with("UPDATE publication_queue SET retirement=")) return "retirement-intent";
+    if (sql.starts_with("UPDATE publication_queue SET retired_at=")) return "retirement-settle";
     if (sql.starts_with("INSERT INTO publication_queue(")) return "publication-queue";
     if (sql.starts_with("UPDATE publication_queue SET status='sending'")) return "publication-intent";
     if (sql.starts_with("UPDATE publication_queue SET status='published'")) return "publication-exposed";
@@ -136,10 +140,15 @@ size_t __wrap_fwrite(const void* data, size_t size, size_t count, std::FILE* fil
 
 int __real_unlinkat(int, const char*, int);
 int __wrap_unlinkat(int fd, const char* path, int flags) {
+    const auto retirement = std::string_view(path).ends_with(".items.jsonl.gz") ? "retirement-unlink"
+                            : std::string_view(path).ends_with(".html.gz")      ? "retirement-original"
+                                                                                : "";
+    interrupt("before-", retirement);
     bool projection =
         descriptor_matches(fd, "/.ghimera-metadata") || std::string_view(path).ends_with(".evidence.json.gz");
     if (projection) interrupt("before-", "copy-unlink");
     auto result = __real_unlinkat(fd, path, flags);
+    if (!result) interrupt("after-", retirement);
     if (projection && !result) interrupt("after-", "copy-unlink");
     return result;
 }
@@ -167,6 +176,13 @@ int __wrap_fsync(int fd) {
                 usleep(10000);
             if (!access(barrier, F_OK)) std::_Exit(75);
         }
+    }
+    if (selected.ends_with("retirement-sync") && descriptor_matches(fd, "/out/external/") && !::fstat(fd, &info) &&
+        S_ISDIR(info.st_mode)) {
+        interrupt("before-", "retirement-sync");
+        auto result = __real_fsync(fd);
+        if (!result) interrupt("after-", "retirement-sync");
+        return result;
     }
     if (selected.ends_with("copy-sync") && descriptor_matches(fd, "/.ghimera-metadata")) {
         interrupt("before-", "copy-sync");
@@ -259,6 +275,15 @@ int __wrap_renameat2(int from, const char* old, int to, const char* path, unsign
 
 int __real_linkat(int, const char*, int, const char*, int);
 int __wrap_linkat(int from, const char* old, int to, const char* path, int flags) {
+    if (descriptor_matches(to, "/archive/v1/") || descriptor_matches(to, "/restore/a/news/complete")) {
+        const auto operation = descriptor_matches(to, "/archive/v1/tables")     ? "archive-member"
+                               : descriptor_matches(to, "/archive/v1/complete") ? "archive-manifest"
+                                                                                : "archive-restore";
+        interrupt("before-", operation);
+        const auto rc = __real_linkat(from, old, to, path, flags);
+        if (!rc) interrupt("after-", operation);
+        return rc;
+    }
     if (std::string_view(old).starts_with("/proc/self/fd/") && descriptor_matches(to, "/portable/v1/")) {
         auto leaf = std::string_view(path);
         const bool named = selected.find("named-") != selected.npos;
@@ -298,6 +323,12 @@ int __wrap_link(const char* from, const char* dest) {
 int __real_sqlite3_step(sqlite3_stmt*);
 int __wrap_sqlite3_step(sqlite3_stmt* stmt) {
     auto event = boundary(stmt);
+    if (event == "archive-ack" && selected.ends_with("archive-readback")) {
+        interrupt("before-", "archive-readback");
+        const auto result = __real_sqlite3_step(stmt);
+        if (result == SQLITE_DONE) interrupt("after-", "archive-readback");
+        return result;
+    }
     if (!event.empty() && selected.ends_with(event)) {
         if (sqlite3_get_autocommit(sqlite3_db_handle(stmt))) {
             interrupt("before-", event);

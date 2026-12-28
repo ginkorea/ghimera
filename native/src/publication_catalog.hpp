@@ -23,11 +23,18 @@ public:
     void reserve(const Seal&, const std::vector<Ticket>&);
     void confirm(const Seal&);
     void audit(json::Value&) const;
+    ArchiveBatch retirement_batch(const std::string& approval, long long after) const;
+    std::string retirement(const Ticket&) const;
+    bool retired_receipt(const std::string& delivery, const json::Value& key) const;
+    bool busy(const std::string& source) const;
+    void mark(const Ticket&, const std::string& identity, bool complete);
 
 private:
     State& state_;
 };
 
+json::Value retire_pass(const Policy&, const std::string& destination, long long after, const std::string& review,
+                        bool automatic = false);
 json::Value archive_pass(const Policy&, const std::string& destination, long long after, const std::string& review,
                          bool automatic = false);
 }  // namespace ghn::publication
