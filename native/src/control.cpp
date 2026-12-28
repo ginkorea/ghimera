@@ -239,6 +239,12 @@ struct Work {
     bool put_off = false;  // a mission told to stop where it is, to go on later under the same run
 };
 
+struct Launch {
+    Work& slot;
+    Value record, changed_collection;
+    std::packaged_task<Value()> task;
+};
+
 // A mission's clocks stand still while it is paused or held.
 void put_off(Value& collection, const std::string& status) {
     collection.set("put_off_at", now_seconds());
@@ -541,7 +547,8 @@ private:
     Value acknowledge_capture(const std::string& collection, const std::string& run_id, const Value& body);
     Value replay(const std::string& route, const Value& body, const std::function<Value()>& operation);
     void finish(std::optional<Work>& slot);
-    void run(Value collection, Value record, std::optional<Work>& slot);
+    void prepare(Value collection, Value record, std::optional<Work>& slot, std::vector<Launch>& launches);
+    void dispatch(std::vector<Launch>& launches);
     bool awaiting_worker(const Value& collection);
 
     State& state;
@@ -2116,7 +2123,7 @@ std::pair<int, Value> Control::dispatch(const Request& req) {
     throw BadRequest(404, "unknown_route");
 }
 
-void Control::run(Value collection, Value record, std::optional<Work>& slot) {
+void Control::prepare(Value collection, Value record, std::optional<Work>& slot, std::vector<Launch>& launches) {
     if (!blocked(collection).empty()) return;  // another slot may have started in this tick
     const auto id = collection.str("id");
     Permit permit;
@@ -2192,13 +2199,11 @@ void Control::run(Value collection, Value record, std::optional<Work>& slot) {
     if (mission && settings.recovery) record.set("policy_sha256", policy);
     if (!record.has("started_at")) record.set("started_at", now_seconds());
     const bool delivery_only = flag(record, "delivery_only");
-    if (watch_request_max_items > 0 && !collection.has("deadline"))
+    const bool set_deadline = watch_request_max_items > 0 && !collection.has("deadline");
+    const bool starting = mission && !delivery_only && collection.str("state") == "queued";
+    if (set_deadline)
         collection.set("deadline", time_field(record, "started_at") + time_field(collection, "deadline_seconds"));
-    if (mission && !delivery_only && collection.str("state") == "queued") collection.set("state", "running");
-    state.grouped_write([&] {
-        put("runs:" + id, run_id, record);
-        put("collections", id, collection);
-    });
+    if (starting) collection.set("state", "running");
     auto watch_id = spec.watch_id;
     auto source = spec.record_source;
     const bool standing = collection.str("mode") == "standing";
@@ -2227,18 +2232,16 @@ void Control::run(Value collection, Value record, std::optional<Work>& slot) {
         spec.max_body_bytes = std::min<long long>(spec.max_body_bytes, p.integer("max_bytes") / p.integer("max_requests"));
         source_rules = ai::fields({{"delegation", p}});
     }
-    std::packaged_task<Value()> task([this, spec = std::move(spec), id, run_id,
-                                                  source_rules = std::move(source_rules),
-                                                  collection = std::move(collection), mission, cancel, delivery_only,
-                                                  stopped_for_restart, capture_deadline, watch_request_max_items, lead_refusal,
-                                                  capture_request = std::move(capture_request)] {
+    auto deadline = time_field(collection, "deadline");
+    if (capture_deadline > 0) deadline = std::min(deadline, capture_deadline);
+    const auto budget = collection.integer("max_requests");
+    std::packaged_task<Value()> task([this, spec = std::move(spec), id, run_id, source_rules = std::move(source_rules),
+                                      deadline, budget, mission, cancel, delivery_only, stopped_for_restart,
+                                      watch_request_max_items, lead_refusal, capture_request = std::move(capture_request)] {
         if (!allowed(spec)) return error("source_not_allowed");
         if (watch_request_max_items > 0 && !watch_request_allowed(spec))
             return error("watch_request_source_not_allowed");
         if (lead_refusal) return error(lead_refusal);
-        double deadline = time_field(collection, "deadline");
-        if (capture_deadline > 0) deadline = std::min(deadline, capture_deadline);
-        auto budget = collection.integer("max_requests");
         auto exhausted = std::make_shared<std::atomic<bool>>(false);
         auto interrupt_fetch = [this, cancel, deadline, stopped_for_restart] {
             if (stopped_for_restart && stop_standing.load()) {
@@ -2282,16 +2285,31 @@ void Control::run(Value collection, Value record, std::optional<Work>& slot) {
             receipt.set("acquisition_deadline_reached", true);
         return receipt;
     });
-    auto future = task.get_future();
-    // Publish the result before waking the controller. Only the controller commits
-    // receipts and schedules more work. The worker joins before the eventfd closes.
-    std::jthread worker([task = std::move(task), fd = completed.fd]() mutable {
-        task();
-        while (::eventfd_write(fd, 1) < 0 && errno == EINTR) {}
-    });
+    // Reserve the slot and permit now so later decisions see the exact remaining capacity.
     slot.emplace(Work{run_id, id, std::move(watch_id), std::move(source), allows_parallel_http, standing,
                       ordinary_http, shares_outlet_queue, std::move(ptt_scope), cancel, stopped_for_restart,
-                      std::move(future), std::move(permit), std::move(worker)});
+                      task.get_future(), std::move(permit), {}});
+    launches.push_back({*slot, std::move(record), starting || set_deadline ? std::move(collection) : Value{}, std::move(task)});
+    if (launches.size() == 8) dispatch(launches);
+}
+
+void Control::dispatch(std::vector<Launch>& launches) {
+    if (launches.empty()) return;
+    // Only validated starts in the same scheduling pass share this durable intent.
+    // No worker can make a request before its run identity and policy are committed.
+    state.grouped_write([&] {
+        for (const auto& [slot, record, changed, task] : launches) {
+            put("runs:" + slot.collection, slot.id, record);
+            if (!changed.is_null()) put("collections", slot.collection, changed);
+        }
+    });
+    for (auto& launch : launches) {
+        launch.slot.worker = std::jthread([task = std::move(launch.task), fd = completed.fd]() mutable {
+            task();
+            while (::eventfd_write(fd, 1) < 0 && errno == EINTR) {}
+        });
+    }
+    launches.clear();
 }
 
 void Control::finish(std::optional<Work>& slot) {
@@ -2523,7 +2541,7 @@ void Control::tick(bool stopping) {
                 put("collections", id, collection);
             }
             if (record.is_null()) continue;
-            // Use one snapshot for ranking. run() samples again immediately before dispatch.
+            // Use one snapshot for ranking. prepare() samples again before reserving each slot.
             if (!waiting_pressure) waiting_pressure = publication_backlog();
             if (!blocked(collection, &*waiting_pressure).empty()) continue;
             const auto deadline = time_field(collection, "deadline");
@@ -2592,12 +2610,13 @@ void Control::tick(bool stopping) {
         }
         if (ids.size() < 100) break;
     }
-    if (private_first) run(fetch("collections", private_first->str("collection_id")), *private_first, private_work);
+    std::vector<Launch> launches;
+    if (private_first) prepare(fetch("collections", private_first->str("collection_id")), *private_first, private_work, launches);
     if (first) {
         // The acquisition and its receipt keep their identity when the scheduler moves its handle.
         if (move_primary) work.swap(*free_standing);
         auto& slot = pending == PendingCollections::standing && !move_primary ? *free_standing : work;
-        run(fetch("collections", first->str("collection_id")), *first, slot);
+        prepare(fetch("collections", first->str("collection_id")), *first, slot, launches);
     }
     std::stable_sort(side_by_side.begin(), side_by_side.end(), [](const auto& a, const auto& b) { return time_field(a, "queued_at") < time_field(b, "queued_at"); });
     auto room = settings.max_active_jobs - missions - (first && work && !work->standing && work->collection == first->str("collection_id")) - private_first.has_value();
@@ -2606,9 +2625,10 @@ void Control::tick(bool stopping) {
         const auto free = std::find_if(extra_missions.begin(), extra_missions.end(), [](const auto& slot) { return !slot.has_value(); });
         if (room <= 0 || free == extra_missions.end()) break;
         if (working_on(id)) continue;
-        run(fetch("collections", id), record, *free);
+        prepare(fetch("collections", id), record, *free, launches);
         --room;
     }
+    dispatch(launches);
 }
 
 // Requests from the HTTP listener's threads, answered one at a time beside the scheduler.

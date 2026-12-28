@@ -498,6 +498,47 @@ def test_missions_run_side_by_side_up_to_the_limit(binary):
                 f.items(missions[name])
 
 
+def test_dispatch_waits_for_the_whole_durable_start(binary):
+    with fixture(binary) as f:
+        f.settings("[jobs]\nmax_active_jobs = 1\n")
+        with f.running(kill=True):
+            first = f.mission("one")
+            f.began("one")
+            pending = [f.mission(name) for name in ("two", "three")]
+            assert f.http("GET", "/health")["states"]["queued"] == 2
+        state = f.root / "state/watch-state.sqlite3"
+        with contextlib.closing(sqlite3.connect(state)) as db:
+            db.executescript("""
+                CREATE TRIGGER reject_last BEFORE UPDATE OF value ON native_control
+                WHEN NEW.kind='collections' AND json_extract(OLD.value,'$.state')='queued'
+                     AND json_extract(NEW.value,'$.state')='running'
+                     AND (SELECT count(*) FROM native_control
+                          WHERE kind='collections' AND json_extract(value,'$.state')='queued')=1
+                BEGIN SELECT RAISE(ROLLBACK,'storage failure during dispatch'); END;
+            """)
+        f.settings("[jobs]\nmax_active_jobs = 3\n")
+        f.free("one")
+        with f.running() as proc:
+            assert proc.wait(timeout=10) != 0
+        with contextlib.closing(sqlite3.connect(state)) as db:
+            for job in pending:
+                row = db.execute(
+                    "SELECT value FROM native_control WHERE kind=?", ("runs:" + job["id"],)
+                ).fetchone()
+                assert json.loads(row[0])["state"] == "queued"
+                assert not db.execute(
+                    "SELECT 1 FROM native_control WHERE kind='mission_requests' AND id=?", (job["id"],)
+                ).fetchone()
+            db.execute("DROP TRIGGER reject_last")
+        for name in ("two", "three"):
+            assert not (f.root / f"began-held-{name}").exists()
+            f.free(name)
+        with f.running():
+            for job in [first, *pending]:
+                f.reach(job, "completed")
+                f.items(job)
+
+
 def test_a_mission_cut_off_by_a_crash_waits_for_a_person(binary):
     with fixture(binary) as f:
         held = '[recovery]\non_restart = "hold"\nmax_attempts = 1\n'
