@@ -16,14 +16,21 @@ enum class ReaderKind { pages, forum, rows, stream, channel, artifact };
 // which need their own session, cursor or long-running subscription opt out.
 enum class ResearchInput { dedicated_only, html, feed, structured };
 enum class Route { listing, discovery, dedicated, site };
+struct ReaderRequirement {
+    const char* capability = nullptr;
+    const char* refusal = nullptr;
+    bool worker = false;
+};
 struct Reader {
     const char* seed;
     ReaderKind kind;
     Route route;
     std::unique_ptr<SiteReader> (*create)() = nullptr;
     ResearchInput research = ResearchInput::dedicated_only;
+    ReaderRequirement requires_service{};
 };
 
+std::span<const Reader> reader_registry();
 const Reader* reader_for(std::string_view seed);
 const Reader* reader_for(const Site&, const Seed&);
 const std::vector<std::string>& seed_kinds();

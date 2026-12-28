@@ -1,6 +1,8 @@
 #include "compat/records.hpp"
 #include "compat/video.hpp"
 #include "compat/posts.hpp"
+#include "compat/records.hpp"
+#include "compat/mtproto.hpp"
 #include "reader.hpp"
 
 #include <algorithm>
@@ -40,15 +42,18 @@ constexpr Reader readers[] = {
     {"api", rows, dedicated, make<ApiReader>, ResearchInput::structured},
     {compat::video::atom, rows, dedicated, make<ProtocolReader<&Visit::video_channel>>},
     {"video_channel", rows, dedicated, make<ProtocolReader<&Visit::video_channel>>},
-    {"jetstream", stream, dedicated, make<ProtocolReader<&Visit::stream>>},
-    {compat::records::channel, channel, dedicated, make<ProtocolReader<&Visit::channel>>},
+    {"jetstream", stream, dedicated, make<ProtocolReader<&Visit::stream>>,
+     ResearchInput::dedicated_only, {"jetstream", "recipe_requires_websocket_transport"}},
+    {compat::records::channel, channel, dedicated, make<ProtocolReader<&Visit::channel>>,
+     ResearchInput::dedicated_only, {compat::records::channel, compat::mtproto::worker_required, true}},
     {"owner_post", pages, site, make<ProtocolReader<&Visit::owner_post>>},
     {compat::posts::search, pages, site, make<ProtocolReader<&Visit::owner_post>>},
     {compat::posts::rss, pages, site, make<ProtocolReader<&Visit::owner_post>>},
     {compat::posts::section, pages, site, make<ProtocolReader<&Visit::owner_post>>},
     {"first_alert", rows, site, make<ProtocolReader<&Visit::alerts>>},
     {"ranked_html", rows, site, make<ProtocolReader<&Visit::ranked>>},
-    {"search", pages, discovery}, {"json", pages, listing, nullptr, ResearchInput::structured},
+    {"search", pages, discovery, nullptr, ResearchInput::dedicated_only,
+     {"search_seeds", "recipe_requires_search_worker", true}}, {"json", pages, listing, nullptr, ResearchInput::structured},
 };
 
 constexpr ReaderKind articles[] = {pages, forum};
@@ -78,6 +83,8 @@ constexpr AbilityRule abilities[] = {
 static_assert(std::is_sorted(std::begin(abilities), std::end(abilities),
     [](const auto& a, const auto& b) { return a.stage() < b.stage(); }));
 }  // namespace
+
+std::span<const Reader> reader_registry() { return readers; }
 
 const Reader* reader_for(std::string_view seed) {
     for (const auto& reader : readers) if (reader.seed == seed) return &reader;

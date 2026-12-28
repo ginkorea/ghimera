@@ -1,12 +1,6 @@
-#include "compat/records.hpp"
-#include "compat/mtproto.hpp"
-#include "compat/posts.hpp"
-#include "compat/events.hpp"
-#include "compat/messages.hpp"
 #include "compat/boards.hpp"
 #include "coverage.hpp"
 #include "delegated_jobs.hpp"
-#include "artifact_policy.hpp"
 #include "run_reports.hpp"
 #include "control.hpp"
 #include "delivery_plan.hpp"
@@ -276,41 +270,6 @@ bool private_acquisition(const Value& collection, const Value& record) {
     return collection.str("mode") == "mission" && collection.integer("max_items") == 0 && !flag(record, "delivery_only");
 }
 
-bool native_stream_watch(const Spec& spec) {
-    if (spec.edition_sites() != EditionSites::none || spec.sites.empty()) return false;
-    return std::all_of(spec.sites.begin(), spec.sites.end(), [](const Site& site) {
-        if (site.render_html || !site.document_config_sha256.empty() || site.grounding || site.owner_post ||
-            site.conversation || site.media.capture || !site.cookies.empty()) return false;
-        if (site.first_alert) return site.first_alert->edit_stream.has_value();
-        return !site.seeds.empty() && std::all_of(site.seeds.begin(), site.seeds.end(), [](const Seed& seed) {
-            return seed.atproto_stream.has_value();
-        });
-    });
-}
-
-bool single_site_http(const Spec& spec) {
-    if (spec.sites.size() != 1 || spec.sites.front().keeps_discovery_url() || spec.output().extension == RecordExtension::channel_feed) return false;
-    const auto& site = spec.sites.front();
-    if (site.render_html || !site.document_config_sha256.empty() || site.grounding || site.conversation || site.owner_post || site.first_alert ||
-        site.media.capture || !site.cookies.empty() || !site.session_headers.empty() || site.attended_browser || site.via_tor ||
-        site.references) return false;
-    return std::all_of(site.seeds.begin(), site.seeds.end(), [](const Seed& seed) {
-        return seed.kind == "item" || seed.kind == "list" || seed.kind == "feed";
-    });
-}
-
-bool standing_http_batch(const Spec& spec) {
-    return !spec.sites.empty() && spec.edition_sites() == EditionSites::none &&
-        std::all_of(spec.sites.begin(), spec.sites.end(), [](const Site& site) {
-            if (site.render_html || !site.document_config_sha256.empty() || site.grounding || site.owner_post ||
-                site.first_alert || site.media.capture || site.attended_browser || site.via_tor || site.references) return false;
-            return !site.seeds.empty() && std::all_of(site.seeds.begin(), site.seeds.end(), [](const Seed& seed) {
-                return seed.kind == "item" || seed.kind == "list" || seed.kind == "feed" ||
-                    seed.kind == "records" || seed.kind == "index";
-            });
-        });
-}
-
 StandingScope standing_scope(const Spec& spec) {
     StandingScope scope{spec.pace, {}};
     for (const auto& site : spec.sites)
@@ -329,109 +288,6 @@ bool shares_standing_queue(const Work& active, const Spec& spec, const std::opti
 }
 
 }  // namespace
-
-MissionLeadScope mission_lead_scope(const Spec& spec, const std::string& site_id, const std::string& url, bool capture) {
-    if (url.size() > 4096) return {nullptr, "invalid_lead"};
-    const auto parsed = url_split(url);
-    const auto host = parsed.hostname();
-    const auto site = std::find_if(spec.sites.begin(), spec.sites.end(), [&](const Site& candidate) {
-        return candidate.site_id == site_id && candidate.allows(host);
-    });
-    if (site != spec.sites.end() && capture && (!site->cookies.empty() || !site->session_headers.empty() || site->attended_browser))
-        return {nullptr, "capture_requires_public_site"};
-    const bool standard_port = parsed.port() < 0 ||
-        (parsed.scheme == "https" && parsed.port() == 443) || (parsed.scheme == "http" && parsed.port() == 80);
-    if (site == spec.sites.end() || !standard_port || parsed.netloc.find('@') != std::string::npos ||
-        (parsed.scheme != "https" && parsed.scheme != "http"))
-        return {nullptr, "lead_out_of_scope"};
-    if (site->public_archive()) {
-        if (!site->allows_public_url(url)) return {nullptr, "lead_out_of_scope"};
-    } else if (!site->stop.empty()) {
-        const auto target = site->scope_url(url);
-        if (std::any_of(site->stop.begin(), site->stop.end(), [&](const auto& pattern) {
-                return Regex(pattern).search(target).has_value();
-            })) return {nullptr, "lead_out_of_scope"};
-    }
-    if (!site->seeds.empty() && site->seeds.front().ranked_chart && url != site->seeds.front().url)
-        return {nullptr, "lead_out_of_scope"};
-    return {&*site, nullptr};
-}
-
-// Schedule, pacing and presentation can change. Source and cursor identity stay exact.
-bool standing_revision_allowed(const Spec& previous_spec, const Spec& spec) {
-    if (previous_spec.stream_shards != spec.stream_shards ||
-        !previous_spec.same_page_identities(spec))
-        return false;
-    auto prior_sites = *previous_spec.canonical_value.find("sites");
-    auto revised_sites = *spec.canonical_value.find("sites");
-    if (prior_sites.size() == revised_sites.size()) {
-        for (size_t index = 0; index < spec.sites.size(); ++index) {
-            auto& before = prior_sites.as_array()[index];
-            auto& after = revised_sites.as_array()[index];
-            const auto& route = spec.sites[index].owner_post;
-            if (!route || !route->comments || before.str("site_id") != after.str("site_id")) continue;
-            const auto& admitted = previous_spec.sites[index].hosts;
-            const auto& comments = *route->comments;
-            auto& hosts = after.find("hosts")->as_array();
-            std::erase_if(hosts, [&](const auto& host) {
-                const auto name = host.as_string();
-                return std::find(admitted.begin(), admitted.end(), name) == admitted.end() &&
-                    (name == url_host(comments.list_url) || name == url_host(comments.replies_url) ||
-                     name == url_host(comments.permalink));
-            });
-        }
-    }
-    // The evidence, growth and attachment options leave source navigation and checkpoint identity intact.
-    for (auto* sites : {&prior_sites, &revised_sites})
-        for (auto& site : sites->as_array()) {
-            site.erase("media");
-            site.erase("document_config_sha256");
-            if (auto* conversation = site.find("conversation"))
-                for (const auto* option : {"retain_origin_evidence", "follow_growth_seconds",
-                                           "growth_reads_per_run"})
-                    conversation->erase(option);
-            if (auto* posts = site.find("owner_post")) posts->erase("comments");
-            if (auto* owner_post = site.find(compat::posts::field)) owner_post->erase("comments");
-        }
-    return prior_sites == revised_sites;
-}
-
-const char* recipe_capability_refusal(const Spec& spec, const Value& capabilities, bool mission) {
-    if (!mission && spec.wants_board_origin() && !flag(capabilities, compat::boards::standing_origin))
-        return compat::boards::origin_required;
-    const bool media = flag(capabilities, "watch_media") || (mission && flag(capabilities, "mission_media_admissions"));
-    const bool live_directory = spec.output().replay_only_api() && !flag(capabilities, compat::messages::structured);
-    for (const auto& site : spec.sites) {
-        if (site.grounding && !flag(capabilities, "grounding")) return "recipe_requires_grounding_worker";
-        if (site.dynamic && !flag(capabilities, "dynamic")) return "recipe_requires_native_browser";
-        if (site.render_html && !flag(capabilities, "render_html")) return "recipe_requires_browser_worker";
-        if (site.via_tor && !flag(capabilities, "tor")) return "recipe_requires_tor";
-        if (site.attended_browser && !flag(capabilities, "attended_browser")) return "recipe_requires_attended_browser";
-        if (!site.document_config_sha256.empty()) {
-            if (!flag(capabilities, "read_document")) return "recipe_requires_document_worker";
-            if (const auto* loaded = capabilities.find("document_policy_digests")) {
-                const auto& policies = loaded->as_array();
-                if (std::find(policies.begin(), policies.end(), Value(site.document_config_sha256)) == policies.end())
-                    return "document_policy_unavailable";
-            }
-        }
-        if (site.references && site.references->cited_by && !flag(capabilities, "search_seeds")) return "recipe_requires_search_worker";
-        if (site.media.capture && !media) return "recipe_requires_media_admissions";
-        if (site.media.pictures && site.media.pictures->reading && !flag(capabilities, "read_pictures")) return "recipe_requires_picture_reader";
-        if (site.first_alert && site.first_alert->maritime && !flag(capabilities, "first_alert_maritime"))
-            return compat::events::need_worker;
-        for (const auto& seed : site.seeds) {
-            if (!seed_kind_native(seed.kind)) return "recipe_requires_legacy_seed";
-            if (seed.kind == "search" && !flag(capabilities, "search_seeds")) return "recipe_requires_search_worker";
-            if (live_directory && seed.api) return compat::messages::replay_only;
-            if (seed.atproto_stream && !flag(capabilities, "jetstream")) return "recipe_requires_websocket_transport";
-            if (seed.mtproto && !flag(capabilities, compat::records::channel)) return compat::mtproto::worker_required;
-        }
-        if (live_directory && !std::all_of(site.hosts.begin(), site.hosts.end(), directory_host))
-            return compat::messages::requires_allowlist;
-    }
-    return nullptr;
-}
 
 namespace {
 
@@ -771,10 +627,9 @@ Value Control::resolve_mission_site(const Value& config, const Value& body) {
 }
 
 void Control::require_recipe_admission(const Spec& spec, bool mission) const {
-    if (!mission && !flag(settings.options, "raw_store") && spec.edition_sites() == EditionSites::mixed)
-        throw BadRequest(409, "mixed_pages_require_raw_store");
-    if (!mission && !flag(settings.options, "raw_store") && artifacts::needs_originals(spec))
-        throw BadRequest(409, "artifact_requires_raw_store");
+    if (!mission)
+        if (const auto* reason = original_storage_refusal(spec, flag(settings.options, "raw_store")))
+            throw BadRequest(409, reason);
     if (!allowed(spec)) throw BadRequest(403, "source_not_allowed");
     require_recipe_capabilities(spec, capabilities, mission);
 }
@@ -2185,48 +2040,9 @@ void Control::prepare(Value collection, Value record, std::optional<Work>& slot,
         capture_request = capture_options(*capture);
         const auto seconds = capture->find("max_seconds")->as_number();
         capture_deadline = time_field(record, "queued_at") + seconds;
-        spec.max_body_bytes = std::min<long long>(spec.max_body_bytes, capture->integer("max_bytes"));
-        spec.timeout_seconds = std::min(spec.timeout_seconds, seconds);
-        spec.max_redirects = 0;
-        spec.pace.max_retries = 0;
-        for (auto& site : spec.sites) if (site.pace) site.pace->max_retries = 0;
-        spec.publisher_limits.reset();
-        for (auto& site : spec.sites) {
-            site.page_identity = PageIdentity::site_key;
-            site.grounding.reset();
-            site.media.capture = false;
-            site.render_html = false;
-            site.document_config_sha256.clear();
-        }
+        limit_response_capture(spec, capture->integer("max_bytes"), seconds);
     }
-    if (mission && !watch_request_max_items) {
-        spec.watch_id = "mission-" + id;
-        for (auto& site : spec.sites) {
-            site.revisit_after_seconds.clear();
-            site.adaptive_revisit = {};
-        }
-        if (leads) {
-            for (auto& site : spec.sites) {
-                if (site.seeds.front().ranked_chart) {
-                    if (std::none_of(leads->as_array().begin(), leads->as_array().end(), [&](const auto& lead) {
-                            return lead.str("site_id") == site.site_id && lead.str("url") == site.seeds.front().url;
-                        })) site.seeds.clear();
-                    continue;
-                }
-                site.seeds.clear();
-                site.owner_post.reset();
-                site.first_alert.reset();
-                for (const auto& lead : leads->as_array()) {
-                    if (site.site_id != lead.str("site_id")) continue;
-                    Seed seed;
-                    seed.kind = "item";
-                    seed.url = lead.str("url");
-                    site.seeds.push_back(std::move(seed));
-                }
-            }
-            std::erase_if(spec.sites, [](const Site& site) { return site.seeds.empty(); });
-        }
-    }
+    if (mission && !watch_request_max_items) limit_mission_sites(spec, id, leads);
     record.set("state", "running");
     if (mission && settings.recovery) record.set("policy_sha256", policy);
     if (!record.has("started_at")) record.set("started_at", now_seconds());
@@ -2463,13 +2279,7 @@ bool Control::awaiting_worker(const Value& collection) {
         return held->second;
     const auto config = fetch("revision:" + collection.str("configuration_id"), revision);
     const auto spec = spec_from_value(*config.find("spec"));
-    const bool asks_worker = !flag(capabilities, "search_seeds");
-    const bool renders = !flag(capabilities, "render_html"), attends = !flag(capabilities, "attended_browser");
-    const bool needs_worker = std::any_of(spec.sites.begin(), spec.sites.end(), [&](const Site& site) {
-        return (site.grounding && asks_worker) || (site.references && site.references->cited_by && asks_worker) || (site.render_html && renders) || (site.attended_browser && attends) || !site.document_config_sha256.empty() ||
-               (site.first_alert && site.first_alert->maritime) ||
-               std::any_of(site.seeds.begin(), site.seeds.end(), [&](const Seed& seed) { return seed.mtproto.has_value() || (seed.kind == "search" && asks_worker); });
-    });
+    const bool needs_worker = recipe_needs_worker(spec, capabilities);
     if (worker_requirements.size() >= 256) worker_requirements.clear();
     worker_requirements.emplace(revision, needs_worker);
     return needs_worker;

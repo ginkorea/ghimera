@@ -11,6 +11,7 @@
 #include "record_json.hpp"
 #include "testing.hpp"
 #include "video_channel.hpp"
+#include "recipe_policy.hpp"
 
 using namespace ghn;
 using ai::fields;
@@ -333,10 +334,54 @@ TEST(profile_catalog_maps_a_channel_only_within_approved_origins) {
     CHECK_EQ(parsed.repeated_ids, 1);
 }
 
+TEST(reader_matrix_reports_registered_dependencies_and_native_worker_fallback) {
+    const auto catalog =
+        profiles::compile(profiles::read(std::string(GHN_FIXTURES) + "/../../../examples/readers.toml"));
+    auto service = json::Value::object();
+    const auto available = available_seed_kinds(service);
+    const auto offers = [&](const std::string& name) {
+        return std::find(available.begin(), available.end(), json::Value(name)) != available.end();
+    };
+    for (auto name : {"artifact", "json", "item", "owner_post", "video_channel"})
+        CHECK(offers(name));
+    CHECK(!offers("search"));
+    for (const auto& id : {"channel", "stream"}) {
+        const auto& spec = catalog.plans.at(id).spec;
+        const auto& seed = spec.sites.front().seeds.front();
+        const auto& dependency = reader_for(seed.kind)->requires_service;
+        CHECK(!offers(seed.kind));
+        CHECK_EQ(std::string(recipe_capability_refusal(spec, service, false)), dependency.refusal);
+        CHECK_EQ(recipe_needs_worker(spec, service), std::string(id) == "channel");
+        service.set(dependency.capability, true);
+        CHECK(!recipe_capability_refusal(spec, service, true));
+        CHECK(!recipe_needs_worker(spec, service));
+    }
+    service.set("search_seeds", true);
+    const auto all = available_seed_kinds(service);
+    CHECK_EQ(all.size(), seed_kinds().size());
+    for (const auto& name : seed_kinds())
+        CHECK(std::count(all.begin(), all.end(), json::Value(name)) == 1);
+    auto docs = catalog.plans.at("monitor").spec;
+    docs.sites.resize(1);
+    const std::string digest(64, 'a');
+    docs.sites.front().document_config_sha256 = digest;
+    CHECK(recipe_needs_worker(docs, service));
+    service.set("read_document", true);
+    service.set("document_policy_digests", json::Array{std::string(64, 'b')});
+    CHECK(recipe_needs_worker(docs, service));
+    service.set("document_policy_digests", json::Array{digest});
+    CHECK(!recipe_needs_worker(docs, service));
+    const auto before = docs;
+    docs.record_source = "outlet_fetch";
+    docs.watch_id += ".other";
+    CHECK(!standing_revision_allowed(before, docs));
+}
+
 TEST(reader_matrix_preserves_mode_boundaries) {
     const std::set<std::string> replayable{"item", "list", "feed", "sitemap", "api", "records", "json"};
-    const std::set<std::string> dedicated{"artifact", "index", "search", "youtube_atom", "jetstream", "telegram",
-        "naver_section", "naver_search", "naver_rss", "ranked_html", "first_alert", "owner_post", "video_channel"};
+    const std::set<std::string> dedicated{"artifact",    "index",         "search",       "youtube_atom", "jetstream",
+                                          "telegram",    "naver_section", "naver_search", "naver_rss",    "ranked_html",
+                                          "first_alert", "owner_post",    "video_channel"};
     const auto raw = profiles::read(std::string(GHN_FIXTURES) + "/../../../examples/readers.toml");
     const auto catalog = profiles::compile(raw);
     std::map<std::string, std::set<std::string>> accepted, abilities;

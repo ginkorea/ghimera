@@ -605,10 +605,10 @@ struct Core {
             try { publishing->check_storage(); }
             catch (const std::exception&) { return error_line("publication_storage", "check the pinned volumes"); }
         }
-        if (private_collection.empty() && !opt.raw_store && spec.edition_sites() == EditionSites::mixed)
-            return error_line("mixed_pages_require_raw_store", "split the profile or approve originals for every site with --raw-store");
-        if (private_collection.empty() && !opt.raw_store && artifacts::needs_originals(spec))
-            return error_line("artifact_requires_raw_store", "approve full original delivery with --raw-store");
+        if (private_collection.empty()) {
+            if (const auto* reason = original_storage_refusal(spec, opt.raw_store))
+                return error_line(reason, "split the profile or approve full original delivery with --raw-store");
+        }
         if (private_collection.empty() && spec.wants_board_origin() && !opt.standing_board_origin())
             return error_line(compat::boards::origin_required, "the standing recipe requires protected BBS output");
         std::unique_lock<std::mutex> alone;
@@ -1129,12 +1129,7 @@ json::Value collection_capabilities(const Options& o, bool text_streams, const W
     capabilities.set("api", "ghimera.collection/1");
     capabilities.set("configurations", json::Array{"ghimera.watch/1", "ghimera.watch/2"});
     capabilities.set("modes", json::Array{"mission", "standing"});
-    json::Array seeds{"item", "feed", "list", "sitemap", "records", "index", "api", compat::video::atom,
-                      compat::posts::search, compat::posts::rss, compat::posts::section, "first_alert", "ranked_html", "owner_post", "video_channel"};
-    if (text_streams) seeds.emplace_back("jetstream");
     const bool mtproto = o.replay.empty() && worker && worker->supports(compat::mtproto::poll);
-    if (mtproto) seeds.emplace_back(compat::records::channel);
-    capabilities.set("seeds", std::move(seeds));
     capabilities.set("jetstream", text_streams);
     capabilities.set("jetstream_shards", text_streams);
     capabilities.set("jetstream_shared_preflight", text_streams);
@@ -1179,6 +1174,7 @@ json::Value collection_capabilities(const Options& o, bool text_streams, const W
     capabilities.set("render_html", renders);
     capabilities.set("dynamic", !o.browser.empty());
     capabilities.set("search_seeds", searches);
+    capabilities.set("seeds", available_seed_kinds(capabilities));
     capabilities.set("attended_browser", (!o.attended_browser.empty() && o.replay.empty()) || (worker && worker->supports("attended_page")));
     capabilities.set("tor", !o.tor_proxy.empty());
     for (const char* name : {"thread_recipes", "sessions", "explore", "read_linked", "keep", "crawl_delay", "json_feed",
@@ -1230,65 +1226,6 @@ json::Value collection_capabilities(const Options& o, bool text_streams, const W
     return capabilities;
 }
 
-struct RecipeRouteChecks {
-    json::Value seed_refusals = json::Value::array();
-    json::Value credential_refusals = json::Value::array();
-
-    bool ready() const { return seed_refusals.size() == 0 && credential_refusals.size() == 0; }
-};
-
-RecipeRouteChecks check_recipe_routes(const Spec& spec, const Decisions& decisions) {
-    RecipeRouteChecks result;
-    for (const auto& site : spec.sites) {
-        for (size_t i = 0; i < site.seeds.size(); ++i) {
-            const auto& seed = site.seeds[i];
-            auto refuse = [&](json::Value& refusals, const char* target, const std::string& reason) {
-                auto row = json::Value::object();
-                row.set("site_id", site.site_id);
-                row.set("seed", i + 1);
-                row.set("target", target);
-                row.set("reason", reason);
-                refusals.push(std::move(row));
-            };
-            auto check = [&](const std::string& url, const std::string& decision, const char* target, bool api) {
-                const auto gate = decisions.gate(spec.record_source, url_host(url), decision);
-                if (!gate.ok || (api && !gate.api_terms))
-                    refuse(result.seed_refusals, target, gate.ok ? "api_terms_required" : gate.code);
-            };
-            auto credential = [&](const std::string& binding, const char* target) {
-                if (!read_api_secret(binding)) refuse(result.credential_refusals, target, "api_credential_unavailable");
-            };
-            const bool credentialed_feed = site.first_alert && !site.first_alert->credential_env.empty();
-            check(seed.url, site.terms_decision, "seed", seed.api || seed.atproto_stream || seed.mtproto || credentialed_feed);
-            if (site.publisher_comments && site.publisher_comments->json) {
-                const auto& comments = *site.publisher_comments->json;
-                if ((i == 0 && !comments.host.empty()) || (comments.host.empty() && !comments.terms_decision.empty()))
-                    check(comments.host.empty() ? seed.url : "https://" + comments.host,
-                          comments.terms_decision.empty() ? site.terms_decision : comments.terms_decision,
-                          "publisher_comments", false);
-            }
-            if (seed.api) credential(seed.api->credential_env, "seed");
-            if (credentialed_feed) credential(site.first_alert->credential_env, "seed");
-            if (seed.atproto_stream)
-                check(seed.atproto_stream->profile_url, seed.atproto_stream->profile_terms_decision, "profile", true);
-            if (!seed.video_channel) continue;
-            const auto& atom = *seed.video_channel;
-            if (const auto& comments = atom.comments) {
-                check(comments->threads_url, comments->terms_decision, "comment_threads", true);
-                if (comments->reply_pages_per_visit > 0)
-                    check(comments->replies_url, comments->terms_decision, "comment_replies", true);
-                credential(comments->api.credential_env, "comments");
-            }
-            if (const auto& enrichment = atom.enrichment) {
-                check(enrichment->videos_url, enrichment->terms_decision, "videos", true);
-                check(enrichment->channels_url, enrichment->terms_decision, "channels", true);
-                credential(enrichment->api.credential_env, "enrichment");
-            }
-        }
-    }
-    return result;
-}
-
 json::Value saved_lead_refusals(const Spec& spec, const json::Value& run, const Decisions& decisions) {
     auto refused = json::Value::array();
     const auto* leads = run.find("leads");
@@ -1337,10 +1274,8 @@ const char* preflight_refusal(const Options& o, const Spec& spec, const json::Va
         std::find(o.watch_request_sources.begin(), o.watch_request_sources.end(), spec.record_source) ==
             o.watch_request_sources.end())
         return "watch_request_source_not_allowed";
-    if ((!mission || watch_request) && !o.raw_store && spec.edition_sites() == EditionSites::mixed)
-        return "mixed_pages_require_raw_store";
-    if ((!mission || watch_request) && !o.raw_store && artifacts::needs_originals(spec))
-        return "artifact_requires_raw_store";
+    if (!mission || watch_request)
+        if (const auto* reason = original_storage_refusal(spec, o.raw_store)) return reason;
     if ((!mission || watch_request) && spec.wants_board_origin() && !o.standing_board_origin())
         return compat::boards::origin_required;
     return delivery_only ? nullptr : recipe_capability_refusal(spec, capabilities, mission);

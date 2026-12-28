@@ -7,7 +7,7 @@
 #include <set>
 #include "profile_reader.hpp"
 #include "registry.hpp"
-#include "control.hpp"
+#include "recipe_policy.hpp"
 #include "record_json.hpp"
 #include "running_api.hpp"
 #include "rx.hpp"
