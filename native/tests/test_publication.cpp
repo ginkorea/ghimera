@@ -1,4 +1,5 @@
 #include "publication_manifest.hpp"
+#include "publication_codec.hpp"
 #include "publication_policy.hpp"
 #include "publication_queue.hpp"
 #include "publication_worker.hpp"
@@ -34,6 +35,49 @@ publication::Manifest sample_manifest() {
     return m;
 }
 }  // namespace
+
+TEST(publication_codec_restores_precise_original_records) {
+    using namespace publication;
+    const std::vector<RowGroup> input{
+        {sha256_hex("first"), 19, 2,
+         R"({"i":9007199254740993,"n":null,"x":[0,0,1],"at":"2013-03-02T12:15:18.123456789+05:45"})"
+         "\n"
+         R"({ "i":-9223372036854775808,"x":[],"y":-0.00,"z":1.234567890123456789e-77 })"
+         "\n"},
+        {sha256_hex("second"), 20, 2,
+         R"({"i":0,"n":"","x":[{"a":null},{},{}],"s":"Σ 서울"})"
+         "\n"
+         R"({"item_id":"port","version":9223372036854775807})"
+         "\n"}};
+    const auto bytes = input[0].jsonl.size() + input[1].jsonl.size();
+    for (const std::string codec : {"jsonl-zstd", "parquet-zstd", "invalid"}) {
+        if (!archive_supported(codec)) {
+            CHECK_THROWS(encode_rows(codec, input));
+            continue;
+        }
+        const auto data = encode_rows(codec, input);
+        if (codec == "parquet-zstd") CHECK(data.starts_with("PAR1") && data.ends_with("PAR1"));
+        auto copy = input;
+        for (auto& group : copy)
+            group.jsonl.clear();
+        decode_rows(codec, data, bytes, copy);
+        CHECK(input == copy);
+        CHECK_THROWS(decode_rows(codec, data + "x", bytes, copy));
+        CHECK_THROWS(decode_rows(codec, data.substr(0, data.size() - 1), bytes, copy));
+        CHECK_THROWS(decode_rows(codec, data, bytes - 1, copy));
+        CHECK_THROWS(decode_rows(codec, data, archive_max_bytes + 1, copy));
+        copy = input;
+        if (codec == "parquet-zstd") {
+            std::swap(copy.front().delivery, copy.back().delivery);
+            CHECK_THROWS(decode_rows(codec, data, bytes, copy));
+        }
+        copy[0].rows = archive_max_rows;
+        CHECK_THROWS(encode_rows(codec, copy));
+        copy = input;
+        copy.back().jsonl.pop_back();
+        CHECK_THROWS(encode_rows(codec, copy));
+    }
+}
 
 TEST(publication_manifest_binds_producer_approval_and_content) {
     auto m = sample_manifest();
