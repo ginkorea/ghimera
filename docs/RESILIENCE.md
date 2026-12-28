@@ -1122,6 +1122,32 @@ telemetry. Host-wide readings include concurrent work.
 Use the [full workflow](PRODUCTION.md#qualification) for the regression,
 installation, upgrade, failure injection and sanitizer gates.
 
+## Compare mixed writes
+
+With `TMPDIR` on the trial volume, use the same frozen replay inputs and
+alternate execution order for each pair. The first command measures a
+short, mixed workload. The next two isolate a pinned SQLite reader and
+monitoring overhead. The final command attributes syscall bytes and sync
+time under tracing. Keep traced durations separate from throughput.
+
+```sh
+python scripts/benchmark_writes.py "$new" --against "$old" --pairs 3 --cycles 8
+python scripts/benchmark_writes.py "$new" --against "$old" --slow-reader
+python scripts/benchmark_writes.py "$new" --against "$old" --monitor
+python scripts/benchmark_writes.py "$new" --against "$old" --tracer "$(command -v strace)"
+```
+
+Each arm starts with new state. The reference uses plain storage. The
+candidate uses gzip for its journal and outbox. Both retain plain sealed
+results. Each cycle adds one watch edition, six private missions and one
+retired study. The driver checks every URL, source digest and observation
+count against the generator, then checks the archives and pending queue
+offline. It records separate startup, steady and final drain counters.
+For the native-only static fixture add `--native-only` to both arms by
+passing it once to the paired command. Repeat on tmpfs as a control.
+Neither this burst nor the larger fixed-rate run replaces the scheduled
+four-hour comparison.
+
 ## Compare equal four-hour windows
 
 For the Milestone 13 engineering trial use a separate, unchanged checkout

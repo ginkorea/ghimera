@@ -19,6 +19,7 @@ from control_delegation import read_items
 from control_resilience import fenced, maintenance
 from portable_research import native_service
 from sustained import install, research_fixture, start_watch, wait_until, wave
+from verify_sustained_inventory import expected, sha
 
 LINE = re.compile(
     r"^([0-9.]+) (\w+)\((\d+)<(.*?)>(?:\(deleted\))?[,)].*\s=\s+([0-9]+) <([0-9.]+)>$"
@@ -127,6 +128,25 @@ def trace_command(root, tracer, binary):
     return str(path)
 
 
+def verify_editions(watches, missions, cycles):
+    """Check each submitted page, including repeated observations in separate jobs."""
+    plain = "https://one.test/plain"
+    originals = expected(0)
+    watch = collections.Counter(key for key in originals if key[0].startswith("https://one.test/"))
+    private = collections.Counter({key: 2 * cycles for key in originals if key[0] != plain})
+    for i in range(cycles):
+        key = plain, sha(f"<article>Notice {i}</article>".encode())
+        watch[key] += 1
+        private[key] += 2
+
+    def observed(rows):
+        return collections.Counter((row["url"], row["watch"]["body_sha256"]) for row in rows)
+
+    assert observed(watches) == watch and observed(missions) == private, "unexpected mixed evidence"
+    versions = sorted(watch.keys() | private.keys())
+    return len(versions), sha(json.dumps(versions).encode())
+
+
 def measure(binary, cycles, tracer, slow_reader=False, monitor=False, native_only=False):
     with tempfile.TemporaryDirectory(dir="/tmp") as work:
         command = trace_command(Path(work), tracer, binary) if tracer else binary
@@ -200,7 +220,7 @@ def measure(binary, cycles, tracer, slow_reader=False, monitor=False, native_onl
                 assert len(rows) == 2
                 missions.extend(rows)
             assert len(missions) == 12 * cycles
-            versions = {(row["url"], row["watch"]["body_sha256"]) for row in watches + missions}
+            versions, inventory = verify_editions(watches, missions, cycles)
             with fenced(f) as installation:
                 report = maintenance(binary, "bundle", "audit", installation)
                 assert report["checked_research_archives"] == cycles
@@ -224,7 +244,8 @@ def measure(binary, cycles, tracer, slow_reader=False, monitor=False, native_onl
                 watches=len(watches),
                 private=len(missions),
                 studies=cycles,
-                versions=len(versions),
+                versions=versions,
+                inventory_sha256=inventory,
                 startup=before,
                 steady={k: after[k] - v for k, v in before.items()},
                 drain={k: final[k] - v for k, v in after.items()},
@@ -248,6 +269,29 @@ def bounded(binary, count, tracer):
         return data
 
 
+def paired(args):
+    """Alternate order so concurrent load affects both builds throughout a comparison."""
+    binaries = {"reference": args.against.resolve(), "candidate": args.binary.resolve()}
+    for key in ("GHIMERA_STATE_PAGE_BYTES", "GHIMERA_RESULT_STORAGE"):
+        os.environ.pop(key, None)
+    for index in range(args.pairs):
+        rows = []
+        for role in reversed(binaries) if index % 2 else binaries:
+            codec = "plain" if role == "reference" else "gzip"
+            os.environ.update(GHIMERA_JOURNAL_STORAGE=codec, GHIMERA_OUTBOX_STORAGE=codec)
+            sample = measure(
+                binaries[role],
+                args.cycles,
+                args.tracer,
+                args.slow_reader,
+                args.monitor,
+                args.native_only,
+            )
+            rows.append(dict(role=role, journal_and_outbox=codec, **sample))
+        assert rows[0]["inventory_sha256"] == rows[1]["inventory_sha256"]
+        print(json.dumps(dict(pair=index + 1, samples=rows), allow_nan=False), flush=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
@@ -257,7 +301,19 @@ if __name__ == "__main__":
     parser.add_argument("--monitor", action="store_true")
     parser.add_argument("--native-only", action="store_true")
     parser.add_argument("--bounded", type=int)
+    parser.add_argument("--against", type=Path, help="run alternating plain and gzip mixed trials")
+    parser.add_argument("--pairs", type=int, help="repetitions with --against (default 3)")
     args = parser.parse_args()
+    if not __debug__ or args.cycles < 1 or (args.bounded is not None and args.bounded < 1):
+        parser.error("enable assertions and use positive counts")
+    if args.pairs is not None and (not args.against or args.pairs < 1):
+        parser.error("use a positive --pairs value with --against")
+    if args.against:
+        if args.bounded:
+            parser.error("--against uses mixed work")
+        args.pairs = args.pairs or 3
+        paired(args)
+        raise SystemExit
     if args.bounded:
         if args.native_only:
             parser.error("--native-only applies to mixed measurement")
