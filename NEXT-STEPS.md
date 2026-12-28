@@ -19,9 +19,10 @@ More rules:
 
 ## Collection coverage
 
-Follow the [collection roadmap](docs/COLLECTION-COVERAGE-PLAN.md)
-and the [Milestone 13 goal](docs/MILESTONE-13-GOAL.md). Share acquisition
-across standing watches, bounded collection missions and research missions.
+Follow the [collection roadmap](docs/COLLECTION-COVERAGE-PLAN.md) and
+its [next qualification priorities](docs/COLLECTION-COVERAGE-PLAN.md#milestone-14--qualify-sustained-delivery-on-deployment-hardware).
+Share acquisition across standing watches, bounded collection missions
+and research missions.
 
 Keep new work focused on collecting and preserving source evidence.
 For media, collect the original and any published captions or transcripts.
@@ -57,24 +58,26 @@ The [Milestone 12 assessment](docs/MILESTONE-12.md) records measured
 limits, four-hour results, daily projections and hardware status. Use the
 [resilience runbook](docs/RESILIENCE.md) for research slot turnover,
 uncertain delivery, verified multi-store backups and safe reclamation.
-The [Milestone 13 proposal](docs/COLLECTION-COVERAGE-PLAN.md#milestone-13--collect-efficiently-and-deliver-portable-evidence)
-prioritizes complete, portable evidence delivery from independent collectors.
-Use the existing installation as a compatibility baseline. Provide native
-background delivery and [prove the standard deployment without Python](docs/MILESTONE-13-GOAL.md#prove-operation-without-python)
-while preserving Python functionality. Under pressure, deliver more distinct
-versions by the same deadline at equal resource limits.
-The receiving system must be able to verify approved deliveries with the
-collectors offline and their SQLite files unavailable. Database design and
-enrichment belong to the receiving platform. Measure verified versions per
-hour and per GB written. Keep the [Milestone 12 hardware requirements](docs/MILESTONE-12-GOAL.md)
-open until the physical trials pass.
+The [Milestone 13 assessment](docs/MILESTONE-13.md) covers native
+background delivery, mixed migration and a standard installation verified
+without Python. Use the [portable evidence contract](docs/PORTABLE-EVIDENCE.md)
+and [publication guide](docs/PUBLICATION.md) for independent producers.
+A receiving system can verify approved batches offline without collector
+SQLite files. Database design and enrichment belong to that platform.
+
+The [Milestone 14 priorities](docs/COLLECTION-COVERAGE-PLAN.md#milestone-14--qualify-sustained-delivery-on-deployment-hardware)
+carry forward storage write costs, changing editions under pressure,
+long-term capacity, interoperability and deployment qualification.
+Use [short estimates](docs/RESILIENCE.md#estimate-writes-from-a-short-run)
+for engineering comparisons. Keep deployment approval open until the
+physical recovery and endurance requirements pass.
 
 ## What is here
 
 | Part | Where | State |
 |---|---|---|
 | Python library and commands | `src/ghimera/`, 246 files | complete: all 192 capabilities |
-| C++ collector | `native/`, about 70,000 lines | 191 of the 192 with optional native libraries, 1 partial (A15) |
+| C++ collector | `native/src/` | 191 of the 192 with optional native libraries, 1 partial (A15) |
 | Tests | `tests/` (Python), `native/tests/` (C++, and Python scripts that drive it) | see [verification](#verification) |
 | Docs | `docs/`; for the C++ start with [NATIVE.md](docs/NATIVE.md) | |
 
@@ -313,7 +316,7 @@ Every step has the same check: the same input gives the same items, saved state 
 7. **Streams** and `mtproto_channels`.
 8. **Pages,** the largest and busiest, last. `publisher_articles` stops being a mode.
 9. **The new config format,** with a converter from `/1` and `/2`. A converter for names that only a deployment uses belongs to that deployment.
-10. **The remaining Python-only capabilities in C++:** see [FINISHING.md](docs/FINISHING.md). The Python stays.
+10. **Native coverage.** Keep all Python compatibility paths. See [FINISHING.md](docs/FINISHING.md) and the [A15 boundary](CHALLANGE-HANDOFF.md).
 
 The redesign is done when `grep -rnE 'record_source *(==|!=)' native/src` finds nothing, and adding a site of a known type takes a config and no code.
 
@@ -329,9 +332,9 @@ IDs, paths and named native cases. The full native workflow also verifies that m
 passed. See the [qualification procedure](docs/PRODUCTION.md#qualification) for the packaged
 service, endurance tests, recovery, regression budgets and sanitizers. The
 [Milestone 6 assessment](docs/MILESTONE-6.md) explains the optional native integrations.
-The [Milestone 12 baseline](docs/MILESTONE-12-BASELINE.md) pins the previous build.
-Use the [current qualification results](docs/MILESTONE-12-RESULTS.json) for the
-tested binaries and inventories. Read physical duration separately from accelerated trials.
+The [Milestone 12 reference](docs/MILESTONE-12-RESULTS.json) and
+[Milestone 13 measurements](docs/MILESTONE-13-RESULTS.json) pin the tested
+binaries and inventories. Read measured durations separately from projections.
 
 ## The 192 capabilities
 

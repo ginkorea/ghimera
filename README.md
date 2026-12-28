@@ -21,7 +21,8 @@ inference libraries. A15 retains Python gateway recovery. See
 [remaining gaps](docs/FINISHING.md).
 
 **Release 0.6.0.** This version is in preparation. No tag or wheel has been published.
-See the [changelog](CHANGELOG.md).
+See the [changelog](CHANGELOG.md) and the [Milestone 13 engineering assessment](docs/MILESTONE-13.md)
+for measured capacity, projected writes and remaining deployment checks.
 
 The native collector combines [readers and abilities](docs/READERS.md) in reusable
 [site definitions and execution profiles](docs/PROFILES.md). Standing observations
