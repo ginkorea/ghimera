@@ -1,0 +1,35 @@
+{
+  "schema": "ghimera.emulated-window/1",
+  "baseline": "portable.json#baseline",
+  "revision": "fbbbebf492992715a0a33f92ddf919b5331ffb81",
+  "tree": "ff9216b397c6d1a7400fe31d092ad84690e8264d",
+  "files": {
+    "scripts/profile_sustained.py": "8c6363aa7a39912280c91937d6b1f3769d0d307731115651626343ca29badae1",
+    "scripts/sustained.py": "f3ef5faecb518def571ac88b68d856ee5215e0388054322714b4342884bf1cb4",
+    "scripts/sustained_report.py": "bc15b2740aed557ac5f0fab6ca3e8e88b350d9d22074ae0466f1310ea8b0927a"
+  },
+  "profile": "pi5-class",
+  "emulated": true,
+  "vcpus": 4,
+  "memory_mib": 8192,
+  "system": "ext4",
+  "data": "ext4",
+  "interval": 1,
+  "storage_interval": 1800,
+  "phase_seconds": 58.62,
+  "pilot_seconds": 180,
+  "pilot_storage_interval": 60,
+  "roles": {
+    "before": {},
+    "after": {"GHIMERA_JOURNAL_STORAGE": "gzip", "GHIMERA_OUTBOX_STORAGE": "gzip"}
+  },
+  "requirements": {
+    "faults": true,
+    "final_audit": true,
+    "equal_work_for_comparison": true,
+    "independent_inventory": true,
+    "system_device_write_bytes": 0,
+    "pilot_qualifies": false,
+    "qualifies_physical_hardware": false
+  }
+}
