@@ -1,0 +1,10 @@
+{
+  "video": "youtube",
+  "stream": "bluesky",
+  "channels": "telegram",
+  "posts": "naver",
+  "video_file": "youtube.",
+  "video_export": "ghimera.youtube-state-export/1",
+  "stream_export": "ghimera.bluesky-state-export/1",
+  "channel_export": "ghimera.telegram-state-export/1"
+}

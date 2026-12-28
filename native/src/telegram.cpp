@@ -31,7 +31,7 @@ std::string legacy_digest(json::Value stable) {
 }
 
 std::string handoff_scope(const Spec& spec) {
-    if (spec.record_source != "telegram" || spec.sites.size() != 1 || spec.sites.front().seeds.size() != 1 ||
+    if (spec.output().extension != RecordExtension::channel_session || spec.sites.size() != 1 || spec.sites.front().seeds.size() != 1 ||
         !spec.sites.front().seeds.front().telegram)
         throw std::invalid_argument("Telegram handoff requires a dedicated Telegram watch");
     const auto& site = spec.sites.front();

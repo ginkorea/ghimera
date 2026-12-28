@@ -72,7 +72,7 @@ struct Cutover {
 
 Cutover prepare_recipe(const Spec& spec) {
     Cutover result;
-    if (spec.record_source != "youtube") throw std::invalid_argument("import requires a YouTube recipe");
+    if (spec.output().extension != RecordExtension::channel_feed) throw std::invalid_argument("import requires a YouTube recipe");
     for (const auto& site : spec.sites) {
         for (const auto& seed : site.seeds) {
             if (!seed.youtube_atom) continue;

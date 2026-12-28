@@ -152,7 +152,7 @@ json::Value import_naver_state(const Spec& spec, const std::string& database, co
     std::map<std::string, const NaverRecipe*> routes;
     for (const auto& site : spec.sites)
         if (site.naver) routes.emplace(site.naver->kind, &*site.naver);
-    need(spec.record_source == "naver" && !routes.empty(), "Naver handoff requires a native Naver recipe");
+    need(spec.output().extension == RecordExtension::owner_posts && !routes.empty(), "Naver handoff requires a native Naver recipe");
     const auto snapshot = json::parse(writer);
     need(snapshot.str("schema") == format_name("external-collector-state/1"), "invalid Naver writer checkpoint schema");
     const auto day = snapshot.str("day");

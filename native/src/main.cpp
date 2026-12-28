@@ -95,7 +95,6 @@
 #include "attended.hpp"
 #include "gateway.hpp"
 #include "bluesky.hpp"
-#include "bluesky_state.hpp"
 #include "control.hpp"
 #include "credentials.hpp"
 #include "dates.hpp"
@@ -114,13 +113,10 @@
 #include "pace.hpp"
 #include "pages.hpp"
 #include "policy.hpp"
-#include "publisher_state.hpp"
 #include "records_command.hpp"
 #include "run_log.hpp"
 #include "question.hpp"
-#include "naver_import.hpp"
 #include "first_alert.hpp"
-#include "first_alert_state.hpp"
 #include "golive.hpp"
 #include "profiles.hpp"
 #include "collector_lease.hpp"
@@ -144,6 +140,7 @@
 #include "spec.hpp"
 #include "standing.hpp"
 #include "state.hpp"
+#include "state_handoff.hpp"
 #include "store_command.hpp"
 #include "telegram.hpp"
 #include "try.hpp"
@@ -151,7 +148,6 @@
 #include "util.hpp"
 #include "watch_files.hpp"
 #include "worker.hpp"
-#include "youtube_import.hpp"
 #include "names.hpp"
 
 using namespace ghn;
@@ -389,260 +385,6 @@ json::Value rss_line() {
     r.set("cpu_user_s", static_cast<double>(ru.ru_utime.tv_sec) + ru.ru_utime.tv_usec / 1e6);
     r.set("cpu_system_s", static_cast<double>(ru.ru_stime.tv_sec) + ru.ru_stime.tv_usec / 1e6);
     return r;
-}
-
-int cmd_youtube_handoff(int argc, char** argv, bool exporting) {
-    std::string directory, writer, output;
-    bool dry_run = false;
-    std::vector<std::string> inputs;
-    for (int i = 2; i < argc; ++i) {
-        const std::string arg = argv[i];
-        if (arg == "--dry-run" && !exporting) dry_run = true;
-        else if (arg == "--state" || arg == "--writer") {
-            if (++i >= argc) throw std::invalid_argument(arg + " needs a value");
-            (arg == "--state" ? directory : writer) = argv[i];
-        } else if (arg == "--out" && exporting) {
-            if (++i >= argc) throw std::invalid_argument("--out needs a directory");
-            output = argv[i];
-        } else if (starts_with(arg, "--")) throw std::invalid_argument("unknown YouTube import option");
-        else inputs.push_back(arg);
-    }
-    if (inputs.size() < 3 || inputs.size() > 4 || writer.empty() || (directory.empty() && !dry_run) ||
-        (exporting && output.empty()))
-        throw std::invalid_argument(exporting ?
-            "usage: export-youtube-state --writer NAME --state DIR --out NEW_DIR RECIPE VIDEO_STATE QUOTA_STATE [COMMENT_STATE]" :
-            "usage: import-youtube-state --writer NAME (--state DIR | --dry-run) RECIPE VIDEO_STATE QUOTA_STATE [COMMENT_STATE]");
-    const auto spec = load_spec_file(inputs[0]);
-    const auto videos = read_file(inputs[1]);
-    const auto quota = read_file(inputs[2]);
-    const auto comments = inputs.size() == 4 ? read_file(inputs[3]) : "";
-    if (inputs.size() == 4 && comments.empty()) throw std::invalid_argument("empty YouTube comment state file");
-    const auto now = now_seconds();
-    if (dry_run) {
-        emit(import_youtube_state(spec, writer, videos, comments, quota, nullptr, now));
-        return 0;
-    }
-    CollectorLease lease;
-    lease.acquire(directory, !exporting);
-    State state(directory, false, exporting);
-    if (!exporting) {
-        emit(import_youtube_state(spec, writer, videos, comments, quota, &state, now));
-        return 0;
-    }
-    auto packet = export_youtube_state(spec, writer, videos, comments, quota, state, now);
-    if (::mkdir(output.c_str(), 0700) != 0) throw std::runtime_error("cannot create new YouTube rollback directory");
-    auto files = json::Value::object();
-    auto write = [&](const std::string& suffix, const json::Value& value) {
-        const auto name = "youtube." + writer + suffix + ".json";
-        const auto bytes = json::dump(value) + "\n";
-        if (!create_exclusive(output + "/" + name, bytes)) throw std::runtime_error("YouTube rollback file already exists");
-        files.set(name, sha256_hex(bytes));
-    };
-    write(".state", packet.videos);
-    write("-comments.state", packet.comments);
-    write(".quota", packet.quota);
-    auto receipt = json::Value::object();
-    receipt.set("schema", "ghimera.youtube-state-export/1");
-    receipt.set("files", std::move(files));
-    if (!create_exclusive(output + "/receipt.json", json::dump(receipt) + "\n"))
-        throw std::runtime_error("YouTube rollback receipt already exists");
-    emit(receipt);
-    return 0;
-}
-
-int cmd_bluesky_handoff(int argc, char** argv, bool exporting) {
-    std::string directory, output, shard;
-    bool dry_run = false;
-    std::vector<std::string> inputs;
-    for (int i = 2; i < argc; ++i) {
-        const std::string arg = argv[i];
-        if (arg == "--dry-run" && !exporting) dry_run = true;
-        else if (arg == "--state" || arg == "--shard" || (arg == "--out" && exporting)) {
-            if (++i >= argc) throw std::invalid_argument(arg + " needs a value");
-            if (arg == "--state") directory = argv[i];
-            else if (arg == "--shard") shard = argv[i];
-            else output = argv[i];
-        } else if (starts_with(arg, "--")) throw std::invalid_argument("unknown Bluesky handoff option");
-        else inputs.push_back(arg);
-    }
-    if (inputs.size() != 2 || (!dry_run && directory.empty()) || (exporting && output.empty()))
-        throw std::invalid_argument(exporting ?
-            "usage: export-bluesky-state --state DIR --out NEW_FILE [--shard SITE] RECIPE ORIGINAL_SNAPSHOT" :
-            "usage: import-bluesky-state (--state DIR | --dry-run) [--shard SITE] RECIPE SNAPSHOT");
-    const auto spec = load_spec_file(inputs[0]);
-    const auto snapshot = read_file(inputs[1]);
-    const auto now = now_seconds();
-    if (dry_run) {
-        emit(import_bluesky_state(spec, snapshot, nullptr, now, shard));
-        return 0;
-    }
-    CollectorLease lease;
-    lease.acquire(directory, !exporting);
-    State state(directory, false, exporting);
-    if (!exporting) {
-        emit(import_bluesky_state(spec, snapshot, &state, now, shard));
-        return 0;
-    }
-    const auto bytes = json::dump(export_bluesky_state(spec, snapshot, state, now, shard)) + "\n";
-    if (!create_exclusive(output, bytes, 0600)) throw std::runtime_error("Bluesky rollback file already exists");
-    auto receipt = json::Value::object();
-    receipt.set("schema", "ghimera.bluesky-state-export/1");
-    receipt.set("watch_id", spec.watch_id);
-    if (!shard.empty()) receipt.set("site_id", shard);
-    receipt.set("sha256", sha256_hex(bytes));
-    emit(receipt);
-    return 0;
-}
-
-int cmd_telegram_handoff(int argc, char** argv, bool exporting) {
-    std::string directory, output;
-    bool dry_run = false;
-    std::vector<std::string> inputs;
-    for (int i = 2; i < argc; ++i) {
-        const std::string arg = argv[i];
-        if (arg == "--dry-run" && !exporting) dry_run = true;
-        else if (arg == "--state" || (arg == "--out" && exporting)) {
-            if (++i >= argc) throw std::invalid_argument(arg + " needs a value");
-            (arg == "--state" ? directory : output) = argv[i];
-        } else if (starts_with(arg, "--")) throw std::invalid_argument("unknown Telegram handoff option");
-        else inputs.push_back(arg);
-    }
-    if (inputs.size() != 2 || (!dry_run && directory.empty()) || (exporting && output.empty()))
-        throw std::invalid_argument(exporting ?
-            "usage: export-telegram-state --state DIR --out NEW_FILE RECIPE ORIGINAL_SNAPSHOT" :
-            "usage: import-telegram-state (--state DIR | --dry-run) RECIPE SNAPSHOT");
-    const auto spec = load_spec_file(inputs[0]);
-    const auto snapshot = read_file(inputs[1]);
-    const auto now = now_seconds();
-    if (dry_run) {
-        emit(import_telegram_state(spec, snapshot, nullptr, now));
-        return 0;
-    }
-    CollectorLease lease;
-    lease.acquire(directory, !exporting);
-    State state(directory, false, exporting);
-    if (!exporting) {
-        emit(import_telegram_state(spec, snapshot, &state, now));
-        return 0;
-    }
-    const auto bytes = json::dump(export_telegram_state(spec, snapshot, state, now)) + "\n";
-    if (!create_exclusive(output, bytes, 0600)) throw std::runtime_error("Telegram rollback file already exists");
-    auto receipt = json::Value::object();
-    receipt.set("schema", "ghimera.telegram-state-export/1");
-    receipt.set("watch_id", spec.watch_id);
-    receipt.set("sha256", sha256_hex(bytes));
-    emit(receipt);
-    return 0;
-}
-
-int cmd_publisher_handoff(int argc, char** argv, bool exporting) {
-    std::string directory, output;
-    bool dry_run = false;
-    std::vector<std::string> inputs;
-    for (int i = 2; i < argc; ++i) {
-        const std::string arg = argv[i];
-        if (arg == "--dry-run" && !exporting) dry_run = true;
-        else if (arg == "--state" || (arg == "--out" && exporting)) {
-            if (++i >= argc) throw std::invalid_argument(arg + " needs a value");
-            (arg == "--state" ? directory : output) = argv[i];
-        } else if (starts_with(arg, "--")) throw std::invalid_argument("unknown publisher handoff option");
-        else inputs.push_back(arg);
-    }
-    if (inputs.size() < 2 || (!dry_run && directory.empty()) || (exporting && output.empty()))
-        throw std::invalid_argument(exporting ? "usage: export-publisher-state --state DIR --out NEW_FILE ORIGINAL_SNAPSHOT RECIPE..." :
-                                    "usage: import-publisher-state (--state DIR | --dry-run) SNAPSHOT RECIPE...");
-    auto snapshot = read_file(inputs.front());
-    std::vector<Spec> recipes;
-    for (size_t i = 1; i < inputs.size(); ++i) recipes.push_back(load_spec_file(inputs[i]));
-    const auto now = now_seconds();
-    if (dry_run) {
-        emit(import_publisher_state(recipes, snapshot, nullptr, now));
-        return 0;
-    }
-    CollectorLease lease;
-    lease.acquire(directory, !exporting);
-    State state(directory, false, exporting);
-    if (!exporting) {
-        emit(import_publisher_state(recipes, snapshot, &state, now));
-        return 0;
-    }
-    const auto bytes = json::dump(export_publisher_state(recipes, snapshot, state, now)) + "\n";
-    if (!create_exclusive(output, bytes, 0600)) throw std::runtime_error("publisher rollback file already exists");
-    auto receipt = json::Value::object();
-    receipt.set("schema", "ghimera.publisher-state-export/1");
-    receipt.set("source", recipes.front().record_source);
-    receipt.set("sha256", sha256_hex(bytes));
-    emit(receipt);
-    return 0;
-}
-
-int cmd_naver_handoff(int argc, char** argv, bool exporting) {
-    std::string directory, output;
-    bool dry_run = false;
-    std::vector<std::string> inputs;
-    for (int i = 2; i < argc; ++i) {
-        const std::string arg = argv[i];
-        if (arg == "--dry-run" && !exporting) dry_run = true;
-        else if (arg == "--state" || (exporting && arg == "--out")) {
-            if (++i >= argc) throw std::invalid_argument(arg + " needs a value");
-            (arg == "--state" ? directory : output) = argv[i];
-        } else if (starts_with(arg, "--")) throw std::invalid_argument("unknown Naver handoff option");
-        else inputs.push_back(arg);
-    }
-    if (inputs.size() != 3 || (!dry_run && directory.empty()) || (exporting && output.empty()))
-        throw std::invalid_argument(exporting ? "usage: export-naver-state --state DIR --out NEW_DIR RECIPE SQLITE_SNAPSHOT WRITER_SNAPSHOT" :
-                                    "usage: import-naver-state (--state DIR | --dry-run) RECIPE SQLITE_SNAPSHOT WRITER_SNAPSHOT");
-    const auto recipe = load_spec_file(inputs[0]);
-    const auto writer = read_file(inputs[2]);
-    if (dry_run) {
-        emit(import_naver_state(recipe, inputs[1], writer, nullptr, now_seconds()));
-    } else {
-        CollectorLease lease;
-        lease.acquire(directory, !exporting);
-        State state(directory, false, exporting);
-        if (exporting) emit(export_naver_state(recipe, inputs[1], writer, state, directory, output, now_seconds()));
-        else emit(import_naver_state(recipe, inputs[1], writer, &state, now_seconds()));
-    }
-    return 0;
-}
-
-int cmd_first_alert_handoff(int argc, char** argv, bool exporting) {
-    std::string directory, output;
-    bool dry_run = false;
-    std::vector<std::string> inputs;
-    for (int i = 2; i < argc; ++i) {
-        const std::string arg = argv[i];
-        if (arg == "--dry-run" && !exporting) dry_run = true;
-        else if (arg == "--state" || (exporting && arg == "--out")) {
-            if (++i >= argc) throw std::invalid_argument(arg + " needs a value");
-            (arg == "--state" ? directory : output) = argv[i];
-        } else if (starts_with(arg, "--")) throw std::invalid_argument("unknown First Alert handoff option");
-        else inputs.push_back(arg);
-    }
-    if (inputs.size() != 2 || (!dry_run && directory.empty()) || (exporting && output.empty()))
-        throw std::invalid_argument(exporting ? "usage: export-first-alert-state --state DIR --out NEW_FILE RECIPE SNAPSHOT" :
-                                    "usage: import-first-alert-state (--state DIR | --dry-run) RECIPE SNAPSHOT");
-    const auto spec = load_spec_file(inputs[0]);
-    const auto snapshot = read_file(inputs[1]);
-    if (dry_run) {
-        emit(import_first_alert_state(spec, snapshot, nullptr, now_seconds()));
-        return 0;
-    }
-    CollectorLease lease;
-    lease.acquire(directory, !exporting);
-    State state(directory, false, exporting);
-    if (!exporting) {
-        emit(import_first_alert_state(spec, snapshot, &state, now_seconds()));
-        return 0;
-    }
-    const auto bytes = json::dump(export_first_alert_state(spec, snapshot, state, now_seconds())) + "\n";
-    if (!create_exclusive(output, bytes, 0600)) throw std::runtime_error("First Alert rollback file already exists");
-    auto receipt = json::Value::object();
-    receipt.set("schema", "ghimera.first-alert-state-export/1");
-    receipt.set("watch_id", spec.watch_id);
-    receipt.set("sha256", sha256_hex(bytes));
-    emit(receipt);
-    return 0;
 }
 
 struct Core {
@@ -2153,8 +1895,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (argc < 2) {
-        std::cerr << "usage: ghimera-native maintenance|profiles|check|try|golive|question|research|preflight|run|serve|request|api|publish|delivery|gateway-status|document|selectors|copies|refusals|store|run-log|originals|source-versions|model-calls|probe|graph|import-youtube-state|export-youtube-state"
-                     "|import-bluesky-state|export-bluesky-state|import-telegram-state|export-telegram-state|version ...\n";
+        std::cerr << "usage: ghimera-native maintenance|profiles|check|try|golive|question|research|preflight|run|serve|request|api|publish|delivery|gateway-status|document|selectors|copies|refusals|store|run-log|originals|source-versions|model-calls|probe|graph|import-FORMAT-state|export-FORMAT-state|version ...\n";
         return 2;
     }
     std::string cmd = argv[1];
@@ -2204,16 +1945,10 @@ int main(int argc, char** argv) {
             if (cmd == "request") return cmd_request(std::move(options));
             return cmd_api(options);
         }
-        if (cmd == "import-youtube-state" || cmd == "export-youtube-state") return cmd_youtube_handoff(argc, argv, cmd == "export-youtube-state");
-        if (cmd == "import-bluesky-state" || cmd == "export-bluesky-state") return cmd_bluesky_handoff(argc, argv, cmd == "export-bluesky-state");
-        if (cmd == "import-telegram-state" || cmd == "export-telegram-state")
-            return cmd_telegram_handoff(argc, argv, cmd == "export-telegram-state");
-        if (cmd == "import-publisher-state" || cmd == "export-publisher-state")
-            return cmd_publisher_handoff(argc, argv, cmd == "export-publisher-state");
-        if (cmd == "import-naver-state" || cmd == "export-naver-state")
-            return cmd_naver_handoff(argc, argv, cmd == "export-naver-state");
-        if (cmd == "import-first-alert-state" || cmd == "export-first-alert-state")
-            return cmd_first_alert_handoff(argc, argv, cmd == "export-first-alert-state");
+        if (auto receipt = state_handoff(cmd, {argv + 2, argv + argc})) {
+            emit(*receipt);
+            return 0;
+        }
         if (cmd == "publish") {
             signal(SIGTERM, on_signal);
             signal(SIGINT, on_signal);

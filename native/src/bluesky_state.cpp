@@ -15,7 +15,7 @@ namespace {
 std::string writer_schema() { return format_name("external-collector-state/1"); }
 
 const Site& migration_site(const Spec& spec, const std::string& shard) {
-    if (spec.record_source != "bluesky") throw std::invalid_argument("handoff requires a Bluesky recipe");
+    if (spec.output().extension != RecordExtension::change_stream) throw std::invalid_argument("handoff requires a Bluesky recipe");
     if (shard.empty() && spec.sites.size() != 1)
         throw std::invalid_argument("select a Bluesky site with --shard");
     for (const auto& site : spec.sites) {
