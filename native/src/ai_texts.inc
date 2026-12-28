@@ -69,7 +69,7 @@ constexpr const char* kAiSources[][2] = {
     {"model_client.py", "22f644ff92b45311c63689e9f40d1db2b1af218fd907dbb40ea16e2ab2c21f78"},
     {"model_types.py", "234166ce7edc4cfd0854877eca5c3d5b9c5a7588ea44a6eab52fcc3384eb9741"},
     {"models.py", "008614ec836d397ffda26fb349c1be7b9397351b5d68f6d71758510db5f7c143"},
-    {"research_types.py", "1e5abc6750eceef44054d0a03522c178608967656df4d58d03f8d6a83bdd3b01"},
+    {"research_types.py", "78815f897b02bdb9f1e0fd218dc0121c58050f535890512683b57e9463617611"},
     {"semantic_batching.py", "8536388e5ead054edd87453c6f20f00c754b8e0aaafbf4bd0d71823107b5d4a4"},
     {"semantic_quotes.py", "6b7d9f135115ec05547dddca2692d2332eb3568011fdfdc803bb743571ed60ae"},
     {"semantic_types.py", "f54bbdb7bca9a0f564a2474a1bec5896da08aae6fa3def806a77012db2198a20"},
