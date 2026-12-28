@@ -16,7 +16,18 @@ for name in $(compgen -e | grep -E '(^|_)(TOKEN|SECRET|PASSWORD|API_KEY)$' || tr
 done
 mkdir -p "$build"
 "$python" scripts/capabilities.py > "$build/capabilities.json"
-cmake -S native -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DPython3_EXECUTABLE="$python"
+fixture_options=()
+if [[ -n ${GHIMERA_TEST_PDFIUM:-} ]]; then
+    fixture_options+=("-DGHN_TEST_PDFIUM:FILEPATH=$GHIMERA_TEST_PDFIUM")
+fi
+cmake -S native -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DPython3_EXECUTABLE="$python" "${fixture_options[@]}"
+if [[ "$mode" == release ]]; then
+    pdfium=$(sed -n 's/^GHN_TEST_PDFIUM:FILEPATH=//p' "$build/CMakeCache.txt")
+    if [[ $pdfium != /* || ! -f $pdfium || ! -r $pdfium ]]; then
+        echo 'Set GHIMERA_TEST_PDFIUM to the absolute path of the PDFium test library.' >&2
+        exit 1
+    fi
+fi
 cmake --build "$build" --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
 
 "$build/ghimera-native" profiles check examples/harbour.toml > "$build/harbour-preview.json"

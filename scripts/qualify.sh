@@ -103,7 +103,9 @@ TMPDIR="$work" "$python" scripts/benchmark_contention.py "$binary" > "$work/cont
     --contention "$work/contention.jsonl" --portable "$work" | tee "$work/log-controls.log"
 scripts/stress-native.sh "$work/one" burst | tee "$work/burst.jsonl"
 scripts/stress-native.sh "$work/one" mixed | tee "$work/endurance.jsonl"
+pdfium=$(sed -n 's/^GHN_TEST_PDFIUM:FILEPATH=//p' "$build/CMakeCache.txt")
 cmake -S native -B "$work/san" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DGHN_SANITIZE=ON \
+    -DGHN_TEST_PDFIUM:FILEPATH="$pdfium" \
     -DCMAKE_CXX_FLAGS_DEBUG="-O0 -g1" -DGHN_SEALED_TEST_BINARY="$build/ghn_tests"
 mkdir "$work/compiler"
 TMPDIR="$work/compiler" cmake --build "$work/san" --parallel "${GHIMERA_SANITIZER_JOBS:-1}"
@@ -123,6 +125,10 @@ for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
 cat "$work"/san-*.log > "$work/sanitizers.log"
 [[ "$failed" == 0 ]]
 grep -E '^[0-9]+ tests, 0 failures$' "$work/sanitizers.log"
+if grep -F "skipped:" "$work/sanitizers.log"; then
+    echo "Sanitizer run skipped required checks." >&2
+    exit 1
+fi
 "$python" scripts/capabilities.py --test-log "$work/sanitizers.log" > "$work/sanitized.json"
 if [[ ${GHIMERA_CLANG_CHECKS:-0} == 1 ]]; then
     scripts/check-native-analysis.sh "$work/tsan" | tee "$work/analysis.log"

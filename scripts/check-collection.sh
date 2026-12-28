@@ -25,6 +25,7 @@ bash -n scripts/check-pressure-cuts.sh
 bash -n scripts/check-portable.sh
 bash -n scripts/check-retention.sh
 bash -n scripts/qualify.sh
+bash -n scripts/verify.sh
 bash -n scripts/check-inode-pressure.sh
 bash -n scripts/check-archive-pressure.sh
 bash -n scripts/check-memory-arrivals.sh
