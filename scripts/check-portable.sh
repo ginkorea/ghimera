@@ -7,7 +7,7 @@ injected=$(realpath "${2:?supply ghn_fault_cli}")
 previous=$(realpath "${3:?supply the prior executable}")
 stage=$work/one
 binary=$stage/bin/ghimera-native
-unset PYTHONOPTIMIZE GHIMERA_STATE_PAGE_BYTES GHIMERA_OUTBOX_STORAGE GHIMERA_JOURNAL_STORAGE GHIMERA_RESULT_STORAGE
+unset PYTHONOPTIMIZE GHIMERA_STATE_PAGE_BYTES GHIMERA_RECEIPT_STORAGE GHIMERA_OUTBOX_STORAGE GHIMERA_JOURNAL_STORAGE GHIMERA_RESULT_STORAGE
 python=${GHIMERA_GATE_PYTHON:-$PWD/.venv/bin/python}
 second=${GHIMERA_SECOND_VOLUME:-/tmp}
 if [[ -n ${GHIMERA_PREVIOUS_PACKAGE:-} ]]; then

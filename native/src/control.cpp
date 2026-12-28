@@ -2,6 +2,7 @@
 #include "coverage.hpp"
 #include "delegated_jobs.hpp"
 #include "run_reports.hpp"
+#include "retained.hpp"
 #include "control.hpp"
 #include "delivery_plan.hpp"
 #include "operations.hpp"
@@ -440,6 +441,7 @@ private:
     std::optional<Work> work, standing_work, extra_standing_work, private_work;
     std::map<std::string, bool> worker_requirements;
     std::map<std::pair<std::string, std::string>, Demand> revision_demands;
+    const bool compress_standing = retained::compress(retained::Store::receipts);
     const double started_at = now_seconds();
 };
 
@@ -2262,9 +2264,9 @@ void Control::finish(std::optional<Work>& slot) {
         if (saved) state.control_erase(checkpoint_kind, id);
         if (!standing) state.control_erase(mission_checkpoint, id);
         record.set("receipt", std::move(receipt));
-        // Older controllers understand packed receipts on ordinary missions.
-        // Delegation retirement and conditional captures need the original JSON fields.
-        if (!standing && !collection.has("delegation")) ops::pack_receipt(record);
+        // Use the existing history encoding, leaving delegation and conditional
+        // response fields addressable by their recovery and validator queries.
+        if ((!standing || compress_standing) && !collection.has("delegation")) ops::pack_receipt(record);
         apply_profile(collection);
         apply_publisher_refresh(collection);
         put("runs:" + id, run_id, record);

@@ -66,7 +66,12 @@ def storage_settings(binary):
             recipe,
         ]
         db = b.root / "state/watch-state.sqlite3"
-        for key in ("GHIMERA_OUTBOX_STORAGE", "GHIMERA_JOURNAL_STORAGE", "GHIMERA_RESULT_STORAGE"):
+        for key in (
+            "GHIMERA_OUTBOX_STORAGE",
+            "GHIMERA_RECEIPT_STORAGE",
+            "GHIMERA_JOURNAL_STORAGE",
+            "GHIMERA_RESULT_STORAGE",
+        ):
             with patch.dict(os.environ, {key: "invalid-setting"}):
                 for command in (preflight, [binary, *args]):
                     rejected = subprocess.run(command, capture_output=True, timeout=10)
@@ -79,9 +84,13 @@ def storage_settings(binary):
                 rejected = subprocess.run(command, capture_output=True, timeout=10)
                 assert rejected.returncode and not db.exists()
         for size in ("2048", "512"):
-            with patch.dict(os.environ, GHIMERA_STATE_PAGE_BYTES=size):
+            storage = "gzip" if size == "512" else "plain"
+            with patch.dict(
+                os.environ, GHIMERA_STATE_PAGE_BYTES=size, GHIMERA_RECEIPT_STORAGE=storage
+            ):
                 info = json.loads(subprocess.check_output(preflight))
                 assert info["runtime"]["new_state_page_bytes"] == int(size)
+                assert info["runtime"]["receipt_storage"] == storage
                 b.call(*args)
             with contextlib.closing(sqlite3.connect(db)) as state:
                 assert state.execute("PRAGMA page_size").fetchone() == (2048,)

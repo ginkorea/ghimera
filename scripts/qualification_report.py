@@ -131,6 +131,33 @@ def rows(path):
     return [json.loads(line) for line in path.read_text().splitlines() if line.startswith("{")]
 
 
+def verify_compaction(path):
+    results = rows(path)
+    first, compaction = results[:2], results[2:]
+    require(
+        first
+        == [
+            dict(compressed_on_commit=1, verified_restarts=2),
+            dict(standing_on_commit=56, verified_restarts=2),
+        ],
+        "missing first-commit receipt or rollback checks",
+    )
+    require(
+        [(case["point"], case["committed_at_crash"]) for case in compaction]
+        == [("before-compact", 0), ("after-compact", 25)]
+        and all(
+            case["runs"] == 56
+            and case["receipts"] == 53
+            and case["deliveries"] == 57
+            and case["unchanged_requests"] == 113
+            and case["bytes_saved"] > 0
+            for case in compaction
+        ),
+        "incomplete compaction trial",
+    )
+    return first, compaction
+
+
 def single(path):
     [value] = rows(path)
     return value
@@ -818,19 +845,7 @@ def recovery(work):
         ],
         "trigger turnover or delivery protection failed",
     )
-    compaction = rows(work / "compaction.log")
-    require(
-        [(case["point"], case["committed_at_crash"]) for case in compaction]
-        == [("before-compact", 0), ("after-compact", 25)]
-        and all(
-            case["runs"] == 56
-            and case["receipts"] == 53
-            and case["deliveries"] == 57
-            and case["bytes_saved"] > 0
-            for case in compaction
-        ),
-        "incomplete compaction trial",
-    )
+    receipt_commits, compaction = verify_compaction(work / "compaction.log")
     receiver = single(work / "receiver.log")
     disclosure = single(work / "disclosure.log")
     damaged = single(work / "integrity.log")
@@ -856,6 +871,7 @@ def recovery(work):
         points=cases,
         trigger_turnover=turnover,
         compaction=compaction,
+        receipt_commits=receipt_commits,
         pressure=pressure,
         pressure_cuts=pressure_cuts(work / "pressure-cuts.log"),
         backups=[{k: r[k] for k in keys} for r in trials],

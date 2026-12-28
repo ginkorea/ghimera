@@ -13,7 +13,7 @@ from unittest.mock import patch
 from control_artifacts import idle
 from control_delegation import read_items
 from control_fixtures import request
-from control_resilience import fenced, maintenance, rollback_readers
+from control_resilience import fenced, maintenance, refused, rollback_readers
 from test_service_command import fixture
 
 SPEC = json.loads((Path(__file__).parent / "fixtures/resilience-history.json").read_bytes())
@@ -161,6 +161,41 @@ def trial(binary, injected, previous, point):
             )
 
 
+def standing_receipts(binary, previous):
+    """Verify first-commit packing without a compaction pass, even across rollback."""
+    with fixture(binary) as f:
+        f.settings()
+        f.free("one")
+        with patch.dict(os.environ, GHIMERA_RECEIPT_STORAGE="gzip"), f.running("--raw-store"):
+            watch, body = watch_runs(f)
+            before = receipts(f, watch)
+            files = contents(f.root / "out")
+        stored = ledger(f, watch)
+        assert stored[0] == SPEC["runs"]
+        rollback_readers(binary, f.root / "state")
+        for executable in (previous, binary):
+            f.binary = executable
+            with f.running("--raw-store"):
+                assert request(f.sock, "collections", body, 202)["id"] == watch["id"]
+                assert receipts(f, watch) == before
+            assert ledger(f, watch) == stored
+            assert contents(f.root / "out") == files
+        with fenced(f) as root:
+            audit = maintenance(binary, "bundle", "audit", root)
+            assert audit["checked_receipts"] == stored[0]
+            assert audit["checked_raw_links"] == SPEC["deliveries"]
+            with contextlib.closing(sqlite3.connect(root / "state/watch-state.sqlite3")) as db:
+                with db:
+                    changed = db.execute(
+                        "UPDATE native_control SET value=json_set(value,'$.receipt_sha256',?)"
+                        " WHERE kind=? AND id=?",
+                        ("0" * 64, "runs:" + watch["id"], f"{1:016d}"),
+                    )
+                    assert changed.rowcount == 1
+            refused(binary, "audit", root)
+        print(json.dumps(dict(standing_on_commit=stored[0], verified_restarts=2)), flush=True)
+
+
 def private_receipt(binary, previous):
     with fixture(binary) as f:
         f.settings()
@@ -190,5 +225,7 @@ if __name__ == "__main__":
     if not __debug__:
         parser.error("enable assertions")
     private_receipt(args.binary, args.previous)
-    for point in SPEC["post_interrupt"]:
-        trial(args.binary, args.instrumented, args.previous, point)
+    standing_receipts(args.binary, args.previous)
+    with patch.dict(os.environ, GHIMERA_RECEIPT_STORAGE="plain"):
+        for point in SPEC["post_interrupt"]:
+            trial(args.binary, args.instrumented, args.previous, point)

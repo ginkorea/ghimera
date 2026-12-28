@@ -86,6 +86,7 @@ void research_tools(const research::Recipe& recipe, const std::string& documents
 Value storage() {
     return ai::fields({{"new_state_page_bytes", State::initial_page_bytes()},
                        {"outbox_storage", retained::compress(retained::Store::outbox) ? "gzip" : "plain"},
+                       {"receipt_storage", retained::compress(retained::Store::receipts) ? "gzip" : "plain"},
                        {"journal_storage", retained::compress(retained::Store::journal) ? "gzip" : "plain"},
                        {"result_storage", retained::compress(retained::Store::result) ? "gzip" : "plain"}});
 }

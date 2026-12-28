@@ -29,9 +29,23 @@ bool present(const fs::path& path) {
 }  // namespace
 
 bool compress(Store store) {
-    const char* name = store == Store::journal  ? "GHIMERA_JOURNAL_STORAGE"
-                       : store == Store::outbox ? "GHIMERA_OUTBOX_STORAGE"
-                                                : "GHIMERA_RESULT_STORAGE";
+    const char* name;
+    switch (store) {
+    case Store::journal:
+        name = "GHIMERA_JOURNAL_STORAGE";
+        break;
+    case Store::result:
+        name = "GHIMERA_RESULT_STORAGE";
+        break;
+    case Store::outbox:
+        name = "GHIMERA_OUTBOX_STORAGE";
+        break;
+    case Store::receipts:
+        name = "GHIMERA_RECEIPT_STORAGE";
+        break;
+    default:
+        throw PrivateStoreError("unrecognized retained store");
+    }
     const auto* value = std::getenv(name);
     if (!value || std::string_view(value) == "plain") return false;
     if (std::string_view(value) == "gzip") return true;

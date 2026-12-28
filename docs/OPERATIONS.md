@@ -752,6 +752,21 @@ pending runs when updating. Before downgrading to an older controller,
 drain or reconcile these runs on the current build so an old reader cannot
 issue a second acquisition.
 
+### Reduce standing receipt writes
+
+Set `GHIMERA_RECEIPT_STORAGE=gzip` on the service to pack completed
+standing receipts at first commit when that saves space. The default
+`plain` retains the original standing layout. Conditional response
+captures and delegated missions keep their individually addressable
+fields. Ordinary private missions already pack eligible receipts.
+Preflight reports the configured standing policy as `receipt_storage`.
+
+The existing run history decoder verifies the original SHA-256 and
+expands a packed receipt on read. Both settings preserve existing rows,
+action keys, request counts and delivery identities. An offline bundle
+audit also checks packed receipts. Reverting the setting changes future
+writes only. Continue to use the compaction preview for older plain rows.
+
 ### Reduce local queue writes
 
 Set `GHIMERA_OUTBOX_STORAGE=gzip` in the collector environment to compress
