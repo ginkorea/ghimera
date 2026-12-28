@@ -69,6 +69,33 @@ def test_installed_parent_collision_uses_only_package_and_worker_dependency(tmp_
     assert (owner.parent / "json.py").exists()
 
 
+def test_worker_keeps_only_the_pinned_package_contract(tmp_path):
+    owner = package(tmp_path, "")
+    contract = owner / "compatibility.json"
+    (owner / "_compatibility.py").touch()
+    with pytest.raises(GhimeraRefused):
+        asyncio.run(admit_package(owner))
+    contract.symlink_to(owner / "probe.py")
+    with pytest.raises(GhimeraRefused):
+        asyncio.run(admit_package(owner))
+    contract.unlink()
+    contract.write_bytes(b'{"schema":1}')
+    nested = owner / "private"
+    nested.mkdir()
+    (nested / contract.name).write_bytes(b"unrelated")
+
+    async def exercise():
+        inventory = await admit_package(owner)
+        contract.write_bytes(b'{"schema":2}')
+        assert inventory.sha256 != (await admit_package(owner)).sha256
+        async with inventory.project(tmp_path) as root:
+            current = root / owner.name
+            assert (current / contract.name).read_bytes() == b'{"schema":1}'
+            assert not (current / nested.name).exists()
+
+    asyncio.run(exercise())
+
+
 def test_admission_freezes_exact_bytes_and_excludes_cache_and_neighbor(tmp_path):
     owner = package(tmp_path, "print('original')\n")
     (owner / "__pycache__").mkdir()

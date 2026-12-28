@@ -36,7 +36,7 @@ class PackageFile:
 
 @dataclass(frozen=True)
 class PackageInventory:
-    """Exact admitted regular code bytes, not a mutable source-directory link."""
+    """Immutable code and compatibility data admitted for an isolated worker."""
 
     files: tuple[PackageFile, ...]
 
@@ -115,19 +115,26 @@ async def admit_package(package: Path | None = None) -> PackageInventory:
                     subdirectories.remove(name)
             for name in sorted(filenames):
                 path = current / name
-                if path.suffix != ".py" and name != "py.typed":
+                relative = PurePosixPath(root.name) / path.relative_to(root).as_posix()
+                if (
+                    path.suffix != ".py"
+                    and name != "py.typed"
+                    and relative != PurePosixPath("ghimera/compatibility.json")
+                ):
                     continue
                 info = path.lstat()
                 if not stat.S_ISREG(info.st_mode):
                     raise GhimeraRefused(RefusalCode.ADAPTER_CONTRACT)
-                relative = PurePosixPath(root.name) / path.relative_to(root).as_posix()
                 if root.name == "chimera" and relative.as_posix() not in {
                     "chimera/__init__.py",
                     "chimera/__main__.py",
                 }:
                     raise GhimeraRefused(RefusalCode.ADAPTER_CONTRACT)
                 admitted.append((path, relative, info))
-    if not any(relative == PurePosixPath("ghimera/__init__.py") for _, relative, _ in admitted):
+    names = {relative.as_posix() for _, relative, _ in admitted}
+    if "ghimera/__init__.py" not in names or (
+        "ghimera/_compatibility.py" in names and "ghimera/compatibility.json" not in names
+    ):
         raise GhimeraRefused(RefusalCode.ADAPTER_CONTRACT)
     files: list[PackageFile] = []
     for path, relative, info in sorted(admitted, key=lambda item: item[1].as_posix()):
