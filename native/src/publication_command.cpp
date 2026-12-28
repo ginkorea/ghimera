@@ -150,7 +150,7 @@ int command(const std::vector<std::string>& args, const std::atomic<bool>& stop,
             } else if (args[0] == "check")
                 p.check_active();
             else
-                response.set("publication", ledger.status(p.limits));
+                response.set("publication", inspection(p, state));
         } else
             throw Refusal("usage");
         out << json::dump(response) << '\n';

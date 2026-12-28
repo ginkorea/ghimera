@@ -206,6 +206,12 @@ Value decisions(const Policy& p, bool inspect_targets) {
                                         {"max_entries", r->max_entries},
                                         {"max_bytes", r->max_bytes}}));
     if (p.archive) review.set("archive", p.archive->review());
+    if (!p.volumes.empty()) {
+        auto limits = Value::array();
+        for (const auto& volume : p.volumes)
+            limits.push(volume.review());
+        review.set("storage", std::move(limits));
+    }
     if (inspect_targets) {
         auto recipients = Value::object();
         for (const auto& [id, d] : p.destinations) {
@@ -319,6 +325,7 @@ Policy Policy::load(const fs::path& path) {
         policy.finish();
     }
     const auto* archive = config.get("archive");
+    const auto* volumes = config.get("volumes");
     const auto* targets = config.get("destinations");
     const auto* grants = config.get("grants");
     config.finish();
@@ -346,6 +353,7 @@ Policy Policy::load(const fs::path& path) {
         p.grants.push_back(std::move(grant));
     }
     if (archive) p.archive = read_archive(*archive, p);
+    if (volumes) p.configure_volumes(*volumes);
     return p;
 }
 
@@ -458,7 +466,7 @@ void Policy::authorize_archive(const Manifest& m) const {
     require(archive && archive->grants.contains(m.approval.id), "archive_grant_required");
     authorize(m);
     require(sha256_hex(read_private_file(path, 1 << 20)) == source_hash_, "archive_policy_changed");
-    const auto approved = active(*this, &m);
+    const auto approved = active(*this);
     require(approved.find("archive") && *approved.find("archive") == archive->review(), "archive_approval_changed");
 }
 

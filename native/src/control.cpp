@@ -5,6 +5,7 @@
 #include "control.hpp"
 #include "operations.hpp"
 #include "publication_queue.hpp"
+#include "publication_catalog.hpp"
 
 #include "research_service.hpp"
 #include "triggers.hpp"
@@ -1907,6 +1908,7 @@ publication::Backlog Control::publication_backlog() {
 std::string Control::blocked(const Value& collection, const publication::Backlog* snapshot) {
     if (state.journal().held) return "checkpoint_pressure";
     if (settings.publication) {
+        if (auto reason = settings.publication->pressure(collection.str("mode")); !reason.empty()) return reason;
         const auto& limits = settings.publication->limits;
         auto pressured = [&](const publication::Backlog& backlog) {
             if (!backlog.near_capacity(limits)) return false;
@@ -1987,7 +1989,7 @@ Value Control::operations(const Request& req, const std::vector<std::string>& pa
         report.set("journal", ai::fields({{"bytes", log.bytes}, {"pressure_bytes", log.pressure_bytes}, {"held", log.held}}));
         if (settings.resources) report.set("scheduler", settings.resources->status());
         if (settings.delivery_status) report.set("delivery_queue", settings.delivery_status());
-        if (settings.publication) report.set("publication", publication::Ledger(state).status(settings.publication->limits));
+        if (settings.publication) report.set("publication", publication::inspection(*settings.publication, state));
         if (settings.runs) report.set("research", settings.runs->health());
         report.set("alerts", ops::alerts(report));
         return report;
@@ -2001,6 +2003,16 @@ Value Control::operations(const Request& req, const std::vector<std::string>& pa
             result.set("waiting_for", why.empty() ? "scheduler" : why);
         }
         return result;
+    }
+    if (!get && path.size() == 5 && path[3] == "publication") {
+        if (!settings.publication) throw BadRequest(409, "publication_disabled");
+        try {
+            return publication::manage(*settings.publication, state, path[4], req.body);
+        } catch (const publication::Refusal& e) {
+            throw BadRequest(409, publication::identifier(e.what()) ? e.what() : "archive_refused");
+        } catch (const std::exception&) {
+            throw BadRequest(409, "archive_unavailable");
+        }
     }
     if (!get && path.size() == 5 && path[3] == "research" && path[4] == "retire") {
         fields(req.body, {"run_id", "apply"});
@@ -2314,7 +2326,8 @@ void Control::finish(std::optional<Work>& slot) {
     auto record = fetch("runs:" + id, run_id);
     // A concurrent producer may have filled the spool after dispatch. This
     // refusal precedes acquisition, so keep the original run, clocks and pins.
-    if (receipt.str("event") == "error" && receipt.str("what") == "publication_backpressure" &&
+    if (receipt.str("event") == "error" && (receipt.str("what") == "publication_backpressure" ||
+         (settings.publication && starts_with(receipt.str("what"), "storage_"))) &&
         (collection.str("state") == "active" || collection.str("state") == "running") && !put_off) {
         record.set("state", "queued");
         if (!standing) collection.set("state", "queued");

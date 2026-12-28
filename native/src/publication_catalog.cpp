@@ -4,10 +4,43 @@
 #include "private_store.hpp"
 #include "record_json.hpp"
 #include "state.hpp"
+#include "strict.hpp"
 
 namespace ghn::publication {
 using ai::fields;
 using json::Value;
+
+Value inspection(const Policy& p, State& state) {
+    auto report = Ledger(state).status(p.limits);
+    if (!p.volumes.empty()) {
+        report.set("volumes", p.usage());
+        report.set("reusable_bytes", Catalog(state).reusable());
+    }
+    return report;
+}
+
+Value manage(const Policy& p, State& db, const std::string& action, const Value& request) {
+    strict::Model input(request, "publication");
+    auto target = input.str("destination", "", true);
+    require(p.destinations.contains(target), "invalid_destination");
+    const auto after = input.integer("after", 0, 0);
+    if (action == "receipts") {
+        input.finish();
+        return Catalog(db).receipts(target, after);
+    }
+    const auto token = input.str("apply_sha256", "");
+    input.finish();
+    require(token.empty() || digest(token), "invalid_approval");
+    require(action == "archive" || action == "retire", "invalid_action");
+    return action == "archive" ? archive_pass(p, target, after, token) : retire_pass(p, target, after, token);
+}
+
+long long Catalog::reusable() const {
+    std::lock_guard lock(state_.mu_);
+    Sql usage(state_.db_, "SELECT page_size*freelist_count FROM pragma_page_size(),pragma_freelist_count()");
+    require(usage.step(), "page_accounting_unavailable");
+    return usage.number(0);
+}
 
 void Catalog::install() {
     if (installed()) return;

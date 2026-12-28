@@ -14,6 +14,7 @@ struct ArchiveBatch {
 class Catalog {
 public:
     explicit Catalog(State& state) : state_(state) {}
+    long long reusable() const;
     void install();
     bool installed() const;
     json::Value status() const;
@@ -33,6 +34,8 @@ private:
     State& state_;
 };
 
+json::Value inspection(const Policy&, State&);
+json::Value manage(const Policy&, State&, const std::string& action, const json::Value& request);
 json::Value retire_pass(const Policy&, const std::string& destination, long long after, const std::string& review,
                         bool automatic = false);
 json::Value archive_pass(const Policy&, const std::string& destination, long long after, const std::string& review,

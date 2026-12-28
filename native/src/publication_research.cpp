@@ -323,6 +323,7 @@ fs::path Research::pin(const std::string& id) const {
 
 void Research::reserve(const Value& job, const Value& request, bool profile) {
     auto id = job.str("run_id");
+    if (auto reason = policy_.pressure("research"); !reason.empty()) throw Refusal(reason);
     auto grant = policy_.select("research", "research", id, revision(job, request, profile));
     if (!grant) return;
     policy_.check_storage();

@@ -50,7 +50,21 @@ struct ArchivePolicy {
     bool operator==(const ArchivePolicy&) const = default;
 };
 
+struct Volume {
+    std::string id;
+    std::map<std::string, std::filesystem::path> roots;
+    long long max_bytes, max_files, min_free_bytes, min_free_inodes, workspace_bytes, reserve_bytes, reserve_files,
+        max_scan_entries;
+    json::Value review() const;
+    json::Value inspect() const;
+    bool applies(const std::string& mode) const;
+};
+
 struct Policy {
+    std::vector<Volume> volumes;
+    void configure_volumes(const json::Value&);
+    json::Value usage() const;
+    std::string pressure(const std::string& mode) const;
     std::filesystem::path path, state, out, originals, research;
     std::string producer;
     Limits limits{};

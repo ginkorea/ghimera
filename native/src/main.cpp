@@ -1108,6 +1108,11 @@ struct Core {
         drain(true);
         if (!publication_hold.empty())
             return error_line(publication_hold, "resolve the prior publication before collecting");
+        if (publishing) {
+            const auto mode = private_store ? "mission" : watch_request_max_items > 0 ? "request" : "standing";
+            if (auto blocked = publishing->pressure(mode); !blocked.empty())
+                return error_line(blocked, "inspect publication volumes and drain verified evidence before collecting");
+        }
         if (!publication_target.empty() && publication::Ledger(*state).full(publishing->limits, publication_target))
             return error_line("publication_backpressure", "drain the publisher before collecting");
         if (watch_files && !private_store) {

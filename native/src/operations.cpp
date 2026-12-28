@@ -106,6 +106,14 @@ Value alerts(const Value& report) {
     };
     if (const auto* log = report.find("journal"); log && log->find("held") && log->find("held")->as_bool())
         warn("checkpoint_pressure", "End long state reads and check disk space. Admissions resume after checkpoint.");
+    if (const auto* publication = report.find("publication")) {
+        if (const auto* volumes = publication->find("volumes"))
+            for (const auto& volume : volumes->as_array())
+                if (!volume.str("reason").empty())
+                    warn(volume.str("reason").c_str(), "Drain publication, verify eligible archives and inspect protected local evidence");
+        if (const auto* archive = publication->find("archive"); archive && archive->integer("unconfirmed"))
+            warn("archive_unconfirmed", "Inspect the recipient and resume the pinned archive batch");
+    }
     const auto* gate = report.find("scheduler");
     if (gate && gate->str("pressure_reason") == "storage_pressure")
         warn("storage_pressure", "Check available space and the approved disk floor before admitting work");
