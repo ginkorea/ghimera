@@ -43,6 +43,7 @@ ghn_labels(layout)
 ghn_labels(events)
 ghn_labels(messages)
 ghn_labels(boards)
+ghn_record_shapes()
 
 add_library(ghn_core STATIC
   src/record_contract.cpp

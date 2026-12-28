@@ -280,7 +280,23 @@ TOML. Keep fixed legacy spellings and state labels in
 [`native/compatibility`](../native/compatibility), where CMake checks
 and compiles them into read-only constants. Test a second synthetic site
 with a different host and identifiers. Avoid routing by output string.
-The architecture check covers the native engine and Python packages.
+The architecture check covers the native engine, Python packages and
+development tools. Historical benchmark selectors live in
+[the test inventory](../native/tests/fixtures/reader-cases.json).
+
+For changes to the shared record models, use the locked development
+environment to regenerate `native/compatibility/record_shapes.jsonl`.
+Each line contains one model and its ordered fields. The native build
+embeds those bytes. The regression gate regenerates the file and compares
+it with the checkout to catch missing or reordered fields.
+
+```sh
+PYTHONPATH=src python native/tools/generate-record-shapes.py > gate-work/record_shapes.jsonl
+diff -u native/compatibility/record_shapes.jsonl gate-work/record_shapes.jsonl
+```
+
+Review any schema change against historical journals and approval digests
+before updating the compatibility file.
 
 ### Add an ability
 

@@ -19,3 +19,17 @@ function(ghn_labels name)
   string(APPEND text "}\n")
   file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/compat/${name}.hpp" CONTENT "${text}" @ONLY)
 endfunction()
+
+# One literal per model keeps the embedded contract portable across compilers.
+function(ghn_record_shapes)
+  set(path "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/record_shapes.jsonl")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
+  file(READ "${path}" rows)
+  if(rows MATCHES "\\)shape\"" OR NOT rows)
+    message(FATAL_ERROR "Invalid record_shapes.jsonl")
+  endif()
+  string(STRIP "${rows}" rows)
+  string(REPLACE "\n" ")shape\",\nR\"shape(" rows "${rows}")
+  file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/compat/record_shapes.inc"
+       CONTENT "R\"shape(@rows@)shape\"\n" @ONLY)
+endfunction()

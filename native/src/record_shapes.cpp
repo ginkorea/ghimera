@@ -17,11 +17,14 @@ namespace {
 
 const json::Value& shape_named(const std::string& name) {
     static const auto shapes = [] {
-        const std::pair<const char*, const char*> written[] = {
-#include "../compatibility/record_shapes.inc"
+        const char* const written[] = {
+#include "compat/record_shapes.inc"
         };
         std::map<std::string, json::Value> out;
-        for (const auto& [name, text] : written) out.emplace(name, json::parse(text));
+        for (const auto* text : written) {
+            auto row = json::parse(text);
+            for (auto& [name, shape] : row.members()) out.emplace(std::move(name), std::move(shape));
+        }
         // Optional native additions. The fourth field omits the default so that
         // old recipe digests and stored documents remain byte-compatible.
         for (auto name : {"ResearchRequest", "Harvest"})

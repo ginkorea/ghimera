@@ -1,4 +1,4 @@
-// The records a run keeps, in the shapes of the Python version (record_shapes.inc is written from its
+// The records a run keeps, in the shapes of the Python version (record_shapes.jsonl is written from its
 // models): a record is checked field by field, gets the same defaults, and is written byte for byte as
 // Python writes it, so digests agree and either version reads what the other wrote. Rules that tie
 // several fields or records together stand with the code that owns those records.

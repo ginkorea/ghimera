@@ -43,6 +43,7 @@ printf 'Gate work directory: %s\n' "$GHIMERA_GATE_WORK"
 
 "$GHIMERA_GATE_PYTHON" -c 'import pathlib, sys, ghimera; print(sys.executable, sys.version); print(ghimera.__file__); assert sys.version_info >= (3, 11); assert pathlib.Path(ghimera.__file__).resolve().is_relative_to(pathlib.Path.cwd() / "src")'
 uv lock --check --offline
+"$GHIMERA_GATE_PYTHON" native/tools/generate-record-shapes.py | cmp - native/compatibility/record_shapes.jsonl
 "$GHIMERA_GATE_PYTHON" -m ruff check src/ghimera src/chimera tests
 "$GHIMERA_GATE_PYTHON" -m ruff format --check src/ghimera src/chimera tests
 "$GHIMERA_GATE_PYTHON" -m mypy --strict src/ghimera src/chimera

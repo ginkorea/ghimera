@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Write compatibility/record_shapes.inc: the shape of every record the Python version keeps, read from its own models.
+"""Export native/compatibility/record_shapes.jsonl from the Python models.
 
-Run with the Python package on the path:  python tools/generate-record-shapes.py > compatibility/record_shapes.inc
-Fields stand in their declared order, because several digests are taken over that order.
-Beside the names that the Python version gives its browser driver stand those of this program's own.
+Run with PYTHONPATH=src. Keep fields in their declared order for stored
+digests. The compiled reader embeds the data without requiring Python.
 """
 
 import json
@@ -240,8 +239,6 @@ shapes.update(OWN_SHAPES)
 for entry in shapes["CommandOptions"]["fields"]:
     if entry[0] == "human_assistance":
         entry[1]["of"] = {"t": "union", "of": ["@TerminalAssistanceConfig", "@AssistanceDirectoryConfig"]}
-print("// Written by tools/generate-record-shapes.py from the Python models. Do not edit.")
 for name in sorted(shapes):
-    # A string literal holds at most 64 KiB portably, so each model has its own.
-    print(f'{{"{name}", R"~({json.dumps(shapes[name], separators=(",", ":"), ensure_ascii=False)})~"}},')
+    print(json.dumps({name: shapes[name]}, separators=(",", ":"), ensure_ascii=False))
 sys.stderr.write(f"{len(shapes)} shapes\n")
