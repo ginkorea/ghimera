@@ -1,0 +1,21 @@
+{
+  "schema": "ghimera.portable-offers/1",
+  "original": "portable-hour.json",
+  "concurrent": "portable-concurrent.json#hour",
+  "profiles": ["independent", "after_publication"],
+  "source": "Rotate publishers at the original fixed rate. Replace both pages on each tick independently of client and receiver progress.",
+  "independent": "Offer the mission on the same tick as the edit. Count earlier, current and later observed editions.",
+  "after_publication": "Notify the client when both bodies are present. Check client lag, misses, drain and verification against the unchanged nominal tick and cutoff.",
+  "deadline_extension_seconds": 0,
+  "max_startup_wait_seconds": 5,
+  "expected": {
+    "observations_per_admission": 2,
+    "older_after_publication": 0,
+    "short_lived_missed": 0,
+    "repeated_observations": 0,
+    "later": 0,
+    "client_missed": 0,
+    "refused": 0,
+    "unexplained_deliveries": 0
+  }
+}
