@@ -10,7 +10,7 @@ modules=(
     scripts/package_python.py scripts/verify_native_image.py native/tests/guest_{trial,quota,units}.py
     scripts/{capabilities,evidence_pressure,inode_pressure,qualification_portable,qualification_report,recovery_trial,verify_install}.py
     scripts/{sustained,compare_sustained,verify_sustained_inventory,sustained_report,profile_sustained,profile_publication,profile_target,check_sustained_report}.py
-    scripts/benchmark_{archive,archive_turnover,arrivals,artifacts,audit,confirmation,contention,delegation,handoff,health,history,interleaved,metadata,readers,receipts,reclamation,retained,scheduled,service,storage,turnover,windows,writes}.py
+    scripts/benchmark_{archive,archive_import,archive_turnover,arrivals,artifacts,audit,confirmation,contention,delegation,handoff,health,history,interleaved,metadata,readers,receipts,reclamation,retained,scheduled,service,storage,turnover,windows,writes}.py
     native/tests/qualification_window.py scripts/archive_pressure.py scripts/trial_cost.py scripts/handoff_{receiver,watch}.py native/tests/portable_*.py native/tests/archive_*.py native/tests/reader_{handoff,pages,conversion}.py
     src/ghimera/{continuation,journal,retained,result_archive}.py tests/test_retained.py
     native/tests/{artifact,resilience}_samples.py native/tests/relocated_{bundle,bursts,history}.py

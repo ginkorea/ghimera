@@ -12,6 +12,8 @@ existing evidence and producer identities intact.
 - [Archive sealed deliveries](docs/ARCHIVE.md) with native Parquet and
   Zstandard or compressed JSON Lines. Verify them offline. Local
   retirement needs explicit approval and a fresh independent restore check.
+- Resume pending 0.6.0 artifact publications using the verified source
+  length without changing the staged delivery or its digest.
 - [Monitor operations](docs/OPERATIONS.md) and reconcile contiguous
   publication checkpoints with an [independent recipient](docs/QUALIFICATION-WINDOW.md).
 - Follow the [upgrade and rollback instructions](docs/PRODUCTION.md).

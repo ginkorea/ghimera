@@ -31,6 +31,19 @@ def packed(data):
     return encoder.compress(data) + encoder.flush()
 
 
+def bulk_import(total):
+    data = b"".join(
+        json.dumps({"id": str(i), "value": f"Port {i}"}).encode() + b"\n" for i in range(total)
+    )
+    source = packed(data)
+    digest = sha(source)
+    inventory = ROOT.parent / "resilience.json"
+    for expected in json.loads(inventory.read_bytes())["imports"]:
+        if expected["rows"] == total:
+            assert digest == expected["sha256"], digest
+    return data, source, digest
+
+
 def warc(index=1, text=OLD, *, revisit=0, url=URL):
     payload = text.encode()
     block = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n" + (b"" if revisit else payload)

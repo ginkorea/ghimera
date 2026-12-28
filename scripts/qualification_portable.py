@@ -9,6 +9,7 @@ from sustained_report import ROOT, digest, require
 FIXTURES = ROOT / "native/tests/fixtures"
 SUITES = {
     "ghn_portable",
+    "ghn_portable_import",
     "ghn_portable_s3",
     "ghn_portable_examples",
     "ghn_portable_service",

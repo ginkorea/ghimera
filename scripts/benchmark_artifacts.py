@@ -13,7 +13,7 @@ from pathlib import Path
 
 from benchmark_service import distribution, usage, write_calls
 
-from artifact_samples import URL, packed, sha  # isort: skip
+from artifact_samples import URL, bulk_import, sha  # isort: skip
 from control_artifacts import configure, idle, launch, live_page, publish, site
 from control_delegation import read_items, research_fixture
 from control_fixtures import request, wait_until
@@ -133,15 +133,7 @@ def compare_encodings(trial, root, mission):
 
 
 def window(binary, start, rows, total, interrupt, workers, scheduled, parquet_trial=None):
-    data = b"".join(
-        json.dumps({"id": str(i), "value": f"Port {i}"}).encode() + b"\n" for i in range(total)
-    )
-    source = packed(data)
-    digest = sha(source)
-    inventory = Path(__file__).resolve().parents[1] / "native/tests/fixtures/resilience.json"
-    for expected in json.loads(inventory.read_bytes())["imports"]:
-        if expected["rows"] == total:
-            assert digest == expected["sha256"], digest
+    data, source, digest = bulk_import(total)
     with research_fixture(binary) as (f, server, base):
         if workers > 1:
             settings = f.root / "service.settings"

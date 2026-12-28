@@ -241,6 +241,16 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME ghn_archive_absent COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/archive_trial.py
       $<TARGET_FILE:ghimera-native> --without-parquet)
   endif()
+  add_test(NAME ghn_portable_import COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/benchmark_archive_import.py
+    $<TARGET_FILE:ghimera-native> --rows 3 --plain)
+  if(GHN_ZSTD OR GHN_PARQUET)
+    add_test(NAME ghn_archive_import_split COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/benchmark_archive_import.py
+      $<TARGET_FILE:ghimera-native> --rows 12000 --archive jsonl-zstd --input direct)
+  endif()
+  if(GHN_PARQUET)
+    add_test(NAME ghn_archive_import COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../scripts/benchmark_archive_import.py
+      $<TARGET_FILE:ghimera-native> --rows 4000 --archive parquet-zstd)
+  endif()
   add_test(NAME ghn_portable_examples COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/portable_examples.py
     $<TARGET_FILE:ghimera-native>)
   add_test(NAME ghn_portable_recovery COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/portable_recovery.py

@@ -191,3 +191,36 @@ columns are checked projections. Do not construct source values from
 them. Media, documents, tracks and original responses keep their exact
 v1 objects. The table adds no permission to access a different stream,
 even if the same object digest appears there.
+
+## Check a bulk import
+
+A source file shared by thousands of records has one original digest.
+Verify its byte count after removing only the outer storage gzip. An
+input published as gzip keeps its own header, compressed bytes and trailer.
+The row locator and key identify each occurrence inside the source file.
+
+An interrupted 0.6.0 publication can report `expanded_limit` when a
+stored artifact has zero in `provider_record.raw.bytes`. On upgrade,
+retry with the same approved watch, grant, outbox and local originals.
+For that producer version, the native verifier uses the recorded
+`artifact.source_bytes` to bound readback, checks both source digests
+and retains the exact staged JSON. The portable raw member records the
+verified original length. A wrong length, digest or missing source
+still stops delivery. Keep the original outbox until verification succeeds.
+
+For a synthetic rehearsal, set `bin` to the native archive executable and
+`previous` to the 0.6.0 publisher. Use a private scratch directory for
+`TMPDIR` on the filesystem being measured.
+
+```sh
+python3 scripts/benchmark_archive_import.py "$bin" --rows 3 --previous "$previous"
+python3 scripts/benchmark_archive_import.py "$bin" --archive parquet-zstd
+python3 scripts/benchmark_archive_import.py "$bin" --rows 12000 --archive jsonl-zstd --input direct
+```
+
+The drill removes the disposable producer and the item gzip copies in the
+temporary recipient. It restores the sealed intervals in reverse order,
+checks that a gap prevents full verification, then verifies every original,
+record, version and location. The reported recipient usage includes the
+portable objects and the added archive. Measure the table, portable
+representation and total retained storage separately.
