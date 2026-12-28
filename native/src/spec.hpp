@@ -266,12 +266,12 @@ struct Grounding {
 
 // watch/2: a forum site is read as conversations (docs/FORUM-CONVERSATIONS.md).
 struct ConversationRecipe {
-    std::string dialect;           // "5ch" | "ptt"
+    std::string dialect;           // named board format or selectors
     std::string post_items = "new";  // "new" | "none"
     int max_posts = 1000;
     bool incremental = true;
     bool retain_origin_evidence = false;
-    // 5ch: read a listed thread again when its board shows more posts than were read, at most this often.
+    // Numbered board: read a listed thread again when its board shows more posts than were read, at most this often.
     // 0 leaves growth to revisit_after_seconds.
     int follow_growth_seconds = 0;
     int growth_reads_per_run = 20;  // per board
@@ -465,7 +465,7 @@ struct Spec {
     WatchOwner owner() const { return {source_id(), watch_id}; }
 
     const RecordContract& output() const { return record_contract(record_source); }
-    bool wants_ptt_origin_evidence() const;
+    bool wants_board_origin() const;
 
     json::Value canonical_value;  // the defaulted model dump
     std::string digest;           // sha256 of the canonical bytes

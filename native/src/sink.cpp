@@ -1,4 +1,7 @@
+#include "compat/boards.hpp"
 #include "sink.hpp"
+#include "compat/records.hpp"
+#include "record_contract.hpp"
 #include "coverage.hpp"
 #include "durable_links.hpp"
 #include "bluesky.hpp"
@@ -42,9 +45,9 @@ auto delivery_identity(const json::Value& item) {
     return std::make_pair(item.str("item_id"), item.integer("version"));
 }
 
-bool has_ptt_origin(const json::Value& row) {
+bool has_board_origin(const json::Value& row) {
     const auto* provider = row.find("provider_record");
-    return provider && provider->has("ptt_origin");
+    return provider && provider->has(compat::boards::origin);
 }
 
 std::string original_digest(const json::Value& row) {
@@ -377,9 +380,9 @@ void FeedSink::check(const std::string& source, const json::Value& item, size_t 
         throw SinkRefused(e.code(), where + ": " + e.what());
     }
     if (item.str("record_source") != source) throw SinkRefused("wrong_source", where + " is a " + item.str("record_source") + " item");
-    if (has_ptt_origin(item) &&
-        (source != "ptt" || (!config_.raw_store && !(config_.ptt_origin_spool && !store_.live()))))
-        throw SinkRefused("origin_evidence_destination", where + " requires the PTT original-evidence destination");
+    if (has_board_origin(item) &&
+        (!record_contract(source).supports_restricted_origin() || (!config_.raw_store && !(config_.board_origin_spool && !store_.live()))))
+        throw SinkRefused("origin_evidence_destination", where + " requires the BBS original-evidence destination");
     const json::Value& prov = *item.find("provenance");
     if (prov.str("collector") != config_.collector)
         throw SinkRefused("wrong_collector", where + " names collector " + prov.str("collector"));
@@ -463,9 +466,9 @@ void FeedSink::stage(const std::string& source, const json::Value& first, const 
         check(source, item, items.count + comments.count);
         if (!admits(item)) return;
         auto& batch = split && item.str("collected_via") == "comments" ? comments : items;
-        if (config_.ptt_origin_spool && !config_.raw_store && has_ptt_origin(item)) {
+        if (config_.board_origin_spool && !config_.raw_store && has_board_origin(item)) {
             if (raw.sha256.empty() || original_digest(item) != raw.sha256)
-                throw SinkRefused("origin_evidence_original", "protected PTT evidence requires its fetched original");
+                throw SinkRefused("origin_evidence_original", "protected BBS evidence requires its fetched original");
             batch.protected_origin = true;
         }
         batch.payload += batch.count ? ',' : '[';
@@ -554,9 +557,9 @@ json::Value FeedSink::drain_queue(const std::string& source, double now, bool co
         std::string{}.swap(next.items);
         auto& items = decoded.as_array();
         // A staged response can span batches. Keep the whole protected response on its admitted route.
-        if (source == "ptt" && !next.raw_sha.empty() && !config_.raw_store && !config_.ptt_origin_spool &&
-            std::any_of(items.begin(), items.end(), has_ptt_origin))
-            throw SinkRefused("origin_evidence_destination", "the pending PTT response requires protected output");
+        if (record_contract(source).supports_restricted_origin() && !next.raw_sha.empty() && !config_.raw_store && !config_.board_origin_spool &&
+            std::any_of(items.begin(), items.end(), has_board_origin))
+            throw SinkRefused("origin_evidence_destination", "the pending BBS response requires protected output");
         const int total = static_cast<int>(items.size());
         if (shared_queue && !retry) {
             // Reserve only the contiguous queue prefix from this run. A previous
@@ -608,7 +611,7 @@ json::Value FeedSink::drain_queue(const std::string& source, double now, bool co
     const bool publisher = (source == "official_media" || source == "web_news") && config_.quota_scope.empty();
     const bool naver = source == "naver" && config_.quota_scope.empty();
     const bool alert = source == "first_alert" && starts_with(config_.quota_scope, "first_alert:");
-    const bool forum = (source == "forum_web" || source == "ptt") && config_.quota_scope.empty();
+    const bool forum = (source == compat::records::forum || record_contract(source).pages == PageContract::board) && config_.quota_scope.empty();
     const bool official_watch = (source == "calendar" || source == "outlet_fetch" || official_source(source)) && config_.quota_scope.empty();
     if (bluesky || telegram || publisher || naver || alert || forum || official_watch ||
         (source == "youtube" && config_.quota_scope.empty())) {
@@ -720,13 +723,13 @@ json::Value FeedSink::write_batch(const std::string& source, std::vector<json::V
     for (size_t i = 0; i < items.size(); ++i) check(source, items[i], i);
     std::string day = utc_day(now);
     std::string day_path = replace_all(day, "-", "/");
-    const bool restricted_only = config_.ptt_origin_spool && !config_.raw_store;
+    const bool restricted_only = config_.board_origin_spool && !config_.raw_store;
     std::set<std::string> restricted_digests;
     if (restricted_only) {
         for (const auto& item : items)
-            if (has_ptt_origin(item) && (outbox || admits(item))) restricted_digests.insert(original_digest(item));
+            if (has_board_origin(item) && (outbox || admits(item))) restricted_digests.insert(original_digest(item));
         if (restricted_digests.contains(""))
-            throw SinkRefused("origin_evidence_original", "protected PTT evidence requires its fetched original");
+            throw SinkRefused("origin_evidence_original", "protected BBS evidence requires its fetched original");
     }
     // raw bytes first, so an item never names a raw object that is not there
     std::map<std::string, std::string> raw_keys;
@@ -752,9 +755,9 @@ json::Value FeedSink::write_batch(const std::string& source, std::vector<json::V
     }
     originals.seal();
     if (restricted_only && raw_keys.size() != restricted_digests.size())
-        throw SinkRefused("origin_evidence_original", "protected PTT evidence requires its fetched original");
+        throw SinkRefused("origin_evidence_original", "protected BBS evidence requires its fetched original");
     for (auto& it : items) {
-        if (restricted_only && !has_ptt_origin(it)) continue;
+        if (restricted_only && !has_board_origin(it)) continue;
         json::Value* pr = it.find("provider_record");
         json::Value* rawb = pr ? pr->find("raw") : nullptr;
         if (rawb) {

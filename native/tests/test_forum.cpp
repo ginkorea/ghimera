@@ -18,13 +18,27 @@ TEST(reply_refs_read_ranges_lists_and_full_width) {
 }
 
 TEST(five_ch_names_trips_caps_and_defaults) {
-    ForumAuthor a = parse_5ch_name("合成太郎◆AbCdEf12", "Zz99Yy88");
+    ForumAuthor a = parse_board_name("合成太郎◆AbCdEf12", "Zz99Yy88");
     CHECK_EQ(a.trip, std::string("◆AbCdEf12"));
     CHECK_EQ(a.name, std::string("合成太郎"));
     CHECK(!a.anonymous);
-    ForumAuthor c = parse_5ch_name("合成記者 ★", "x");
+    ForumAuthor c = parse_board_name("合成記者 ★", "x");
     CHECK(c.cap);
-    CHECK(parse_5ch_name("名無しさん", "x").anonymous);
+    CHECK(parse_board_name("名無しさん", "x").anonymous);
+}
+
+TEST(numbered_board_and_bbs_dialects_share_adapters_but_do_not_import_account_namespaces) {
+    const auto& numbered = forum_adapter("numbered_board");
+    CHECK(&numbered == &forum_adapter("5ch"));
+    CHECK(&forum_adapter("bbs_article") == &forum_adapter("ptt"));
+    CHECK(board_dialect("numbered_board")->author_scope.empty());
+    CHECK(board_dialect("bbs_article")->author_scope.empty());
+    CHECK(!board_dialect("unregistered"));
+    const auto page = numbered.read(read_file(kFix + "/fivech_thread.html"),
+                                    "https://board.test/test/read.cgi/fixture/1700000001/l50", "Asia/Tokyo");
+    CHECK(page.layout == ForumLayout::numbered_board);
+    CHECK_EQ(page.posts.size(), size_t(3));
+    CHECK_EQ(page.canonical_url, "https://board.test/test/read.cgi/fixture/1700000001/");
 }
 
 TEST(a_5ch_thread_is_read_as_one_conversation) {

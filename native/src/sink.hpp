@@ -94,7 +94,7 @@ struct SinkConfig {
     int batch_max_items = 2000;
     std::string person_ruling;         // what the operator decided on sources that hold posts by private persons
     bool raw_store = false;          // keep original bytes, create-only, by digest
-    bool ptt_origin_spool = false;   // keep originals only for PTT rows with protected origin evidence
+    bool board_origin_spool = false;   // keep originals only for BBS rows with protected origin evidence
     bool mission_evidence = false;   // record the origins represented in acknowledged private items
     std::vector<std::string> languages;  // selection: primary subtags admitted (empty = all)
     std::vector<std::string> keywords;   // selection: case-folded substrings of title or text

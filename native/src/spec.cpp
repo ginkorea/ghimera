@@ -14,6 +14,7 @@
 
 #include "../third_party/tomlplusplus/toml.hpp"
 #include "bluesky.hpp"
+#include "forum.hpp"
 #include "html.hpp"
 #include "pageviews.hpp"
 #include "rx.hpp"
@@ -973,20 +974,22 @@ Site read_site(const json::Value& raw, const std::string& where, bool v2, bool p
         if (!v2) refuse(w + ".conversation", "is a ghimera.watch/2 field (set schema = \"ghimera.watch/2\")");
         Model cm(*c, w + ".conversation");
         ConversationRecipe cr;
-        cr.dialect = cm.literal("dialect", "", {"5ch", "ptt"}, true);
+        cr.dialect = cm.str("dialect", "", true);
+        const auto* dialect = board_dialect(cr.dialect);
+        if (!dialect) refuse(w + ".conversation.dialect", "use numbered_board or bbs_article");
         cr.post_items = cm.literal("post_items", "new", {"new", "none"});
         cr.max_posts = static_cast<int>(cm.integer("max_posts", 1000, 1, 20000));
         cr.incremental = cm.boolean("incremental", true);
         if (cm.get("retain_origin_evidence")) {
             cr.retain_origin_evidence = cm.boolean("retain_origin_evidence", false);
-            if (cr.retain_origin_evidence && cr.dialect != "ptt")
-                refuse(w + ".conversation.retain_origin_evidence", "requires the PTT metadata reader");
+            if (cr.retain_origin_evidence && dialect->layout != ForumLayout::bbs_article)
+                refuse(w + ".conversation.retain_origin_evidence", "requires the BBS article metadata reader");
         }
         // Absent, both are left out of the canonical form, so existing recipes keep their digest.
         if (cm.get("follow_growth_seconds")) {
             cr.follow_growth_seconds = static_cast<int>(cm.integer("follow_growth_seconds", 0, 600, 604800));
-            if (cr.dialect != "5ch")
-                refuse(w + ".conversation.follow_growth_seconds", "requires a board list with post counts (5ch)");
+            if (dialect->layout != ForumLayout::numbered_board)
+                refuse(w + ".conversation.follow_growth_seconds", "requires a board list with post counts (numbered_board)");
         }
         if (cm.get("growth_reads_per_run")) {
             cr.growth_reads_per_run = static_cast<int>(cm.integer("growth_reads_per_run", 20, 1, 500));
@@ -1407,7 +1410,7 @@ std::string canonical_bytes(const json::Value& canonical) {
     return json::dump(canonical, o);
 }
 
-bool Spec::wants_ptt_origin_evidence() const {
+bool Spec::wants_board_origin() const {
     return output().supports_restricted_origin() && std::any_of(sites.begin(), sites.end(), [](const Site& site) {
         return site.conversation && site.conversation->retain_origin_evidence;
     });

@@ -1,0 +1,16 @@
+{
+  "numbered": "5ch",
+  "article": "ptt",
+  "numbered_scope": "5ch.io",
+  "article_scope": "ptt.cc",
+  "redirect_pattern": "\\Ahttps?://jump\\.5ch\\.(?:io|net)/\\?(https?://.+)\\z",
+  "origin": "ptt_origin",
+  "retry_prefix": "ptt_revisit_retry:",
+  "deferred": "ptt_revisits_deferred",
+  "origin_required": "recipe_requires_ptt_origin_evidence",
+  "standing_origin": "standing_ptt_origin_evidence",
+  "parallel": "parallel_ptt_standing",
+  "private_spool": "ptt_origin_spool",
+  "origin_option": "--ptt-origin-evidence",
+  "parallel_option": "--parallel-ptt-standing"
+}

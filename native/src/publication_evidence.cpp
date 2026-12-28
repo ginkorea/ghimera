@@ -1,3 +1,4 @@
+#include "compat/boards.hpp"
 #include "publication_evidence.hpp"
 
 #include <charconv>
@@ -82,10 +83,11 @@ struct Feed {
         const auto* raw = provider.find("raw");
         const auto* artifact = provider.find("artifact");
         const auto full = m.approval.originals != "digest";
-        if (provider.has("ptt_origin")) require(m.approval.protected_data && full, "protected_origin_denied");
+        if (provider.has(compat::boards::origin)) require(m.approval.protected_data && full, "protected_origin_denied");
         if (artifact) require(full, "container_denied");
         if (!raw || raw->str("key").empty()) {
-            require(m.approval.originals != "required" && !artifact && !provider.has("ptt_origin"), "missing_original");
+            require(m.approval.originals != "required" && !artifact && !provider.has(compat::boards::origin),
+                    "missing_original");
             return;
         }
         if (!full) return;

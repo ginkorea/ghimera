@@ -1,5 +1,5 @@
 // Publication dates as publishers write them (port of ghimera.watch_dates): ISO 8601, Y/M/D,
-// 年月日, the ROC calendar, Japanese eras, RFC 2822, ctime (PTT), English month names.
+// 年月日, the ROC calendar, Japanese eras, RFC 2822, ctime, English month names.
 #pragma once
 #include <optional>
 #include <string>

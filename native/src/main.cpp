@@ -22,10 +22,10 @@
 //          --names FILE (with every command: what this deployment calls the formats, folders and some words)
 //          --out DIR | --s3-bucket B [--s3-region R] [--s3-endpoint URL] [--prefix P]
 //          --source-prefixes FILE (optional standing prefixes for local --out)
-//          --daily-cap N --raw-store --ptt-origin-evidence off|private-spool --person-ruling TEXT --worker "CMD ARGS" --workers N
+//          --daily-cap N --raw-store --board-origin-evidence off|private-spool --person-ruling TEXT --worker "CMD ARGS" --workers N
 //          --parallel-standing (api: admit one scheduled HTTP watch alongside a private mission or native stream)
 //          --standing-slots 3 (api: allow a third standing run with parallel sources and a local spool)
-//          --parallel-ptt-standing (api: allow compatible PTT standing watches to overlap)
+//          --parallel-board-standing (api: allow compatible BBS standing watches to overlap)
 //          --checkpoint-standing-on-stop (api: save active standing work for restart on SIGTERM or SIGINT)
 //          --mission-media-admissions (api: read approvals from each private mission's state)
 //          --tor-proxy socks5h://127.0.0.1:9050 (this machine's Tor, for sites with route = "tor")
@@ -55,6 +55,7 @@
 //              person keeps open, without the worker; [human_assistance] in it says how to ask them past a login)
 //          --documents FILE (ghimera.native-documents/1: read PDF, Word and picture files without Python, for sites
 //                          whose document_config_sha256 is this file's digest, and PDFs where no worker reads them)
+#include "compat/boards.hpp"
 #include "publication_command.hpp"
 #include "deployment.hpp"
 #include "record_shapes.hpp"
@@ -170,13 +171,13 @@ struct Options {
     int daily_cap = 20000, workers = 4, youtube_comment_daily_cap = 50000;
     bool native_only = false, raw_store = false, once = false, requests_under_decision = false, reload_decisions = false, detect_languages = false;
     bool parallel_standing = false, parallel_standing_sources = false;
-    bool parallel_ptt_standing = false;
+    bool parallel_board_standing = false;
     bool checkpoint_standing_on_stop = false;
     int standing_slots = 2;
     bool mission_media_admissions = false;
-    bool ptt_origin_spool = false;
+    bool board_origin_spool = false;
 
-    bool standing_ptt_origin_evidence() const { return raw_store || ptt_origin_spool; }
+    bool standing_board_origin() const { return raw_store || board_origin_spool; }
     bool local_spool() const { return !out.empty() && s3_bucket.empty(); }
     bool parallel_outlet_standing() const { return parallel_standing_sources && local_spool(); }
     const std::string& standing_prefix(const std::string& source) const {
@@ -268,7 +269,7 @@ Options parse(int argc, char** argv, int start, bool preflight = false) {
         else if (a == "--test-server") o.test_servers.push_back(next());
         else if (a == "--parallel-standing") o.parallel_standing = true;
         else if (a == "--parallel-standing-sources") o.parallel_standing_sources = true;
-        else if (a == "--parallel-ptt-standing") o.parallel_ptt_standing = true;
+        else if (a == "--parallel-board-standing" || a == compat::boards::parallel_option) o.parallel_board_standing = true;
         else if (a == "--checkpoint-standing-on-stop") o.checkpoint_standing_on_stop = true;
         else if (a == "--standing-slots") {
             const auto count = next();
@@ -278,11 +279,11 @@ Options parse(int argc, char** argv, int start, bool preflight = false) {
         }
         else if (a == "--publication") o.publication_file = next();
         else if (a == "--raw-store") o.raw_store = true;
-        else if (a == "--ptt-origin-evidence") {
+        else if (a == "--board-origin-evidence" || a == compat::boards::origin_option) {
             const auto mode = next();
             if (mode != "off" && mode != "private-spool")
-                throw std::invalid_argument("--ptt-origin-evidence must be off or private-spool");
-            o.ptt_origin_spool = mode == "private-spool";
+                throw std::invalid_argument("--board-origin-evidence must be off or private-spool");
+            o.board_origin_spool = mode == "private-spool";
         }
         else if (a == "--person-ruling") o.person_ruling = next();
         else if (a == "--native-only") o.native_only = true;
@@ -323,12 +324,12 @@ Options parse(int argc, char** argv, int start, bool preflight = false) {
     if (!o.store.empty() && o.search.empty()) throw std::invalid_argument("--store goes with --search, whose file says how the store is searched");
     if (o.standing_slots == 3 && !o.parallel_outlet_standing())
         throw std::invalid_argument("--standing-slots 3 requires --parallel-standing-sources and local --out");
-    if (o.parallel_ptt_standing && !o.parallel_outlet_standing())
-        throw std::invalid_argument("--parallel-ptt-standing requires --parallel-standing-sources and local --out");
+    if (o.parallel_board_standing && !o.parallel_outlet_standing())
+        throw std::invalid_argument("--parallel-board-standing requires --parallel-standing-sources and local --out");
     if (o.checkpoint_standing_on_stop && (!o.parallel_standing_sources || !o.local_spool()))
         throw std::invalid_argument("--checkpoint-standing-on-stop requires --parallel-standing-sources and local --out");
-    if (o.ptt_origin_spool && (o.out.empty() || !o.s3_bucket.empty()))
-        throw std::invalid_argument("--ptt-origin-evidence private-spool requires local --out");
+    if (o.board_origin_spool && (o.out.empty() || !o.s3_bucket.empty()))
+        throw std::invalid_argument("--board-origin-evidence private-spool requires local --out");
     if (!o.prior_out.empty() && (o.preflight_state.empty() || (o.out.empty() && o.watch_out.empty())))
         throw std::invalid_argument("--prior-out requires --inspect-state and the local --out or --watch-out");
     if (!o.publication_file.empty() && !o.local_spool())
@@ -677,7 +678,7 @@ struct Core {
             publishing = publication::open(opt.publication_file, opt.state, opt.out);
         book.emplace(opt.decisions, opt.reload_decisions);
         if (!opt.watch_out.empty()) watch_files.emplace(opt.watch_out);
-        if (opt.ptt_origin_spool) State::prepare_directory(opt.out, true, "PTT output spool");
+        if (opt.board_origin_spool) State::prepare_directory(opt.out, true, "BBS output spool");
         lease.acquire(opt.state, true);
         state = std::make_unique<State>(opt.state, false);
         if (publishing) publication::Ledger(*state).check(*publishing);
@@ -857,8 +858,8 @@ struct Core {
         }
         if (private_collection.empty() && !opt.raw_store && artifacts::needs_originals(spec))
             return error_line("artifact_requires_raw_store", "approve full original delivery with --raw-store");
-        if (private_collection.empty() && spec.wants_ptt_origin_evidence() && !opt.standing_ptt_origin_evidence())
-            return error_line("recipe_requires_ptt_origin_evidence", "the standing recipe requires protected PTT output");
+        if (private_collection.empty() && spec.wants_board_origin() && !opt.standing_board_origin())
+            return error_line(compat::boards::origin_required, "the standing recipe requires protected BBS output");
         std::unique_lock<std::mutex> alone;
         if (!resumable) alone = std::unique_lock(watch_mutex(spec.watch_id));
         if (run_id.empty()) run_id = utc_stamp(now_seconds());
@@ -909,7 +910,7 @@ struct Core {
         sc.daily_cap = opt.daily_cap;
         sc.person_ruling = opt.person_ruling;
         sc.raw_store = opt.raw_store || spec.publisher_articles;
-        sc.ptt_origin_spool = private_collection.empty() && spec.output().supports_restricted_origin() && opt.ptt_origin_spool;
+        sc.board_origin_spool = private_collection.empty() && spec.output().supports_restricted_origin() && opt.board_origin_spool;
         sc.state_dir = opt.state;
         const bool periodic_spool = opt.local_spool() && opt.parallel_standing_sources && resumable &&
                                     private_collection.empty() && watch_request_max_items == 0;
@@ -917,7 +918,7 @@ struct Core {
         if (resumable) sc.standing_run_id = run_id;
         if (periodic_spool) {
             sc.shared_standing_queue = !delegation_request && ((opt.parallel_outlet_standing() && spec.output().queue == StandingQueue::per_watch) ||
-                                       (opt.parallel_ptt_standing && spec.output().queue == StandingQueue::disjoint_seeds));
+                                       (opt.parallel_board_standing && spec.output().queue == StandingQueue::disjoint_seeds));
         }
         if (!resumable) sc.shared_standing_queue = true;  // `run` and `serve` read watches of one source together
         if (opt.reload_decisions)
@@ -964,7 +965,7 @@ struct Core {
             try { publication_target = publication::bind(sc, *publishing, *state, spec, watch_request_max_items > 0); }
             catch (const publication::Refusal& e) { return error_line(e.what(), "check publication grants and backlog"); }
         }
-        ro.retain_origin_evidence = sc.raw_store || sc.ptt_origin_spool;
+        ro.retain_origin_evidence = sc.raw_store || sc.board_origin_spool;
         auto& destination = private_store ? static_cast<ObjectStore&>(*private_store) : *store;
         ro.telegram_public_audio = !private_store && destination.live() && !opt.s3_bucket.empty() && ro.telegram_worker && opt.s3_endpoint.empty();
         if (ro.telegram_public_audio) ro.telegram_audio_bucket = opt.s3_bucket;
@@ -1443,7 +1444,7 @@ json::Value collection_capabilities(const Options& o, bool text_streams, const W
     capabilities.set("checkpoint_standing_on_stop", o.checkpoint_standing_on_stop);
     capabilities.set("standing_slots", o.standing_slots);
     capabilities.set("parallel_outlet_standing", o.parallel_outlet_standing());
-    capabilities.set("parallel_ptt_standing", o.parallel_ptt_standing);
+    capabilities.set(compat::boards::parallel, o.parallel_board_standing);
     capabilities.set("parallel_private_mission", o.parallel_standing && o.parallel_standing_sources);
     capabilities.set("youtube_comment_visits", true);
     capabilities.set("youtube_priority_comment_visits", true);
@@ -1454,7 +1455,7 @@ json::Value collection_capabilities(const Options& o, bool text_streams, const W
     capabilities.set("mission_site_resolution", true);
     capabilities.set("configuration_preflight", true);
     capabilities.set("profiles", "ghimera.profiles/1");
-    capabilities.set("standing_ptt_origin_evidence", o.standing_ptt_origin_evidence());
+    capabilities.set(compat::boards::standing_origin, o.standing_board_origin());
     capabilities.set("conditional_original_response", true);
     capabilities.set("recover_unobserved_captures", true);
     capabilities.set("capture_revalidation_history", true);
@@ -1623,8 +1624,8 @@ const char* preflight_refusal(const Options& o, const Spec& spec, const json::Va
         return "watch_request_source_not_allowed";
     if ((!mission || watch_request) && !o.raw_store && artifacts::needs_originals(spec))
         return "artifact_requires_raw_store";
-    if ((!mission || watch_request) && spec.wants_ptt_origin_evidence() && !o.standing_ptt_origin_evidence())
-        return "recipe_requires_ptt_origin_evidence";
+    if ((!mission || watch_request) && spec.wants_board_origin() && !o.standing_board_origin())
+        return compat::boards::origin_required;
     return delivery_only ? nullptr : recipe_capability_refusal(spec, capabilities, mission);
 }
 
@@ -1680,7 +1681,7 @@ json::Value inspect_saved_collections(State& state, const Options& o, const json
                     check.set("record_source", spec.record_source);
                     check.set("spec_sha256", spec.digest);
                     check.set("protected_destination_required", standing_output && spec.output().supports_restricted_origin() &&
-                              (o.raw_store || spec.wants_ptt_origin_evidence()));
+                              (o.raw_store || spec.wants_board_origin()));
                     check.set("reason", reason ? json::Value(reason) : json::Value());
                     check.set("seed_refusals", std::move(routes.seed_refusals));
                     check.set("credential_refusals", std::move(routes.credential_refusals));
@@ -1713,8 +1714,8 @@ int cmd_preflight(const Options& o) {
         throw std::runtime_error("--allow-sources and --decisions are required");
     if (!o.specs.empty() && !o.specs_dir.empty())
         throw std::runtime_error("use --specs DIR or individual recipe files");
-    if (o.ptt_origin_spool && std::filesystem::exists(std::filesystem::symlink_status(o.out)))
-        State::prepare_directory(o.out, false, "PTT output spool");
+    if (o.board_origin_spool && std::filesystem::exists(std::filesystem::symlink_status(o.out)))
+        State::prepare_directory(o.out, false, "BBS output spool");
     auto paths = o.specs;
     if (!o.specs_dir.empty()) {
         for (const auto& entry : std::filesystem::directory_iterator(o.specs_dir))
@@ -1792,7 +1793,7 @@ int cmd_preflight(const Options& o) {
             row.set("spec_sha256", spec.digest);
             row.set("sites", spec.sites.size());
             row.set("protected_destination_required", spec.output().supports_restricted_origin() &&
-                    (o.raw_store || spec.wants_ptt_origin_evidence()));
+                    (o.raw_store || spec.wants_board_origin()));
             row.set("standing_refusal", standing ? json::Value(standing) : json::Value());
             row.set("mission_refusal", mission ? json::Value(mission) : json::Value());
             row.set("seed_refusals", std::move(routes.seed_refusals));
@@ -1870,7 +1871,7 @@ int cmd_preflight(const Options& o) {
         const bool allowed = std::find(o.allow_sources.begin(), o.allow_sources.end(), source) != o.allow_sources.end();
         auto row = json::Value::object();
         row.set("record_source", source);
-        row.set("protected_destination_required", source == "ptt" && o.raw_store);
+        row.set("protected_destination_required", record_contract(source).supports_restricted_origin() && o.raw_store);
         row.set("ok", allowed);
         if (!allowed) row.set("reason", "source_not_allowed");
         inbox.push(std::move(row));
@@ -1961,10 +1962,10 @@ json::Value options_in_force(const Options& o) {
     v.set("requests_under_decision", o.requests_under_decision);
     v.set("parallel_standing", o.parallel_standing);
     v.set("parallel_standing_sources", o.parallel_standing_sources);
-    v.set("parallel_ptt_standing", o.parallel_ptt_standing);
+    v.set(compat::boards::parallel, o.parallel_board_standing);
     v.set("checkpoint_standing_on_stop", o.checkpoint_standing_on_stop);
     v.set("mission_media_admissions", o.mission_media_admissions);
-    v.set("ptt_origin_spool", o.ptt_origin_spool);
+    v.set(compat::boards::private_spool, o.board_origin_spool);
     return v;
 }
 

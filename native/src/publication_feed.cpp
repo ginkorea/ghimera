@@ -34,7 +34,7 @@ std::optional<Manifest> route(const Policy& p, const std::string& mode, const Sp
     }
     if (!m) return {};
     require(m->approval.originals != "required" || raw_store, "originals_need_raw_store");
-    require(!s.wants_ptt_origin_evidence() || (m->approval.protected_data && m->approval.originals != "digest"),
+    require(!s.wants_board_origin() || (m->approval.protected_data && m->approval.originals != "digest"),
             "protected_origin_denied");
     return m;
 }

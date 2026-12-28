@@ -1,3 +1,4 @@
+#include "compat/boards.hpp"
 #include "coverage.hpp"
 #include "delegated_jobs.hpp"
 #include "artifact_policy.hpp"
@@ -224,15 +225,15 @@ double time_field(const Value& value, const char* field) {
     return v && v->is_number() ? v->as_number() : 0;
 }
 
-struct PttStandingScope {
+struct StandingScope {
     Pace pace;
     std::set<std::string> seeds;
 };
 
 struct Work {
     std::string id, collection, watch_id, source;
-    bool allows_parallel_http, standing, ordinary_http, shares_outlet_queue;
-    std::optional<PttStandingScope> ptt_scope;
+    bool allows_parallel_http, standing, ordinary_http, per_watch_queue;
+    std::optional<StandingScope> disjoint;
     std::shared_ptr<std::atomic<bool>> cancel;
     std::shared_ptr<std::atomic<bool>> stopped_for_restart;
     std::future<Value> result;
@@ -304,20 +305,20 @@ bool standing_http_batch(const Spec& spec) {
         });
 }
 
-PttStandingScope ptt_standing_scope(const Spec& spec) {
-    PttStandingScope scope{spec.pace, {}};
+StandingScope standing_scope(const Spec& spec) {
+    StandingScope scope{spec.pace, {}};
     for (const auto& site : spec.sites)
         for (const auto& seed : site.seeds)
             scope.seeds.insert(canonical_url(seed.url));
     return scope;
 }
 
-bool shares_standing_queue(const Work& active, const Spec& spec, const std::optional<PttStandingScope>& ptt) {
+bool shares_standing_queue(const Work& active, const Spec& spec, const std::optional<StandingScope>& candidate) {
     if (active.watch_id == spec.watch_id) return false;
-    if (active.shares_outlet_queue) return true;
-    if (!active.ptt_scope || !ptt || active.ptt_scope->pace != ptt->pace) return false;
-    return std::none_of(ptt->seeds.begin(), ptt->seeds.end(), [&](const auto& seed) {
-        return active.ptt_scope->seeds.contains(seed);
+    if (active.per_watch_queue) return true;
+    if (!active.disjoint || !candidate || active.disjoint->pace != candidate->pace) return false;
+    return std::none_of(candidate->seeds.begin(), candidate->seeds.end(), [&](const auto& seed) {
+        return active.disjoint->seeds.contains(seed);
     });
 }
 
@@ -389,8 +390,8 @@ bool standing_revision_allowed(const Spec& previous_spec, const Spec& spec) {
 }
 
 const char* recipe_capability_refusal(const Spec& spec, const Value& capabilities, bool mission) {
-    if (!mission && spec.wants_ptt_origin_evidence() && !flag(capabilities, "standing_ptt_origin_evidence"))
-        return "recipe_requires_ptt_origin_evidence";
+    if (!mission && spec.wants_board_origin() && !flag(capabilities, compat::boards::standing_origin))
+        return compat::boards::origin_required;
     const bool media = flag(capabilities, "watch_media") || (mission && flag(capabilities, "mission_media_admissions"));
     const bool live_discord = spec.output().replay_only_api() && !flag(capabilities, "discord_structured_replay");
     for (const auto& site : spec.sites) {
@@ -2239,11 +2240,11 @@ void Control::prepare(Value collection, Value record, std::optional<Work>& slot,
     const bool allows_parallel_http = private_acquisition(collection, record) ||
         (!delivery_only && standing && native_stream_watch(spec));
     const bool ordinary_http = standing && !delivery_only && standing_http_batch(spec);
-    const bool shares_outlet_queue = ordinary_http && spec.output().queue == StandingQueue::per_watch &&
+    const bool per_watch_queue = ordinary_http && spec.output().queue == StandingQueue::per_watch &&
         flag(capabilities, "parallel_outlet_standing");
-    std::optional<PttStandingScope> ptt_scope;
-    if (ordinary_http && spec.output().queue == StandingQueue::disjoint_seeds && flag(capabilities, "parallel_ptt_standing"))
-        ptt_scope = ptt_standing_scope(spec);
+    std::optional<StandingScope> disjoint;
+    if (ordinary_http && spec.output().queue == StandingQueue::disjoint_seeds && flag(capabilities, compat::boards::parallel))
+        disjoint = standing_scope(spec);
     auto cancel = std::make_shared<std::atomic<bool>>(false);
     auto stopped_for_restart = checkpoint_standing_on_stop && standing && !delivery_only ?
         std::make_shared<std::atomic<bool>>(false) : nullptr;
@@ -2316,7 +2317,7 @@ void Control::prepare(Value collection, Value record, std::optional<Work>& slot,
     });
     // Reserve the slot and permit now so later decisions see the exact remaining capacity.
     slot.emplace(Work{run_id, id, std::move(watch_id), std::move(source), allows_parallel_http, standing,
-                      ordinary_http, shares_outlet_queue, std::move(ptt_scope), cancel, stopped_for_restart,
+                      ordinary_http, per_watch_queue, std::move(disjoint), cancel, stopped_for_restart,
                       task.get_future(), std::move(permit), {}});
     launches.push_back({*slot, std::move(record), starting || set_deadline ? std::move(collection) : Value{}, std::move(task)});
     if (launches.size() == 8) dispatch(launches);
@@ -2639,13 +2640,13 @@ void Control::tick(bool stopping) {
                 if (overlap_sources) {
                     int same_source = 0;
                     bool can_share = ordinary_http;
-                    std::optional<PttStandingScope> ptt_scope;
-                    if (ordinary_http && spec.output().queue == StandingQueue::disjoint_seeds && flag(capabilities, "parallel_ptt_standing"))
-                        ptt_scope = ptt_standing_scope(spec);
+                    std::optional<StandingScope> disjoint;
+                    if (ordinary_http && spec.output().queue == StandingQueue::disjoint_seeds && flag(capabilities, compat::boards::parallel))
+                        disjoint = standing_scope(spec);
                     for (const auto* slot : {&work, &standing_work, &extra_standing_work}) {
                         if (!*slot || !(*slot)->standing || (*slot)->source != spec.record_source) continue;
                         ++same_source;
-                        can_share = can_share && shares_standing_queue(**slot, spec, ptt_scope);
+                        can_share = can_share && shares_standing_queue(**slot, spec, disjoint);
                     }
                     if (same_source > 1 || (same_source == 1 && !can_share)) continue;
                 }

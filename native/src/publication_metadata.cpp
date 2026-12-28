@@ -1,3 +1,4 @@
+#include "compat/boards.hpp"
 #include "publication_evidence.hpp"
 
 #include <set>
@@ -36,7 +37,7 @@ Value project(const Value& row) {
     require(schema.search(row.str("schema")).has_value(), "unsupported_payload");
     check_published_item(row, row.str("schema"));
     auto* watch = row.find("watch");
-    require(watch && !row.find("provider_record")->has("ptt_origin"), "protected_origin_denied");
+    require(watch && !row.find("provider_record")->has(compat::boards::origin), "protected_origin_denied");
     const auto& provenance = *row.find("provenance");
     // Only these fields cross the boundary. Unknown provider fields and source locations
     // must never be copied wholesale to a metadata recipient.

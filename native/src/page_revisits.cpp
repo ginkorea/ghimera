@@ -1,3 +1,4 @@
+#include "compat/boards.hpp"
 #include "ability_context.hpp"
 #include "page_revisits.hpp"
 
@@ -23,7 +24,7 @@ PageRevisits::PageRevisits(Visit& visit, bool forum, const std::vector<State::Pu
     if (visit.site.adaptive_revisit || !visit.site.revisit_after_seconds.empty() || visit.spec.publisher_articles)
         for (const auto& c : candidates) listed_.insert(std::get<0>(c));
     if (forum && visit.spec.output().pages == PageContract::board && !visit.site.revisit_after_seconds.empty()) {
-        retry_scope_ = "ptt_revisit_retry:" + visit.spec.watch_id;
+        retry_scope_ = compat::boards::retry_prefix + visit.spec.watch_id;
         retry_seconds_ = visit.site.revisit_after_seconds.front();
     }
 }
@@ -101,7 +102,7 @@ bool PageRevisits::held(const std::string& key) const {
     return saved && json::parse(*saved).as_number() > visit_.now();
 }
 
-void PageRevisits::note_deferred(int count) { visit_.count("ptt_revisits_deferred", count); }
+void PageRevisits::note_deferred(int count) { visit_.count(compat::boards::deferred, count); }
 
 void PageRevisits::defer(const std::string& key) {
     if (retry_seconds_ > 0)

@@ -1,4 +1,5 @@
 #include "pages.hpp"
+#include "compat/boards.hpp"
 
 #include <map>
 #include <set>
@@ -45,7 +46,15 @@ template <class A> void fields(A& a, ForumPost& v) {
     a("reply_ids", v.reply_ids)("permalink", v.permalink)("counts", v.counts);
 }
 template <class A> void fields(A& a, Conversation& v) {
-    a("platform", v.platform)("board", v.board)("thread_key", v.thread_key)("canonical_url", v.canonical_url)("title", v.title)("posts", v.posts)("closed", v.closed);
+    std::string platform = v.layout == ForumLayout::numbered_board ? compat::boards::numbered
+                         : v.layout == ForumLayout::bbs_article ? compat::boards::article : "forum";
+    a("platform", platform);
+    if constexpr (std::is_same_v<A, wire::Reader>) {
+        if (platform == "forum") v.layout = ForumLayout::selectors;
+        else if (const auto* board = board_dialect(platform)) v.layout = board->layout;
+        else throw ForumError("page reader returned an unknown board format");
+    }
+    a("board", v.board)("thread_key", v.thread_key)("canonical_url", v.canonical_url)("title", v.title)("posts", v.posts)("closed", v.closed);
     a("answers_title", v.answers_title)("quoted_author", v.quoted_author)("published_raw", v.published_raw)("published_at", v.published_at);
 }
 template <class A> void fields(A& a, ItemPage& v) { a("url", v.url)("content_type", v.content_type)("link_text", v.link_text)("date_hint", v.date_hint)("general", v.general); }

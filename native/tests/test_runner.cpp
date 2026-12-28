@@ -1235,6 +1235,28 @@ TEST(a_throttle_cools_the_host_and_the_run_moves_on) {
     CHECK(h.state.host("forum.ptt.test").cooldown_until >= h.clock + 7000);  // the Retry-After deadline is persisted
 }
 
+TEST(bbs_articles_on_a_new_watch_use_local_author_scope_and_keep_versions) {
+    Harness h;
+    h.net.page("https://forum.ptt.test/robots.txt", "", "text/plain", 404);
+    h.net.page("https://forum.ptt.test/bbs/FixtureBoard/index.html", read_file(kFix + "/ptt_index.html"));
+    h.net.page("https://forum.ptt.test/bbs/FixtureBoard/M.1798000000.A.ABC.html", read_file(kFix + "/ptt_article.html"));
+    auto text = read_file(kFix + "/ptt_v2.toml");
+    text = replace_all(text, "watch_id = \"ptt\"", "watch_id = \"local_board\"");
+    text = replace_all(text, "dialect = \"ptt\"", "dialect = \"bbs_article\"");
+    text.erase(text.find("cookies = "), text.find("[sites.extraction]") - text.find("cookies = "));
+    const auto spec = load_spec_toml(text);
+    auto first = h.run(spec, true);
+    CHECK_EQ(first.items.size(), size_t(5));
+    CHECK_EQ(first.items.at(0).find("conversation")->str("platform"), "bbs_article");
+    CHECK_EQ(first.items.at(2).find("author")->str("scope"), "forum.ptt.test");
+    for (const auto& row : first.items) {
+        check_item(row);
+        CHECK(!row.find("provider_record")->has("ptt_origin"));
+    }
+    h.clock += 3700;
+    CHECK(h.run(load_spec_toml(text), true).items.empty());
+}
+
 TEST(a_ptt_conversation_on_the_native_core) {
     Harness h;
     h.net.page("https://forum.ptt.test/robots.txt", "", "text/plain", 404);

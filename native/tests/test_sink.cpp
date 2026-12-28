@@ -227,7 +227,7 @@ TEST(protected_ptt_original_stays_with_its_rows_across_batches) {
     DirectoryStore store(dir + "/out");
     SinkConfig config;
     config.batch_max_items = 1;
-    config.ptt_origin_spool = true;
+    config.board_origin_spool = true;
     FeedSink protected_sink(config, store, state, decisions);
     const std::string page = "<html>original response</html>";
     const RawBody original{sha256_hex(page), "text/html", page, "ptt"};
@@ -244,7 +244,7 @@ TEST(protected_ptt_original_stays_with_its_rows_across_batches) {
     restricted.find("provider_record")->set("ptt_origin", json::Value::array());
     state.transaction([&] { protected_sink.stage("ptt", ordinary, {restricted}, original); });
     const double now = parse_instant("2026-12-09T10:00:00Z").value();
-    config.ptt_origin_spool = false;
+    config.board_origin_spool = false;
     FeedSink disabled_sink(config, store, state, decisions);
     try {
         disabled_sink.drain_one("ptt", now);
