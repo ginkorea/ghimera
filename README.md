@@ -20,9 +20,11 @@ Native coverage includes 191 of the 192 listed capabilities with optional
 inference libraries. A15 retains Python gateway recovery. See
 [remaining gaps](docs/FINISHING.md).
 
-**Release 0.6.0.** This version is in preparation. No tag or wheel has been published.
-See the [changelog](CHANGELOG.md) and the [Milestone 13 engineering assessment](docs/MILESTONE-13.md)
-for measured capacity, projected writes and remaining deployment checks.
+**Release 1.0.0rc1.** The Python distribution accompanies native
+`1.0.0-rc.1`. This is a local release candidate for qualification.
+Production approval requires a separate live trial.
+See the [changelog](CHANGELOG.md), [verified archival and retention](docs/ARCHIVE.md)
+and [monitoring procedure](docs/QUALIFICATION-WINDOW.md).
 
 The native collector combines [readers and abilities](docs/READERS.md) in reusable
 [site definitions and execution profiles](docs/PROFILES.md). Standing observations
@@ -52,13 +54,13 @@ The Python package requires **3.11+**. Install the wheel in a dedicated environm
 ```bash
 python3.11 -m venv .venv
 . .venv/bin/activate
-python -m pip install ./ghimera-0.6.0-py3-none-any.whl
+python -m pip install ./ghimera-1.0.0rc1-py3-none-any.whl
 ```
 
 Install the adapters you intend to configure:
 
 ```bash
-python -m pip install './ghimera-0.6.0-py3-none-any.whl[html,documents,browser]'
+python -m pip install './ghimera-1.0.0rc1-py3-none-any.whl[html,documents,browser]'
 ```
 
 The base package supplies typed collection/research contracts, HTTP/Tor

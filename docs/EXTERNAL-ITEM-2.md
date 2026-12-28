@@ -54,7 +54,9 @@ version of the **same** item, never a second posting.
 
 ### `provenance` (as `/1`, filled by the collector)
 
-* `collector` `ghimera-native`; `version` the core's version (`0.6.0`).
+* `collector` identifies `ghimera-native`. The producer records its own
+  `version` (currently `1.0.0-rc.1`). Preserve this field on older records,
+  including `0.6.0`, through replay, export and restore.
 * `fetched_at` an instant with its offset.
 * `user_agent` the identity presented: `impersonate:chrome145` when the TLS/HTTP2/header
   fingerprint is a real browser's (curl-impersonate), else the literal User-Agent header.

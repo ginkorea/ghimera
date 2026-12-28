@@ -12,7 +12,10 @@ def test_release_identity_license_and_readme_are_declared():
     root = Path(__file__).resolve().parents[1]
     project = tomllib.loads((root / "pyproject.toml").read_text())["project"]
     assert project["name"] == "ghimera"
-    assert project["version"] == "0.6.0"
+    assert project["version"] == "1.0.0rc1"
+    packages = tomllib.loads((root / "uv.lock").read_text())["package"]
+    (locked,) = [p for p in packages if p["name"] == project["name"]]
+    assert locked["version"] == project["version"]
     assert project["readme"] == "README.md"
     assert f"**Release {project['version']}.**" in (root / project["readme"]).read_text()
     assert project["license"] == "MIT"

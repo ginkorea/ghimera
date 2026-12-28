@@ -17,7 +17,7 @@ namespace ghn {
 
 std::string item_schema() { return format_name("external-item/2"); }
 const char* const kCollector = "ghimera-native";
-const char* const kVersion = "0.6.0";
+const char* const kVersion = "1.0.0-rc.1";
 
 const std::vector<std::string> kItemFields = {
     "record_source", "item_id", "version", "url", "title", "text", "language", "published_at", "author", "thread",

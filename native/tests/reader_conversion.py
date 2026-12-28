@@ -76,11 +76,21 @@ body = ["article"]
 min_body_chars = 5
 """,
             )
+            decision = b.root / "decisions.toml"
+            with decision.open("a") as file:
+                file.write('ua = "declared"\n')
+            approval = decision.read_bytes()
             watches.BINARY = preceding
+            (then,) = b.call("version")
             b.page("https://one.test/a", "<h1>Office</h1><article>Open until 5pm.</article>")
             (first,) = b.call("run", *b.options(), source)
             assert first["feed"]["written"] == 1
+            (original,) = b.delivered()
+            (historical,) = (b.root / "out").rglob("*.items.jsonl.gz")
+            sealed = historical.read_bytes()
             watches.BINARY = binary
+            (now,) = b.call("version")
+            assert now["version"] == "1.0.0-rc.1"
             target = b.root / "new.toml"
             value = confirm(b, source, target)
             site = value["sites"][0]
@@ -100,6 +110,17 @@ min_body_chars = 5
             items = b.delivered()
             assert len(items) == 2 and len({v["item_id"] for v in items}) == 1
             assert {item["text"] for item in items} == {"Open until 5pm.", "Open until 6pm."}
+            assert historical.read_bytes() == sealed and decision.read_bytes() == approval
+            earlier, newer = sorted(items, key=lambda item: item["version"])
+            assert earlier == original and [earlier["version"], newer["version"]] == [1, 2]
+            for item, report in ((earlier, then), (newer, now)):
+                assert item["schema"] == "ghimera.external-item/2"
+                assert item["watch"]["spec_sha256"] == original["watch"]["spec_sha256"]
+                producer = item["provenance"]
+                assert producer["collector"] == report["collector"] == "ghimera-native"
+                assert producer["version"] == report["version"]
+                assert producer["user_agent"].startswith(f"ghimera-native/{report['version']} ")
+                assert producer["terms_decision_id"] == "fixture"
             watches.BINARY = binary
 
 

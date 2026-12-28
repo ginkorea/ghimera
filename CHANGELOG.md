@@ -1,6 +1,24 @@
 # Changelog
 
-## 0.6.0 (in preparation)
+## 1.0.0 RC1 (local candidate)
+
+Native `1.0.0-rc.1` and Python `1.0.0rc1` retain existing wire schemas.
+Each new observation records the producing version. Upgrading leaves
+existing evidence and producer identities intact.
+
+- Configure a supported source using a reusable reader and independent
+  abilities. Validate legacy watches or convert a copy with
+  [the migration command](docs/READERS.md).
+- [Archive sealed deliveries](docs/ARCHIVE.md) with native Parquet and
+  Zstandard or compressed JSON Lines. Verify them offline. Local
+  retirement needs explicit approval and a fresh independent restore check.
+- [Monitor operations](docs/OPERATIONS.md) and reconcile contiguous
+  publication checkpoints with an [independent recipient](docs/QUALIFICATION-WINDOW.md).
+- Follow the [upgrade and rollback instructions](docs/PRODUCTION.md).
+  Do not run an earlier binary against a new store before completing
+  the rollback checks.
+
+### Included changes from the 0.6.0 development line
 
 - The native collector validates browser evidence against the capture, recognizes
   all 75 configured language candidates and supports optional, pinned CPU ONNX
