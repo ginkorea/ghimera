@@ -16,6 +16,7 @@ struct EventRecord {
     std::optional<std::string> authored_links_revision;
     bool withdrawn = false;
     bool defer_validators = false;
+    bool authoritative_revision = false;  // The reader already computed the complete version digest.
 };
 
 json::Array records_of(const std::string& bytes, const RecordsMapping& mapping);

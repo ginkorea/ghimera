@@ -109,43 +109,8 @@ std::optional<ApiCredential> api_credential(const ApiRecipe& api) {
     return credential;
 }
 
-json::Value event_fields(const EventRecord& event) {
-    auto fields = json::Value::object();
-    if (event.start) fields.set("start", event.start->iso);
-    if (event.end) fields.set("end", event.end->iso);
-    if (!event.organiser.empty()) fields.set("organiser", event.organiser);
-    return fields;
-}
-
-std::string observed_content_digest(const std::string& title, const std::string& published, const std::string& body,
-                                    const json::Value& links, const json::Value& event) {
-    auto digest = content_digest(title, published, body);
-    if (links.size()) digest = sha256_hex(digest + "\n" + json::dump(links));
-    if (event.size()) digest = sha256_hex(digest + "\n" + canonical_bytes(event));
-    return digest;
-}
-
 bool direct_response(const Response& response, const std::string& requested_url) {
     return response.final_url == requested_url && response.hops.empty();
-}
-
-std::string item_key(const Site& site, const std::string& url) {
-    if (!site.item_id_pattern.empty()) {
-        Regex re(site.item_id_pattern);
-        if (auto m = re.search(url)) {
-            auto id = m->named("id");
-            if (id && !id->empty()) return site.site_id + ":" + *id;
-        }
-    }
-    return site.site_id + ":" + canonical_url(url);
-}
-
-std::string item_identity(const Spec& spec, const std::string& key) {
-    return spec.record_source + "." + spec.watch_id + "." + sha256_hex(spec.watch_id + "\n" + key).substr(0, 32);
-}
-
-std::string content_digest(const std::string& title, const std::string& published_at, const std::string& body) {
-    return sha256_hex(collapse(title) + "\n" + published_at + "\n" + collapse(body));
 }
 
 bool Runner::reserve_page_request(Run& run, const Site& site, bool discovery) {
@@ -1412,35 +1377,8 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
         const auto why = tell_language(run, site, ex.body.empty() ? ex.title : ex.body, ex);
         if (!why.empty()) run.refuse(url, "worker_failed", why);
     }
-    std::erase_if(ex.links, [](const auto& link) { return !is_authored_http_url(link); });
-    // The extracted and redacted body is the source of literal links.
-    if (spec.output().links_from_text() && (!event || event->provider.has("render") || event->provider.has("document_parse") || site.keeps_discovery_url() ||
-                                        ex.method == "api" || ex.method == "records"))
-        append_http_links(ex.links, plain_http_links(ex.body), static_cast<size_t>(site.extraction.max_links ? site.extraction.max_links : 200));
-    std::string published_at = ex.published ? ex.published->iso : "";
+    auto [published_at, dates, links, digest] = observe_item(spec, site, url, ex, event);
     const bool withdrawn = event && event->withdrawn;
-    json::Value links = json::Value::array();
-    for (const auto& link : ex.links) links.push(link);
-    auto dates = event ? event_fields(*event) : json::Value{};
-    std::string digest = observed_content_digest(ex.title, published_at, ex.body, links, dates);
-    if (event && (!event->author.is_null() || !event->thread.is_null()))
-        digest = sha256_hex(digest + "\n" + canonical_bytes(event->author) + "\n" + canonical_bytes(event->thread));
-    if (event && !event->item_id.empty())
-        digest = sha256_hex(digest + "\n" + url + "\n" + canonical_bytes(event->community) + "\n" + canonical_bytes(event->media));
-    if (event && !event->revision.empty()) digest = sha256_hex(digest + "\n" + event->revision);
-    if (event) {
-        if (const auto* evidence = event->provider.find("document_parse"))
-            digest = sha256_hex(digest + "\n" + canonical_bytes(*evidence));
-        if (const auto* parent_key = event->provider.find("api_parent_record_key"))
-            digest = sha256_hex(digest + "\n" + canonical_bytes(*parent_key));
-    }
-    if (event && (!event->language.empty() || !event->place.is_null() || !event->reach.is_null())) {
-        auto reach = event->reach;
-        reach.erase("captured_at");
-        digest = sha256_hex(digest + "\n" + ex.language + "\n" + canonical_bytes(event->place) + "\n" + canonical_bytes(reach));
-    }
-    if (event && ex.method == "first_alert_http") digest = event->revision;
-    if (!ex.media.empty()) digest = media_content_digest(sha256_hex(digest + "\n" + ex.author), ex.media);
     std::string identity;
     if (known) identity = known->item_id;
     else if (event && !event->item_id.empty()) identity = event->item_id;
@@ -1568,40 +1506,17 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
     int version = known ? known->version + 1 : 1;
 
     json::Value item = json::Value::object();
+    item.members().reserve(22);
     item.set("schema", item_schema());
     item.set("record_source", spec.record_source);
     item.set("item_id", identity);
     item.set("version", version);
     item.set("url", url);
     item.set("title", ex.title);
-    item.set("text", ex.body);
+    item.set("text", std::move(ex.body));
     item.set("language", bcp47(ex.language));
     item.set("published_at", published_at);
-    if (!site.public_archive() && !ex.author.empty()) {
-        json::Value a = json::Value::object();
-        a.set("name", ex.author);
-        item.set("author", a);
-    }
-    if (event && !event->author.is_null()) item.set("author", event->author);
-    if (event && !event->thread.is_null()) item.set("thread", event->thread);
-    json::Value community = json::Value::object();
-    community.set("id", site.site_id);
-    community.set("kind", site.public_archive() ? "channel" : "outlet");
-    if (event && !event->community.is_null()) community = event->community;
-    item.set("community", community);
-    if (event && !event->media.is_null()) item.set("media", event->media);
-    if (event && !event->engagement.is_null()) {
-        auto engagement = event->engagement;
-        if (!engagement.has("captured_at")) engagement.set("captured_at", utc_iso(fetched_at));
-        item.set("engagement", std::move(engagement));
-    }
-    if (event && !event->reach.is_null()) {
-        auto reach = event->reach;
-        if (!reach.has("captured_at")) reach.set("captured_at", utc_iso(fetched_at));
-        item.set("reach", std::move(reach));
-    }
-    if (event && !event->place.is_null()) item.set("place", event->place);
-    if (event && !event->collected_via.empty()) item.set("collected_via", event->collected_via);
+    add_item_details(item, site, ex, event, fetched_at);
     auto origin = source_origin(run, site, got, transport_, fetched_at,
         {.kind = event && !event->item_kind.empty() ? event->item_kind : site.item_kind,
          .version = version, .withdrawn = withdrawn, .digest = digest, .body_sha = raw.sha256,
@@ -1650,7 +1565,7 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
         if (run.grouped_origin) {
             if (withdrawn || run.grouped_origin != &raw) throw std::logic_error("mixed origins in a row group");
         } else if (options_.stage_items) {
-            if (withdrawn && ex.method != "jetstream") options_.stage_items(item, {}, RawBody{});
+            if (withdrawn && spec.output().withdrawals != Withdrawal::stream) options_.stage_items(item, {}, RawBody{});
             else options_.stage_items(item, {}, raw);
         }
         if (captured) state_.control_set("media_observation", identity, digest);
@@ -1671,8 +1586,6 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
     run.sites[site.site_id][version == 1 ? "new" : "changed"] += 1;
     return true;
 }
-
-// ── a run ──
 
 // ── what a reader may do ──
 

@@ -6,6 +6,16 @@ namespace ghn {
 bool renders(const Site&, const Response&);
 bool kept_by(const Selection&, const std::string& language, const std::string& text);
 bool link_admitted(const Site&, const std::string& url);
+
+struct ItemObservation {
+    std::string published_at;
+    json::Value dates, links;
+    std::string digest;
+};
+
+ItemObservation observe_item(const Spec&, const Site&, const std::string& url, Extracted&, const EventRecord*);
+void add_item_details(json::Value&, const Site&, const Extracted&, const EventRecord*, double fetched_at);
+
 struct ObservationFields {
     const std::string& kind;
     int version;

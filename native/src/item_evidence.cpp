@@ -4,6 +4,9 @@
 #include "html.hpp"
 #include "index.hpp"
 #include "item.hpp"
+#include "media.hpp"
+#include "record_contract.hpp"
+#include "url.hpp"
 #include "run_context.hpp"
 #include "robots_entry.hpp"
 #include "rx.hpp"
@@ -46,6 +49,116 @@ bool link_admitted(const Site& site, const std::string& url) {
         return false;
     return std::none_of(site.stop.begin(), site.stop.end(),
                         [&](const auto& p) { return Regex(p).search(url).has_value(); });
+}
+
+std::string item_key(const Site& site, const std::string& url) {
+    if (!site.item_id_pattern.empty()) {
+        Regex re(site.item_id_pattern);
+        if (auto m = re.search(url)) {
+            auto id = m->named("id");
+            if (id && !id->empty()) return site.site_id + ":" + *id;
+        }
+    }
+    return site.site_id + ":" + canonical_url(url);
+}
+
+std::string item_identity(const Spec& spec, const std::string& key) {
+    return spec.record_source + "." + spec.watch_id + "." + sha256_hex(spec.watch_id + "\n" + key).substr(0, 32);
+}
+
+std::string content_digest(const std::string& title, const std::string& published_at, const std::string& body) {
+    return sha256_hex(collapse(title) + "\n" + published_at + "\n" + collapse(body));
+}
+
+json::Value event_fields(const EventRecord& event) {
+    auto fields = json::Value::object();
+    if (event.start) fields.set("start", event.start->iso);
+    if (event.end) fields.set("end", event.end->iso);
+    if (!event.organiser.empty()) fields.set("organiser", event.organiser);
+    return fields;
+}
+
+std::string observed_content_digest(const std::string& title, const std::string& published, const std::string& body,
+                                    const json::Value& links, const json::Value& event) {
+    auto digest = content_digest(title, published, body);
+    if (links.size()) digest = sha256_hex(digest + "\n" + json::dump(links));
+    if (event.size()) digest = sha256_hex(digest + "\n" + canonical_bytes(event));
+    return digest;
+}
+
+// The order and encodings below are part of the persisted version identity.
+static std::string revision_digest(const Extracted& ex, const std::string& url, const std::string& published_at,
+                                   const json::Value& links, const json::Value& dates, const EventRecord* event) {
+    std::string digest = observed_content_digest(ex.title, published_at, ex.body, links, dates);
+    if (event && (!event->author.is_null() || !event->thread.is_null()))
+        digest = sha256_hex(digest + "\n" + canonical_bytes(event->author) + "\n" + canonical_bytes(event->thread));
+    if (event && !event->item_id.empty())
+        digest = sha256_hex(digest + "\n" + url + "\n" + canonical_bytes(event->community) + "\n" +
+                            canonical_bytes(event->media));
+    if (event && !event->revision.empty()) digest = sha256_hex(digest + "\n" + event->revision);
+    if (event) {
+        if (const auto* evidence = event->provider.find("document_parse"))
+            digest = sha256_hex(digest + "\n" + canonical_bytes(*evidence));
+        if (const auto* parent_key = event->provider.find("api_parent_record_key"))
+            digest = sha256_hex(digest + "\n" + canonical_bytes(*parent_key));
+    }
+    if (event && (!event->language.empty() || !event->place.is_null() || !event->reach.is_null())) {
+        auto reach = event->reach;
+        reach.erase("captured_at");
+        digest = sha256_hex(digest + "\n" + ex.language + "\n" + canonical_bytes(event->place) + "\n" +
+                            canonical_bytes(reach));
+    }
+    return digest;
+}
+
+ItemObservation observe_item(const Spec& spec, const Site& site, const std::string& url, Extracted& ex,
+                             const EventRecord* event) {
+    std::erase_if(ex.links, [](const auto& link) { return !is_authored_http_url(link); });
+    // The extracted and redacted body is the source of literal links.
+    if (spec.output().links_from_text() &&
+        (!event || event->provider.has("render") || event->provider.has("document_parse") ||
+         site.keeps_discovery_url() || ex.method == "api" || ex.method == "records"))
+        append_http_links(ex.links, plain_http_links(ex.body),
+                          static_cast<size_t>(site.extraction.max_links ? site.extraction.max_links : 200));
+    std::string published_at = ex.published ? ex.published->iso : "";
+    json::Value links = json::Value::array();
+    links.as_array().reserve(ex.links.size());
+    for (const auto& link : ex.links)
+        links.push(link);
+    auto dates = event ? event_fields(*event) : json::Value{};
+    auto digest = event && event->authoritative_revision ? event->revision
+                                                         : revision_digest(ex, url, published_at, links, dates, event);
+    if (!ex.media.empty()) digest = media_content_digest(sha256_hex(digest + "\n" + ex.author), ex.media);
+    return {std::move(published_at), std::move(dates), std::move(links), std::move(digest)};
+}
+
+void add_item_details(json::Value& item, const Site& site, const Extracted& ex, const EventRecord* event,
+                      double fetched_at) {
+    if (!site.public_archive() && !ex.author.empty()) {
+        json::Value a = json::Value::object();
+        a.set("name", ex.author);
+        item.set("author", std::move(a));
+    }
+    if (event && !event->author.is_null()) item.set("author", event->author);
+    if (event && !event->thread.is_null()) item.set("thread", event->thread);
+    json::Value community = json::Value::object();
+    community.set("id", site.site_id);
+    community.set("kind", site.public_archive() ? "channel" : "outlet");
+    if (event && !event->community.is_null()) community = event->community;
+    item.set("community", std::move(community));
+    if (event && !event->media.is_null()) item.set("media", event->media);
+    if (event && !event->engagement.is_null()) {
+        auto engagement = event->engagement;
+        if (!engagement.has("captured_at")) engagement.set("captured_at", utc_iso(fetched_at));
+        item.set("engagement", std::move(engagement));
+    }
+    if (event && !event->reach.is_null()) {
+        auto reach = event->reach;
+        if (!reach.has("captured_at")) reach.set("captured_at", utc_iso(fetched_at));
+        item.set("reach", std::move(reach));
+    }
+    if (event && !event->place.is_null()) item.set("place", event->place);
+    if (event && !event->collected_via.empty()) item.set("collected_via", event->collected_via);
 }
 
 namespace {
@@ -119,6 +232,7 @@ json::Value http_record(const Response& r, const std::string& charset, const std
                         const IndexLink* index) {
     json::Value rec = json::Value::object();
     json::Value http = json::Value::object();
+    http.members().reserve(12);
     http.set("status", r.status);
     http.set("content_type", r.content_type());
     if (!charset.empty()) http.set("charset", charset);
@@ -134,21 +248,18 @@ json::Value http_record(const Response& r, const std::string& charset, const std
         r.headers.count("content-security-policy-report-only"))
         http.set("needs_incumbent_http", true);
     json::Value hops = json::Value::array();
+    hops.as_array().reserve(r.hops.size());
     for (const auto& h : r.hops)
         hops.push(h);
-    http.set("hops", hops);
+    http.set("hops", std::move(hops));
     if (r.truncated) http.set("truncated", true);
-    rec.set("http", http);
+    if (!r.browser_evidence.empty()) http.set("source", "attended_browser");
+    rec.set("http", std::move(http));
     json::Value raw = json::Value::object();
     raw.set("sha256", body_sha.empty() ? sha256_hex(r.body) : body_sha);
     raw.set("bytes", static_cast<long long>(r.body.size()));
-    rec.set("raw", raw);
-    if (!r.browser_evidence.empty()) {
-        // The person's browser showed this page; these are its document's bytes, not an HTTP body.
-        http.set("source", "attended_browser");
-        rec.set("http", http);
-        rec.set("attended_browser", json::parse(r.browser_evidence));
-    }
+    rec.set("raw", std::move(raw));
+    if (!r.browser_evidence.empty()) rec.set("attended_browser", json::parse(r.browser_evidence));
     if (!r.session.empty()) {
         auto names = json::Value::array();
         for (const auto& name : r.session)

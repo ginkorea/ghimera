@@ -12,6 +12,12 @@
 
 namespace ghn {
 
+static Extracted alert_content(EventRecord& event) {
+    event.authoritative_revision = true;
+    return {event.title, event.published, "", std::move(event.body), event.language,
+            "declared", std::move(event.links), {}, "first_alert_http"};
+}
+
 void SourceReaders::emit_first_alert(Run& run, const Site& site) {
     const auto& plan = *site.first_alert;
     const auto& spec = run.spec;
@@ -122,8 +128,7 @@ void SourceReaders::emit_first_alert(Run& run, const Site& site) {
         for (auto& event : page.events) {
             if (stop()) return;
             auto known = engine_.state_.item(spec.watch_id, event.item_id);
-            Extracted data{event.title, event.published,        "", std::move(event.body), event.language,
-                           "declared",  std::move(event.links), {}, "first_alert_http"};
+            auto data = alert_content(event);
             engine_.emit_extracted(run, site, event.item_id, known, false, event.url, "", page.got, std::move(data),
                                    page.raw, "", &event);
         }
@@ -181,8 +186,7 @@ bool SourceReaders::publish_movement(Run& run, const Site& site, const Got& got,
     }
     for (auto& [event, known] : selected) {
         if (stop()) return false;
-        Extracted data{event.title, event.published,        "", std::move(event.body), event.language,
-                       "declared",  std::move(event.links), {}, "first_alert_http"};
+        auto data = alert_content(event);
         engine_.emit_extracted(run, site, event.item_id, known, false, event.url, "", got, std::move(data), digest, "",
                                &event);
     }
@@ -333,8 +337,7 @@ void SourceReaders::emit_edit_events(Run& run, const Site& site) {
     for (size_t i = 0; i < alerts.events.size(); ++i) {
         if (stop()) return;
         auto& event = alerts.events[i];
-        Extracted data{event.title, event.published,        "", std::move(event.body), event.language,
-                       "declared",  std::move(event.links), {}, "first_alert_http"};
+        auto data = alert_content(event);
         engine_.emit_extracted(run, site, event.item_id, known[i], false, event.url, "", got, std::move(data), digest,
                                "", &event);
     }
@@ -421,8 +424,7 @@ void SourceReaders::emit_pageviews(Run& run, const Site& site) {
         for (size_t i = 0; i < page.events.size(); ++i) {
             if (stop()) return;
             auto& event = page.events[i];
-            Extracted data{event.title, event.published,        "", std::move(event.body), event.language,
-                           "declared",  std::move(event.links), {}, "first_alert_http"};
+            auto data = alert_content(event);
             engine_.emit_extracted(run, site, event.item_id, known[i], false, event.url, "", got, std::move(data), raw,
                                    "", &event);
         }
