@@ -4,7 +4,6 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include <zlib.h>
 #ifdef __linux__
 #include <linux/fs.h>
 #include <sys/ioctl.h>
@@ -15,6 +14,7 @@
 #include <limits>
 #include <set>
 
+#include "gzip_stream.hpp"
 #include "record_json.hpp"
 #include "retained.hpp"
 #include "run_journal.hpp"
@@ -31,52 +31,21 @@ void check(bool ok, const char* error) {
     if (!ok) throw PrivateStoreError(error);
 }
 
-void write_chunk(int output, std::string_view data) {
-    while (!data.empty()) {
-        auto n = ::write(output, data.data(), data.size());
-        if (n < 0 && errno == EINTR) continue;
-        check(n > 0, "cannot write staged evidence");
-        data.remove_prefix(static_cast<size_t>(n));
-    }
-}
-
 void copy_original(int input, int output, long long size) {
     std::array<char, 65536> data;
     for (long long offset = 0; offset < size;) {
         auto n = ::pread(input, data.data(), std::min<long long>(size - offset, data.size()), offset);
         if (n < 0 && errno == EINTR) continue;
         check(n > 0, "cannot read original evidence");
-        write_chunk(output, {data.data(), static_cast<size_t>(n)});
+        write_all(output, {data.data(), static_cast<size_t>(n)});
         offset += n;
     }
 }
 
 void encode(const fs::path& input, int output) {
-    z_stream stream{};
-    check(deflateInit2(&stream, 6, Z_DEFLATED, MAX_WBITS + 16, 8, Z_DEFAULT_STRATEGY) == Z_OK,
-          "cannot initialize gzip");
-    struct End {
-        z_stream& state;
-        ~End() { deflateEnd(&state); }
-    } end{stream};
-    gz_header header{};
-    header.os = 255;
-    check(deflateSetHeader(&stream, &header) == Z_OK, "cannot set gzip header");
-    std::array<Bytef, 65536> data;
-    auto consume = [&](std::string_view input, bool final = false) {
-        stream.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(input.data()));
-        stream.avail_in = static_cast<uInt>(input.size());
-        do {
-            stream.next_out = data.data();
-            stream.avail_out = data.size();
-            int rc = deflate(&stream, final ? Z_FINISH : Z_NO_FLUSH);
-            check(rc == Z_OK || (final && rc == Z_STREAM_END), "cannot compress retained record");
-            write_chunk(output, {reinterpret_cast<const char*>(data.data()), data.size() - stream.avail_out});
-            if (rc == Z_STREAM_END) return;
-        } while (final || stream.avail_in);
-    };
-    retained::scan(input, max_record, consume);
-    consume({}, true);
+    GzipWriter encoder([&](auto data) { write_all(output, data); });
+    retained::scan(input, max_record, [&](auto data) { encoder.append(data); });
+    encoder.finish();
 }
 
 std::string original_hash(const fs::path& path) {
@@ -207,7 +176,7 @@ void Repack::copy(const fs::path& input, const fs::path& output, const std::stri
         if (change && compress)
             encode(input, out.get());
         else if (change)
-            retained::scan(input, max_record, [&](auto block) { write_chunk(out.get(), block); });
+            retained::scan(input, max_record, [&](auto block) { write_all(out.get(), block); });
 #ifdef FICLONE
         else if (::ioctl(out.get(), FICLONE, fd) == 0)
             ++cloned_;

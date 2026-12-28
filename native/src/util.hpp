@@ -2,6 +2,7 @@
 #pragma once
 #include <cstdio>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -76,6 +77,9 @@ std::optional<double> parse_instant(const std::string& s);
 
 // ── files ───────────────────────────────────────────────────────────────────
 std::string read_file(const std::string& path);
+// Staged files remain private until the caller verifies and publishes them.
+void write_all(int fd, std::string_view data);
+void read_exact(std::FILE* file, uint64_t bytes, const std::function<void(std::string_view)>& consume);
 // Write to a temporary name in the same directory and rename (mode applied before rename).
 void write_file_atomic(const std::string& path, const std::string& data, unsigned mode = 0600);
 // Create exclusively; false when the path exists.

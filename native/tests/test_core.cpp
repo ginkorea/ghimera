@@ -15,6 +15,7 @@
 #include "collector_lease.hpp"
 #include "dates.hpp"
 #include "fetch.hpp"
+#include "gzip_stream.hpp"
 #include "html.hpp"
 #include "item.hpp"
 #include "json.hpp"
@@ -276,6 +277,27 @@ TEST(text_splits_on_python_whitespace) {
     CHECK_EQ(lines.size(), size_t(4));
     CHECK_EQ(py_strip("\u3000x\u3000"), std::string("x"));
     CHECK_EQ(nfkc_lite("令和８年１１月"), std::string("令和8年11月"));
+}
+
+TEST(gzip_streaming_output_is_independent_of_write_boundaries) {
+    std::string bytes;
+    uint32_t sample = 37;
+    for (int i = 0; i < 262147; ++i) {
+        sample = sample * 1664525u + 1013904223u;
+        bytes.push_back(static_cast<char>(sample >> 24));
+    }
+    for (const auto size : {size_t{0}, size_t{1}, size_t{65536}, bytes.size()}) {
+        std::string wire;
+        GzipWriter writer([&](auto block) { wire.append(block); });
+        for (size_t at = 0; at < size; at += 511)
+            writer.append(std::string_view(bytes).substr(at, std::min<size_t>(511, size - at)));
+        writer.finish();
+        CHECK(wire == gzip_deterministic(bytes.substr(0, size)));
+        CHECK_THROWS(writer.append("x"));
+        CHECK_THROWS(writer.finish());
+    }
+    GzipWriter lost([](auto) { throw std::runtime_error("closed"); });
+    CHECK_THROWS(lost.finish());
 }
 
 TEST(gzip_is_deterministic_and_round_trips) {

@@ -7,12 +7,64 @@
 #include <functional>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 
 namespace ghn {
 
 class GzipError : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
+};
+
+// Stream a single deterministic member to a bounded sink. The caller must
+// finish it before syncing or publishing the file.
+class GzipWriter {
+public:
+    using Output = std::function<void(std::string_view)>;
+
+    explicit GzipWriter(Output output) : output_(std::move(output)) {
+        if (deflateInit2(&stream_, 6, Z_DEFLATED, MAX_WBITS + 16, 8, Z_DEFAULT_STRATEGY) != Z_OK)
+            throw GzipError("encoder_unavailable");
+        header_.os = 255;
+        if (deflateSetHeader(&stream_, &header_) != Z_OK) {
+            deflateEnd(&stream_);
+            throw GzipError("gzip_header");
+        }
+    }
+    GzipWriter(const GzipWriter&) = delete;
+    GzipWriter& operator=(const GzipWriter&) = delete;
+    ~GzipWriter() { deflateEnd(&stream_); }
+
+    void append(std::string_view input) {
+        if (!input.empty()) encode(input, Z_NO_FLUSH);
+    }
+
+    void finish() { encode({}, Z_FINISH); }
+
+private:
+    void encode(std::string_view input, int flush) {
+        if (finished_ || input.size() > UINT_MAX) throw GzipError("invalid_gzip_input");
+        stream_.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(input.data()));
+        stream_.avail_in = static_cast<uInt>(input.size());
+        do {
+            stream_.next_out = block_.data();
+            stream_.avail_out = block_.size();
+            const int result = deflate(&stream_, flush);
+            if (result != Z_OK && result != Z_STREAM_END) throw GzipError("compression_failed");
+            const auto size = block_.size() - stream_.avail_out;
+            if (size) output_({reinterpret_cast<const char*>(block_.data()), size});
+            if (result == Z_STREAM_END) {
+                finished_ = true;
+                return;
+            }
+        } while (flush == Z_FINISH || stream_.avail_in);
+    }
+
+    z_stream stream_{};
+    gz_header header_{};
+    std::array<Bytef, 65536> block_;
+    Output output_;
+    bool finished_ = false;
 };
 
 // Decode one RFC 1952 member. Reject implicit plaintext fallback, trailing

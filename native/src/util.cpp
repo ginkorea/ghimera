@@ -413,8 +413,6 @@ std::string read_file(const std::string& path) {
     return ss.str();
 }
 
-namespace {
-
 void write_all(int fd, std::string_view data) {
     while (!data.empty()) {
         ssize_t n = ::write(fd, data.data(), data.size());
@@ -435,6 +433,8 @@ void read_exact(std::FILE* file, uint64_t bytes, const std::function<void(std::s
     }
     if (std::fgetc(file) != EOF || std::ferror(file)) throw std::runtime_error("object length mismatch");
 }
+
+namespace {
 
 enum class Publication { exclusive, replace };
 
