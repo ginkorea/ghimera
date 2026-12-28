@@ -1,6 +1,7 @@
 #include "compat/boards.hpp"
 #include "sink.hpp"
 #include "compat/records.hpp"
+#include "delivery_checkpoint.hpp"
 #include "record_contract.hpp"
 #include "coverage.hpp"
 #include "durable_links.hpp"
@@ -17,17 +18,12 @@
 #include <set>
 
 #include "item.hpp"
-#include "first_alert.hpp"
 #include "media.hpp"
-#include "naver.hpp"
-#include "publisher_state.hpp"
 #include "publication_feed.hpp"
 #include "rx.hpp"
 #include "run_reports.hpp"
-#include "telegram.hpp"
 #include "util.hpp"
 #include "url.hpp"
-#include "youtube.hpp"
 
 namespace ghn {
 
@@ -63,34 +59,6 @@ std::vector<std::string> put_headers(const std::string& digest, const std::strin
     h.push_back("x-amz-meta-sha256: " + digest);
     if (!token.empty()) h.push_back("x-amz-security-token: " + token);
     return h;
-}
-
-json::Value watch_delivery_checkpoint(const json::Value& row) {
-    const auto* watch = row.find("watch");
-    const auto id = row.str("item_id");
-    if (!watch || id.empty() || watch->str("watch_id").empty() || watch->str("content_sha256").empty()) return {};
-    auto value = json::Value::object();
-    value.set("watch", watch->str("watch_id"));
-    value.set("key", id);
-    value.set("version", row.integer("version"));
-    value.set("url", row.str("url"));
-    value.set("content_sha256", watch->str("content_sha256"));
-    return value;
-}
-
-json::Value forum_delivery_checkpoint(const json::Value& row) {
-    const auto* conversation = row.find("conversation");
-    if (!conversation || conversation->str("conversation_id") != row.str("item_id")) return {};
-    return watch_delivery_checkpoint(row);
-}
-
-json::Value official_watch_delivery_checkpoint(const json::Value& row) {
-    if (row.has("media_refs") || row.has("conversation")) return {};
-    auto checkpoint = watch_delivery_checkpoint(row);
-    if (checkpoint.is_null()) return {};
-    checkpoint.set("spec_sha256", row.find("watch")->str("spec_sha256"));
-    checkpoint.set("incumbent_sha256", content_digest(row.str("title"), row.str("published_at"), row.str("text")));
-    return checkpoint;
 }
 
 }  // namespace
@@ -461,7 +429,7 @@ void FeedSink::stage(const std::string& source, const json::Value& first, const 
         size_t count = 0;
         bool protected_origin = false;
     } items, comments;
-    const bool split = source == "youtube" && config_.youtube_comment_daily_cap.has_value();
+    const bool split = record_contract(source).extension == RecordExtension::channel_feed && config_.youtube_comment_daily_cap.has_value();
     auto add = [&](const json::Value& item) {
         check(source, item, items.count + comments.count);
         if (!admits(item)) return;
@@ -492,13 +460,13 @@ void FeedSink::stage(const std::string& source, const json::Value& first, const 
 
 bool FeedSink::pending(const std::string& source) {
     return state_.has_pending_delivery(destination(), source) ||
-           (source == "youtube" && config_.youtube_comment_daily_cap &&
+           (record_contract(source).extension == RecordExtension::channel_feed && config_.youtube_comment_daily_cap &&
             state_.has_pending_delivery(destination(true), source));
 }
 
 int FeedSink::youtube_comment_room(double now) const {
     if (!config_.youtube_comment_daily_cap) return config_.daily_cap;
-    return queue_room("youtube", *config_.youtube_comment_daily_cap, now, true);
+    return queue_room(compat::records::video, *config_.youtube_comment_daily_cap, now, true);
 }
 
 int FeedSink::delivery_room(const std::string& source, double now) const {
@@ -512,7 +480,7 @@ int FeedSink::queue_room(const std::string& source, int cap, double now, bool co
 }
 
 json::Value FeedSink::drain_one(const std::string& source, double now, const json::Value* acquisition) {
-    const bool split = source == "youtube" && config_.youtube_comment_daily_cap.has_value();
+    const bool split = record_contract(source).extension == RecordExtension::channel_feed && config_.youtube_comment_daily_cap.has_value();
     if (split && !upgraded_youtube_outbox_) {
         state_.move_unreserved_youtube_comments(destination(), destination(true));
         upgraded_youtube_outbox_ = true;
@@ -604,34 +572,8 @@ json::Value FeedSink::drain_queue(const std::string& source, double now, bool co
     std::erase_if(batch, [&](const auto& item) { return !seen.insert(delivery_identity(item)).second; });
     const int duplicates = sent - static_cast<int>(batch.size());
     int legacy_comments = 0;
-    json::Array checkpoints;
-    std::map<std::string, int> publisher_comments;
-    const bool bluesky = source == "bluesky" && !config_.bluesky_watch.empty();
-    const bool telegram = source == "telegram" && config_.quota_scope.empty();
-    const bool publisher = (source == "official_media" || source == "web_news") && config_.quota_scope.empty();
-    const bool naver = source == "naver" && config_.quota_scope.empty();
-    const bool alert = source == "first_alert" && starts_with(config_.quota_scope, "first_alert:");
-    const bool forum = (source == compat::records::forum || record_contract(source).pages == PageContract::board) && config_.quota_scope.empty();
-    const bool official_watch = (source == "calendar" || source == "outlet_fetch" || official_source(source)) && config_.quota_scope.empty();
-    if (bluesky || telegram || publisher || naver || alert || forum || official_watch ||
-        (source == "youtube" && config_.quota_scope.empty())) {
-        for (const auto& row : batch) {
-            if (publisher) {
-                const auto* watch = row.find("watch");
-                if (watch && publisher_comment_method(watch->str("extraction")) && row.str("collected_via") == "comments")
-                    ++publisher_comments[watch->str("watch_id")];
-            }
-            auto checkpoint = bluesky ? bluesky_delivery_checkpoint(row) :
-                telegram ? telegram_delivery_checkpoint(row) :
-                publisher ? publisher_delivery_checkpoint(row) :
-                naver ? naver_delivery_checkpoint(row, day) :
-                alert ? first_alert_delivery_checkpoint(row) :
-                forum ? forum_delivery_checkpoint(row) :
-                official_watch ? official_watch_delivery_checkpoint(row) : youtube_delivery_checkpoint(row);
-            if (!checkpoint.is_null()) checkpoints.push_back(std::move(checkpoint));
-        }
-    }
-    if (!comments && source == "youtube" && config_.youtube_comment_daily_cap)
+    const delivery::Progress progress(source, config_, batch, day);
+    if (!comments && record_contract(source).extension == RecordExtension::channel_feed && config_.youtube_comment_daily_cap)
         legacy_comments = static_cast<int>(std::count_if(batch.begin(), batch.end(), [](const json::Value& item) {
             return item.str("collected_via") == "comments";
         }));
@@ -677,23 +619,7 @@ json::Value FeedSink::drain_queue(const std::string& source, double now, bool co
         }
         state_.add_written(source, quota_counter(comments), day, written - legacy_comments);
         if (legacy_comments) state_.add_written(source, quota_counter(true), day, legacy_comments);
-        std::map<std::string, int> watch_counts;
-        for (const auto& checkpoint : checkpoints) {
-            const auto watch = bluesky ? config_.bluesky_watch : checkpoint.str("watch");
-            const auto kind = source + "_delivery:" + watch;
-            const auto key = checkpoint.str("key");
-            const auto previous = state_.control_get(kind, key);
-            if (!previous || json::parse(*previous).integer("version") < checkpoint.integer("version"))
-                state_.control_set(kind, key, json::dump(checkpoint));
-            if (telegram || publisher || naver || alert) ++watch_counts[watch];
-        }
-        for (const auto& [watch, count] : watch_counts) {
-            const auto counter = publisher ? publisher_delivery_counter(watch) :
-                naver ? naver_delivery_counter(watch) : alert ? "first_alert_delivery:" + watch : telegram_delivery_counter(watch);
-            state_.add_written(source, counter, day, count);
-        }
-        for (const auto& [watch, count] : publisher_comments)
-            state_.add_written(source, publisher_comment_delivery_counter(watch), day, count);
+        progress.settle(state_, source, day);
     });
     if (!comments && retry) upgraded_youtube_outbox_ = false;
     return receipt;

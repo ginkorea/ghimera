@@ -4,6 +4,9 @@
 #include <string_view>
 
 namespace ghn {
+namespace delivery {
+struct Rule;
+}
 
 // The output namespace is part of the authorization and storage key.
 // It also limits what a reader may publish for existing consumers.
@@ -21,6 +24,7 @@ struct RecordContract {
     RecordExtension extension = RecordExtension::none;
     StandingQueue queue = StandingQueue::exclusive;
     bool refreshable = false;
+    const delivery::Rule* delivery = nullptr;
 
     constexpr bool public_paths() const { return pages == PageContract::public_messages; }
     constexpr bool replay_only_api() const { return public_paths(); }
