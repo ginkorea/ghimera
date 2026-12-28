@@ -2,12 +2,75 @@
 
 import argparse
 import json
+import shutil
 import sys
 import tempfile
 from copy import deepcopy
 from pathlib import Path
 
 from sustained_report import report
+
+
+def check_portable(work, binary):
+    """Prove the final report requires each independent handoff and recovery result."""
+    from qualification_portable import qualify
+
+    qualify(work, binary)
+    cuts = ("publication", "projections", "processing", "archive", "recovery")
+    logs = [f"{name}-cuts.log" for name in cuts]
+    logs.extend(("portable-examples.log", "portable-outbox.log", "reclamation.jsonl"))
+    with tempfile.TemporaryDirectory() as directory:
+        trial = Path(directory)
+        for name in [*logs, "native-image.log", "portable-upgrade.log"]:
+            shutil.copyfile(work / name, trial / name)
+        rejected = 0
+
+        def refuse(name, damaged):
+            nonlocal rejected
+            path = trial / name
+            original = path.read_text()
+            assert original != damaged
+            path.write_text(damaged)
+            try:
+                qualify(trial, binary)
+            except ValueError:
+                rejected += 1
+            else:
+                raise AssertionError(f"accepted damaged portable evidence in {name}")
+            path.write_text(original)
+
+        for name in logs:
+            lines = (work / name).read_text().splitlines(keepends=True)
+            if name.endswith("-cuts.log"):
+                lines.remove(next(line for line in lines if '"exhausted_and_recovered"' in line))
+            else:
+                lines.pop()
+            refuse(name, "".join(lines))
+
+        def replace(name, keys, value, index=-1):
+            lines = (work / name).read_text().splitlines(keepends=True)
+            row = json.loads(lines[index])
+            target = row
+            for key in keys[:-1]:
+                target = target[key]
+            assert target[keys[-1]] != value
+            target[keys[-1]] = value
+            lines[index] = json.dumps(row) + "\n"
+            refuse(name, "".join(lines))
+
+        replace("portable-upgrade.log", ("rollback",), False)
+        replace("native-image.log", ("python_libraries",), 1)
+        replace("native-image.log", ("publication", "duplicate_puts"), 1)
+        replace("native-image.log", ("shared", "publisher_versions"), 5)
+        replace("native-image.log", ("research", "citations"), 0)
+        encoded = (work / "reclamation.jsonl").read_text()
+        refuse("reclamation.jsonl", encoded + encoded)
+        rows = [json.loads(line) for line in encoded.splitlines()]
+        metadata = next(i for i, row in enumerate(rows) if row["grant"] == "metadata")
+        replace("reclamation.jsonl", ("reclaimed", "apply_bytes"), 0, metadata)
+        replace("reclamation.jsonl", ("receiver", "uploaded"), 0, metadata)
+        replace("reclamation.jsonl", ("offline_verifier", "rchar"), 0, metadata)
+    return rejected
 
 
 def check_contention(log, binary):
@@ -53,6 +116,7 @@ def main():
     parser.add_argument("log", type=Path)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--contention", type=Path)
+    parser.add_argument("--portable", type=Path)
     args = parser.parse_args()
     if not __debug__:
         parser.error("qualification requires assertions")
@@ -111,6 +175,8 @@ def main():
     controls = dict(rejected=5 + len(mutations), partial_passed=False)
     if args.contention:
         controls["pressure_rejected"] = check_contention(args.contention, args.binary)
+    if args.portable:
+        controls["portable_rejected"] = check_portable(args.portable, args.binary)
     print(json.dumps(controls))
 
 

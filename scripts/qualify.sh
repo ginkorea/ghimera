@@ -98,7 +98,7 @@ TMPDIR="$work" "$python" scripts/benchmark_contention.py "$binary" > "$work/cont
 "$python" scripts/sustained.py "$binary" --seconds 180 --restart 60 --with-faults \
     | tee "$work/mixed.jsonl"
 "$python" scripts/check_sustained_report.py "$work/mixed.jsonl" "$binary" \
-    --contention "$work/contention.jsonl" | tee "$work/log-controls.log"
+    --contention "$work/contention.jsonl" --portable "$work" | tee "$work/log-controls.log"
 scripts/stress-native.sh "$work/one" burst | tee "$work/burst.jsonl"
 scripts/stress-native.sh "$work/one" mixed | tee "$work/endurance.jsonl"
 cmake -S native -B "$work/san" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DGHN_SANITIZE=ON \

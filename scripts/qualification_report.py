@@ -1031,6 +1031,7 @@ def summarize(work, sustained, physical):
     evidence_checks = coverage(work, run)
     portable = "native/tests/fixtures/portable.json" in run["fixtures"]
     if portable:
+        require(controls["portable_rejected"] >= 17, "missing portable report controls")
         handoff = qualification_portable.qualify(work, binary)
         installed_previous = run.get("installed_previous_sha256")
         require(
