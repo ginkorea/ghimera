@@ -79,6 +79,13 @@ const Reader* reader_for(std::string_view seed) {
     return nullptr;
 }
 
+const Reader* reader_for(const Site& mapping, const Seed& seed) {
+    if (!mapping.message_rows) return reader_for(seed.kind);
+    static constexpr Reader flat{"message_rows", rows, listing};
+    static constexpr Reader paginated{"message_rows", rows, Route::site, make<ProtocolReader<&Visit::messages>>};
+    return mapping.message_rows->next.empty() ? &flat : &paginated;
+}
+
 bool seed_kind_native(const std::string& kind) { return reader_for(kind) != nullptr; }
 
 const std::vector<std::string>& seed_kinds() {
@@ -136,9 +143,8 @@ AbilityPlan plan_abilities(const Site& s, const std::vector<std::string>* select
 bool Visit::read_site() {
     if (site.seeds.empty()) return false;
     const auto& seed = site.seeds.front();
-    const auto* reader = reader_for(seed.kind);
+    const auto* reader = reader_for(site, seed);
     if (reader && reader->route == Route::site) reader->create()->read(*this, seed);
-    else if (site.discord_messages && !site.discord_messages->next.empty()) SourceReaders(runner_).read_discord_pages(run_, site);
     else return false;
     return true;
 }
@@ -147,7 +153,7 @@ void Visit::read_seeds() {
     std::map<std::string, std::unique_ptr<SiteReader>> readers;
     for (const auto& seed : site.seeds) {
         if (stopped()) break;
-        const auto* descriptor = reader_for(seed.kind);
+        const auto* descriptor = reader_for(site, seed);
         if (!descriptor || descriptor->route != Route::dedicated) continue;
         auto& reader = readers[seed.kind];
         if (!reader) reader = descriptor->create();
@@ -155,6 +161,7 @@ void Visit::read_seeds() {
     }
 }
 
+void Visit::messages(const Seed&) { SourceReaders(runner_).read_message_pages(run_, site); }
 void Visit::ranked(const Seed& seed) { SourceReaders(runner_).emit_ranked_chart(run_, site, seed); }
 void Visit::alerts(const Seed&) { SourceReaders(runner_).emit_first_alert(run_, site); }
 void Visit::discussion(const Seed&) { SourceReaders(runner_).emit_naver(run_, site); }

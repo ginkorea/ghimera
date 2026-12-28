@@ -25,6 +25,7 @@ struct Reader {
 };
 
 const Reader* reader_for(std::string_view seed);
+const Reader* reader_for(const Site&, const Seed&);
 const std::vector<std::string>& seed_kinds();
 
 enum class Stage { discover, request, response, read, related };

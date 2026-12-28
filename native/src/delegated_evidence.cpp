@@ -153,6 +153,7 @@ bool stage(State& state, const Value& request, const Value& item, const RawBody&
         return false;
     };
     // The forum reader also emits a synthetic transcript of the posts.
+    if (request.str("route") == "message_rows" && watch.str("item_kind") != "channel_message") return false;
     if (request.str("route") == "discussion" && watch.str("item_kind") != "forum_post") return false;
     auto published = source_time(item, request);
     if (!Request{request}.includes(published, now))

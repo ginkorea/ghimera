@@ -22,8 +22,8 @@ public:
                            const std::optional<SeenItem>& known, bool revisit, const std::string& url,
                            const Response& response, const Got& got, const IndexLink* index, int withheld_through = 0);
     void emit_ranked_chart(Run& run, const Site& site, const Seed& seed);
-    void read_discord_pages(Run& run, const Site& site);
-    std::optional<std::string> emit_discord_messages(Run& run, const Site& site, const std::string& key,
+    void read_message_pages(Run& run, const Site& site);
+    std::optional<std::string> emit_message_rows(Run& run, const Site& site, const std::string& key,
                                                      const std::optional<SeenItem>& known, bool revisit,
                                                      const std::string& url, const Got& got, int& emitted);
     void emit_naver(Run& run, const Site& site);
@@ -47,9 +47,9 @@ public:
                             const YoutubeVideoBatch& batch, EventRecord& item, const std::optional<SeenItem>& known);
 };
 
-std::string discord_page_revision(const Spec&);
-bool discord_has_validator(State&, const Spec&, const std::string& key, const std::string& url, const SeenItem&);
-void save_discord_validator(State&, const Spec&, const std::string& key, const Response&, const std::string& observation);
+std::string message_page_revision(const Spec&);
+bool message_has_validator(State&, const Spec&, const std::string& key, const std::string& url, const SeenItem&);
+void save_message_validator(State&, const Spec&, const std::string& key, const Response&, const std::string& observation);
 std::string http_validator_binding(const std::string& url, const std::string& etag, const std::string& modified,
                                    const std::string& observation);
 

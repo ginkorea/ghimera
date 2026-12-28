@@ -117,9 +117,9 @@ PublisherCommentPage read_comments(const Site& site, const std::string& body, co
 MessagePage read_messages(const Site& site, const std::string& body, const std::string& content_type, const std::string& url) {
     const HtmlDoc doc(decode_body(body, content_type, nullptr, site.extraction.default_encoding));
     MessagePage out;
-    if (!site.discord_messages->next.empty())
-        for (const auto& hit : doc.select(site.discord_messages->next)) out.next.push_back(py_strip(attr(hit.node, "href")));
-    out.rows = extract_html_messages(doc, url, *site.discord_messages, site.extraction, out.unreadable);
+    if (!site.message_rows->next.empty())
+        for (const auto& hit : doc.select(site.message_rows->next)) out.next.push_back(py_strip(attr(hit.node, "href")));
+    out.rows = extract_html_messages(doc, url, *site.message_rows, site.extraction, out.unreadable);
     return out;
 }
 

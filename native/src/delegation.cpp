@@ -28,15 +28,16 @@ Value validate(const profiles::Catalog& catalog, const std::string& name, const 
     const auto& site = spec.sites.front();
     const auto& seed = site.seeds.front();
     const bool comments = seed.kind == "item" && site.thread && !site.thread->comments_url.empty();
+    const bool messages = site.public_pages == PublicPages::archive && site.message_rows && seed.kind == "item";
     const bool artifact = seed.kind == "artifact" && seed.artifact.find("research_original")->as_bool();
     if (seed.kind == "artifact" && !artifact)
         refuse(m.where(), "the full original requires independent research_original approval");
     const bool channel = seed.youtube_atom && !seed.youtube_atom->enrichment && !seed.youtube_atom->comments;
     if (site.hosts.empty() || site.grounding || seed.elsewhere || site.render_html || site.media.capture ||
         (seed.api && spec.output().replay_only_api()) || site.references || !site.read_linked.empty() ||
-        !(seed.api || seed.jetstream || channel || seed.telegram || artifact || comments))
+        !(seed.api || seed.jetstream || channel || seed.telegram || artifact || comments || messages))
         refuse(m.where(), "select one fixed API, stream, channel feed, session channel or separate discussion endpoint "
-                          "or approved artifact");
+                          "or approved archive");
     if (m.boolean("enabled", false) && (!target.enabled || !caller.enabled))
         refuse(m.where(), "disable delegation before retiring a profile");
     m.str("approval", "");
@@ -75,7 +76,7 @@ Value validate(const profiles::Catalog& catalog, const std::string& name, const 
     out.set("site", site.site_id);
     out.set("site_sha256", target.sites.str(site.site_id));
     out.set("spec_sha256", spec.digest);
-    out.set("route", comments ? "discussion" : seed.kind);
+    out.set("route", messages ? "message_rows" : comments ? "discussion" : seed.kind);
     out.set("unit_cost", units);
     out.set("caller_revision", caller.revision);
     out.set("template_revision", target.revision);

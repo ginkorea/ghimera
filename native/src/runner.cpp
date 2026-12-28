@@ -1,3 +1,4 @@
+#include "compat/messages.hpp"
 #include "gateway.hpp"
 #include "registry.hpp"
 #include "runner.hpp"
@@ -789,7 +790,7 @@ Got Runner::get_through(Run& run, const Site& site, const std::string& url, cons
             run.refuse(url, "redirect_out_of_scope", "redirect limit, scheme, or host scope");
             return {};
         }
-        if (!run.spec.output().public_paths() && !site.stop.empty()) {
+        if (!site.public_archive() && !site.stop.empty()) {
             const auto destination = run.spec.publisher_articles ? publisher_url(target) : target;
             const auto archive_upgrade = [&] {
                 if (!index_archive) return false;
@@ -894,7 +895,7 @@ Got Runner::get_origin(Run& run, const Site& site, const std::string& url, const
                    nullptr, body_sink, resource_time, fixed_file);
     if (policy.public_paths && got.ok && got.response.status == 200 &&
         got.response.content_type() != "text/html" && got.response.content_type() != "application/xhtml+xml") {
-        run.refuse(url, "discord_public_html_required");
+        run.refuse(url, compat::messages::requires_html);
         got.ok = false;
     }
     return got;
@@ -1142,7 +1143,7 @@ void Runner::site(Run& run, const Site& site) {
                                       [](const auto& seed) { return seed.kind == "index"; });
     const bool mixed_index = has_index && std::any_of(site.seeds.begin(), site.seeds.end(),
         [](const auto& seed) { return seed.kind == "item" || seed.kind == "list" || seed.lists_entries(); });
-    const bool article_feeds = !forum && !site.discord_messages &&
+    const bool article_feeds = !forum && !site.message_rows &&
         std::any_of(site.seeds.begin(), site.seeds.end(), [](const auto& seed) { return seed.lists_entries(); });
     const bool forum_board = forum &&
         std::any_of(site.seeds.begin(), site.seeds.end(), [](const auto& seed) { return seed.kind == "list"; });
@@ -1271,7 +1272,7 @@ void Runner::site(Run& run, const Site& site) {
         has_publisher_import(state_, spec.record_source);
     const auto links_checked = "publisher_links_checked:" + spec.watch_id;
     const auto publisher_delivery = spec.record_source + "_delivery:" + spec.watch_id;
-    const bool plain_articles = plain_article_source(spec) && !forum && !site.discord_messages;
+    const bool plain_articles = plain_article_source(spec) && !forum && !site.message_rows;
     const auto article_validators = "article_validators:" + spec.watch_id;
     const bool publication_hints = spec.publisher_articles || article_feeds;
     const auto date_scope = publication_discovery_scope(spec);
@@ -1279,7 +1280,7 @@ void Runner::site(Run& run, const Site& site) {
         return spec.publisher_articles ? publisher_date(hint) : parse_date(hint, site.extraction.timezone);
     };
     int fetched = 0;
-    int discord_messages_emitted = 0;
+    int messages_emitted = 0;
     const bool paginated_comments = site.publisher_comments && !site.publisher_comments->next.empty();
     auto [publisher_comments_room, publisher_comment_pages_room] = Comments(*this).budget(run, site);
     const auto publisher_comment_turn = "publisher_comment_turn:" + spec.watch_id;
@@ -1307,8 +1308,8 @@ void Runner::site(Run& run, const Site& site) {
         auto known = options_.afresh ? std::nullopt : state_.item(spec.watch_id, key);
         const bool document_refresh = known && !site.document_config_sha256.empty() &&
             state_.control_get("document_policy:" + spec.watch_id, key) != site.document_config_sha256;
-        const bool discord_refresh = site.discord_messages && known &&
-            !starts_with(known->content_sha256, discord_page_revision(spec));
+        const bool message_refresh = site.message_rows && known &&
+            !starts_with(known->content_sha256, message_page_revision(spec));
         const auto publisher_discovery = spec.publisher_articles && known
             ? json::parse(state_.control_get(date_scope, key).value_or("{}"))
             : json::Value::object();
@@ -1330,7 +1331,7 @@ void Runner::site(Run& run, const Site& site) {
         const auto growth = known ? grown.find(key) : grown.end();
         bool revisit = false;
         const bool continuing_comments = pending_comments.count(key);
-        if (known && !continuing_comments && !document_refresh && !discord_refresh &&
+        if (known && !continuing_comments && !document_refresh && !message_refresh &&
             (!watched.count(raw_url) || site.adaptive_revisit) &&
             !revisits.fresh_discovery(raw_url)) {
             revisit = revisits.due(*known, now);
@@ -1355,7 +1356,7 @@ void Runner::site(Run& run, const Site& site) {
             continue;
         }
         if (fetched >= site.max_items_per_run ||
-            (site.discord_messages ? discord_messages_emitted >= site.max_items_per_run :
+            (site.message_rows ? messages_emitted >= site.max_items_per_run :
                                     !reserve_request_item(run.run_id, key))) {
             complete = false;
             run.coverage.refuse(raw_url, "item_limit");
@@ -1385,9 +1386,9 @@ void Runner::site(Run& run, const Site& site) {
                 if (revision.empty() || state_.control_get("thread_media_revision", known->item_id) == revision)
                     fetch_url = std::move(*tail);
             }
-        } else if (known && !continuing_comments && !document_refresh && !discord_refresh && !publisher_link_refresh && !plain_link_refresh &&
+        } else if (known && !continuing_comments && !document_refresh && !message_refresh && !publisher_link_refresh && !plain_link_refresh &&
                    !site.media.capture && !site.render_html && !discovery_refresh &&
-                   (!spec.output().public_paths() || discord_has_validator(state_, spec, key, fetch_url, *known)) &&
+                   (!site.public_archive() || message_has_validator(state_, spec, key, fetch_url, *known)) &&
                    (!spec.publisher_articles || publisher_discovery.str("validator_binding") == binding)) {
             if (!known->etag.empty()) headers.emplace_back("If-None-Match", known->etag);
             if (!known->last_modified.empty()) headers.emplace_back("If-Modified-Since", known->last_modified);
@@ -1411,8 +1412,8 @@ void Runner::site(Run& run, const Site& site) {
         } ending{run.log.get(), fetch_url, ""};
         if (!got.ok) { complete = false; continue; }
         // Forum reads are unconditional. An incomplete response must leave the saved prefix and revisit due.
-        if (got.response.status == 304 && known && !forum && !continuing_comments && !publisher_link_refresh && !discord_refresh && !discovery_refresh &&
-            ((!site.adaptive_revisit && !plain_articles && !spec.publisher_articles && !spec.output().public_paths()) ||
+        if (got.response.status == 304 && known && !forum && !continuing_comments && !publisher_link_refresh && !message_refresh && !discovery_refresh &&
+            ((!site.adaptive_revisit && !plain_articles && !spec.publisher_articles && !site.public_archive()) ||
              (!headers.empty() && !got.response.truncated && direct_response(got.response, fetch_url)))) {
             state_.touch_item(spec.watch_id, key, pacer_.now(), revisit);
             finish_lead();
@@ -1422,7 +1423,7 @@ void Runner::site(Run& run, const Site& site) {
             continue;
         }
         if (got.response.status != 200 ||
-            ((site.adaptive_revisit || forum || spec.publisher_articles || site.publisher_comments || spec.output().public_paths() || index || watch_lead ||
+            ((site.adaptive_revisit || forum || spec.publisher_articles || site.publisher_comments || site.public_archive() || index || watch_lead ||
               discovery_refresh || plain_link_refresh) &&
              got.response.truncated)) {
             if (got.response.status == 404 || got.response.status == 410) {
@@ -1452,8 +1453,8 @@ void Runner::site(Run& run, const Site& site) {
             continue;
         }
         try {
-            if (site.discord_messages) {
-                if (!SourceReaders(*this).emit_discord_messages(run, site, key, known, revisit, url, got, discord_messages_emitted)) {
+            if (site.message_rows) {
+                if (!SourceReaders(*this).emit_message_rows(run, site, key, known, revisit, url, got, messages_emitted)) {
                     complete = false;
                     if (watch_lead) continue;
                 }
@@ -1953,9 +1954,9 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
         version_digest = known->content_sha256;
     const bool rendered_publisher = spec.publisher_articles && event && event->provider.has("render");
     // HTTP validators describe the source bytes. Keep the next raw read unconditional if rendering is disabled.
-    const bool discord_summary = spec.output().public_paths() && !event;
+    const bool page_summary = site.public_archive() && !event;
     const bool defer_validators = rendered_publisher || (event && event->defer_validators) ||
-        (discord_summary && !direct_response(response, url));
+        (page_summary && !direct_response(response, url));
     std::string etag = defer_validators ? "" : response.header("etag");
     std::string modified = defer_validators ? "" : response.header("last-modified");
     double now = pacer_.now();
@@ -1981,7 +1982,7 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
     auto checkpoint = [&] {
         if (!publisher_comment && !site.document_config_sha256.empty())
             state_.control_set("document_policy:" + state_watch, key, site.document_config_sha256);
-        if (discord_summary) save_discord_validator(state_, spec, key, response, version_digest);
+        if (page_summary) save_message_validator(state_, spec, key, response, version_digest);
         if (authored_links_changed) {
             if (event->authored_links_revision->empty()) state_.control_erase(link_scope, key);
             else state_.control_set(link_scope, key, *event->authored_links_revision);
@@ -1999,7 +2000,7 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
             state_.save_item(state_watch, key, known->item_id, state_url, etag, modified, version_digest, known->version, now, false, revisit);
             checkpoint();
         };
-        if (commit || discord_summary || !site.document_config_sha256.empty()) state_.transaction(unchanged);
+        if (commit || page_summary || !site.document_config_sha256.empty()) state_.transaction(unchanged);
         else unchanged();
         run.coverage.mark(url, "unchanged");
         std::lock_guard<std::mutex> g(run.mu);
@@ -2075,7 +2076,7 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
     item.set("text", ex.body);
     item.set("language", bcp47(ex.language));
     item.set("published_at", published_at);
-    if (!spec.output().public_paths() && !ex.author.empty()) {
+    if (!site.public_archive() && !ex.author.empty()) {
         json::Value a = json::Value::object();
         a.set("name", ex.author);
         item.set("author", a);
@@ -2084,7 +2085,7 @@ bool Runner::emit_extracted(Run& run, const Site& site, const std::string& key, 
     if (event && !event->thread.is_null()) item.set("thread", event->thread);
     json::Value community = json::Value::object();
     community.set("id", site.site_id);
-    community.set("kind", spec.output().public_paths() ? "channel" : "outlet");
+    community.set("kind", site.public_archive() ? "channel" : "outlet");
     if (event && !event->community.is_null()) community = event->community;
     item.set("community", community);
     if (event && !event->media.is_null()) item.set("media", event->media);

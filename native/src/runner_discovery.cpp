@@ -1,3 +1,4 @@
+#include "compat/messages.hpp"
 #include "runner.hpp"
 
 #include <algorithm>
@@ -89,13 +90,13 @@ Runner::candidates(Run& run, const Site& site, std::vector<std::function<void()>
     const Spec& spec = run.spec;
     const PageCollector collector(spec, site, *pages_);
     const PageNavigation navigation(site);
-    const bool bind_discovery_validators = spec.publisher_articles || spec.output().public_paths();
+    const bool bind_discovery_validators = spec.publisher_articles || site.public_archive();
     std::vector<std::tuple<std::string, std::string, std::string>> found;
     std::map<std::string, size_t> found_urls;
     using Q = DiscoveryPage;
     std::vector<Q> queue;
     for (const auto& seed : site.seeds)
-        if (const auto* reader = reader_for(seed.kind);
+        if (const auto* reader = reader_for(site, seed);
             reader && reader->route == Route::listing &&
             !(spec.publisher_articles && spec.publisher_limits && seed.kind == "item"))
             queue.push_back({&seed, spec.publisher_articles ? publisher_url(seed.url) : seed.url, false});
@@ -187,9 +188,9 @@ Runner::candidates(Run& run, const Site& site, std::vector<std::function<void()>
         if (durable_discovery) {
             page_key = "watch discovery " + spec.watch_id + " " + site.site_id + " " + q.url;
         } else if (bind_discovery_validators || !site.document_config_sha256.empty()) {
-            const auto prefix = spec.publisher_articles        ? "publisher:"
-                                : spec.output().public_paths() ? "discord:"
-                                                               : "document:";
+            const auto prefix = spec.publisher_articles ? "publisher:"
+                                : site.public_archive() ? compat::messages::page_keys
+                                                        : "document:";
             const auto kind = bind_discovery_validators ? " discovery " : " ";
             page_key = prefix + spec.watch_id + ":" + site.site_id + kind + q.url;
         }

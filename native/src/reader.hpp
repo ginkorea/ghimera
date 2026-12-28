@@ -52,6 +52,7 @@ public:
     bool read_site();
     void read_seeds();
     void ranked(const Seed&);
+    void messages(const Seed&);
     void alerts(const Seed&);
     void discussion(const Seed&);
     void stream(const Seed&);

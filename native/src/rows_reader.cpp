@@ -252,7 +252,7 @@ void ApiReader::read(Visit& visit, const Seed& seed) {
                 event->provider.set("api_record_key", event->key);
                 event->provider.set("api_row", static_cast<long long>(offset));
             }
-            if (spec.output().public_paths() && !site.allows_discord_public_url(event->url)) {
+            if (site.public_archive() && !site.allows_public_url(event->url)) {
                 visit.refuse(seed.url, spec.record_source + "_public_page_out_of_scope");
                 continue;
             }

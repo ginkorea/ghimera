@@ -532,6 +532,42 @@ def discussion(f, rule):
     )
 
 
+def message_rows(f, rule):
+    host = "bulletin.example.test"
+    decision(f, "forum_web", host, "bulletin", "obey")
+    base = "https://" + host + "/archives/"
+    for key, extra in (
+        ("root", '<a class="next" href="second">Next</a>'),
+        ("reply", '<a class="reply" data-parent="root" href="first#root">Earlier</a>'),
+    ):
+        path = "first" if key == "root" else "second"
+        response(
+            f,
+            base + path,
+            f'<article id="{key}"><p>{key}</p><time datetime="2026-01-01T01:00:00Z"></time>'
+            f'<a class="post" href="#{key}">link</a>{extra}</article>',
+            "text/html; charset=utf-8",
+        )
+    return "forum_web", dict(
+        hosts=[host],
+        seeds=[dict(kind="item", url=base + "first")],
+        terms_decision="bulletin",
+        public_paths=["/archives"],
+        extraction=dict(language="en"),
+        item_kind="channel_message",
+        message_rows=dict(
+            row="article",
+            id_attribute="id",
+            published="time",
+            body="p",
+            permalink=".post",
+            next=".next",
+            reply=".reply",
+            reply_id_attribute="data-parent",
+        ),
+    )
+
+
 def session(f, rule):
     host = "session.example.test"
     decision(f, "telegram", host, "channel")
@@ -728,6 +764,11 @@ def check_inventory(fixture, rows):
         posts = {r["text"]: r["thread"] for r in rows if r["watch"]["item_kind"] == "forum_post"}
         assert set(posts) == set(INVENTORY["comments"]["eligible"])
         assert posts["reply"]["parent_id"] == posts["root"]["post_id"]
+    if fixture is message_rows:
+        by_id = {r["provider_record"]["public_message_id"]: r for r in rows}
+        assert set(by_id) == {"root", "reply"}
+        assert by_id["reply"]["thread"]["parent_id"] == by_id["root"]["item_id"]
+        assert all(r["text"] == key and "author" not in r for key, r in by_id.items())
     if fixture is session:
         selected = [r for r in rows if r["published_at"].startswith("2026")]
         assert (
@@ -781,8 +822,11 @@ def dedicated(binary, fixture):
                     body.update(run_now=True)
                 return request(f.sock, "profiles/" + name + "/start", body, 202)
 
-            watch = launch("monitor")
-            mission = launch("collect")
+            # Start a public archive on a cold robots cache. The approval pays for
+            # the policy read plus each page, independently of later watches.
+            if fixture is not message_rows:
+                watch = launch("monitor")
+                mission = launch("collect")
             if fixture is channel:
                 del payload["delegation"]
             job = request(f.sock, "profiles/study/start", payload, 202)
@@ -790,8 +834,15 @@ def dedicated(binary, fixture):
             rows = [row["item"] for row in evidence["records"]]
             assert len(rows) == (4 if fixture is stream else 2)
             check_inventory(fixture, rows)
-            if fixture in (discussion, session):
+            if fixture in (discussion, session, message_rows):
                 assert all(edge["present"] for edge in evidence["relationships"])
+            if fixture is message_rows:
+                assert evidence["relationships"], evidence["omissions"]
+                assert evidence["usage"]["requests"] == evidence["usage"]["units"] == 3, evidence[
+                    "usage"
+                ]
+                watch = launch("monitor")
+                mission = launch("collect")
             f.reach(mission, "completed")
             wait_until(
                 lambda: request(f.sock, "collections/" + watch["id"]),
@@ -842,6 +893,7 @@ if __name__ == "__main__":
         "channel",
         "stream",
         "discussion",
+        "message_rows",
         "session",
         "alternate",
     ]
@@ -856,6 +908,6 @@ if __name__ == "__main__":
     if "metered" in cases:
         metered(sys.argv[1])
         metered(sys.argv[1], interrupt=True)
-    for case in (channel, stream, discussion, session, alternate):
+    for case in (channel, stream, discussion, message_rows, session, alternate):
         if case.__name__ in cases:
             dedicated(sys.argv[1], case)

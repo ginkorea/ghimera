@@ -1,3 +1,4 @@
+#include "compat/messages.hpp"
 #include "registry.hpp"
 #include "spec.hpp"
 #include "record_contract.hpp"
@@ -861,13 +862,16 @@ Site read_site(const json::Value& raw, const std::string& where, bool v2, bool p
                 s.explicit_publisher_extraction_fields.push_back(field);
     }
     s.item_kind = m.str("item_kind", "article");
-    if (raw.has("discord_public_paths")) {
-        if (!v2) refuse(w + ".discord_public_paths", "requires ghimera.watch/2");
-        s.discord_public_paths = m.strs("discord_public_paths");
+    const bool directory = raw.has(compat::messages::public_paths) || raw.has(compat::messages::mapping);
+    const auto paths = directory ? compat::messages::public_paths : "public_paths";
+    const auto rows = directory ? compat::messages::mapping : "message_rows";
+    if (directory || raw.has(paths) || raw.has(rows)) {
+        if (!v2) refuse(w + "." + paths, "requires ghimera.watch/2");
+        s.public_pages = directory ? PublicPages::directory : PublicPages::archive;
+        s.public_paths = m.strs(paths);
     }
-    if (const auto* messages = m.get("discord_messages")) {
-        if (!v2) refuse(w + ".discord_messages", "requires ghimera.watch/2");
-        Model dm(*messages, w + ".discord_messages");
+    if (const auto* messages = m.get(rows)) {
+        Model dm(*messages, w + "." + rows);
         HtmlMessages mapping;
         read_html_messages(dm, mapping);
         if (dm.get("next")) mapping.next = dm.str("next", "", true);
@@ -875,8 +879,8 @@ Site read_site(const json::Value& raw, const std::string& where, bool v2, bool p
         if (dm.get("reply_id_attribute")) mapping.reply_id_attribute = dm.str("reply_id_attribute", "", true);
         validate_html_messages(mapping, dm.where());
         dm.finish();
-        m.put("discord_messages", dm.out());
-        s.discord_messages = std::move(mapping);
+        m.put(rows, dm.out());
+        s.message_rows = std::move(mapping);
     }
     const auto* inline_comments = m.get("comments");
     if (inline_comments) {
@@ -1319,7 +1323,7 @@ Site read_site(const json::Value& raw, const std::string& where, bool v2, bool p
     }
     if (inline_comments) {
         if (s.conversation || s.thread) refuse(w + ".comments", "does not fit forum. Replies are already collected as posts");
-        if (s.discord_messages || s.naver || std::any_of(s.seeds.begin(), s.seeds.end(), [](const Seed& seed) {
+        if (s.message_rows || s.naver || std::any_of(s.seeds.begin(), s.seeds.end(), [](const Seed& seed) {
                 return reader_for(seed.kind)->kind != ReaderKind::pages;
             })) refuse(w + ".comments", "requires HTML article pages. Use the reader's own mapping for structured comments");
     }
@@ -1360,39 +1364,6 @@ bool port_allowed(const Site& site, const std::string& url) {
     const auto at = url_split(url);
     const int port = at.port() > 0 ? at.port() : at.scheme == "https" ? 443 : 80;
     return site.ports.empty() || std::find(site.ports.begin(), site.ports.end(), port) != site.ports.end();
-}
-
-static bool discord_page_path(const std::string& path) {
-    static const Regex segments(R"(\A/(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]+/?\z)");
-    return segments.search(path) && !ends_with(path, "/.") && !ends_with(path, "/..") &&
-           path.find("/./") == std::string::npos && path.find("/../") == std::string::npos;
-}
-
-bool discord_server_pages_host(const std::string& host) {
-    return host == "discord.com" || host == "www.discord.com";
-}
-
-DiscordPageAccess Site::discord_page_access(const std::string& url) const {
-    const auto parts = url_split(url);
-    const auto host = public_http_host(url);
-    if (parts.scheme != "https" || host.empty() || !allows(host) || !discord_page_path(parts.path))
-        return DiscordPageAccess::out_of_scope;
-    const bool server_pages = discord_server_pages_host(host);
-    if (server_pages) {
-        if (!starts_with(parts.path, "/servers/")) return DiscordPageAccess::out_of_scope;
-    } else if (!ends_with(host, ".test")) {
-        return DiscordPageAccess::out_of_scope;
-    }
-    const bool in_scope = std::any_of(discord_public_paths.begin(), discord_public_paths.end(), [&](const std::string& path) {
-        if (server_pages && !starts_with(path, "/servers/")) return false;
-        return parts.path == path || starts_with(parts.path, path + "/");
-    });
-    if (!in_scope) return DiscordPageAccess::out_of_scope;
-    const auto fetch_url = url_defrag(url);
-    if (std::any_of(stop.begin(), stop.end(), [&](const auto& pattern) {
-        return Regex(pattern).search(fetch_url).has_value();
-    })) return DiscordPageAccess::excluded;
-    return DiscordPageAccess::allowed;
 }
 
 json::Value toml_to_json(const std::string& toml_text) {
@@ -1514,26 +1485,7 @@ Spec spec_from_value(const json::Value& raw, const std::string& path) {
                                           extraction_profiles, comment_profiles, site_out));
             const auto& configured = spec.sites.back();
             if (!ids.insert(configured.site_id).second) refuse("spec.sites", "site_id values repeat");
-            if (output.public_paths()) {
-                if (!v2 || configured.terms_decision.empty() || configured.discord_public_paths.empty())
-                    refuse("spec.sites", "Discord requires public page paths and a pinned terms decision");
-                for (const auto& path : configured.discord_public_paths)
-                    if (!discord_page_path(path) || ends_with(path, "/"))
-                        refuse("spec.sites.discord_public_paths", "name absolute path prefixes without a trailing slash");
-                for (const auto& host : configured.hosts)
-                    if (host.empty() || starts_with(host, "."))
-                        refuse("spec.sites.hosts", "Discord public pages require exact hosts");
-                if (!configured.cookies.empty() || configured.robots.mode != "honor" || configured.render_html ||
-                    configured.grounding || configured.media.capture || configured.conversation ||
-                    !configured.document_config_sha256.empty() || !configured.extraction.author.empty() ||
-                    !configured.extraction.author_pattern.empty())
-                    refuse("spec.sites", "Discord acquires unauthenticated public HTML with robots and page scope");
-                if (configured.discord_messages &&
-                    (configured.item_kind != "channel_message" || !configured.item_id_pattern.empty()))
-                    refuse("spec.sites.discord_messages", "requires channel_message item kind and row-based identity");
-            } else if (site.has("discord_public_paths") || configured.discord_messages) {
-                refuse("spec.sites", "Discord public paths and message mappings require the discord source");
-            }
+            validate_public_pages(configured, output);
             if (configured.naver && (output.extension != RecordExtension::owner_posts || !naver_kinds.insert(configured.naver->kind).second))
                 refuse("spec.sites", "use one site per native Naver content kind under source naver");
             if (configured.first_alert && (output.extension != RecordExtension::activity || sites->size() != 1))
@@ -1554,21 +1506,9 @@ Spec spec_from_value(const json::Value& raw, const std::string& path) {
                      configured.grounding || configured.conversation || !configured.item_id_pattern.empty() ||
                      !configured.revisit_after_seconds.empty() || !configured.follow.empty() || !configured.paginate.empty()))
                     refuse("spec.sites", "ranked charts use one pinned HTTPS page with an exact host and a source decision");
-                if (output.public_paths()) {
-                    if (!configured.allows_discord_public_url(seed.url))
-                        refuse("spec.sites.seeds", "Discord requires a seed within the approved public page paths");
-                    if (configured.discord_messages && seed.kind != "item" && seed.kind != "list")
-                        refuse("spec.sites.seeds", "Discord HTML messages require item or list seeds");
-                    if (configured.discord_messages && !configured.discord_messages->next.empty() && seed.kind != "item")
-                        refuse("spec.sites.seeds", "Discord message pagination starts from pinned item pages");
-                    if (seed.kind != "item" && seed.kind != "list" &&
-                        !(seed.kind == "api" && seed.api->credential_env.empty() &&
-                          seed.records->author_id.empty() && seed.records->author_name.empty()))
-                        refuse("spec.sites.seeds", "Discord uses public HTML or unauthenticated structured replay");
-                }
                 if (seed.kind == "artifact") artifacts::check_site(spec, configured, seed);
                 if (seed.records && !seed.records->withdrawal_field.empty() && output.withdrawals != Withdrawal::mapped_api)
-                    refuse("spec.record_source", "the explicit API withdrawal mapping requires discord");
+                    refuse("spec.record_source", "the selected output does not support API withdrawals");
                 if (spec.publisher_articles && seed.kind != "list" && seed.kind != "feed" && seed.kind != "sitemap" && seed.kind != "item")
                     refuse("spec.sites", "publisher articles use list, feed, sitemap or item seeds");
                 if (seed.telegram) {

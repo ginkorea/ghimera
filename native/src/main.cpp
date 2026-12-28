@@ -55,6 +55,7 @@
 //              person keeps open, without the worker; [human_assistance] in it says how to ask them past a login)
 //          --documents FILE (ghimera.native-documents/1: read PDF, Word and picture files without Python, for sites
 //                          whose document_config_sha256 is this file's digest, and PDFs where no worker reads them)
+#include "compat/messages.hpp"
 #include "compat/boards.hpp"
 #include "publication_command.hpp"
 #include "deployment.hpp"
@@ -1390,11 +1391,11 @@ json::Value collection_capabilities(const Options& o, bool text_streams, const W
     capabilities.set("jetstream_shared_preflight", text_streams);
     capabilities.set("telegram", telegram);
     capabilities.set("navigation", json::Array{"links", "pagination", "backfill", "revisits", "conversations", "sitemaps"});
-    capabilities.set("discord_public_pages", true);
-    capabilities.set("discord_public_messages", true);
-    capabilities.set("discord_public_replies", true);
-    capabilities.set("discord_public_pagination", true);
-    capabilities.set("discord_structured_replay", !o.replay.empty());
+    capabilities.set(compat::messages::pages, true);
+    capabilities.set(compat::messages::messages, true);
+    capabilities.set(compat::messages::replies, true);
+    capabilities.set(compat::messages::pagination, true);
+    capabilities.set(compat::messages::structured, !o.replay.empty());
     capabilities.set("outputs", json::Array{item_schema()});
     capabilities.set("deferred_mission_start", true);
     capabilities.set("ranked_html", true);

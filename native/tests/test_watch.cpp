@@ -5,6 +5,7 @@
 #include "decision_book.hpp"
 #include "item.hpp"
 #include "pace.hpp"
+#include "registry.hpp"
 #include "runner.hpp"
 #include "sink.hpp"
 #include "spec.hpp"
@@ -225,6 +226,41 @@ TEST(a_run_keeps_the_decisions_it_started_with) {
     CHECK(allows(fixed.begin("a", "1")->decisions, "one.test"));
     put("schema = ");
     CHECK_THROWS(DecisionBook({path}, false));
+}
+
+TEST(public_archive_rows_require_explicit_scope_and_a_distinct_output) {
+    const std::string recipe = R"(schema="ghimera.watch/2"
+watch_id="bulletin"
+title="Bulletin"
+record_source="forum_web"
+schedule="0 * * * *"
+[[sites]]
+site_id="room"
+hosts=["bulletin.example.test"]
+seeds=[{kind="item",url="https://bulletin.example.test/news/one"}]
+item_kind="channel_message"
+terms_decision="public"
+public_paths=["/news"]
+stop=["/news/excluded"]
+[sites.message_rows]
+row="article"
+id_attribute="data-id"
+body=".body"
+next=".next"
+)";
+    const auto spec = load_spec_toml(recipe);
+    const auto& room = spec.sites.front();
+    const auto* reader = reader_for(room, room.seeds.front());
+    CHECK(reader && reader->kind == ReaderKind::rows && reader->route == Route::site);
+    CHECK(room.allows_public_url("https://bulletin.example.test/news/month/2018"));
+    CHECK(!room.allows_public_url("http://bulletin.example.test/news"));
+    CHECK(!room.allows_public_url("https://bulletin.example.test/newsletter"));
+    CHECK(!room.allows_public_url("https://bulletin.example.test/news/excluded"));
+    CHECK(!room.allows_public_url("https://other.example.test/news"));
+    CHECK_THROWS(load_spec_toml(replace_all(recipe, "bulletin.example.test", "discord.com")));
+    CHECK_THROWS(load_spec_toml(replace_all(recipe, "forum_web", "discord")));
+    CHECK_THROWS(load_spec_toml(replace_all(recipe, "public_paths", "discord_public_paths")));
+    CHECK_THROWS(load_spec_toml(replace_all(recipe, "terms_decision=\"public\"", "")));
 }
 
 TEST(record_contracts_preserve_wire_names_and_publication_restrictions) {

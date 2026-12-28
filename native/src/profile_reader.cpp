@@ -30,7 +30,7 @@ void validate_reader(const Site& site, const json::Value& raw, const std::string
     using strict::refuse;
     std::set<std::string> urls;
     for (const auto& seed : site.seeds) {
-        if (reader_for(seed.kind)->research == ResearchInput::dedicated_only)
+        if (reader_for(site, seed)->research == ResearchInput::dedicated_only)
             refuse(where, seed.kind + " requires a dedicated collector and cannot be read as a research page");
         if (seed.api &&
             (!seed.api->credential_env.empty() || (!seed.api->cursor_path.empty() && !seed.api->public_cursor) ||
@@ -107,7 +107,7 @@ void install_reader(RunnerPages::Settings& settings, const json::Value& profile,
         strict::refuse(id,
                        "configure research image analysis under visuals, or run picture reading in a bounded mission");
     for (const auto& seed : reader.seeds) {
-        const auto input = reader_for(seed.kind)->research;
+        const auto input = reader_for(reader, seed)->research;
         if (input == ResearchInput::structured || (reader.thread && reader.thread->json && seed.kind == "item")) {
             const std::string mime = seed.records && seed.records->format == "csv" ? "text/csv" : "application/json";
             if (!contains(*policy, "content_types", mime))

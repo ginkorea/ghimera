@@ -1,3 +1,4 @@
+#include "compat/messages.hpp"
 #include "compat/boards.hpp"
 #include "coverage.hpp"
 #include "delegated_jobs.hpp"
@@ -339,8 +340,8 @@ MissionLeadScope mission_lead_scope(const Spec& spec, const std::string& site_id
     if (site == spec.sites.end() || !standard_port || parsed.netloc.find('@') != std::string::npos ||
         (parsed.scheme != "https" && parsed.scheme != "http"))
         return {nullptr, "lead_out_of_scope"};
-    if (spec.output().public_paths()) {
-        if (!site->allows_discord_public_url(url)) return {nullptr, "lead_out_of_scope"};
+    if (site->public_archive()) {
+        if (!site->allows_public_url(url)) return {nullptr, "lead_out_of_scope"};
     } else if (!site->stop.empty()) {
         const auto target = spec.publisher_articles ? publisher_url(url) : url_defrag(url);
         if (std::any_of(site->stop.begin(), site->stop.end(), [&](const auto& pattern) {
@@ -394,7 +395,7 @@ const char* recipe_capability_refusal(const Spec& spec, const Value& capabilitie
     if (!mission && spec.wants_board_origin() && !flag(capabilities, compat::boards::standing_origin))
         return compat::boards::origin_required;
     const bool media = flag(capabilities, "watch_media") || (mission && flag(capabilities, "mission_media_admissions"));
-    const bool live_discord = spec.output().replay_only_api() && !flag(capabilities, "discord_structured_replay");
+    const bool live_directory = spec.output().replay_only_api() && !flag(capabilities, compat::messages::structured);
     for (const auto& site : spec.sites) {
         if (site.grounding && !flag(capabilities, "grounding")) return "recipe_requires_grounding_worker";
         if (site.dynamic && !flag(capabilities, "dynamic")) return "recipe_requires_native_browser";
@@ -417,12 +418,12 @@ const char* recipe_capability_refusal(const Spec& spec, const Value& capabilitie
         for (const auto& seed : site.seeds) {
             if (!seed_kind_native(seed.kind)) return "recipe_requires_legacy_seed";
             if (seed.kind == "search" && !flag(capabilities, "search_seeds")) return "recipe_requires_search_worker";
-            if (live_discord && seed.api) return "discord_structured_replay_only";
+            if (live_directory && seed.api) return compat::messages::replay_only;
             if (seed.jetstream && !flag(capabilities, "jetstream")) return "recipe_requires_websocket_transport";
             if (seed.telegram && !flag(capabilities, "telegram")) return "recipe_requires_telegram_worker";
         }
-        if (live_discord && !std::all_of(site.hosts.begin(), site.hosts.end(), discord_server_pages_host))
-            return "discord_official_public_host_required";
+        if (live_directory && !std::all_of(site.hosts.begin(), site.hosts.end(), directory_host))
+            return compat::messages::requires_allowlist;
     }
     return nullptr;
 }

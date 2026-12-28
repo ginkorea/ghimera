@@ -284,7 +284,7 @@ void read_reach(const json::Value& raw, Model& m, Site& s, const std::string& w,
 }
 
 void check_reach(const Site& s, const std::string& w, bool publisher) {
-    const bool special = s.first_alert || s.naver || s.discord_messages || !s.discord_public_paths.empty();
+    const bool special = s.first_alert || s.naver || s.message_rows || !s.public_paths.empty();
     bool pages_only = !special;
     for (const auto& seed : s.seeds)
         pages_only &= seed.kind == "item" || seed.kind == "list" || seed.kind == "feed" || seed.kind == "sitemap" || seed.kind == "search" ||

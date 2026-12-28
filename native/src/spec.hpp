@@ -334,7 +334,8 @@ struct SamePage {
     std::string revision;
 };
 
-enum class DiscordPageAccess { allowed, excluded, out_of_scope };
+enum class PublicPages { none, directory, archive };
+enum class PublicPageAccess { allowed, excluded, out_of_scope };
 
 // A signed-in session the owner already has: a header whose value stays in the environment.
 struct SessionHeader {
@@ -412,18 +413,21 @@ struct Site {
     std::string document_config_sha256;
     std::string terms_decision;  // watch/2: the decision the site is collected under
     bool elsewhere = false;      // set by the runner for pages found off a site's list, never by a recipe
-    std::vector<std::string> discord_public_paths;
-    std::optional<HtmlMessages> discord_messages;
+    PublicPages public_pages = PublicPages::none;
+    bool public_archive() const { return public_pages != PublicPages::none; }
+    std::vector<std::string> public_paths;
+    std::optional<HtmlMessages> message_rows;
     std::optional<PublisherComments> publisher_comments;
 
     bool allows(const std::string& host) const;
-    DiscordPageAccess discord_page_access(const std::string& url) const;
-    bool allows_discord_public_url(const std::string& url) const {
-        return discord_page_access(url) == DiscordPageAccess::allowed;
+    PublicPageAccess public_page_access(const std::string& url) const;
+    bool allows_public_url(const std::string& url) const {
+        return public_page_access(url) == PublicPageAccess::allowed;
     }
 };
 
-bool discord_server_pages_host(const std::string& host);
+bool directory_host(const std::string& host);
+void validate_public_pages(const Site&, const RecordContract&);
 bool port_allowed(const Site& site, const std::string& url);
 
 struct PublisherRunLimits {

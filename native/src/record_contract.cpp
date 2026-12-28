@@ -28,7 +28,7 @@ constexpr RecordContract contracts[] = {
      .authors = AuthorScope::platform,
      .extension = RecordExtension::channel_session,
      .delivery = &delivery::channel},
-    {.name = forum, .delivery = &delivery::conversation},
+    {.name = forum, .pages = PageContract::discussion, .delivery = &delivery::conversation},
     {.name = activity, .extension = RecordExtension::activity, .delivery = &delivery::activity},
     {.name = posts, .extension = RecordExtension::owner_posts, .delivery = &delivery::owner_post},
     {.name = messages, .withdrawals = Withdrawal::mapped_api, .pages = PageContract::public_messages},

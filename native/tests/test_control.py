@@ -1721,14 +1721,19 @@ robots = "api_terms"
             assert only_replay["error"] == "discord_structured_replay_only"
 
 
-def test_discord_public_messages(binary):
+def test_discord_public_messages(binary, *, mapped=False):
     with tempfile.TemporaryDirectory(prefix="ghn-") as temporary:
         root = Path(temporary)
         bodies = root / "bodies"
         bodies.mkdir()
         sock, state, out = (root / name for name in ("api.sock", "state", "out"))
-        host = "public.example.test"
-        page = f"https://{host}/servers/fixture-123"
+        host = "bulletin.fixture.test" if mapped else "public.example.test"
+        prefix = "/archive/messages" if mapped else "/servers/fixture-123"
+        paths, mapping, source = (
+            ("public_paths", "message_rows", "forum_web")
+            if mapped else ("discord_public_paths", "discord_messages", "discord")
+        )
+        page = f"https://{host}{prefix}"
         (bodies / "robots").write_text("User-agent: *\nAllow: /\n")
         (root / "index.jsonl").write_text("".join(json.dumps({
             "url": url, "status": 200, "body": body, "headers": {"content-type": mime},
@@ -1760,20 +1765,20 @@ def test_discord_public_messages(binary):
         write_page("first#context")
         recipe = f'''schema = "ghimera.watch/2"
 watch_id = "discord-public-messages"
-record_source = "discord"
+record_source = "{source}"
 title = "Synthetic public Discord page"
 schedule = "0 0 29 2 *"
 [[sites]]
 site_id = "public-messages"
 hosts = ["{host}"]
 terms_decision = "public-fixture"
-discord_public_paths = ["/servers/fixture-123"]
+{paths} = ["{prefix}"]
 item_kind = "channel_message"
 max_items_per_run = 1
 seeds = [{{url = "{page}", kind = "item"}}]
 [sites.extraction]
 language = "en"
-[sites.discord_messages]
+[sites.{mapping}]
 row = ".message"
 id_selector = ".permalink"
 id_attribute = "data-record"
@@ -1787,14 +1792,14 @@ published = "time[datetime]"
         (root / "decisions.toml").write_text(f'''schema = "ghimera.decisions/1"
 [[decision]]
 id = "public-fixture"
-sources = ["discord"]
+sources = ["{source}"]
 hosts = ["{host}"]
 decision = "collect"
 robots = "obey"
 ''')
         command = [binary, "api", "--socket", str(sock), "--specs", str(root), "--state", str(state),
                    "--out", str(out), "--replay", str(root), "--decisions", str(root / "decisions.toml"),
-                   "--allow-sources", "discord"]
+                   "--allow-sources", source]
 
         def records(route, run_id, destination, expected, *, deferred=False):
             run = wait_until(lambda: request(sock, f"{route}/runs/{run_id}"), lambda value: "receipt" in value)
@@ -1817,6 +1822,7 @@ robots = "obey"
                                                      "idempotency_key": "standing", "run_now": True}, 202)
             route = f"collections/{standing['id']}"
             original, = records(route, standing["active_run"], out, 1, deferred=True)
+            assert original["record_source"] == source
             assert original["provider_record"]["public_message_id"] == "A"
             assert original["url"] == page + "#message-A" and original["watch"]["links"] == [original_link]
             assert original["published_at"] == "2026-12-11T00:05:00+00:00"
@@ -8251,6 +8257,7 @@ if __name__ == "__main__":
     test_api_seed(*sys.argv[1:])
     test_discord_replay(*sys.argv[1:])
     test_discord_public_messages(*sys.argv[1:])
+    test_discord_public_messages(*sys.argv[1:], mapped=True)
     test_discord_public_pagination(*sys.argv[1:])
     test_youtube_atom(*sys.argv[1:])
     test_youtube_comments(*sys.argv[1:])

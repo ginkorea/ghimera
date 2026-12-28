@@ -1,3 +1,4 @@
+#include "compat/messages.hpp"
 #include "reader_policy.hpp"
 #include "record_contract.hpp"
 
@@ -22,7 +23,7 @@ static bool wikimedia_watch(const Site& site) {
 }
 
 ReaderPolicy::ReaderPolicy(const Spec& spec, const Site& site)
-    : public_paths(spec.output().public_paths()), ranked(!site.seeds.empty() && site.seeds.front().ranked_chart.has_value()),
+    : public_paths(site.public_archive()), ranked(!site.seeds.empty() && site.seeds.front().ranked_chart.has_value()),
       public_scope(public_paths || ranked || spec.publisher_articles || site.naver || site.elsewhere ||
                    site.first_alert || site.render_html),
       declared_agent(public_paths || wikimedia_watch(site) || (site.first_alert && site.first_alert->movement)),
@@ -39,11 +40,11 @@ void ReaderPolicy::constrain(Gate& gate, const Site& site, const RunnerOptions& 
 bool ReaderPolicy::allows(Visit& visit, const std::string& url) const {
     const auto& site = visit.site;
     if (public_paths) {
-        const auto access = site.discord_page_access(url);
-        if (access != DiscordPageAccess::allowed ||
-            (!discord_server_pages_host(url_host(url)) && !visit.replaying())) {
-            visit.refuse(url, "discord_public_page_out_of_scope",
-                       access == DiscordPageAccess::excluded ? "excluded by site stop rules" : "");
+        const auto access = site.public_page_access(url);
+        if (access != PublicPageAccess::allowed ||
+            (site.public_pages == PublicPages::directory && !directory_host(url_host(url)) && !visit.replaying())) {
+            visit.refuse(url, compat::messages::page_access,
+                       access == PublicPageAccess::excluded ? "excluded by site stop rules" : "");
             return false;
         }
     }

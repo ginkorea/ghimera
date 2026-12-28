@@ -13,7 +13,7 @@ struct Rule;
 enum class AuthorScope { site, platform, reviewed_platform };
 enum class Withdrawal { none, stream, mapped_api };
 enum class StandingQueue { exclusive, per_watch, disjoint_seeds };
-enum class PageContract { ordinary, article, published_article, public_messages, ranked_table, board };
+enum class PageContract { ordinary, discussion, article, published_article, public_messages, ranked_table, board };
 enum class RecordExtension { none, channel_feed, channel_session, activity, owner_posts, change_stream };
 
 struct RecordContract {
