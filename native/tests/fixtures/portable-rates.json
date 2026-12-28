@@ -1,0 +1,18 @@
+{
+  "schema": "ghimera.portable-rates/1",
+  "base": "portable-hour.json",
+  "research": "portable-concurrent.json#hour",
+  "purpose": "Supplemental rates on contended media. Always retain and report the independent six-per-second gate.",
+  "rates": {
+    "1": {"admissions": 3600, "bounded_records": 7200},
+    "2": {"admissions": 7200, "bounded_records": 14400},
+    "3": {"admissions": 10800, "bounded_records": 21600},
+    "4": {"admissions": 14400, "bounded_records": 28800},
+    "5": {"admissions": 18000, "bounded_records": 36000}
+  },
+  "preserve": ["watch_versions", "watch_edits", "imports_local", "retired_studies", "requests_on_replay", "logical_deliveries_on_replay"],
+  "minimum_coverage": 1,
+  "repeated_observations": 0,
+  "client_misses": 0,
+  "refusals": 0
+}

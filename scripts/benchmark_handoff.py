@@ -62,7 +62,7 @@ def pages(number):
         yield f"{name}-{path}", page(name, path, title)
 
 
-def configure(f, target, portable, workers, watches, hourly, *, limits=LIMITS):
+def configure(f, target, portable, workers, watches, hourly, *, limits=LIMITS, wake=False):
     install(f)
     if portable:
         settings = f.root / "service.settings"
@@ -145,6 +145,7 @@ def configure(f, target, portable, workers, watches, hourly, *, limits=LIMITS):
                 poll_seconds=LIMITS["poll_seconds"],
                 retry_seconds=LIMITS["retry_seconds"],
                 directory_workers=workers,
+                **({"wake_on_write": True} if wake else {}),
             ),
         )
         options.extend(["--publication", config])
@@ -399,7 +400,7 @@ def configure_research(f, policy):
     recipe_path.write_text("".join(f"{k} = {toml(v)}\n" for k, v in recipe.items()))
 
 
-def measure(binary, portable, seconds, rate, workers, hourly=False, scoped=False):
+def measure(binary, portable, seconds, rate, workers, hourly=False, scoped=False, *, wake=False):
     watches = {w["name"]: w for w in (HOUR["watches"] if hourly else [WATCH])}
     period = HOUR["period_seconds"] if hourly else WATCH["interval_seconds"]
     editions = ((seconds + period - 1) // period + int(hourly)) * len(watches)
@@ -409,7 +410,7 @@ def measure(binary, portable, seconds, rate, workers, hourly=False, scoped=False
         assert list(f.names) == PLAN["publishers"]
         if scoped:
             configure_research(f, CONCURRENT["hour"]["research"])
-        opts, cmd = configure(f, target, portable, workers, watches, hourly)
+        opts, cmd = configure(f, target, portable, workers, watches, hourly, wake=wake)
         (target / RULES["prefix"]).mkdir(mode=0o500)
         inbox = [sys.executable, RECEIVER, "receiver", target, "hour" if hourly else role]
         for i in range(len(f.names)):
@@ -493,6 +494,7 @@ def measure(binary, portable, seconds, rate, workers, hourly=False, scoped=False
         return dict(
             binary_sha256=digest(binary),
             role=role,
+            wake_on_write=portable and wake,
             reserved_watch_queue=int(portable),
             workers=workers if portable else 1,
             metrics=metrics,
@@ -528,6 +530,15 @@ def main():
         action="store_true",
         help="restrict the hourly research recipe to an independent publisher",
     )
+    parser.add_argument(
+        "--additional-rate",
+        type=int,
+        choices=range(1, 6),
+        help="supplemental scoped trial under disk contention",
+    )
+    parser.add_argument(
+        "--wake-on-write", action="store_true", help="request early native publisher wakeups"
+    )
     parser.add_argument("--workers", type=int, choices=range(1, 5), default=3)
     parser.add_argument("--pairs", type=int, default=LOAD["repeats"])
     parser.add_argument("--only", choices=["portable", "legacy"])
@@ -537,6 +548,8 @@ def main():
     cpus = sorted(os.sched_getaffinity(0))[: LOAD["cpus"]]
     assert len(cpus) == LOAD["cpus"]
     os.sched_setaffinity(0, cpus)
+    if args.additional_rate and not args.scoped:
+        parser.error("--additional-rate requires --hour and --scoped")
     if args.scoped and not args.hour:
         parser.error("--scoped requires --hour")
     if args.hour:
@@ -545,10 +558,42 @@ def main():
         plan = ARRIVALS["offers"]["disk_hour"]
         duration = HOUR["pilot_seconds"] if args.hour == "pilot" else plan["seconds"]
         (rate,) = plan["per_second"]
+        expected = HOUR["expected"]
+        distinct = CONCURRENT["hour"]["verified_distinct"]
+        if args.additional_rate:
+            rates = json.loads(
+                (
+                    Path(__file__).resolve().parents[1]
+                    / "native/tests/fixtures/portable-rates.json"
+                ).read_bytes()
+            )
+            rate = args.additional_rate
+            expected = dict(expected, **rates["rates"][str(rate)])
+            distinct = expected["bounded_records"]
+        assert expected["admissions"] == rate * plan["seconds"]
+        assert distinct == 2 * expected["admissions"]
         result = measure(
-            args.candidate.resolve(), True, duration, rate, args.workers, True, args.scoped
+            args.candidate.resolve(),
+            True,
+            duration,
+            rate,
+            args.workers,
+            True,
+            args.scoped,
+            wake=args.wake_on_write,
         )
-        print(json.dumps(dict(cpus=cpus, hour=args.hour, scoped=args.scoped, **result)), flush=True)
+        print(
+            json.dumps(
+                dict(
+                    cpus=cpus,
+                    hour=args.hour,
+                    scoped=args.scoped,
+                    additional_rate=args.additional_rate,
+                    **result,
+                )
+            ),
+            flush=True,
+        )
         m = result["metrics"]
         e = result["evidence"]
         assert m["full_rate"] and m["verified"] == duration * rate
@@ -562,8 +607,7 @@ def main():
             assert e["all_verified_versions"] == e["eligible_versions"]
         if args.hour == "full":
             if args.scoped:
-                assert e["all_verified_versions"] == CONCURRENT["hour"]["verified_distinct"]
-            expected = HOUR["expected"]
+                assert e["all_verified_versions"] == distinct
             assert m["verified"] == expected["admissions"] == result["offline_replay"]["keys"]
             assert e["verified_batches"] == expected["admissions"] + expected["watch_versions"]
             assert e["eligible_versions"] == expected["bounded_records"]
@@ -574,7 +618,9 @@ def main():
         for binary, portable in arms[:: (-1 if pair % 2 else 1)]:
             if args.only and portable != (args.only == "portable"):
                 continue
-            result = measure(binary.resolve(), portable, seconds, rate, args.workers)
+            result = measure(
+                binary.resolve(), portable, seconds, rate, args.workers, wake=args.wake_on_write
+            )
             if not args.quick:
                 assert result["evidence"]["eligible_versions"] == LOAD["eligible_versions"]
             print(
