@@ -2258,8 +2258,12 @@ void Visit::stage_rows(const RawBody& origin, const std::function<void()>& write
             write();
             run_.grouped_origin = nullptr;
             if (runner_.options_.stage_items && first < run_.items.size()) {
-                json::Array rest(run_.items.begin() + first + 1, run_.items.end());
+                // Only this isolated source owns the rows. Lend the callback
+                // their contents, then return them for the run log and delivery.
+                auto begin = run_.items.begin() + first + 1;
+                json::Array rest(std::make_move_iterator(begin), std::make_move_iterator(run_.items.end()));
                 runner_.options_.stage_items(run_.items[first], rest, origin);
+                std::move(rest.begin(), rest.end(), begin);
             }
         });
     } catch (...) {

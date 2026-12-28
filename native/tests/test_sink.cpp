@@ -166,6 +166,33 @@ TEST(selection_happens_before_storage) {
     CHECK_EQ(r.integer("not_selected"), 1);
 }
 
+TEST(staging_selected_rows_keeps_exact_queue_bytes_and_order) {
+    const auto dir = temp_dir();
+    State state(dir + "/state", true);
+    Decisions decisions;
+    decisions.load_file(kFix + "/decisions.toml");
+    DirectoryStore store(dir + "/out");
+    SinkConfig config;
+    config.languages = {"en"};
+    FeedSink sink(config, store, state, decisions);
+    auto first = item_n(1);
+    first.set("language", "ko");
+    json::Array rows, selected;
+    for (int index = 2; index <= 97; ++index) {
+        auto item = item_n(index);
+        item.set("language", index % 3 ? "en" : "ko");
+        item.set("text", "Port \"A\", [terminal]\n부산 " + std::to_string(index));
+        if (index % 3) selected.push_back(item);
+        rows.push_back(std::move(item));
+    }
+    state.transaction([&] { sink.stage("forum_web", first, rows, {}); });
+    const auto destination = sha256_hex(json::dump(json::Array{store.identity(), config.prefix, config.collector}));
+    const auto queue = state.pending_deliveries(destination, "forum_web");
+    CHECK_EQ(queue.size(), 1u);
+    CHECK_EQ(queue.front().items, json::dump(selected));
+    CHECK_EQ(rows.front().str("text"), selected.front().str("text"));
+}
+
 TEST(raw_bytes_are_kept_by_digest_and_named_on_the_item) {
     std::string dir = temp_dir();
     State state(dir + "/state", true);

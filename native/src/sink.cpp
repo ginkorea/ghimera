@@ -403,28 +403,37 @@ std::string FeedSink::quota_counter(bool comments) const {
 
 void FeedSink::stage(const std::string& source, const json::Value& first, const json::Array& rest, const RawBody& raw) {
     check_source(source);
-    json::Array items, comments;
+    // A group may contain thousands of rows from one original. Serialize
+    // selected items directly instead of copying their complete JSON trees.
+    struct Batch {
+        std::string payload;
+        size_t count = 0;
+        bool protected_origin = false;
+    } items, comments;
     const bool split = source == "youtube" && config_.youtube_comment_daily_cap.has_value();
     auto add = [&](const json::Value& item) {
-        check(source, item, items.size() + comments.size());
-        if (admits(item)) (split && item.str("collected_via") == "comments" ? comments : items).push_back(item);
+        check(source, item, items.count + comments.count);
+        if (!admits(item)) return;
+        auto& batch = split && item.str("collected_via") == "comments" ? comments : items;
+        if (config_.ptt_origin_spool && !config_.raw_store && has_ptt_origin(item)) {
+            if (raw.sha256.empty() || original_digest(item) != raw.sha256)
+                throw SinkRefused("origin_evidence_original", "protected PTT evidence requires its fetched original");
+            batch.protected_origin = true;
+        }
+        batch.payload += batch.count ? ',' : '[';
+        batch.payload += json::dump(item);
+        ++batch.count;
     };
     add(first);
     for (const auto& item : rest) add(item);
-    auto stage = [&](const json::Array& rows, bool comment_queue) {
-        bool keep_original = config_.raw_store;
-        if (config_.ptt_origin_spool && !keep_original) {
-            for (const auto& row : rows) {
-                if (!has_ptt_origin(row)) continue;
-                if (raw.sha256.empty() || original_digest(row) != raw.sha256)
-                    throw SinkRefused("origin_evidence_original", "protected PTT evidence requires its fetched original");
-                keep_original = true;
-            }
-        }
+    auto stage = [&](Batch& batch, bool comment_queue) {
+        if (!batch.count) return;
+        batch.payload += ']';
+        const bool keep = config_.raw_store || batch.protected_origin;
         static const std::string empty;
-        if (!rows.empty()) state_.stage_delivery(destination(comment_queue), source, json::dump(rows), static_cast<long long>(rows.size()),
-            keep_original ? raw.sha256 : "", keep_original ? raw.content_type : "", keep_original ? raw.body : empty,
-            config_.mission_evidence, config_.publication_pin);
+        state_.stage_delivery(destination(comment_queue), source, batch.payload, static_cast<long long>(batch.count),
+                              keep ? raw.sha256 : empty, keep ? raw.content_type : empty, keep ? raw.body : empty,
+                              config_.mission_evidence, config_.publication_pin);
     };
     stage(items, false);
     stage(comments, true);
