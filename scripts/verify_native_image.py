@@ -27,9 +27,35 @@ import verify_install  # noqa: E402
 EXEC = "bin/ghimera-native"
 
 
-def libraries(stage):
+def libraries(stage, runtime=None):
+    target = stage
+    command = []
+    if runtime:
+        # Resolve the target ABI in its own trusted, same-architecture distribution.
+        target = Path("/tmp/ghimera")
+        command = [
+            "bwrap",
+            "--unshare-all",
+            "--die-with-parent",
+            "--new-session",
+            "--ro-bind",
+            runtime,
+            "/",
+            "--dev",
+            "/dev",
+            "--proc",
+            "/proc",
+            "--tmpfs",
+            "/tmp",
+            "--ro-bind",
+            stage,
+            target,
+            "--chdir",
+            "/tmp",
+            "--",
+        ]
     report = subprocess.check_output(
-        ["ldd", stage / EXEC], text=True, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
+        [*command, "ldd", target / EXEC], text=True, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}
     )
     assert "not found" not in report and "python" not in report.lower(), report
     paths = set()
@@ -38,14 +64,21 @@ def libraries(stage):
         if name.startswith("linux-vdso"):
             continue
         path = Path(os.path.normpath(name))
-        assert path.is_absolute() and path.is_file(), line
-        if not path.is_relative_to(stage):
-            paths.add(path)
+        assert path.is_absolute(), line
+        if path.is_relative_to(target):
+            assert (stage / path.relative_to(target)).is_file(), line
+            continue
+        source = path
+        if runtime:
+            source = (runtime / path.relative_to("/")).resolve(strict=True)
+            assert source.is_relative_to(runtime), line
+        assert source.is_file(), line
+        paths.add((source, path))
     assert paths
     return sorted(paths)
 
 
-def launcher(host, stage, label, data, progress):
+def launcher(host, stage, label, data, progress, runtime=None):
     """The outer relay exists so the harness can deliver TERM and KILL to each real container."""
     subprocess.run(["sha256sum", "--check", "SHA256SUMS", "--quiet"], cwd=stage, check=True)
     for f in stage.rglob("*"):
@@ -54,7 +87,7 @@ def launcher(host, stage, label, data, progress):
             with f.open("rb") as inp:
                 assert inp.read(4) == b"\x7fELF"
             assert "python" not in f.name.lower()
-    paths = libraries(stage)
+    paths = libraries(stage, runtime)
     launch = [
         str(Path(shutil.which("bwrap")).resolve()),
         "--unshare-all",
@@ -83,8 +116,8 @@ def launcher(host, stage, label, data, progress):
         stage,
         stage,
     ]
-    for path in paths:
-        launch.extend(["--ro-bind", path, path])
+    for source, path in paths:
+        launch.extend(["--ro-bind", source, path])
     for folder in data:
         launch.extend(["--bind", folder, folder])
     launch.extend(
@@ -168,7 +201,7 @@ fi
     return wrapper, len(paths)
 
 
-def qualify(stage, previous, first, second, full, archive=None):
+def qualify(stage, previous, first, second, full, archive=None, runtime=None):
     with (
         tempfile.TemporaryDirectory(prefix="gi-", dir=first) as primary,
         tempfile.TemporaryDirectory(prefix="gi-", dir=second) as secondary,
@@ -182,7 +215,7 @@ def qualify(stage, previous, first, second, full, archive=None):
         checks = host / "checks"
         checks.mkdir()
         volumes = (Path(primary), Path(secondary))
-        candidate, libs = launcher(host, stage, "current", volumes, checks)
+        candidate, libs = launcher(host, stage, "current", volumes, checks, runtime)
         older, _ = launcher(host, previous, "previous", volumes, checks)
         saved = tempfile.tempdir
         try:
@@ -225,6 +258,7 @@ def qualify(stage, previous, first, second, full, archive=None):
             stage_sha256=hashlib.sha256((stage / EXEC).read_bytes()).hexdigest(),
             previous_sha256=hashlib.sha256((previous / EXEC).read_bytes()).hexdigest(),
             mapped_host_libraries=libs,
+            candidate_runtime="target-root" if runtime else "host",
             loaded_libraries=len(loaded),
             process_starts=processes,
             backup=True,
@@ -244,6 +278,9 @@ if __name__ == "__main__":
     parser.add_argument("stage", type=Path)
     parser.add_argument("previous", type=Path)
     parser.add_argument("--first", type=Path, default=Path.cwd())
+    parser.add_argument(
+        "--runtime-root", type=Path, help="trusted Linux sysroot for candidate libraries"
+    )
     parser.add_argument("--second", type=Path, default=Path("/tmp"))
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--install-only", action="store_true")
@@ -258,6 +295,7 @@ if __name__ == "__main__":
         args.second.resolve(),
         not args.install_only,
         args.archive,
+        args.runtime_root.resolve(strict=True) if args.runtime_root else None,
     )
     if result:
         print(json.dumps(result))

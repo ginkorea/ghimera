@@ -77,6 +77,37 @@ store the actual library versions with the package hashes. Both packages
 ship with retirement off. Keep the synthetic `deploy/qualification-window.json`
 separate from the service configuration.
 
+### ARM64 package and runtime compatibility
+
+Match the target distribution and library ABI as well as the CPU.
+For a Debian 13 ARM64 installation, build both variants above inside
+Debian 13 ARM64 with GCC 14 or a compatible C++20 compiler. Use CMake,
+Ninja, pkg-config, the standard compiler and packaging tools, and the
+development packages for libxml2, SQLite, PCRE2, zlib, MiniZip, OpenSSL
+and system curl. Add libzstd and the matching Arrow and Parquet SDK for
+the archive variant. The build with `BUILD_TESTING=OFF` and the resulting
+service need no Python interpreter. Keep the compiler, SDK and distribution
+package versions with the hashes. Verify the actual target dependencies
+before selecting a package for a trial.
+
+On a development host of the same architecture, use a trusted unpacked
+target filesystem with its own dynamic loader, `ldd` and runtime libraries.
+The following offline check resolves the candidate against that root,
+mounts only its required libraries and tests a transition from an older
+package that uses the host distribution. Set `older` and `runtime` to
+absolute paths. Keep the scratch directories on distinct test volumes.
+
+```sh
+python3 scripts/verify_native_image.py gate-work/archive-stage "$older" \
+    --runtime-root "$runtime" --archive enabled --first gate-work --second /tmp
+```
+
+For a core package use `--archive absent`. Omit `--runtime-root` when both
+packages use the host ABI. The synthetic fixture driver needs Python and
+Bubblewrap on the development host. The loader trace checks every isolated
+service start for Python dependencies. This exercise leaves hardware,
+power and live workload qualification to [14B](MILESTONE-14B.md).
+
 ### Python compatibility distribution
 
 From a clean checkout with a populated offline uv cache for the lockfile
