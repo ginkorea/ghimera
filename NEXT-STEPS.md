@@ -67,8 +67,10 @@ SQLite files. Database design and enrichment belong to that platform.
 
 [Milestone 14](docs/COLLECTION-COVERAGE-PLAN.md#milestone-14--qualify-sustained-delivery-on-deployment-hardware)
 is the last stage of the current roadmap. Follow the
-[completion criteria](docs/COLLECTION-COVERAGE-PLAN.md#how-to-finish-the-modernization)
-to finish the software and qualify the same build for deployment.
+[14A engineering goal](docs/MILESTONE-14A-GOAL.md) to finish the software.
+Once the [engineering criteria](docs/COLLECTION-COVERAGE-PLAN.md#how-to-finish-the-modernization)
+pass, designate the tested packages **Ghimera 1.0.0 RC1** locally.
+Use the same packages for [live qualification in 14B](docs/COLLECTION-COVERAGE-PLAN.md#live-qualification-of-ghimera-100-rc1).
 Start with [compression and verified local deletion](docs/COLLECTION-COVERAGE-PLAN.md#keep-local-storage-nearly-flat).
 Use the [native format trial](docs/RESILIENCE.md#compare-completed-record-formats)
 to size Parquet batches with Zstandard for structured records. Keep

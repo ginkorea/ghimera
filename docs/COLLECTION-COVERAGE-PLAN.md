@@ -2,8 +2,9 @@
 
 The original collection plan at `d1c2443` now covers Milestones 7–13.
 [Milestone 14](#milestone-14--qualify-sustained-delivery-on-deployment-hardware)
-is the last numbered stage. See [how to finish the modernization](#how-to-finish-the-modernization)
-for the proposed sequence and completion criteria.
+is the last numbered stage. The [14A engineering goal](MILESTONE-14A-GOAL.md)
+prepares Ghimera 1.0.0 RC1. Its [live trial](#live-qualification-of-ghimera-100-rc1)
+is the deployment qualification in 14B.
 The [Milestone 7 implementation goal](MILESTONE-7-GOAL.md) defines the shared acquisition baseline.
 The [Milestone 7 results and reader matrix](MILESTONE-7.md) and
 [Milestone 8 discovery results](MILESTONE-8.md),
@@ -365,10 +366,10 @@ scheduler or downstream processing is part of this milestone.
 Start with the [Milestone 13 measurements](MILESTONE-13-RESULTS.json)
 and [assessment](MILESTONE-13.md). Keep each collector independently
 deployable. The central platform owns ingestion, joins and enrichment.
-Use disposable installations, approved synthetic sources and an independent
-recipient. Leave the existing production Pi untouched. Use short, paired
-runs and explicit projections for development. Reserve uninterrupted
-windows for qualification of a selected candidate.
+Use disposable installations, synthetic fixtures and an independent
+recipient in 14A. Leave the existing production Pi untouched. Use short,
+paired runs and explicit projections for development. Reserve live
+collection and sustained deployment qualification for 14B.
 
 #### How to finish the modernization
 
@@ -377,7 +378,8 @@ Keep new source families, downstream processing and central database design
 outside this work. After the feature freeze, limit changes to fixing
 demonstrated failures against the agreed requirements.
 
-**14A — Finish the software.** Use short comparisons and label projections.
+**14A — Finish the software.** Follow the [engineering goal](MILESTONE-14A-GOAL.md).
+Use short comparisons and label projections.
 
 1. Implement [compressed storage and verified local deletion](#keep-local-storage-nearly-flat)
    across watches and both mission types. The [Parquet trial](#choose-the-record-format)
@@ -400,11 +402,11 @@ demonstrated failures against the agreed requirements.
    Its existing Python recovery path remains supported. Full native parity
    remains open while that dependency exists.
 
-**14B — Qualify the candidate.** Run the formal comparisons, sustained
-workloads, power interruptions and second-host recovery checks below on
-disposable targets. Record a verdict for each hardware and destination
-combination. Keep unavailable combinations unqualified. Fix failures and
-repeat affected checks against the final candidate.
+**14B — Qualify RC1 live.** After 14A passes, designate the tested
+packages Ghimera 1.0.0 RC1 locally. Run the approved live workload on
+the selected hardware, with the controlled checks below. Record a verdict
+for each hardware and destination combination. Keep unavailable
+combinations unqualified.
 
 Close the modernization when the software and all intended deployment
 targets pass. Record the supported rates, resource limits, recovery
@@ -412,6 +414,38 @@ procedure and remaining compatibility dependencies with the exact
 packages tested. Release and production cutover each require explicit
 approval. Further enhancements belong in maintenance or a newly agreed
 scope. There is no automatic follow-on milestone.
+
+#### Live qualification of Ghimera 1.0.0 RC1
+
+Use the [14A](MILESTONE-14A-GOAL.md) package hashes and build manifest.
+The live trial itself qualifies the candidate. Count its measured runtime
+toward the physical endurance requirement when the target, load, monitoring
+and final audit meet the checklist. Use one continuous qualifying window
+per target. Validate the live record separately from the synthetic
+workload log. Report missing coverage and keep unmet checks open.
+
+- Before starting, agree the hosts, authorized live sources, operating
+  limits, destination, retention policy and rollback plan. Use a separate
+  installation, producer identity, state and recipient namespace. Avoid
+  double collection, double billing and duplicate downstream imports.
+  Leave the established installation and its delivery routes unchanged.
+- Start with a bounded subset, verify the first delivery independently,
+  then exercise the intended mix of watches, bounded missions and research.
+  Measure freshness, backlog, disk and inode use, writes, extraction
+  failures, service restarts and verified deliveries at the intended load.
+  Reconcile live results against available publisher inventories and
+  receiver records. Report unknown coverage explicitly.
+- Pause affected work on a permission mismatch, evidence discrepancy,
+  conflicting receipt, unexpected charge or breached recovery reserve.
+  Preserve the ledger, reconcile pending work and demonstrate rollback.
+  Use isolated disposable copies for power loss, disk exhaustion and
+  destructive fault injection. Keep exact-inventory and repeatable
+  performance comparisons on controlled fixtures.
+- Require the final offline audit and a documented decision for each
+  target. If RC1 needs a code change, prepare RC2, rerun affected software
+  checks and qualify the updated build. Never combine hours from different
+  builds. Stable 1.0.0 publication and production cutover remain separate
+  explicit decisions after 14B.
 
 #### Qualification checklist
 
@@ -567,7 +601,7 @@ Before choosing defaults, verify the following on equivalent work.
   for every known omission. Run native, optional library, integration and
   Python regression suites before accepting a milestone.
 
-Use synthetic fixtures exclusively during development and testing.
-Keep hardware and external provider qualification separate from functional
-coverage claims. Publish neither a universal percentage nor a production
-readiness claim from synthetic evidence alone.
+Use synthetic fixtures throughout 14A and for controlled regression and
+fault tests. Only the [14B qualification](#live-qualification-of-ghimera-100-rc1)
+uses approved live sources. Distinguish verified results on each deployment
+from exact recall on fixed fixtures. Neither establishes universal coverage.
