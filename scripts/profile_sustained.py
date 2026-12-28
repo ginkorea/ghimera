@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 from profile_target import SCOPE, group_stats, start_group
-from sustained_report import digest, distribution, report
+from sustained_report import digest, distribution, report, require
 
 
 def snapshot(root):
@@ -100,21 +100,41 @@ def storage(root):
 
 @contextlib.contextmanager
 def monitor(root, *, interval=1, volume=False):
-    """Measure all children of this driver. Use volume totals only on a private filesystem."""
+    """Measure children and either a dedicated volume or just this trial's files."""
+    scratch = os.getenv("GHIMERA_TRIAL_SCRATCH") if volume else None
+    if scratch:
+        require(Path(scratch) == root.parent == Path("/tmp"), "unexpected trial directory")
     done = threading.Event()
     stats = dict(samples=0, failures=0)
 
+    def sample_directory():
+        result = storage(Path(scratch))
+        stats["storage_samples"] = stats.get("storage_samples", 0) + 1
+        stats["walk_seconds"] = stats.get("walk_seconds", 0) + result["scan_seconds"]
+        for field in ("files", "allocated", "logical"):
+            total = sum(store[field] for store in result["stores"].values())
+            stats[field] = max(total, stats.get(field, 0))
+
     def measure_tree():
+        next_walk = 0
         while not done.is_set():
             try:
                 pss, rss, fds, count, denied = snapshot(os.getpid())
                 values = dict(pss_kib=pss, rss_kib=rss, fds=fds, processes=count)
-                if volume:
+                if volume and not scratch:
                     fs = os.statvfs(root)
                     values.update(
                         used_bytes=(fs.f_blocks - fs.f_bfree) * fs.f_frsize,
                         inodes=fs.f_files - fs.f_ffree,
                     )
+                elif scratch:
+                    # A dedicated directory on a shared device has no separate
+                    # statvfs counters. Keep whole-trial walks off the hot path.
+                    if time.monotonic() >= next_walk:
+                        sample_directory()
+                        next_walk = time.monotonic() + 300
+                    private = storage(root / "private")["stores"]
+                    values["temp_bytes"] = sum(store["allocated"] for store in private.values())
                 else:
                     stores = storage(root)["stores"]
                     values.update(
@@ -137,6 +157,8 @@ def monitor(root, *, interval=1, volume=False):
     finally:
         done.set()
         thread.join()
+        if scratch:
+            sample_directory()
 
 
 def measure(args):

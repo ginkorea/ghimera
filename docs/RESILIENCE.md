@@ -728,6 +728,28 @@ after every retirement and looks up the first result across restarts.
 With all providers stopped it verifies every sealed archive twice. Keep
 the individual 120-study interval samples and final summary.
 
+For a durable comparison, set `scratch` to a private directory on
+the test device and keep the logs outside the scratch subdirectory.
+Use the same staged binary and compression settings on both media.
+
+```sh
+scripts/check-retention.sh STAGE --scratch-root "$scratch" --compressed --short
+scripts/check-retention.sh STAGE --scratch-root "$scratch" --compressed > turnover-disk.jsonl
+scripts/check-retention.sh STAGE --scratch-root "$scratch" --concurrent > concurrent-disk.jsonl
+```
+
+The launcher binds a fresh private subdirectory into the isolated
+processes. The directory shares the host volume's free space.
+Monitor capacity while the test runs. Only an empty subdirectory is
+removed on exit. Investigate any remaining files after interruption.
+The disk trial samples process memory, descriptors and private temporary
+files throughout the run. It counts regular files, logical length and
+allocation within the trial directory every five minutes and at the end
+of acquisition. Treat these samples as lower bounds on peak usage. The
+default tmpfs control samples its entire private volume instead.
+`--concurrent` adds 16 compressed imports, scheduled observations and
+two receiver outages during eight-source turnover.
+
 The synthetic model leaves the question unresolved, so the research
 status is `partial` even after a successful one-document acquisition.
 Study latency includes deliberate pacing. This trial measures retention

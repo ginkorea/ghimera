@@ -22,6 +22,7 @@ bash -n native/tools/build-test-guest.sh
 bash -n native/tools/build-x86_64.sh
 bash -n scripts/check-pressure-cuts.sh
 bash -n scripts/check-portable.sh
+bash -n scripts/check-retention.sh
 bash -n scripts/qualify.sh
 bash -n scripts/check-inode-pressure.sh
 bash -n scripts/check-retention.sh
