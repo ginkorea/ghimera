@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import sqlite3
+from contextlib import closing
 
 import test_watch_command as watches
 from control_resilience import fenced, maintenance, refused
@@ -160,6 +161,53 @@ def trial(binary, injected=None, point=None):
         )
 
 
+def grouped(binary, injected=None, point=None):
+    watches.BINARY = binary
+    with watches.bench() as b:
+        data, args, stream, _, _, _ = setup(b)
+        data["retention"]["max_entries"] = 3
+        config = enable(b, data)
+        recipe = b.root / "specs/harbour.toml"
+        for letter in ("Y", "Z"):
+            deliver(b, config, recipe, "follow-" + letter.lower(), letter)
+        b.call("publish", "run", config)
+        folder = b.root / "out/.ghimera-metadata"
+        database = b.root / "state/watch-state.sqlite3"
+        originals = sorted(b.root.glob("out/**/*.items.jsonl.gz"))
+        assert len(originals) == 3 and len(list(folder.iterdir())) == 3
+
+        def statuses():
+            with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+                return [state for (state,) in db.execute("SELECT status FROM publication_copy")]
+
+        (plan,) = b.call(*args)
+        assert plan["eligible"] == 3 and statuses() == ["resident"] * 3
+        if point:
+            cut(injected, point, *args, "--apply", plan["review_sha256"])
+            expected = {"before-copy-intent": "resident", "after-copy-settle": "removed"}
+            assert statuses() == [expected.get(point, "removing")] * 3
+            if point == "after-copy-unlink":
+                assert len(list(folder.iterdir())) == 2
+            if point.endswith("copy-sync"):
+                assert not list(folder.iterdir())
+        (plan,) = b.call(*args)
+        if plan["eligible"]:
+            assert plan["eligible"] == 3
+            b.call(*args, "--apply", plan["review_sha256"])
+        assert statuses() == ["removed"] * 3 and not list(folder.iterdir())
+        assert all(path.is_file() for path in originals)
+        (again,) = b.call(*args)
+        assert not again["eligible"]
+        (queue,) = b.call("publish", "run", config)
+        assert not queue["verified"] and not queue["unresolved"]
+        (result,) = b.call("publish", "verify", stream)
+        assert result["deliveries"] == result["records"] == 3
+        with fenced(b) as root:
+            proof = maintenance(binary, "bundle", "audit", root)["publication"]
+            assert proof["checked_local"] == proof["removed"] == proof["verified"] == 3
+        print(json.dumps(dict(grouped=point, copies=proof["removed"])), flush=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary")
@@ -168,7 +216,9 @@ if __name__ == "__main__":
     if not __debug__:
         parser.error("enable assertions")
     trial(args.binary)
+    grouped(args.binary)
     if args.injected:
         for cutpoint in CUTS:
             for side in ("before-", "after-"):
                 trial(args.binary, args.injected, side + cutpoint)
+                grouped(args.binary, args.injected, side + cutpoint)

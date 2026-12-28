@@ -102,6 +102,21 @@ def processing():
     assert len(expected) == spec["expected"]["recovered"] + len(spec["edges"])
 
 
+def projections():
+    import portable_retention
+
+    events = json.loads((Path(__file__).parent / "fixtures/portable-pressure.json").read_bytes())
+    expected = set()
+    for event in events["events"]["retention"]:
+        for edge in SPEC["edges"]:
+            key = f"{edge}-{event}"
+            portable_retention.grouped(CLI, FAULT, key)
+            assert (PROOF / key).is_dir() and key not in expected
+            expected.add(key)
+            print(json.dumps(dict(exhausted_and_recovered=key)), flush=True)
+    assert {p.name for p in PROOF.iterdir()} == expected
+
+
 def archives():
     import portable_archive
 
@@ -128,12 +143,9 @@ def main():
     assert Path(tempfile.gettempdir()) == root and root.is_mount() and PROOF.is_mount()
     assert root.stat().st_dev != PROOF.stat().st_dev and not list(PROOF.iterdir())
     assert info.f_blocks * info.f_frsize == SPEC["volume_bytes"]
-    if sys.argv[1:] == ["--archive"]:
-        archives()
-        assert not list(root.iterdir()), "unexpected retained test files"
-        return
-    if sys.argv[1:] == ["--processing"]:
-        processing()
+    modes = {"--archive": archives, "--processing": processing, "--projections": projections}
+    if len(sys.argv) == 2 and sys.argv[1] in modes:
+        modes[sys.argv[1]]()
         assert not list(root.iterdir()), "unexpected retained test files"
         return
     if sys.argv[1:] == ["--recovery"]:

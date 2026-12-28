@@ -5,6 +5,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <map>
+
 #include "collector_lease.hpp"
 #include "private_store.hpp"
 #include "publication_research.hpp"
@@ -61,7 +63,10 @@ Candidate check(const Policy& policy, const Ticket& ticket, const Copy& copy) {
     return result;
 }
 
-void remove_copy(const Policy& policy, Ledger& ledger, const Copy& copy, const std::string& expected) {
+using Parents = std::map<fs::path, Descriptor>;
+
+void remove_copy(const Policy& policy, Ledger& ledger, const Copy& copy, const std::string& expected,
+                 Parents& parents) {
     const auto current = Policy::load(policy.path);
     require(current.retention == policy.retention, "retention_changed");
     current.check_active();
@@ -69,9 +74,11 @@ void remove_copy(const Policy& policy, Ledger& ledger, const Copy& copy, const s
     auto item = check(policy, ticket, copy);
     require(item.digest == expected, "copy_changed");
     const auto parent = item.path.parent_path();
-    Descriptor directory(::open(parent.c_str(), O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
-    require(bool(directory), "storage_unavailable");
-    if (copy.status == "resident") ledger.mark_copy(copy.delivery, false);
+    auto& directory = parents[parent];
+    if (!directory) {
+        directory.reset(::open(parent.c_str(), O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+        require(bool(directory), "storage_unavailable");
+    }
     if (!item.missing) {
         const auto name = item.path.filename();
         auto file = open_member(item.path, item.length);
@@ -83,8 +90,25 @@ void remove_copy(const Policy& policy, Ledger& ledger, const Copy& copy, const s
                 "copy_changed");
         require(!::unlinkat(directory.get(), name.c_str(), 0), "cannot_remove_copy");
     }
-    require(!::fsync(directory.get()), "copy_sync_failed");
-    ledger.mark_copy(copy.delivery, true);
+}
+
+void apply(const Policy& policy, State& db, Ledger& ledger, const std::vector<std::pair<Copy, std::string>>& selected) {
+    if (selected.empty()) return;
+    // A committed intent covers both present and absent files during recovery.
+    // Keep network checks outside SQLite and settle only after all directories sync.
+    db.transaction([&] {
+        for (const auto& [copy, _] : selected)
+            if (copy.status == "resident") ledger.mark_copy(copy.delivery, false);
+    });
+    Parents parents;
+    for (const auto& [copy, expected] : selected)
+        remove_copy(policy, ledger, copy, expected, parents);
+    for (const auto& [_, directory] : parents)
+        require(!::fsync(directory.get()), "copy_sync_failed");
+    db.transaction([&] {
+        for (const auto& [copy, _] : selected)
+            ledger.mark_copy(copy.delivery, true);
+    });
 }
 }  // namespace
 
@@ -164,8 +188,7 @@ json::Value reclaim(const Policy& policy, const std::string& destination, long l
     const auto digest = ai::content_digest_of(report);
     if (!token.empty()) {
         require(digest == token, "stale_review");
-        for (const auto& [copy, expected] : selected)
-            remove_copy(policy, ledger, copy, expected);
+        apply(policy, db, ledger, selected);
     }
     report.set("review_sha256", digest);
     report.set("applied", !token.empty());

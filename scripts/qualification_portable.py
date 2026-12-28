@@ -107,6 +107,7 @@ def qualify(work, binary):
         publication=interruptions(
             work, "publication", chain.from_iterable(pressure["events"].values()), edges
         ),
+        projections=interruptions(work, "projections", pressure["events"]["retention"], edges),
         recovery=interruptions(
             work,
             "recovery",

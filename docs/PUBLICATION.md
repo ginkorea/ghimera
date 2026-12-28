@@ -309,6 +309,15 @@ plan by appending `--apply SHA256`. Page through subsequent windows.
 A retained feed or sealed study, destination bytes, current approval
 and absence of protected references are all required. Only a reproducible
 metadata or research projection can be removed here. Original evidence,
-unsettled work and identity and receipt history stay intact. See
-[storage maintenance](RESILIENCE.md) for independent bundle, archive,
+unsettled work and identity and receipt history stay intact.
+
+One bounded page commits its removal intents together. Each unlink still
+requires fresh authorization, source checks and remote proof. The
+collector synchronizes each affected directory before settling the page.
+An interrupted page may contain both missing and present projections
+marked `removing`. Restore access to the same source and destination,
+then repeat the preview at the original sequence and apply the new review.
+A completed page has no eligible copies on replay.
+
+See [storage maintenance](RESILIENCE.md) for independent bundle, archive,
 capacity and SQLite procedures.
