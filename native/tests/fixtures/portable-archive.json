@@ -1,0 +1,27 @@
+{
+  "schema": "ghimera.private-archive-trial/1",
+  "scope": "Offline private backup only. Never a recipient feed or an export grant.",
+  "source": "portable-recovery.json",
+  "retained_studies": [7200, 72000],
+  "comparison": "Use the same retained installation and tree identity as directory backup. Include stream verification, staged publication and parent sync.",
+  "points": ["write", "sync", "publish"],
+  "edges": ["before", "after"],
+  "operations": ["archive", "restore"],
+  "invalid": [
+    "substitution", "prefix", "truncated", "tail", "second_member", "wrong_archive",
+    "wrong_inventory", "wrong_version", "parent", "absolute", "embedded_nul", "duplicate",
+    "unsorted", "oversized_name", "oversized_member", "deep", "missing_end", "symlink",
+    "unexpected_member", "alias", "stale_authority", "unreviewed", "second_writer"
+  ],
+  "expected": {
+    "recovered": 12,
+    "editions": 2,
+    "batches": 2,
+    "pending_before_restart": 1,
+    "new_publications": 1,
+    "published_after_second_drain": 0,
+    "changed_tree_digests": 0,
+    "unsafe_published_copies": 0,
+    "extra_consumed_witnesses": 0
+  }
+}
