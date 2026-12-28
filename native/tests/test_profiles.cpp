@@ -18,6 +18,23 @@ namespace {
 auto example() { return profiles::read(std::string(GHN_FIXTURES) + "/../../../examples/profiles.toml"); }
 }
 
+TEST(profile_cursor_ownership_requires_the_exact_watch_and_record_namespace) {
+    const auto catalog = profiles::compile(example());
+    const auto& watch = catalog.plans.at("monitor").spec;
+    auto changed = watch;
+    auto receipt = fields({{"record_source", watch.record_source}, {"watch_id", watch.watch_id}});
+    CHECK(watch.owner().matches(receipt));
+    changed.record_source += "_copy";
+    CHECK(!changed.owner().matches(receipt));
+    CHECK(!profiles::compatible(watch, changed));
+    changed = watch;
+    changed.watch_id += "-copy";
+    CHECK(!changed.owner().matches(receipt));
+    CHECK(!profiles::compatible(watch, changed));
+    receipt.erase("record_source");
+    CHECK(!watch.owner().matches(receipt));
+}
+
 TEST(profile_catalog_composes_and_versions_sites_across_three_modes) {
     auto raw = example();
     auto c = profiles::compile(raw);

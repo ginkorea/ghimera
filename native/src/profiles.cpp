@@ -307,7 +307,7 @@ Catalog compile(const Value& document) {
 // Site identity, navigation and access cannot be changed underneath saved cursors.
 // Selector and budget edits are safe after invalidating the old HTTP validators.
 bool compatible(const Spec& before, const Spec& after) {
-    if (before.watch_id != after.watch_id || before.record_source != after.record_source) return false;
+    if (before.owner() != after.owner()) return false;
     if (standing_revision_allowed(before, after)) return true;
     auto stripped = [](const Spec& spec) {
         auto routes = *spec.canonical_value.find("sites");
@@ -329,8 +329,7 @@ Value changes(const Catalog& before, const Catalog& after) {
         else if (prior->second.revision != plan.revision) {
             const auto& old = prior->second;
             result.set(id, !plan.enabled ? "disable" : !old.enabled ? "enable" :
-                old.mode != plan.mode || old.spec.watch_id != plan.spec.watch_id ||
-                old.spec.record_source != plan.spec.record_source ? "fresh_identity_required" :
+                old.mode != plan.mode || old.spec.owner() != plan.spec.owner() ? "fresh_identity_required" :
                 plan.mode == "standing" && !compatible(old.spec, plan.spec) ? "backfill_required" : "revise");
         }
     }

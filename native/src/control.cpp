@@ -675,8 +675,8 @@ const char* Control::recovery_hold(const Value& collection, const Value& record)
             try {
                 const auto receipt = ops::read_acquisition(*saved, run);
                 const auto watch = request ? spec.watch_id : "mission-" + collection.str("id");
-                if (receipt.str("watch_id") != watch || receipt.str("spec_sha256") != spec.digest ||
-                    receipt.str("record_source") != spec.record_source)
+                const WatchOwner owner{spec.source_id(), watch};
+                if (!owner.matches(receipt) || receipt.str("spec_sha256") != spec.digest)
                     return "acquisition_checkpoint_invalid";
             } catch (const std::exception&) { return "acquisition_checkpoint_invalid"; }
         }
@@ -1204,8 +1204,7 @@ Value Control::save_configuration(Value value, const Spec& spec) {
     auto previous = state.control_get("configs", id);
     if (previous) {
         auto old = json::parse(*previous);
-        if (old.str("mode") != mode || old.str("watch_id") != spec.watch_id ||
-            old.str("record_source") != spec.record_source)
+        if (old.str("mode") != mode || !spec.owner().matches(old))
             throw BadRequest(409, "configuration_identity_changed");
         if (mode == "standing" && old.str("spec_sha256") != spec.digest) {
             auto old_spec = fetch("revision:" + id, old.str("revision"));
@@ -1597,7 +1596,7 @@ Value Control::publisher_refresh(Value collection, const Value& body, bool previ
         Spec incoming;
         try { incoming = load_spec_file(specs + "/" + recipe + ".toml"); }
         catch (const std::exception&) { throw BadRequest(400, "invalid_recipe"); }
-        if (incoming.record_source != base.record_source || !incoming.publisher_articles || incoming.watch_id != base.watch_id)
+        if (incoming.owner() != base.owner() || !incoming.publisher_articles)
             throw BadRequest(409, "configuration_identity_changed");
 
         const auto hosts_key = "publisher_host_owners:" + base.watch_id;

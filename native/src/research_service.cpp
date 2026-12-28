@@ -512,7 +512,7 @@ Recipe RunService::effective(const Value& job) const {
 }
 
 std::pair<Recipe, Value> RunService::derive(const profiles::Plan& plan, const Recipe& recipe, const std::string& source, long long max_input) {
-    need(plan.mode == "research" && plan.spec.record_source == source, "research source differs from service");
+    need(plan.mode == "research" && plan.spec.source_id() == SourceId{source}, "research source differs from service");
     auto raw = recipe.raw;
     const auto& base = recipe.research();
     auto& policy = *raw.find("research");

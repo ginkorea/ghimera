@@ -1104,8 +1104,7 @@ struct Core {
             if (auto held = state->control_get(ops::acquisition_kind, run_id)) {
                 try {
                     receipt = ops::read_acquisition(*held, run_id);
-                    if (receipt.str("watch_id") != spec.watch_id || receipt.str("spec_sha256") != spec.digest ||
-                        receipt.str("record_source") != source)
+                    if (!spec.owner().matches(receipt) || receipt.str("spec_sha256") != spec.digest)
                         throw std::runtime_error("acquisition checkpoint scope changed");
                 } catch (const std::exception&) {
                     return error_line("acquisition_checkpoint_invalid", "audit the state before recovering this run");

@@ -4,6 +4,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "json.hpp"
@@ -435,6 +436,22 @@ struct SourceRules {
     bool api_replay_only = false;    // its API is read from recorded answers, never asked
 };
 
+// Borrowed keys for exact state and authorization checks. A compatible
+// reader or an equivalent recipe cannot stand in for a different owner.
+struct SourceId {
+    std::string_view name;
+    bool operator==(const SourceId&) const = default;
+};
+
+struct WatchOwner {
+    SourceId source;
+    std::string_view watch;
+    bool operator==(const WatchOwner&) const = default;
+    bool matches(const json::Value& record) const {
+        return source == SourceId{record.str("record_source")} && watch == record.str("watch_id");
+    }
+};
+
 struct Spec {
     std::string schema, watch_id, title, record_source, schedule, schedule_timezone = "UTC";
     std::vector<Site> sites;
@@ -449,6 +466,9 @@ struct Spec {
     std::optional<PublisherRunLimits> publisher_limits;
     int naver_max_items = 0;
     std::optional<SamePage> duplicates;
+
+    SourceId source_id() const { return {record_source}; }
+    WatchOwner owner() const { return {source_id(), watch_id}; }
 
     SourceRules rules() const;
     bool wants_ptt_origin_evidence() const;
