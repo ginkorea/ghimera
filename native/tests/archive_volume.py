@@ -1,6 +1,8 @@
 """Pressure gates new work, never hides the receiver or inhibits a safe drain."""
 
 import argparse
+import contextlib
+import os
 import shutil
 import tempfile
 from pathlib import Path
@@ -40,6 +42,7 @@ def policy(automatic=False):
 
 def pressure():
     with (
+        contextlib.ExitStack() as scratch,
         tempfile.TemporaryDirectory() as folder,
         installation(folder, policy()) as (b, watch, config, data),
     ):
@@ -53,16 +56,46 @@ def pressure():
         healthy = dict(data, volumes=[volume()])
         enable(b, healthy)
         deliver(b, config, watch, "one", 1)
+        (status,) = b.call("publish", "status", config)
+        (initial,) = status["publication"]["volumes"]
+        fixed = bool(os.statvfs(b.root).f_files)
+        assert initial["fixed_inode_pool"] is fixed and ("free_inodes" in initial) is fixed
+        alias = volume(extra={"cache": str(b.root / "state")})
+        enable(b, dict(data, volumes=[alias]))
+        (status,) = b.call("publish", "status", config)
+        (aliased,) = status["publication"]["volumes"]
+        assert (
+            aliased["files"] == initial["files"]
+            and aliased["sqlite_bytes"] == initial["sqlite_bytes"]
+        )
         for settings, reason in [
             (volume(max_bytes=4096), "storage_bytes"),
             (volume(max_files=1), "storage_files"),
             (volume(workspace_bytes=1 << 50), "storage_reserve"),
             (volume(min_free_inodes=(1 << 40) - 1), "storage_inodes"),
         ]:
-            enable(b, dict(data, volumes=[settings]))
+            volumes = [settings]
+            if reason == "storage_inodes" and not fixed:
+                # Btrfs allocates inodes dynamically. Exercise an actual fixed pool as well.
+                pool = scratch.enter_context(tempfile.TemporaryDirectory(dir="/dev/shm"))
+                assert os.statvfs(pool).f_files
+                volumes.append(
+                    dict(
+                        settings,
+                        id="scratch",
+                        stores=[],
+                        extra={"spool": pool},
+                        min_free_bytes=0,
+                        workspace_bytes=0,
+                    )
+                )
+            enable(b, dict(data, volumes=volumes))
             (status,) = b.call("publish", "status", config)
-            (usage,) = status["publication"]["volumes"]
-            assert usage["pressure"] and usage["reason"] == reason
+            measured = status["publication"]["volumes"]
+            usage, blocked_volume = measured[0], measured[-1]
+            if len(volumes) == 2:
+                assert not usage["pressure"] and blocked_volume["fixed_inode_pool"]
+            assert blocked_volume["pressure"] and blocked_volume["reason"] == reason, measured
             assert usage["sqlite_bytes"] > 0 and usage["allocated_bytes"] >= usage["sqlite_bytes"]
             assert usage["files"] > 1 and usage["logical_bytes"] > 0
             b.page(TURN["url"], "<h1>Updated</h1><article>New evidence.</article>")

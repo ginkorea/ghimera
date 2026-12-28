@@ -147,7 +147,9 @@ Value Volume::inspect() const {
     auto result = review();
     Usage used;
     long long remaining = max_scan_entries;
+    std::set<fs::path> counted;
     for (const auto& [_, root] : roots) {
+        if (!counted.insert(root).second) continue;
         bool included = false;
         for (const auto& entry : roots)
             if (root != entry.second && contains(entry.second, root)) included = true;
@@ -181,6 +183,7 @@ Value Volume::inspect() const {
     result.set("journal_bytes", used.wal);
     result.set("temporary_bytes", used.scratch);
     result.set("free_bytes", free);
+    result.set("fixed_inode_pool", info.f_files != 0);
     if (info.f_files) result.set("free_inodes", inodes);
     result.set("pressure", !reason.empty());
     result.set("reason", reason);

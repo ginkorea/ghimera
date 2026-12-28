@@ -156,6 +156,12 @@ and inode. A replacement mount requires explicit verification and approval.
 threshold. Reserve enough bytes and files for work already admitted, a
 drain and recovery. Leave `workspace_bytes` and `min_free_bytes` available
 in addition to the byte reserve. Apply the same principle to free inodes.
+Check `fixed_inode_pool` in volume status. Filesystems such as Btrfs that
+allocate inodes dynamically report false and omit `free_inodes`. Set
+`max_files` and `reserve_files` to limit file count there. Free capacity
+and the configured byte limits still apply. Nested or identical roots in
+the same volume count once.
+
 Size `max_scan_entries` and retirement's `max_scan_files` for all directory
 entries. `max_scan_bytes` bounds expanded records per reference scan.
 An exceeded scan limit or ambiguous tree blocks unsafe cleanup. The
