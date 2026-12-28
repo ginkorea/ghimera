@@ -30,6 +30,38 @@ def confirm(b, source, target):
     return value
 
 
+def examples(binary):
+    watches.BINARY = binary
+    root = Path(__file__).resolve().parents[2] / "examples" / "watches"
+    with watches.bench() as b:
+        for name, family, digest in (
+            (
+                "harbour",
+                "pages",
+                "aded56a1a9bcea5780d651d97253ac5eff19dcc22943f4e7e101d83f455c2ade",
+            ),
+            (
+                "journal",
+                "owner_post",
+                "0d97ae9a67263051fcabeaefb7cd9c460dd831e93ece489332ed8dd2a62bc2dd",
+            ),
+            (
+                "owner-post",
+                "owner_post",
+                "8f8c9482bc93a81a5a8430675bb21bace7954e2f716a4101e9b16084d8013655",
+            ),
+        ):
+            path = root / f"{name}.toml"
+            declared = tomllib.loads(path.read_text())
+            assert declared["schema"] == "ghimera.watch/3"
+            assert declared["sites"][0]["collector"] == family
+            (check,) = b.call("check", path)
+            assert check["schema"] == "ghimera.watch/2" and check["sha256"] == digest, check
+            (catalog,) = b.call("profiles", "migrate", path)
+            assert not catalog.get("triggers")
+            assert catalog["profiles"]["watch"]["record_source"] == declared["record_source"]
+
+
 def replay(binary, preceding):
     for version in (1, 2):
         with watches.bench() as b:
@@ -218,6 +250,7 @@ def service_round_trip(binary):
 
 
 if __name__ == "__main__":
+    examples(sys.argv[1])
     replay(sys.argv[1], sys.argv[-1])
     guard(sys.argv[1])
     service_round_trip(sys.argv[1])

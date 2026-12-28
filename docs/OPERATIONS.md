@@ -789,9 +789,44 @@ digest. Supply the first command's `review_digest` for the commit. The
 command checks all decoded records and reservation fields in an exclusive
 transaction and rechecks the installation after commit. After an interruption
 audit again and refresh the preview. Zero compressed entries means the queue
-can be opened by the older reader. Keep all evidence, receipts and current
+has compatible payloads. Check the reader tables below as well. Keep all evidence, receipts and current
 permissions through the [rollback procedure](PRODUCTION.md). Never submit a
 replacement job to clear an existing reservation.
+
+## Roll back reader state
+
+The native writer upgrades the five owner-post and channel queue tables in
+a transaction on first open. It preserves indexes, due times, identifiers
+and row data. The old names are read-only views for existing inspection
+tools. A previous writer needs its original tables.
+
+1. Stop admission, drain where possible, stop all writers and follow the
+   backup and fencing steps for the installation. Record the current
+   approvals, outstanding operations and recipient checkpoint. Test on a
+   restored copy before changing a deployment.
+2. If the target lacks queue compression, run the outbox procedure above
+   first. Confirm that the destination can still read already delivered
+   evidence. If the older build cannot resolve retired originals, restore
+   and verify those originals first or keep the current build.
+3. Use the current native binary for the following preview. For a state-only
+   installation omit `bundle` and supply the state directory. Check the
+   counts and save the new `review_digest`. Apply only if `review.required`
+   is true and the review matches the intended installation.
+
+```sh
+ghimera-native maintenance bundle reader-rollback "$root"
+ghimera-native maintenance bundle reader-rollback "$root" "$review_digest" --apply
+ghimera-native maintenance bundle reader-rollback "$root"
+```
+
+The last preview must show `review.required` false. A successful change
+reports `records_verified` and `applied`. After interruption repeat the
+preview. Stop on a conflicting layout or failed verification. Leave the
+installation fenced until its recovery checks pass. Make this the final
+state conversion before selecting the older executable and configuration.
+Opening it with the newer writer upgrades the tables again. Preserve the
+current witness, holds, disclosure rules and recipient history across the
+handoff. See [production rollback](PRODUCTION.md).
 
 ## Reproduce the demonstration
 

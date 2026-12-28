@@ -1,0 +1,38 @@
+schema = "ghimera.watch/3"
+watch_id = "harbour_news"
+title = "Harbour news"
+record_source = "web_news"
+schedule = "*/20 * * * *"
+
+[pace]
+min_delay_seconds = 3.0
+max_delay_seconds = 8.0
+
+[[sites]]
+site_id = "harbour.daily"
+hosts = ["www.example.test"]
+collector = "pages"
+abilities = ["revisit", "comments", "pictures", "duplicates"]
+seeds = [{ url = "https://www.example.test/news/", kind = "list" }]
+follow = ['^https://www\.example\.test/news/\d+$']
+
+[sites.pages]
+title = ["h1"]
+body = ["article"]
+published = ["time[datetime]"]
+timezone = "UTC"
+
+[sites.revisit]
+after_seconds = [3600, 86400]
+
+[sites.comments]
+row = "li.comment"
+id = "data-id"
+body = "p.text"
+author = "span.name"
+
+[sites.pictures]
+wanted_words = ["harbour", "ship"]
+
+[sites.duplicates]
+copies = "mark"

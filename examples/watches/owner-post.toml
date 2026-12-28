@@ -1,0 +1,23 @@
+# Example layout for Naver News. The hosts and story IDs are synthetic.
+# record_source preserves the existing delivery contract and authorization.
+schema = "ghimera.watch/3"
+watch_id = "news-section"
+title = "News by outlet and article"
+record_source = "naver"
+schedule = "0 7 * * *"
+
+[[sites]]
+site_id = "section"
+collector = "owner_post"
+hosts = ["content.example.test"]
+seeds = [
+  { kind = "owner_post", discovery = "section", url = "https://content.example.test/section" },
+  { kind = "owner_post", discovery = "search", url = "https://content.example.test/search", query = "harbour" }
+]
+
+[sites.owner_post]
+kind = "news"
+lead_pattern = 'https://content[.]example[.]test/read/(?<owner>[a-z]+)/(?<post>[0-9]+)'
+public_url = "https://content.example.test/read/{owner}/{post}"
+article_url = "https://content.example.test/read/{owner}/{post}"
+author_scope = "example"

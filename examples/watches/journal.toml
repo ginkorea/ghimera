@@ -1,0 +1,33 @@
+# Owner and post identifiers on a selector-based article site with comment rows.
+schema = "ghimera.watch/3"
+watch_id = "journal"
+title = "Public field notes"
+record_source = "outlet_fetch"
+schedule = "0 * * * *"
+
+[[sites]]
+site_id = "journal"
+hosts = ["gallery.example.test"]
+collector = "owner_post"
+abilities = ["comments"]
+seeds = [{ kind = "owner_post", discovery = "section", url = "https://gallery.example.test/section" }]
+
+[sites.pages]
+title = ["h1"]
+author = [".writer"]
+body = ["main"]
+published = ["time"]
+language = "en"
+
+[sites.owner_post]
+lead_pattern = 'https://gallery[.]example[.]test/entry/(?<owner>[a-z]+)/(?<post>[0-9]+)'
+public_url = "https://gallery.example.test/entry/{owner}/{post}"
+article_url = "https://gallery.example.test/entry/{owner}/{post}"
+author_scope = "gallery.example.test"
+
+[sites.owner_post.comments]
+list_url = "https://gallery.example.test/replies/{owner}/{post}"
+rows = "data"
+id = "id"
+body = "text"
+published = "at"

@@ -71,9 +71,8 @@ is the last stage of the current roadmap. Follow the
 Once the [engineering criteria](docs/COLLECTION-COVERAGE-PLAN.md#how-to-finish-the-modernization)
 pass, designate the tested packages **Ghimera 1.0.0 RC1** locally.
 Use the same packages for [live qualification in 14B](docs/COLLECTION-COVERAGE-PLAN.md#live-qualification-of-ghimera-100-rc1).
-Start with [compression and verified local deletion](docs/COLLECTION-COVERAGE-PLAN.md#keep-local-storage-nearly-flat).
-Use the [native format trial](docs/RESILIENCE.md#compare-completed-record-formats)
-to size Parquet batches with Zstandard for structured records. Keep
+Use the [archive runbook](docs/ARCHIVE.md) to configure native Zstandard
+JSON Lines or Parquet and verified local deletion. Keep
 original files byte-exact. Bound the working set on every collector and
 measure write traffic separately. Preserve recovery and exact replay
 across archival and cleanup.
@@ -85,7 +84,7 @@ physical recovery and endurance requirements pass.
 
 | Part | Where | State |
 |---|---|---|
-| Python library and commands | `src/ghimera/`, 246 files | complete: all 192 capabilities |
+| Python library and commands | `src/ghimera/` | complete: all 192 capabilities |
 | C++ collector | `native/src/` | 191 of the 192 with optional native libraries, 1 partial (A15) |
 | Tests | `tests/` (Python), `native/tests/` (C++, and Python scripts that drive it) | see [verification](#verification) |
 | Docs | `docs/`; for the C++ start with [NATIVE.md](docs/NATIVE.md) | |
@@ -170,48 +169,47 @@ is required. Existing recipes infer the three abilities. Native watch/2 can list
   It still coordinates requests, scheduling, item versions, policy enforcement and delivery.
 
 See [measurements](docs/NATIVE-BENCHMARKS.md) and the [configuration guide](docs/READERS.md).
-The target below describes the longer roadmap. The watch/3 example is a design sketch.
-Use watch/1 or watch/2 for current files. Legacy source names, protocol state and import
-and export formats remain supported. The optional catalog uses `ghimera.profiles/1`.
+The optional catalog uses `ghimera.profiles/1`. Existing source labels,
+saved state and import and export formats remain supported.
 
 ## The target
 
-**A site = one collector type + the abilities its config lists.** The engine does the rest in the same way for every site: pace, robots and terms, retries, saved progress, storage and delivery.
+**A site defines how to collect. A watch or mission decides when and
+within which limits.** The native service can reuse the same site in
+standing, bounded and research profiles. Each execution keeps its own
+state and approvals. Protocols with their own budgets or sessions use
+[bounded delegation](docs/DELEGATION.md) for research.
 
-```
-SiteReader                 the base class: read(visit, seed)
- ├─ PageReader             articles found from lists, feeds, sitemaps, search
- ├─ ForumReader            threads: opening post, replies, who answers whom
- ├─ RowsReader             one item per row
- │   ├─ DocumentReader     a JSON or CSV file            (moved)
- │   ├─ ApiReader          an API, page after page       (moved)
- │   └─ TableReader        rows in a web page, charts
- └─ StreamReader           a live feed that keeps sending
-
-AbilityRule                typed hook, input requirements and compatible readers
-```
-
-- **Types use inheritance.** Four general ones, and a few specialised ones under them where a format truly needs code.
-- **A specialised type is named for how a site works, never for a site.** Its docs may say which well-known sites it works with.
-- **Abilities are attached, not inherited.** Each is one class in one file, written once, and works on every type it fits.
-- **The engine never asks which site it has.** Types and abilities are looked up by name in one table. A new one is one file and one line.
-
-`SiteReader`, `Visit` (what a reader may use) and `RowsReader` exist: `native/src/reader.hpp`, `reader.cpp`, `rows_reader.*`. They are a worked example of the move. (`PageReader` is taken today by the page parser in `pages.hpp`; rename one of them.) The source names those two readers depended on are gathered in `Spec::rules()` in `spec.cpp`, which should shrink to nothing.
-
-An ability can step in at five points: finding addresses, making the request, the page as it arrived, the item as read, and after the item is kept. It says what it needs, so that `check` and `try` can name a bad fit before any request:
-
-```
-harbour.board: "comments" does not fit collector "forum".
-A forum's replies are already read as posts. Remove it.
-```
+- `reader.cpp` registers seed families, routes, dependencies and research
+  inputs. `Visit` provides access to the requests and durable item writer.
+  `PageCollector` and `PageFrontier` coordinate listings and article editions.
+  `SiteReader` adapters handle individual seeds or the site as a whole.
+- `registry.hpp` defines typed hooks for discovery, requests, responses,
+  items and related evidence. `plan_abilities` validates explicit choices.
+  Other validated options, including access and copy policy, keep their
+  own settings and scopes.
+- `reader_policy.cpp` applies acquisition constraints. `recipe_policy.cpp`
+  checks service dependencies. `item_evidence.cpp` produces persisted
+  fingerprints, request provenance and event fields. `record_contract.cpp`
+  describes output requirements. Typed source and watch identities bind
+  state, approvals and delivery.
+- Name readers for layouts and protocols. Put site examples in configuration.
+  Keep previous wire spellings, output labels and storage names in
+  [compatibility data](native/compatibility). The [extension guide](docs/READERS.md)
+  explains how to add readers and abilities and check their limits.
 
 ### A site config
+
+The following [working watch](examples/watches/harbour.toml) reads an
+article list, revisits known articles, reads inline comments, admits
+pictures and marks copies. To test its settings without making requests,
+run `ghimera-native check examples/watches/harbour.toml`.
 
 ```toml
 schema = "ghimera.watch/3"
 watch_id = "harbour_news"
 title = "Harbour news"
-record_source = "news_web"
+record_source = "web_news"
 schedule = "*/20 * * * *"
 
 [pace]
@@ -226,13 +224,13 @@ abilities = ["revisit", "comments", "pictures", "duplicates"]
 seeds = [{ url = "https://www.example.test/news/", kind = "list" }]
 follow = ['^https://www\.example\.test/news/\d+$']
 
-[sites.pages]                      # settings of the type
+[sites.pages]
 title = ["h1"]
 body = ["article"]
 published = ["time[datetime]"]
 timezone = "UTC"
 
-[sites.revisit]                    # settings of each ability
+[sites.revisit]
 after_seconds = [3600, 86400]
 
 [sites.comments]
@@ -240,7 +238,6 @@ row = "li.comment"
 id = "data-id"
 body = "p.text"
 author = "span.name"
-next = "a.next"
 
 [sites.pictures]
 wanted_words = ["harbour", "ship"]
@@ -249,7 +246,8 @@ wanted_words = ["harbour", "ship"]
 copies = "mark"
 ```
 
-This is the proposed format; it does not exist yet. Today's files (`ghimera.watch/1` and `/2`) must keep working, or be converted with the same results.
+Use [watch/3 conversion](docs/PROFILES.md#migration-and-verification) to work on a
+copy of an older watch. Keep the original for Python or an older installation.
 
 ### The abilities
 
@@ -273,61 +271,70 @@ This is the proposed format; it does not exist yet. Today's files (`ghimera.watc
 | `keep_only` | by keyword or language | all | `[sites.keep]` |
 | `duplicates` | marks or holds copies | pages | `[duplicates]` |
 | `comments` | comments under an item, with replies | pages, rows | `comments.cpp` and three adapters |
-| `details` | a second call for more facts, like views | rows, stream | in the YouTube and Naver code |
+| `details` | a second call for more facts, like views | rows, stream | `video_reader.cpp` and `owner_post_reader.cpp` |
 | `spikes` | raises an item when counts jump | rows, stream | in `first_alert.cpp` |
 | `movement` | raises an item when a ship or aircraft changes | rows, stream | `movement.cpp` |
 
-The order is fixed, whatever order a config lists them in: reach (`session`, `tor`, `scripts`, `person_browser`), find, read (`documents`, `clean_text`, `redact`, `language`, `pictures`), decide (`keep_only`, `duplicates`), then what hangs off a kept item (`comments`, `linked_documents`, `citations`). It is close to the order the code uses today. Check each move against `Runner::emit_extracted`.
+A recipe can list `revisit`, `pictures` and `comments` in any order. The
+registry orders them by stage. Watch/3 can also name the shared
+`duplicates` policy. Configure the other options through their fields
+and service settings. They are descriptive labels in this table, outside
+the per-site `abilities` array.
 
 ## Where each reader should go
 
-By config alone:
+Choose the layout that describes the material. Site names in this table
+are examples. The fixtures exercise synthetic publishers only.
 
-| Today | Becomes | Example sites for its docs |
+| Source layout | Collector or shared route | Examples |
 |---|---|---|
-| Lists, feeds, sitemaps, index files, search | `pages` | WordPress sites, BBC News |
-| `publisher_articles` mode | `pages`; its separate code path goes away | |
-| Forums described in a config (`[sites.thread]`) | `forum`, as now | phpBB, Discourse |
-| Indexed and sequential WARC, exports, Office, tables and published media | `artifact` | [Disabled fixture catalog](examples/artifacts.toml) |
-| JSON and CSV files, JSON APIs | `rows` (moved) | GitHub's API, data.gov |
-| `discord_messages` | `rows` from a page | Discord, public chat archives |
-| `ranked_html` | `rows` from a page | music and app charts |
-| `first_alert` hazard feeds | `rows`, with settings for place and time | USGS, GDACS |
-| `first_alert` edits and page views | `stream` or `rows` + `spikes` | Wikipedia |
-| `first_alert` aircraft and ships | `rows` or `stream` + `movement` | public ADS-B and AIS feeds |
-| `naver` news | `pages` + `comments` + `details` | |
-
-Where the format needs code:
-
-| Today | New type | How such a site works | Example sites for its docs |
-|---|---|---|---|
-| `dialect = "5ch"` | `numbered_board`, under forum | numbered posts, names with trips and daily IDs, "read from post N" | 5ch, open2ch |
-| `dialect = "ptt"` | `bbs_article`, under forum | one article with one-line replies that have no ID | PTT, web copies of other BBSes |
-| `naver` blog and café | `owner_post`, under pages | addresses made of an owner and a post number | Naver, LiveJournal |
-| `youtube_atom` | `video_channel`, under rows | a channel feed, then an API with a daily quota | YouTube, PeerTube |
-| `jetstream` | `atproto_stream`, under stream | the AT Protocol's live feed | Bluesky |
-| `telegram` | `mtproto_channels`, its own | a signed-in session, not web pages | Telegram |
-
-These six keep the parsing code that works. It moves to its own file, loses the site's name and takes its settings from the config. Nobody has tried the example sites that the code doesn't already name: test one before its docs name it.
-
-"By config alone" comes from reading the code. Each is proven only when it gives the same results. If something can't be expressed, keep a small class.
+| Lists, feeds, sitemaps, indexes, search, article editions | `pages` and optional `page_identity = "discovery_url"` | Newsrooms, publisher sites |
+| Mapped threads | `forum` with `[sites.thread]` | phpBB-style threads |
+| Numbered posts and incremental reads | `numbered_board` | 5ch |
+| Article followed by short replies | `bbs_article` | PTT |
+| JSON, CSV, API and table rows | `rows` | Open data, charts |
+| Public posts with exact host and path rules | `rows` with `message_rows` | Public chat archives, Discord directories under their own restrictions |
+| Event feeds, counts and movement | `rows` with an event mapping | Warnings, page views, transport feeds |
+| Owner and post number, optional thread endpoint | `owner_post` | [Journal](examples/watches/journal.toml), [Naver News](examples/watches/owner-post.toml), blogs and cafés |
+| Channel feed, optional quota-bound records | `video_channel` | Channel Atom feeds, YouTube |
+| AT Protocol change stream | `atproto_stream` | Bluesky |
+| Signed-in channel session | `mtproto_channels` | Telegram |
+| WARC, datasets, Office files, tables and published media | `artifact` | [Archive catalog](examples/artifacts.toml) |
 
 ## The work, in order
 
-Every step has the same check: the same input gives the same items, saved state and errors before and after, on the existing tests; the capability list still holds; and it is not slower. One reader or ability per commit.
+Every extraction must preserve the authorized items, versions, relationships,
+omissions, saved state and public contract. Compare the same workloads with
+`scripts/benchmark_readers.py`. These are the implementation and verification
+points for the original checklist.
 
-1. **Rows.** Done: `records` and `api` seeds. The C++ tests pass before and after. Its speed was not measured.
-2. **Verify the shared collector.** Covered by the native suite, integration tests and repeatable benchmark cases.
-3. **Typed abilities.** Implemented for `revisit`, `comments` and `pictures`. One batch engine serves the three comment adapters.
-4. **Preflight.** Both commands explain invalid inputs for the three registered abilities. Extend compatibility tests as further abilities are registered.
-5. **Forums.** Projection and post identity are now in `forum_reader.cpp`. Retain existing dialect names until the new config format.
-6. **The rest of `rows`,** then `owner_post` and `video_channel`. Their saved-state tables become general ones, with a migration that is tested on a copy.
-7. **Streams** and `mtproto_channels`.
-8. **Pages,** the largest and busiest, last. `publisher_articles` stops being a mode.
-9. **The new config format,** with a converter from `/1` and `/2`. A converter for names that only a deployment uses belongs to that deployment.
-10. **Native coverage.** Keep all Python compatibility paths. See [FINISHING.md](docs/FINISHING.md) and the [A15 boundary](CHALLANGE-HANDOFF.md).
+1. **Rows.** `rows_reader.cpp` handles documents and paged APIs. A row group
+   and its single original share delivery and rollback boundaries.
+2. **Shared collection.** The catalog tests compile the registered inputs
+   and check compatible routes in standing, bounded and research modes.
+3. **Abilities.** Revisit, picture and comment hooks use typed contexts.
+   The comment adapters share a bounded batch engine.
+4. **Preflight.** `check`, `try` and service admission validate the active
+   mapping and its requirements. Failures identify the offending settings.
+5. **Forums.** `forum_reader.cpp` uses mapped, numbered and article layouts.
+   Conversations and posts share the effective request provenance.
+6. **Rows, owner posts and channel feeds.** The site and protocol adapters
+   own their cursors. `reader_layout.cpp` preserves queue identities and
+   old read-only aliases. [Roll back](docs/OPERATIONS.md#roll-back-reader-state)
+   before an older writer takes over.
+7. **Streams and sessions.** AT Protocol and MTProto keep independent
+   transports, checkpoints, credentials and limits.
+8. **Pages.** One frontier and reader handle ordinary and edition-sensitive
+   sites. `publisher_articles` remains an input spelling for the latter.
+9. **Watch files.** `profiles convert-watch` verifies a new watch/3 copy
+   against its canonical watch/1 or watch/2 settings. Existing files still run.
+10. **Coverage.** Preserve the 192 entries below and the [A15 decision](CHALLANGE-HANDOFF.md).
+    Standard native operation requires no Python.
 
-The redesign is done when `grep -rnE 'record_source *(==|!=)' native/src` finds nothing, and adding a site of a known type takes a config and no code.
+`grep -rnE 'record_source *(==|!=)' native/src` must find nothing.
+`scripts/check-collection.sh` also checks reversed comparisons, named
+dispatch, known site identifiers and the capability inventory. A new site of
+a supported type needs only configuration.
 
 ## Verification
 
@@ -411,14 +418,14 @@ binaries and inventories. Read measured durations separately from projections.
 
 | | Capability | State | C++ file | C++ test | Python file | Python test |
 |---|---|---|---|---|---|---|
-| B1 | Read title, date, author and body from a page with your own CSS or XPath selectors, falling back to page metadata and the main article | C++ | html.cpp, page_collector.cpp, article_comments.cpp, comments.cpp, extraction_review.cpp | test_core.cpp: `html_selectors_text_barriers_and_feeds`; test_sources.cpp: `inline_comments_resume_and_revisit_independently_of_article_versions`; test_sources.cpp: `layout_repair_preserves_good_samples_rejects_regressions_and_recovers_in_private_state` | watch_extract.py, html_worker.py, fast_reader.py, extraction.py | test_html_extraction.py, test_fast_reader.py |
+| B1 | Read title, date, author and body from a page with your own CSS or XPath selectors, falling back to page metadata and the main article | C++ | html.cpp, page_collector.cpp, article_comments.cpp, comments.cpp, extraction_review.cpp, page_reader.cpp | test_core.cpp: `html_selectors_text_barriers_and_feeds`; test_sources.cpp: `inline_comments_resume_and_revisit_independently_of_article_versions`; test_sources.cpp: `layout_repair_preserves_good_samples_rejects_regressions_and_recovers_in_private_state` | watch_extract.py, html_worker.py, fast_reader.py, extraction.py | test_html_extraction.py, test_fast_reader.py |
 | B2 | Clean up what was read: drop parts, strip title endings, find author or date by pattern, redact words | C++ | html.cpp | test_core.cpp: `html_selectors_text_barriers_and_feeds` | watch_extract.py | test_watch.py |
 | B3 | Use any CSS selector lxml accepts | C++ | html.cpp | test_read.cpp: `every_css_selector_the_python_reader_takes` | watch_extract.py, html_worker.py | test_watch.py, test_html_extraction.py |
 | B4 | Read pages in any declared text encoding | C++ | html.cpp | test_read.cpp: `body_selectors_dropped_tags_and_encodings_are_the_owners_choice`; test_core.cpp: `shift_jis_decodes_as_cp932_with_the_jis_forms` | watch_extract.py, fast_reader.py | test_fast_reader.py, test_watch.py |
 | B5 | Read dates as publishers write them (ISO, Chinese, Republic of China, Japanese eras, English, RFC 2822) and dates in addresses | C++ | dates.cpp | test_core.cpp: `dates_read_as_publishers_write_them`; test_read.cpp: `dates_in_squared_and_circled_signs_are_read_when_asked` | watch_dates.py | test_watch.py |
-| B6 | Read links from list pages, feeds and sitemaps, and addresses from pointer and zipped index files | C++ | html.cpp, index.cpp, sitemap.cpp, runner_discovery.cpp, discovery_frontier.cpp, discovery_links.cpp | test_runner.cpp: `index_windows_include_named_archives_before_older_days`; test_sources.cpp: `depth_rotates_approved_heads_while_recovering_archive_and_new_articles`; test_sources.cpp: `depth_rejects_traps_and_keeps_disallowed_targets_off_the_wire` | watch_extract.py | test_watch.py |
+| B6 | Read links from list pages, feeds and sitemaps, and addresses from pointer and zipped index files | C++ | html.cpp, index.cpp, sitemap.cpp, runner_discovery.cpp, discovery_frontier.cpp, discovery_links.cpp, page_frontier.cpp | test_runner.cpp: `index_windows_include_named_archives_before_older_days`; test_sources.cpp: `depth_rotates_approved_heads_while_recovering_archive_and_new_articles`; test_sources.cpp: `depth_rejects_traps_and_keeps_disallowed_targets_off_the_wire` | watch_extract.py | test_watch.py |
 | B7 | Read an official JSON or CSV file as one item per record | C++ | records.cpp, rows_reader.cpp, reader.cpp, bulk.cpp, artifact_reader.cpp | test_artifacts.cpp: `artifact_release_conflicts_checksums_and_stable_keys`; test_artifacts.cpp: `artifact_windows_use_physical_lines_and_pin_the_whole_file`; test_runner.cpp: `records_parse_a_bom_and_quoted_multiline_csv_fields`; test_sources.cpp: `mapped_row_pictures_wait_for_admission_and_recheck_an_unchanged_document` | watch_records.py | test_watch.py |
-| B8 | Keep the links found inside the body, with their link words | C++ | html.cpp | test_core.cpp: `article_evidence_links_follow_the_extracted_body_sections` | watch_extract.py, html_worker.py, fast_reader.py, extraction_types.py | test_fast_reader.py, test_watch.py |
+| B8 | Keep the links found inside the body, with their link words | C++ | html.cpp, item_evidence.cpp | test_core.cpp: `article_evidence_links_follow_the_extracted_body_sections` | watch_extract.py, html_worker.py, fast_reader.py, extraction_types.py | test_fast_reader.py, test_watch.py |
 | B9 | Strip menus, link blocks and other clutter by scoring each block, and keep headings, lists and tables as Markdown | C++ | reading.cpp | test_read.cpp: `the_strong_reader_scores_clutter_away_and_keeps_structure` | html_worker.py, extraction.py | test_html_extraction.py, test_extraction_recovery.py |
 | B10 | Choose the general body selectors and the tags to drop | C++ | html.cpp | test_read.cpp: `body_selectors_dropped_tags_and_encodings_are_the_owners_choice` | html_worker.py, extraction_config.py, fast_reader.py | test_fast_reader.py, test_html_extraction.py |
 | B11 | Read each page with a quick reader first and send thin or untitled pages to the stronger one | C++ | reading.cpp | test_read.cpp: `the_quick_reader_goes_first_and_thin_pages_go_on` | fast_reader.py, extraction.py | test_fast_reader.py, test_extraction_recovery.py |
@@ -515,23 +522,23 @@ binaries and inventories. Read measured durations separately from projections.
 
 | | Capability | State | C++ file | C++ test | Python file | Python test |
 |---|---|---|---|---|---|---|
-| D1 | Check watch files offline before using them | C++ | main.cpp, spec.cpp, registry.hpp, reader.cpp, profiles.cpp, try.cpp | test_core.cpp: `spec_refuses_what_the_python_core_refuses`; test_core.cpp: `ability_plans_check_requirements_and_use_engine_order`; test_profiles.cpp: `profile_catalog_migration_preserves_existing_watch_digest`; test_profiles.cpp: `profile_catalog_examples_cover_every_registered_reader_and_ability` | watch_command.py, watch_types.py | test_watch.py |
+| D1 | Check watch files offline before using them | C++ | main.cpp, spec.cpp, registry.hpp, reader.cpp, profiles.cpp, try.cpp, recipe_policy.cpp, watch_format.cpp | test_core.cpp: `spec_refuses_what_the_python_core_refuses`; test_core.cpp: `ability_plans_check_requirements_and_use_engine_order`; test_profiles.cpp: `profile_catalog_migration_preserves_existing_watch_digest`; test_profiles.cpp: `profile_catalog_examples_cover_every_registered_reader_and_ability`; test_profiles.cpp: `reader_matrix_reports_registered_dependencies_and_native_worker_fallback` | watch_command.py, watch_types.py | test_watch.py |
 | D2 | Run named watches once, now | C++ | main.cpp, runner.cpp | test_watch.cpp: `a_run_s_files_survive_a_stop_and_a_reused_run_id` | watch_command.py, watch.py | test_watch.py |
 | D3 | Keep running every watch in a folder on its schedule, picking up added, changed and removed files | C++ | standing.cpp, main.cpp | test_watch.cpp: `serve_takes_up_a_changed_file_at_its_next_look` | watch_command.py, watch.py | test_watch.py |
 | D4 | Five-field schedule times in any time zone | C++ | schedule.cpp | test_core.cpp: `cron_fires_like_the_python_schedule` | watch_schedule.py | test_watch.py |
-| D5 | Read the watch file format, with the same fields, defaults, checks and digest | C++ | spec.cpp, registry.hpp | test_core.cpp: `spec_digest_is_the_python_digest` | watch_types.py, identifiers.py | test_watch.py, test_refusal_detail.py |
-| D6 | Write items under any record source name | C++ | item.cpp | test_watch.cpp: `only_known_source_names_are_delivered_unless_asked` | watch_types.py | test_watch.py |
-| D7 | Find new items from list pages, feeds, single pages, index files and records documents, with catch-up and backfill | C++ | runner.cpp, page_collector.cpp, index.cpp, rows_reader.cpp, reader.cpp, reader_policy.cpp, profiles.cpp, runner_discovery.cpp | test_runner.cpp: `discovery_checkpoints_wait_until_capped_candidates_are_processed`; test_profiles.cpp: `reader_matrix_preserves_mode_boundaries` | watch.py | test_watch.py |
-| D8 | Collect only what is new or changed: stable ids, versions, conditional requests, timed re-reads | C++ | runner.cpp, revisit.hpp, state.cpp, page_revisits.cpp, comments.cpp, thread_comments.cpp, video_comments.cpp, article_comments.cpp | test_runner.cpp: `records_revisit_completed_bytes_after_a_partial_change_and_after_a_recipe_change`; test_sources.cpp: `one_page_collector_keeps_standing_mission_and_research_reads_independent`; test_runner.cpp: `revisit_distinguishes_late_items_from_completed_comment_scans`; test_runner.cpp: `youtube_comment_visits_use_channel_priority_and_oldest_due_before_spending_delivery_room`; test_core.cpp: `retained_publisher_comment_scans_have_independent_due_times`; test_core.cpp: `naver_html_comments_keep_links_to_distinct_sections`; test_sources.cpp: `adaptive_revisit_tracks_successful_observations_and_resets_on_edits`; test_sources.cpp: `depth_single_slot_revisits_an_edit_while_draining_backlog_and_fresh_articles` | watch.py, watch_state.py | test_watch.py |
-| D9 | Remember state across runs in one private file, and take over the Python file | C++ | state.cpp | test_core.cpp: `a_corrupt_state_database_refuses_during_initialization` | watch_state.py, private_database.py | test_private_database.py, test_watch.py |
+| D5 | Read the watch file format, with the same fields, defaults, checks and digest | C++ | spec.cpp, registry.hpp, watch_format.cpp, reader.cpp | test_core.cpp: `spec_digest_is_the_python_digest`; test_profiles.cpp: `reader_matrix_watch_three_preserves_reader_settings_and_policies` | watch_types.py, identifiers.py | test_watch.py, test_refusal_detail.py |
+| D6 | Write items under any record source name | C++ | item.cpp, record_contract.cpp, item_evidence.cpp | test_watch.cpp: `only_known_source_names_are_delivered_unless_asked` | watch_types.py | test_watch.py |
+| D7 | Find new items from list pages, feeds, single pages, index files and records documents, with catch-up and backfill | C++ | runner.cpp, page_collector.cpp, index.cpp, rows_reader.cpp, reader.cpp, reader_policy.cpp, profiles.cpp, runner_discovery.cpp, page_frontier.cpp, owner_post_reader.cpp, video_reader.cpp | test_runner.cpp: `discovery_checkpoints_wait_until_capped_candidates_are_processed`; test_profiles.cpp: `reader_matrix_preserves_mode_boundaries` | watch.py | test_watch.py |
+| D8 | Collect only what is new or changed: stable ids, versions, conditional requests, timed re-reads | C++ | runner.cpp, revisit.hpp, state.cpp, page_revisits.cpp, comments.cpp, thread_comments.cpp, video_comments.cpp, article_comments.cpp, item_evidence.cpp | test_runner.cpp: `records_revisit_completed_bytes_after_a_partial_change_and_after_a_recipe_change`; test_sources.cpp: `one_page_collector_keeps_standing_mission_and_research_reads_independent`; test_runner.cpp: `revisit_distinguishes_late_items_from_completed_comment_scans`; test_runner.cpp: `youtube_comment_visits_use_channel_priority_and_oldest_due_before_spending_delivery_room`; test_core.cpp: `retained_publisher_comment_scans_have_independent_due_times`; test_core.cpp: `naver_html_comments_keep_links_to_distinct_sections`; test_sources.cpp: `adaptive_revisit_tracks_successful_observations_and_resets_on_edits`; test_sources.cpp: `depth_single_slot_revisits_an_edit_while_draining_backlog_and_fresh_articles` | watch.py, watch_state.py | test_watch.py |
+| D9 | Remember state across runs in one private file, and take over the Python file | C++ | state.cpp, reader_layout.cpp, state_handoff.cpp | test_core.cpp: `a_corrupt_state_database_refuses_during_initialization`; test_core.cpp: `reader_layout_preflight_reads_old_post_and_video_queues_without_changing_the_file` | watch_state.py, private_database.py | test_private_database.py, test_watch.py |
 | D10 | Pace each host: random gaps, one request at a time, hourly limit, back-off, Retry-After | C++ | pace.cpp | test_core.cpp: `pace_caps_cools_persists_and_defers` | watch_pace.py | test_watch.py |
-| D11 | Obey robots rules, or read past them under a recorded owner decision | C++ | policy.cpp | test_watch.cpp: `a_recipe_s_own_robots_override_is_recorded_on_the_item`; test_runner.cpp: `robots_are_obeyed_where_the_decision_says_obey` | watch.py, watch_types.py, watch_command.py | test_watch.py |
+| D11 | Obey robots rules, or read past them under a recorded owner decision | C++ | policy.cpp, reader_policy.cpp | test_watch.cpp: `a_recipe_s_own_robots_override_is_recorded_on_the_item`; test_runner.cpp: `robots_are_obeyed_where_the_decision_says_obey`; test_runner.cpp: `board_conversation_and_posts_record_the_user_agent_that_was_sent` | watch.py, watch_types.py, watch_command.py | test_watch.py |
 | D12 | Record blocks, logins and paywalls, and leave the host alone for a set time | C++ | runner.cpp, pace.cpp | test_runner.cpp: `a_block_is_recorded_and_held_never_bypassed` | watch.py, watch_pace.py | test_watch.py |
 | D13 | Fetch with a browser's TLS and headers, public addresses only, size and redirect limits, declared cookies | C++ | fetch.cpp | test_fetching.cpp: `headers_kinds_of_file_and_ports_have_limits`; test_core.cpp: `public_address_guard` | watch_fetch.py | test_watch.py |
 | D14 | When a site is blocked, ask a grounded search and read the other sites it cites | C++ | runner.cpp | test_reach.cpp: `a_blocked_site_is_searched_for_without_the_worker` | watch.py, watch_command.py | test_watch.py |
-| D15 | Ask for one bounded read of named pages or lists right now | C++ | control.cpp, main.cpp, article_comments.cpp | test_runner.cpp: `watch_request_keeps_its_item_budget_when_the_process_reopens_state`; test_sources.cpp: `inline_comments_resume_and_revisit_independently_of_article_versions` | watch_request.py | test_watch.py |
+| D15 | Ask for one bounded read of named pages or lists right now | C++ | control.cpp, main.cpp, article_comments.cpp, recipe_policy.cpp, service_capabilities.cpp | test_runner.cpp: `watch_request_keeps_its_item_budget_when_the_process_reopens_state`; test_sources.cpp: `inline_comments_resume_and_revisit_independently_of_article_versions` | watch_request.py | test_watch.py |
 | D16 | Drop a request file in a folder, or run one request file from the command line | C++ | watch_files.cpp | test_watch.cpp: `a_folder_is_read_by_watch_and_a_file_that_does_not_load_is_named` | watch_command.py, watch_request.py | test_watch.py |
-| D17 | Per-run receipts: counts by site and host, refusals with reasons, robots overrides | C++ | runner.cpp, run_context.hpp, coverage.cpp, sink.cpp, run_reports.cpp, delegated_evidence.cpp | test_watch.cpp: `a_recipe_s_own_robots_override_is_recorded_on_the_item`; test_profiles.cpp: `coverage_bounds_redaction_and_checkpoint_merge`; test_profiles.cpp: `coverage_uses_recorded_research_limits_without_exposing_ledger_text`; test_sources.cpp: `depth_interrupted_walk_matches_control_and_sitemap_cycles_end`; test_sources.cpp: `application_chromium_recycled_originals_across_profiles` | watch_types.py, watch_sink.py | test_watch.py |
+| D17 | Per-run receipts: counts by site and host, refusals with reasons, robots overrides | C++ | runner.cpp, run_context.hpp, coverage.cpp, sink.cpp, run_reports.cpp, delegated_evidence.cpp, item_evidence.cpp, messages_reader.cpp | test_watch.cpp: `a_recipe_s_own_robots_override_is_recorded_on_the_item`; test_profiles.cpp: `coverage_bounds_redaction_and_checkpoint_merge`; test_profiles.cpp: `coverage_uses_recorded_research_limits_without_exposing_ledger_text`; test_sources.cpp: `depth_interrupted_walk_matches_control_and_sitemap_cycles_end`; test_sources.cpp: `application_chromium_recycled_originals_across_profiles`; test_runner.cpp: `public_archive_diagnostics_identify_the_configured_reader` | watch_types.py, watch_sink.py | test_watch.py |
 | D18 | Write results as plain JSON lines, one file per watch and run (ghimera.watch-item/1) | C++ | watch_files.cpp | test_watch.cpp: `a_watch_item_and_an_external_item_hold_the_same_record` | watch_sink.py, watch_types.py | test_watch.py |
 | D19 | Run parser helpers in a pool of locked-down child processes | C++ | worker.cpp | test_service.cpp: `helper_processes_run_side_by_side_from_a_pinned_copy_and_without_the_collectors_secrets` | passive_worker.py, persistent_worker.py, owned_worker.py, worker_package.py | test_worker_package.py, test_fast_reader.py |
 | D20 | The Python helper that C++ calls: PDF text, language, grounded search, page rendering, documents, a person's open browser | C++ | documents.cpp, language.cpp, search.cpp, sealed_browser.cpp, attended.cpp, run_tools.cpp, worker.cpp | test_documents.cpp: `a_watch_reads_pdf_and_word_files_without_python`; test_language.cpp: `all_candidate_languages_are_selectable_and_low_evidence_is_inconclusive`; test_reach.cpp: `search_goes_straight_to_the_engines_when_they_are_given`; test_browser_real.cpp: `chromium_runs_a_pages_scripts_with_no_network_of_its_own`; test_browser_real.cpp: `chromium_kept_open_gives_pages_files_and_next_pages`; test_stream.cpp: `worker_waiting_calls_expire_without_interrupting_the_active_worker` | native_worker.py | test_native_worker.py, test_release_metadata.py |
@@ -545,17 +552,17 @@ binaries and inventories. Read measured durations separately from projections.
 | D28 | Submit a research question to the service (POST /runs) | C++ | research_service.cpp, profiles.cpp, profile_reader.cpp, delegation.cpp, delegated_evidence.cpp | test_research_service.cpp: `a_question_sent_to_the_service_is_run_round_by_round_and_its_result_sealed`; test_research_service.cpp: `profile_research_admission_is_bounded_and_replayable_after_restart`; test_profiles.cpp: `delegation_requires_independent_review_and_only_narrows` | collection_service.py, service_command.py | test_collection_service.py, test_interface_recovery_composition.py |
 | D29 | See one run's status and cancel it (GET /runs/{id}, POST /runs/{id}/cancel) | C++ | research_service.cpp | test_research_service.cpp: `a_run_in_the_service_pauses_resumes_and_is_cancelled` | collection_service.py, service_command.py | test_collection_service.py, test_interface_recovery_composition.py |
 | D30 | Pause and resume a run (POST /runs/{id}/pause, /resume) | C++ | research_service.cpp | test_research_service.cpp: `a_run_in_the_service_pauses_resumes_and_is_cancelled` | collection_service.py | test_collection_service.py, test_acquisition_interfaces.py |
-| D31 | Health and full settings report (GET /health, GET /manifest) | C++ | service_settings.cpp, main.cpp, research_service.cpp | test_research_service.cpp: `settings_of_the_research_service_that_do_not_fit_are_refused`; test_research_service.cpp: `profile_research_admission_is_bounded_and_replayable_after_restart` | collection_service.py, service_command.py | test_collection_service.py, test_interface_recovery_composition.py |
-| D32 | After a crash, hold interrupted jobs or continue them from saved evidence | C++ | research_service.cpp, triggers.cpp, delegated_jobs.cpp, rows_reader.cpp, bulk.cpp, artifact_store.cpp, transfer_prefix.hpp, maintenance.cpp, recovery_bundle.cpp | test_artifacts.cpp: `artifact_bulk_commits_verified_prefix_and_resumes_without_duplicates`; test_research_service.cpp: `a_run_cut_off_with_the_service_goes_on_by_itself_while_attempts_and_settings_allow`; test_profiles.cpp: `profile_trigger_transactions_deduplicate_and_adopt_a_research_manifest`; test_profiles.cpp: `delegation_cost_and_evidence_remain_bound_after_rollback_and_substitution` | collection_service.py | test_collection_service.py, test_acquisition_interfaces.py |
-| D33 | Durable delivery queue that survives restarts | C++ | delivery.cpp | test_delivery.cpp: `a_queued_result_survives_a_restart_and_is_dropped_only_after_a_fresh_look_at_its_copy` | delivery_outbox.py, delivery_storage.py, delivery_config.py, delivery_types.py | test_delivery_outbox.py, test_delivery_retention.py |
+| D31 | Health and full settings report (GET /health, GET /manifest) | C++ | service_settings.cpp, main.cpp, research_service.cpp, service_capabilities.cpp | test_research_service.cpp: `settings_of_the_research_service_that_do_not_fit_are_refused`; test_research_service.cpp: `profile_research_admission_is_bounded_and_replayable_after_restart` | collection_service.py, service_command.py | test_collection_service.py, test_interface_recovery_composition.py |
+| D32 | After a crash, hold interrupted jobs or continue them from saved evidence | C++ | research_service.cpp, triggers.cpp, delegated_jobs.cpp, rows_reader.cpp, bulk.cpp, artifact_store.cpp, transfer_prefix.hpp, maintenance.cpp, recovery_bundle.cpp, publication_retirement.cpp, reader_layout.cpp | test_artifacts.cpp: `artifact_bulk_commits_verified_prefix_and_resumes_without_duplicates`; test_research_service.cpp: `a_run_cut_off_with_the_service_goes_on_by_itself_while_attempts_and_settings_allow`; test_profiles.cpp: `profile_trigger_transactions_deduplicate_and_adopt_a_research_manifest`; test_profiles.cpp: `delegation_cost_and_evidence_remain_bound_after_rollback_and_substitution` | collection_service.py | test_collection_service.py, test_acquisition_interfaces.py |
+| D33 | Durable delivery queue that survives restarts | C++ | delivery.cpp, publication_queue.cpp, publication_worker.cpp, delivery_checkpoint.cpp | test_delivery.cpp: `a_queued_result_survives_a_restart_and_is_dropped_only_after_a_fresh_look_at_its_copy`; test_publication.cpp: `publication_atomic_queue_admission_pressure_and_reconciliation` | delivery_outbox.py, delivery_storage.py, delivery_config.py, delivery_types.py | test_delivery_outbox.py, test_delivery_retention.py |
 | D34 | Retry rules for failed deliveries | C++ | delivery.cpp | test_delivery.cpp: `a_failed_delivery_waits_and_stops_at_its_limit_of_tries` | delivery_outbox.py, delivery_config.py, delivery_storage.py | test_delivery_retention.py, test_collection_service.py |
-| D35 | A separate delivery program that works on its own and reports health lines (ghimera-delivery) | C++ | delivery_command.cpp, delivery_worker.cpp | test_delivery.cpp: `the_delivery_program_makes_its_stores_delivers_and_reports` | delivery_command.py, delivery_worker.py | test_delivery_worker.py, test_delivery_retention.py |
-| D36 | Remove delivered results by age and shrink the store | C++ | delivery.cpp | test_delivery.cpp: `removal_by_age_counts_from_the_acknowledgement_and_keeps_the_record` | delivery_worker.py, delivery_outbox.py, delivery_storage.py | test_delivery_retention.py, test_collection_service.py |
+| D35 | A separate delivery program that works on its own and reports health lines (ghimera-delivery) | C++ | delivery_command.cpp, delivery_worker.cpp, publication_worker.cpp, publication_command.cpp | test_delivery.cpp: `the_delivery_program_makes_its_stores_delivers_and_reports`; test_publication.cpp: `publication_worker_readback_is_idempotent_and_refuses_lost_or_damaged_receipts` | delivery_command.py, delivery_worker.py | test_delivery_worker.py, test_delivery_retention.py |
+| D36 | Remove delivered results by age and shrink the store | C++ | delivery.cpp, publication_retention.cpp, publication_archive.cpp, publication_retirement.cpp | test_delivery.cpp: `removal_by_age_counts_from_the_acknowledgement_and_keeps_the_record`; test_publication.cpp: `publication_archive_requires_separate_explicit_scope` | delivery_worker.py, delivery_outbox.py, delivery_storage.py | test_delivery_retention.py, test_collection_service.py |
 | D37 | Deliver into a private results store on this machine | C++ | delivery_sinks.cpp, private_store.cpp | test_delivery.cpp: `a_destination_is_believed_only_when_it_shows_the_exact_result` | directory_delivery.py | test_collection_service.py, test_delivery_retention.py |
 | D38 | Deliver to another machine over HTTP (PUT and GET /<delivery id>) | C++ | delivery_sinks.cpp, delivery.cpp, delivery_command.cpp | test_delivery.cpp: `remote_delivery_reads_the_destinations_answer_as_the_python_version_does`; test_delivery.cpp: `delivery_reconciliation_reads_an_independent_ledger_without_resending` | remote_delivery.py, private_json.py, private_service_config.py | test_private_json_methods.py, test_model_gateway.py |
 | D39 | Receive deliveries from another collector (GET and PUT /deliveries/{id}) | C++ | private_api.cpp, delivery_command.cpp | test_delivery.cpp: `a_result_crosses_to_another_collector_over_http_and_only_with_its_token` | service_command.py, directory_delivery.py | test_collection_service.py, test_interface_recovery_composition.py |
 | D40 | Tamper-evident log of every step of a run, with a check command | C++ | run_journal.cpp, run_log.cpp | test_records.cpp: `a_run_log_is_chained_sealed_and_checked` | journal.py, journal_config.py, journal_types.py | test_run_journal.py, test_embedding_scoring.py |
-| D41 | Keep every fetched original before processing, and never fetch it twice after a crash | C++ | source_work.cpp | test_records.cpp: `a_page_that_came_before_a_crash_is_not_asked_for_again` | source_work.py, source_work_config.py, source_work_types.py, source_frontier.py | test_local_source_work.py, test_retained_source_work.py |
+| D41 | Keep every fetched original before processing, and never fetch it twice after a crash | C++ | source_work.cpp, publication_archive.cpp, publication_audit.cpp | test_records.cpp: `a_page_that_came_before_a_crash_is_not_asked_for_again`; test_publication.cpp: `publication_codec_restores_precise_original_records` | source_work.py, source_work_config.py, source_work_types.py, source_frontier.py | test_local_source_work.py, test_retained_source_work.py |
 | D42 | Continue a stopped research run at a model or search answer already received | C++ | research.cpp, model_log.cpp, search_history.cpp | test_research.cpp: `a_research_run_cut_off_at_any_contact_goes_on_and_ends_the_same` | research_recovery_store.py, research_recovery_types.py, research_recovery_config.py | test_research_recovery_store.py, test_query_control_recovery.py |
 | D43 | Continue a stopped run inside one source: after fetch, during reading, or after it finished | C++ | source_work.cpp, runner_pages.cpp, profile_reader.cpp, research_check.cpp | test_sources.cpp: `a_page_that_came_before_a_stop_is_read_from_its_bytes`; test_sources.cpp: `research_keeps_mapped_comments_separate_and_replays_without_network`; test_sources.cpp: `shared_research_readers_parse_and_replay_original_bytes`; test_sources.cpp: `shared_research_readers_keep_verified_record_relationships` | source_completion.py, source_processing.py, source_processing_work.py, source_processing_validation.py | test_source_processing_interfaces.py, test_source_processing_recovery.py |
 | D44 | Log every model call before it is sent, hold when the outcome is unknown, and reuse saved answers | C++ | model_log.cpp | test_records.cpp: `a_model_call_is_on_disk_before_it_is_sent_and_its_answer_is_read_not_asked_again` | model_work.py, model_work_types.py | test_model_work.py, test_command_corpus.py |

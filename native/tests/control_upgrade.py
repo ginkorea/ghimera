@@ -106,8 +106,8 @@ def qualify(binary, previous, *, isolated=False, alternate=None, guest=None, ver
                 ]
                 root.rename(f.root / "fenced-source")
                 dest.rename(root)
+                rollback_readers(binary, root, bundle=True)
 
-            rollback_readers(binary, f.root / "state")
             for f.binary in (previous, binary):
                 with f.running(*options, replay=False):
                     assert request(f.sock, "profiles")["delegations"]["notices"]["enabled"]

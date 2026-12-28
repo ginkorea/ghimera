@@ -190,6 +190,29 @@ watch has its own checkpoints, versions and schedule.
 
 ## Migration and verification
 
+Keep original watch files when updating an existing deployment. Native
+collectors read watch/1, watch/2 and [watch/3](READERS.md#write-a-watch-by-collector-type)
+directly. The Python compatibility collector accepts the original formats.
+To make a separate, editable watch/3 file, run the following against a
+local copy no larger than 1 MB.
+
+```sh
+ghimera-native profiles convert-watch original.toml --out candidate.toml
+ghimera-native check original.toml
+ghimera-native check candidate.toml
+```
+
+The converter refuses to overwrite a file. It parses the output again
+and compares canonical settings and the effective digest before writing.
+Compare its `digest` with both checks. The receipt's `sha256` covers
+the new TOML bytes. `basis = "ghimera.watch/1"` preserves older defaults.
+Watch/3 names the reader separately from its output. A site in a
+`ghimera.profiles/1` catalog can also declare `collector` and use the
+same settings. Reuse it by ID in each profile. Grants, limits, revisions
+and state remain independent. A syntax conversion grants no additional
+access. Before using a previous executable, restore its compatible recipe
+and follow the [reader rollback steps](OPERATIONS.md#roll-back-reader-state).
+
 ```sh
 umask 077
 ghimera-native profiles migrate old-watch.toml > candidate.json
@@ -198,7 +221,7 @@ scripts/verify.sh fast
 scripts/verify.sh native
 ```
 
-Migration reads a watch/1 or watch/2 file and emits a candidate standing
+`profiles migrate` reads a supported watch file and emits a candidate standing
 profile named `watch` only after verifying the same canonical recipe digest.
 It does not mutate the original file, register a configuration or transfer an
 active watch lease. Existing API configurations retain their ownership. Leave

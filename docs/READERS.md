@@ -63,6 +63,58 @@ first saved observation. Verify evidence and delivery using
 `native/tests/control_application.py`. A new site using an existing
 action needs no changes to the engine.
 
+## Write a watch by collector type
+
+Start with [an article list](../examples/watches/harbour.toml) or
+[a journal with separate comments](../examples/watches/journal.toml).
+Both use `ghimera.watch/3`. Run the native checks against the files
+before installing anything.
+
+```sh
+ghimera-native check examples/watches/harbour.toml
+ghimera-native check examples/watches/journal.toml
+ghimera-native profiles migrate examples/watches/journal.toml
+```
+
+`collector` checks that the seeds and mappings select the expected reader.
+The reader still has to satisfy its output contract, host decisions, required
+features and independent grants. `record_source` is the existing namespace
+for records, delivery, ownership and authorization. Leave it unchanged when
+converting a recipe. A change of notation alone preserves the effective
+digest. The checker reports the canonical basis, normally `ghimera.watch/2`.
+[Conversion and rollback](PROFILES.md#migration-and-verification) are optional.
+
+| Collector | What to configure |
+|---|---|
+| `pages` | A list, item, index, feed, sitemap, search or JSON listing. Map fields in `[sites.pages]`. |
+| `forum` | Define thread and post selectors in `[sites.thread]`. |
+| `numbered_board`, `bbs_article` | Choose the corresponding `[sites.conversation]` dialect for numbered posts or an article followed by short replies. |
+| `rows` | A record file, API, ranked table or event source. For public message rows use `public_paths` and `[sites.message_rows]` with an explicit terms decision. |
+| `owner_post` | Capture `owner` and `post` in the link pattern. Choose `section`, `search` or `feed` for discovery. |
+| `video_channel` | Map the feed and publisher identifiers in a `video_channel` seed. An `atom_channel` seed selects the existing fixed feed and optional quota-bound API contract. |
+| `atproto_stream`, `mtproto_channels` | Use a seed with the same name and the protocol's configuration. Keep credentials and worker settings outside the site file. |
+| `artifact` | Supply the approved index, document, dataset or media mapping. See [artifacts](ARTIFACTS.md). |
+| `mixed` | Combine different reader families only where the existing inputs and output policy allow it. |
+
+For example, [Naver News](../examples/watches/owner-post.toml) uses the
+`owner_post` collector with the established `news` layout. The spelling
+`naver` in `record_source` preserves existing approvals and downstream
+identities. The example uses synthetic URLs. A new site with the same
+address pattern and different HTML can use the [journal recipe](../examples/watches/journal.toml).
+Leave `kind` out of `[sites.owner_post]`, set the selectors, hosts, link
+pattern and URL templates, and configure the optional comment endpoint.
+The site ID separates posts with the same owner and number on different sites.
+The [fixture catalog](../examples/readers.toml) also shows old spellings for
+upgrades. Examples illustrate supported layouts and confer no live access.
+
+For edition-sensitive article sources set `page_identity = "discovery_url"`
+on the site. This preserves the address that led to the article, including
+distinct query strings. Existing `publisher_articles` recipes apply that
+choice to the whole watch. Both use the same frontier and reader. Sites
+with ordinary identity continue to use their item pattern or canonical URL.
+Use `--raw-store` where required for originals. Check changes to identity
+against a separate copy of saved state before activation.
+
 ## Choose how to run it
 
 Check the [three-mode matrix](MILESTONE-7.md#compatibility-matrix) for
@@ -102,6 +154,19 @@ the three abilities. The engine normalizes a supplied array to execution order.
 | `revisit` | Fixed `revisit_after_seconds` ages or [adaptive page timing](OPERATIONS.md#follow-older-links-without-losing-new-articles) | Merge due URLs with discoveries |
 | `pictures` | `media.capture = true`, plus post items on forums or `records.links_path` on mapped rows | After the parent identity and digest are known |
 | `comments` | An inline HTML mapping, publisher mapping, thread endpoint or video comment recipe | After accepting a parent, including an unchanged parent with a pending scan |
+
+In watch/3 use `[sites.revisit]` with `after_seconds` or `adaptive`,
+`[sites.pictures]` for capture and `[sites.comments]` with `id` for
+the row attribute. For a custom media policy keep `[sites.media]`.
+Use one spelling per setting. Ordinary comments come from the item HTML.
+For a publisher mapping with a next page use discovery URL identity and
+the publisher rules. A separate owner or channel endpoint belongs to the
+corresponding reader's settings.
+
+`[duplicates]` applies to the whole watch so copies can be matched across
+sites. In watch/3 you can instead include the same `[sites.duplicates]`
+on every site and list `duplicates` when specifying `abilities`.
+Conflicting or partial per-site policies fail preflight.
 
 For example, add `abilities = ["comments", "revisit"]` beside `site_id` in the
 recipe above and append the following table. It reads a discussion from the
@@ -176,7 +241,10 @@ See the [discovery matrix](MILESTONE-8.md#reader-and-mode-compatibility) for sha
 | Change | Starting point in `native/src` |
 |---|---|
 | Interpret a listing, feed or article | `PageCollector` and the parser in `pages.hpp` |
-| Decide which links to follow | `PageNavigation` |
+| Decide which links to follow | `PageNavigation` and `PageFrontier` |
+| Validate a whole recipe against service requirements | `recipe_policy.cpp` |
+| Define record ownership and delivery compatibility | `record_contract.cpp` and `delivery_plan.cpp` |
+| Compute item identity, version and request provenance | `item_evidence.cpp` |
 | Read a structured file or API | `rows_reader.cpp` |
 | Read threads or project posts | `forum_reader.cpp` and `ForumAdapter` |
 | Change request rules or historical identity handling | `reader_policy.cpp` |
@@ -207,8 +275,12 @@ those examples with the registry on every fast verification run.
 
 Use `Visit::get` or `Visit::ask` for policy and pacing. Use `Visit::keep`
 with its transaction callback when a cursor must advance with a row.
-Record a document validator only after its projection completes. Keep source
-wire formats and legacy state keys inside the relevant adapter.
+Record a document validator only after its projection completes. Name the reader for the format or protocol. Put site examples in
+TOML. Keep fixed legacy spellings and state labels in
+[`native/compatibility`](../native/compatibility), where CMake checks
+and compiles them into read-only constants. Test a second synthetic site
+with a different host and identifiers. Avoid routing by output string.
+The architecture check covers the native engine and Python packages.
 
 ### Add an ability
 

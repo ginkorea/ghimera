@@ -24,8 +24,9 @@ def maintenance(binary, *args):
     return json.loads(result.stdout)
 
 
-def rollback_readers(binary, directory):
-    args = ("reader-rollback", directory)
+def rollback_readers(binary, directory, *, bundle=False):
+    prefix = ("bundle",) if bundle else ()
+    args = (*prefix, "reader-rollback", directory)
     plan = maintenance(binary, *args)
     if plan["review"]["required"]:
         result = maintenance(binary, *args, plan["review_digest"], "--apply")
