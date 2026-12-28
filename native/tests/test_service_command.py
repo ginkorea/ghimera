@@ -991,7 +991,7 @@ def profile_demo(f, server, base):
         study = wait_until(lambda: f.http("GET", "/runs/" + research),
                            lambda job: job["phase"] in ("completed", "failed", "held"), timeout=45)
         assert study["phase"] == "completed", (study, (f.root / "research" / (research + ".log")).read_text())
-        result = json.loads((f.root / "research" / (research + ".output/result.json")).read_text())
+        result = json.loads(verified_research_output(f, research, study))
         document, = [doc for doc in result["harvest"]["documents"] if doc["url"] == base + "/start"]
         feed, = [doc for doc in result["harvest"]["documents"] if doc["url"] == base + "/notices"]
         assert feed["extracted"]["source_feed"]["source_sha256"] == feed["sha256"]
@@ -1114,6 +1114,25 @@ operation = "run"
             server.shutdown()
 
 
+def verified_research_output(f, run_id, done):
+    """Read the selected on-disk encoding independently of the collector."""
+    archive = done["archive"]
+    assert archive["run_id"] == run_id
+    expected = archive["result_bytes"]
+    assert 0 < expected <= 1 << 28
+    folder = f.root / "research" / (run_id + ".output")
+    plain, packed = folder / "result.json", folder / "result.json.gz"
+    compressed = os.environ.get("GHIMERA_RESULT_STORAGE", "plain") == "gzip"
+    path, unused = (packed, plain) if compressed else (plain, packed)
+    assert path.is_file() and not path.is_symlink() and not os.path.lexists(unused)
+    with (gzip.open(path, "rb") if compressed else path.open("rb")) as stream:
+        result = stream.read(expected + 1)
+    assert len(result) == expected
+    assert hashlib.sha256(result).hexdigest() == archive["result_sha256"]
+    assert b"fixture-model-key" not in result
+    return result
+
+
 def test_research_questions_run_as_processes_of_their_own(binary):
     with research_fixture(binary) as (f, server, base):
         def job(run_id, phase):
@@ -1125,8 +1144,7 @@ def test_research_questions_run_as_processes_of_their_own(binary):
             first = f.http("POST", "/runs", {"intent": "What happened?", "languages": ["en"]}, status=202)["run_id"]
             done = job(first, "completed")
             assert done["archive"]["status"] == "partial" and done["checkpoint"]["completed_rounds"] >= 1, done
-            result = (f.root / "research" / (first + ".output") / "result.json").read_bytes()
-            assert hashlib.sha256(result).hexdigest() == done["archive"]["result_sha256"] and b"fixture-model-key" not in result
+            verified_research_output(f, first, done)
             health = f.http("GET", "/health")
             assert health["research"]["states"]["completed"] == 1 and "states" in health
             assert f.http("GET", "/manifest")["research"]["service"]["max_jobs"] == 10

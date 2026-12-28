@@ -2,7 +2,6 @@
 
 import argparse
 import contextlib
-import hashlib
 import json
 import math
 import subprocess
@@ -10,7 +9,7 @@ import time
 from pathlib import Path
 
 from benchmark_service import fixture, usage
-from test_service_command import research_fixture, wait_until
+from test_service_command import research_fixture, verified_research_output, wait_until
 
 
 @contextlib.contextmanager
@@ -30,9 +29,7 @@ def check_research(f, run_id):
         lambda job: job["phase"] in ("completed", "failed", "held"),
     )
     assert done["phase"] == "completed" and done["checkpoint"]["completed_rounds"] >= 1
-    result = (f.root / "research" / (run_id + ".output") / "result.json").read_bytes()
-    assert hashlib.sha256(result).hexdigest() == done["archive"]["result_sha256"]
-    assert b"fixture-model-key" not in result
+    verified_research_output(f, run_id, done)
 
 
 def exercise(binary, seconds, restart, max_rss, mixed=False, pause=0.35, min_missions=0):
