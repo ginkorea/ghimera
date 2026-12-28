@@ -44,9 +44,29 @@ fi
 [[ -e sysroot/usr/lib64/libstdc++.so ]] || ln -s libstdc++.so.6 sysroot/usr/lib64/libstdc++.so
 export GHN_SYSROOT="$work/sysroot" GHN_CROSS_BINUTILS="$work/tools/usr/bin"
 unset LD_LIBRARY_PATH
+archive=()
+if [[ -n ${GHIMERA_X86_ARROW:-} ]]; then
+    # A target-only SDK, never the libraries found by the build host's loader.
+    : "${GHIMERA_ARROW_NOTICES:?Set the notices directory for this Arrow build}"
+    sdk=$(realpath -e "$GHIMERA_X86_ARROW")
+    arrow=("$sdk"/libarrow.so.[0-9]*)
+    parquet=("$sdk"/libparquet.so.[0-9]*)
+    [[ ${#arrow[@]} == 1 && ${#parquet[@]} == 1 && -f ${arrow[0]} && -f ${parquet[0]} ]] || {
+        echo "Provide one matching target library for each of Arrow and Parquet" >&2
+        exit 1
+    }
+    archive=(-DGHN_PARQUET=ON -DGHN_ARROW_HEADERS="$sdk/include"
+        -DGHN_ARROW_LIBRARY="${arrow[0]}" -DGHN_PARQUET_LIBRARY="${parquet[0]}")
+fi
 cmake -S "$src" -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_TOOLCHAIN_FILE="$src/cmake-x86_64-toolchain.cmake"
+    -DCMAKE_TOOLCHAIN_FILE="$src/cmake-x86_64-toolchain.cmake" "${archive[@]}"
 cmake --build build --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
+# A 48-bit ARM host can map memory above the x86-64 user-space limit.
+# Keep emulated pointers canonical for allocators built for that target.
+if [[ $(uname -m) == aarch64 && ! -v QEMU_GUEST_BASE ]] &&
+   grep -Eq '^[89a-f][0-9a-f]{11}-' /proc/self/maps; then
+    export QEMU_GUEST_BASE=0x800000000000
+fi
 emulate=("$GHN_CROSS_BINUTILS/qemu-x86_64-static" -L "$GHN_SYSROOT")
 "${emulate[@]}" build/ghimera-native version
 for group in all_candidate profile_catalog profile_trigger resource_reservations mission_archive_size waiting_schedulers \
@@ -64,9 +84,11 @@ done
 "$src/../scripts/package-native.sh" "$work/build" "$work/package" --cross-x86-64
 mkdir -p stage/bin
 cp -r package/deploy stage/
-cat >stage/bin/ghimera-native <<'LAUNCHER'
-#!/bin/bash
-set -eu
+printf '%s\n' '#!/bin/bash' 'set -eu' >stage/bin/ghimera-native
+if [[ -v QEMU_GUEST_BASE ]]; then
+    printf 'export QEMU_GUEST_BASE=%q\n' "$QEMU_GUEST_BASE" >>stage/bin/ghimera-native
+fi
+cat >>stage/bin/ghimera-native <<'LAUNCHER'
 base=$(cd "${BASH_SOURCE[0]%/*}/../.." && pwd -P)
 exec "$base/tools/usr/bin/qemu-x86_64-static" -L "$base/sysroot" "$base/package/bin/ghimera-native" "$@"
 LAUNCHER

@@ -34,6 +34,34 @@ Python on the qualification host. The staged process runs without Python,
 a worker or library path overrides. It starts idle with no approved decisions,
 checks two service configurations, replays a bounded mission and tests restore.
 
+### Optional native archive package
+
+For a recipient or producer that needs the [archive codecs](ARCHIVE.md),
+use Zstandard and matching C++ Arrow and Parquet development files.
+The following assumes a private target SDK with `include/`, one shared
+library per component and separate redistributable notices. Set `sdk`
+and `notices` to trusted absolute paths. The application never imports
+Python to use these libraries.
+
+```sh
+cmake -S native -B gate-work/archive -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_TESTING=OFF -DGHN_PARQUET=ON -DGHN_ARROW_HEADERS="$sdk/include" \
+  -DGHN_ARROW_LIBRARY="$sdk/libarrow.so.2500" \
+  -DGHN_PARQUET_LIBRARY="$sdk/libparquet.so.2500"
+cmake --build gate-work/archive --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
+GHIMERA_ARROW_NOTICES="$notices" scripts/package-native.sh gate-work/archive gate-work/archive-stage
+python3 scripts/verify_install.py gate-work/archive-stage
+```
+
+Setting `GHIMERA_ARROW_NOTICES` includes both native libraries and their
+`LICENSE.txt` and `NOTICE.txt` in the package checksum manifest. Omit it
+to depend on system Arrow and Parquet. Check the installed runtime and
+store the actual library versions with the package hashes. Both packages
+ship with retirement off. Keep the synthetic `deploy/qualification-window.json`
+separate from the service configuration.
+
+### Cross-build on ARM64
+
 For an emulated x86-64 compatibility check on Fedora 45 ARM64, use
 `native/tools/build-x86_64.sh gate-work/check-x86` with a new work directory.
 Install Clang, CMake, Ninja, rpmkeys, rpm2cpio, cpio and the DNF download
@@ -42,6 +70,12 @@ directory for offline rebuilds. Keep the signed RPM set and verify its
 checksum manifest independently. This procedure extracts a separate sysroot,
 runs selected tests under QEMU user emulation and exercises the service,
 scheduled recovery, delegated acquisition, research restart and settlement.
+
+To build the archive variant, also export `GHIMERA_X86_ARROW` pointing
+at the matching x86-64 SDK and `GHIMERA_ARROW_NOTICES` as above. Keep
+host and target libraries separate. On a host with high 48-bit mappings
+the emulation launcher chooses a guest base to keep addresses within the
+x86-64 user range. This affects only the test harness.
 
 The target archive is `gate-work/check-x86/package.tar.gz`. It contains
 the installed x86-64 executable, target libraries, settings, units, schemas

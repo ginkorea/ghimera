@@ -15,6 +15,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE / "native/tests"))
 
+import archive_trial  # noqa: E402
 import portable_archive  # noqa: E402
 import portable_mixed as upgrade  # noqa: E402
 import portable_research as study  # noqa: E402
@@ -125,11 +126,12 @@ base="""
         + """
 identity="$base/pid-$$"
 args=()
-if [[ "$1" == "api" || "$1" == "publish" && "$2" != "verify" ]]; then
+if [[ "$1" == "api" || "$1" == "publish" && "$2" != "verify" && "$2" != "archive-verify" ]]; then
     args+=(--share-net)
 fi
 names=(GHN_FIXTURE_TOKEN GHN_FIXTURE_MODEL GHIMERA_TEST_API_KEY GHIMERA_STATE_PAGE_BYTES)
-names+=(GHIMERA_OUTBOX_STORAGE GHIMERA_JOURNAL_STORAGE GHIMERA_RESULT_STORAGE)
+names+=(GHIMERA_OUTBOX_STORAGE GHIMERA_RECEIPT_STORAGE)
+names+=(GHIMERA_JOURNAL_STORAGE GHIMERA_RESULT_STORAGE)
 if [[ "${AWS_ACCESS_KEY_ID:-}" == synthetic-access ]]; then
     names+=(AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN)
 fi
@@ -166,7 +168,7 @@ fi
     return wrapper, len(paths)
 
 
-def qualify(stage, previous, first, second, full):
+def qualify(stage, previous, first, second, full, archive=None):
     with (
         tempfile.TemporaryDirectory(prefix="gi-", dir=first) as primary,
         tempfile.TemporaryDirectory(prefix="gi-", dir=second) as secondary,
@@ -190,6 +192,15 @@ def qualify(stage, previous, first, second, full):
                 return
             mixed = upgrade.mixed(candidate, older, *volumes)
             portable_trial.watches.BINARY = candidate
+            archives = []
+            if archive == "enabled":
+                archives = [
+                    archive_trial.smoke(encoding, route)
+                    for encoding in archive_trial.ARCHIVE["encodings"]
+                    for route in ("recipient", "direct")
+                ]
+            elif archive == "absent":
+                archive_trial.unavailable()
             private_controls = portable_archive.trial()
             portable_trial.request_scope()
             shared = portable_trial.shared(candidate)
@@ -218,6 +229,8 @@ def qualify(stage, previous, first, second, full):
             process_starts=processes,
             backup=True,
             rollback=True,
+            archive_build=archive,
+            archive_restores=archives,
             private_archive_refusals=private_controls,
             mixed=mixed,
             shared=shared,
@@ -232,7 +245,9 @@ if __name__ == "__main__":
     parser.add_argument("previous", type=Path)
     parser.add_argument("--first", type=Path, default=Path.cwd())
     parser.add_argument("--second", type=Path, default=Path("/tmp"))
-    parser.add_argument("--install-only", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--install-only", action="store_true")
+    mode.add_argument("--archive", choices=("enabled", "absent"))
     args = parser.parse_args()
     if not __debug__:
         parser.error("verification requires Python assertions")
@@ -242,6 +257,7 @@ if __name__ == "__main__":
         args.first.resolve(),
         args.second.resolve(),
         not args.install_only,
+        args.archive,
     )
     if result:
         print(json.dumps(result))

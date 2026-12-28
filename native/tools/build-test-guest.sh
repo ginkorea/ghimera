@@ -53,11 +53,12 @@ else
     # Older cross-builds predate the installed target package.
     cp -a "$cross/stage/deploy" root/opt/ghimera/current/
     cp "$cross/build/ghimera-native" root/opt/ghimera/current/bin/
+    (cd root/opt/ghimera/current && find bin deploy -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum >SHA256SUMS)
 fi
 cp root/opt/ghimera/current/deploy/{decisions,service}.toml root/etc/ghimera/
 mkdir -p root/etc/systemd/system
 cp root/opt/ghimera/current/deploy/*.service root/etc/systemd/system/
-(cd root/opt/ghimera/current && find bin deploy -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum >SHA256SUMS)
+(cd root/opt/ghimera/current && sha256sum --check SHA256SUMS)
 (
     cd root
     ln -s usr/lib lib

@@ -24,7 +24,7 @@ fi
     echo "Set GHIMERA_SECOND_VOLUME to a writable test volume on a different filesystem" >&2
     exit 1
 }
-"$python" scripts/verify_native_image.py "$stage" "$prior" --first "$work" --second "$second" \
+"$python" scripts/verify_native_image.py "$stage" "$prior" --first "$work" --second "$second" --archive absent \
     | tee "$work/native-image.log"
 if [[ -n ${GHIMERA_PREVIOUS_PACKAGE:-} ]]; then
     "$python" native/tests/control_upgrade.py "$binary" "$previous" --isolated --verified-prefix \
