@@ -1,4 +1,5 @@
-#include "youtube.hpp"
+#include "compat/video.hpp"
+#include "video_channel.hpp"
 
 #include <charconv>
 #include <memory>
@@ -17,12 +18,12 @@ namespace ghn {
 namespace {
 
 constexpr auto atom = "http://www.w3.org/2005/Atom";
-constexpr auto youtube = "http://www.youtube.com/xml/schemas/2015";
+constexpr auto field_namespace = compat::video::field_namespace;
 constexpr auto media = "http://search.yahoo.com/mrss/";
 
 bool is_element(xmlNode* node, const char* ns, const char* name) {
-    return node && node->type == XML_ELEMENT_NODE && node->ns &&
-           xmlStrEqual(node->ns->href, BAD_CAST ns) && xmlStrEqual(node->name, BAD_CAST name);
+    return node && node->type == XML_ELEMENT_NODE && node->ns && xmlStrEqual(node->ns->href, BAD_CAST ns) &&
+           xmlStrEqual(node->name, BAD_CAST name);
 }
 
 xmlNode* child(xmlNode* node, const char* ns, const char* name) {
@@ -67,13 +68,13 @@ bool comment_id(const std::string& value) {
     return valid.search(value).has_value();
 }
 
-EventRecord video_record(const YoutubeAtomRecipe& recipe, const std::string& video, const std::string& author) {
+EventRecord video_record(const VideoChannelRecipe& recipe, const std::string& video, const std::string& author) {
     EventRecord item;
     item.item_id = item.key = video;
     item.url = url_join(recipe.canonical_origin, "/watch?v=" + video);
     item.author = json::Value::object();
     item.author.set("id", recipe.channel_id);
-    item.author.set("scope", "youtube");
+    item.author.set("scope", compat::video::scope);
     item.thread = json::Value::object();
     item.thread.set("post_id", video);
     item.thread.set("post_kind", "video");
@@ -101,9 +102,9 @@ std::optional<double> video_duration(const std::string& duration) {
            view_count(found->group(3)).value_or(0) * 60.0 + view_count(found->group(4)).value_or(0);
 }
 
-std::optional<EventRecord> youtube_comment(const json::Value& comment, const YoutubeAtomRecipe& recipe,
-                                            const std::string& video, const std::string& channel_name,
-                                            const std::string& parent, const json::Value* thread = nullptr) {
+std::optional<EventRecord> channel_comment(const json::Value& comment, const VideoChannelRecipe& recipe,
+                                           const std::string& video, const std::string& channel_name,
+                                           const std::string& parent, const json::Value* thread = nullptr) {
     const auto id = comment.str("id");
     const auto& snippet = object_field(comment, "snippet");
     const auto stated_parent = snippet.str("parentId");
@@ -124,7 +125,7 @@ std::optional<EventRecord> youtube_comment(const json::Value& comment, const You
     item.revision = snippet.str("updatedAt");
     item.published = parse_date(snippet.str("publishedAt"), "UTC");
     item.author = json::Value::object();
-    item.author.set("scope", "youtube");
+    item.author.set("scope", compat::video::scope);
     if (!py_strip(author).empty()) item.author.set("id", author);
     if (!py_strip(handle).empty()) item.author.set("handle", handle);
     item.thread = json::Value::object();
@@ -151,29 +152,31 @@ std::optional<EventRecord> youtube_comment(const json::Value& comment, const You
 
 }  // namespace
 
-std::vector<EventRecord> youtube_atom_records(const std::string& bytes, const YoutubeAtomRecipe& recipe) {
+std::vector<EventRecord> channel_feed_records(const std::string& bytes, const VideoChannelRecipe& recipe) {
     static std::once_flag libxml;
     std::call_once(libxml, [] { xmlInitParser(); });
     std::unique_ptr<xmlDoc, decltype(&xmlFreeDoc)> doc(
         xmlReadMemory(bytes.data(), static_cast<int>(bytes.size()), nullptr, "UTF-8",
-                      XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING), xmlFreeDoc);
+                      XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING),
+        xmlFreeDoc);
     if (!doc || doc->intSubset || doc->extSubset)
-        throw std::invalid_argument("YouTube channel feed is not ordinary Atom XML");
+        throw std::invalid_argument("video channel feed is not ordinary Atom XML");
     auto* root = xmlDocGetRootElement(doc.get());
-    if (!is_element(root, atom, "feed")) throw std::invalid_argument("YouTube channel feed is not Atom");
-    const auto feed_channel = py_strip(field(root, youtube, "channelId"));
+    if (!is_element(root, atom, "feed")) throw std::invalid_argument("video channel feed is not Atom");
+    const auto feed_channel = py_strip(field(root, field_namespace, "channelId"));
     if (!feed_channel.empty() && feed_channel != recipe.channel_id)
-        throw std::invalid_argument("YouTube channel feed does not match the configured channel");
+        throw std::invalid_argument("video channel feed does not match the configured channel");
 
     static const Regex id("\\A[A-Za-z0-9_-]{1,128}\\z");
     std::vector<EventRecord> items;
     std::set<std::string> seen;
     for (auto* entry = root->children; entry; entry = entry->next) {
         if (!is_element(entry, atom, "entry")) continue;
-        const auto video = py_strip(field(entry, youtube, "videoId"));
-        const auto entry_channel = py_strip(field(entry, youtube, "channelId"));
+        const auto video = py_strip(field(entry, field_namespace, "videoId"));
+        const auto entry_channel = py_strip(field(entry, field_namespace, "channelId"));
         if (!id.search(video) || (!entry_channel.empty() && entry_channel != recipe.channel_id) ||
-            !seen.insert(video).second) continue;
+            !seen.insert(video).second)
+            continue;
         const auto title = field(entry, atom, "title");
         const auto published = field(entry, atom, "published");
         auto* group = child(entry, media, "group");
@@ -193,7 +196,7 @@ std::vector<EventRecord> youtube_atom_records(const std::string& bytes, const Yo
         }
         item.links = plain_http_links(item.body);
         item.provider = json::Value::object();
-        item.provider.set("kind", "youtube#feedEntry");
+        item.provider.set("kind", compat::video::entry);
         item.provider.set("video_id", video);
         item.provider.set("channel_id", entry_channel);
         item.provider.set("title", title);
@@ -207,7 +210,7 @@ std::vector<EventRecord> youtube_atom_records(const std::string& bytes, const Yo
     return items;
 }
 
-json::Value youtube_channel_profile(const json::Value& row) {
+json::Value video_channel_profile(const json::Value& row) {
     auto profile = json::Value::object();
     const auto country = py_strip(object_field(row, "snippet").str("country"));
     static const Regex country_code("\\A[A-Z]{2}\\z");
@@ -219,8 +222,8 @@ json::Value youtube_channel_profile(const json::Value& row) {
     return profile;
 }
 
-std::optional<EventRecord> youtube_video_record(const json::Value& row, const json::Value& channel,
-                                               const YoutubeAtomRecipe& recipe) {
+std::optional<EventRecord> channel_video_record(const json::Value& row, const json::Value& channel,
+                                                const VideoChannelRecipe& recipe) {
     const auto id = row.str("id");
     const auto& snippet = object_field(row, "snippet");
     if (id.empty() || snippet.str("channelId") != recipe.channel_id) return std::nullopt;
@@ -229,15 +232,19 @@ std::optional<EventRecord> youtube_video_record(const json::Value& row, const js
     item.body = py_strip(snippet.str("description"));
     item.published = parse_date(snippet.str("publishedAt"), "UTC");
     item.links = plain_http_links(item.body);
-    item.revision = "youtube-videos";
+    item.revision = compat::video::video_read;
     static const Regex bcp47("\\A[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*\\z");
     for (const auto* field : {"defaultAudioLanguage", "defaultLanguage"}) {
         auto language = snippet.str(field);
-        if (bcp47.search(language)) { item.language = std::move(language); break; }
+        if (bcp47.search(language)) {
+            item.language = std::move(language);
+            break;
+        }
     }
     const auto& statistics = object_field(row, "statistics");
     item.engagement = json::Value::object();
-    for (const auto& [from, to] : {std::pair{"viewCount", "views"}, {"likeCount", "likes"}, {"commentCount", "replies"}})
+    for (const auto& [from, to] :
+         {std::pair{"viewCount", "views"}, {"likeCount", "likes"}, {"commentCount", "replies"}})
         if (const auto number = count(statistics, from)) item.engagement.set(to, *number);
     if (const auto country = channel.str("country"); !country.empty()) item.author.set("location_text", country);
     if (const auto* subscribers = channel.find("subscribers")) {
@@ -249,8 +256,8 @@ std::optional<EventRecord> youtube_video_record(const json::Value& row, const js
     const auto& location = object_field(object_field(row, "recordingDetails"), "location");
     const auto* latitude = location.find("latitude");
     const auto* longitude = location.find("longitude");
-    if (latitude && latitude->is_number() && latitude->as_number() >= -90 && latitude->as_number() <= 90 &&
-        longitude && longitude->is_number() && longitude->as_number() >= -180 && longitude->as_number() <= 180) {
+    if (latitude && latitude->is_number() && latitude->as_number() >= -90 && latitude->as_number() <= 90 && longitude &&
+        longitude->is_number() && longitude->as_number() >= -180 && longitude->as_number() <= 180) {
         item.place = json::Value::object();
         item.place.set("lat", *latitude);
         item.place.set("lon", *longitude);
@@ -258,32 +265,35 @@ std::optional<EventRecord> youtube_video_record(const json::Value& row, const js
     const auto duration = video_duration(object_field(row, "contentDetails").str("duration"));
     if (duration) item.media.set("duration_s", *duration);
     const auto live = snippet.str("liveBroadcastContent");
-    if (live == "live" || live == "upcoming") item.media.set("has_audio", false);
-    else if (duration.value_or(0) > 0) item.media.set("has_audio", true);
+    if (live == "live" || live == "upcoming")
+        item.media.set("has_audio", false);
+    else if (duration.value_or(0) > 0)
+        item.media.set("has_audio", true);
     item.provider = row;
     return item;
 }
 
-std::string youtube_video_signature(const EventRecord& atom) {
-    return sha256_hex(canonical_bytes(json::Array{atom.url, atom.title, atom.body, atom.author,
-        atom.published ? atom.published->iso : "", atom.provider.str("updated")}));
+std::string channel_video_signature(const EventRecord& atom) {
+    return sha256_hex(
+        canonical_bytes(json::Array{atom.url, atom.title, atom.body, atom.author,
+                                    atom.published ? atom.published->iso : "", atom.provider.str("updated")}));
 }
 
-std::string youtube_video_scope(const Spec& spec, const YoutubeAtomRecipe& recipe) {
+std::string channel_video_scope(const Spec& spec, const VideoChannelRecipe& recipe) {
     return sha256_hex(spec.watch_id + "\n" + recipe.channel_id);
 }
 
-std::string youtube_channel_cache_scope(const YoutubeAtomRecipe::VideoRecipe& recipe) {
+std::string video_channel_cache_scope(const VideoChannelRecipe::VideoRecipe& recipe) {
     return sha256_hex(recipe.channels_url + "\n" + recipe.terms_decision + "\n" + recipe.api.quota_scope + "\n");
 }
 
-std::string youtube_legacy_fingerprint(const EventRecord& item) {
-    if (item.collected_via == "comments") return "youtube-comment:" + sha256_hex(item.revision);
-    const bool api = item.revision == "youtube-videos";
+std::string video_legacy_fingerprint(const EventRecord& item) {
+    if (item.collected_via == "comments") return compat::video::legacy_comment + sha256_hex(item.revision);
+    const bool api = item.revision == compat::video::video_read;
     const auto& text = api ? object_field(item.provider, "snippet") : item.provider;
     auto legacy = json::Value::object();
     legacy.set("schema", format_name("external-item/1"));
-    legacy.set("record_source", "youtube");
+    legacy.set("record_source", compat::video::scope);
     legacy.set("item_id", item.item_id);
     legacy.set("url", item.url);
     legacy.set("title", text.str("title"));
@@ -292,38 +302,43 @@ std::string youtube_legacy_fingerprint(const EventRecord& item) {
     legacy.set("published_at", text.str(api ? "publishedAt" : "published"));
     legacy.set("collected_via", item.collected_via);
     legacy.set("provider_record", item.provider);
-    for (const auto& [name, value] : {std::pair{"author", &item.author}, {"thread", &item.thread},
-            {"engagement", &item.engagement}, {"reach", &item.reach}, {"place", &item.place},
-            {"community", &item.community}, {"media", &item.media}})
+    for (const auto& [name, value] : {std::pair{"author", &item.author},
+                                      {"thread", &item.thread},
+                                      {"engagement", &item.engagement},
+                                      {"reach", &item.reach},
+                                      {"place", &item.place},
+                                      {"community", &item.community},
+                                      {"media", &item.media}})
         if (!value->is_null()) legacy.set(name, *value);
-    return "youtube-video:" + sha256_hex(canonical_bytes(legacy));
+    return compat::video::legacy_video + sha256_hex(canonical_bytes(legacy));
 }
 
-json::Value youtube_delivery_checkpoint(const json::Value& wire) {
+json::Value video_delivery_checkpoint(const json::Value& wire) {
     const auto& watch = object_field(wire, "watch");
     const auto& provider = object_field(wire, "provider_record");
     const auto& community = object_field(wire, "community");
     const auto phase = watch.str("extraction");
-    if (phase != "youtube_atom" && phase != "youtube_videos" && phase != "youtube_comments") return {};
+    if (phase != compat::video::atom && phase != compat::video::videos && phase != compat::video::comments) return {};
     auto checkpoint = json::Value::object();
     checkpoint.set("watch", watch.str("watch_id"));
     checkpoint.set("version", wire.integer("version"));
     checkpoint.set("channel", community.str("id"));
     checkpoint.set("channel_title", community.str("name"));
     const auto id = wire.str("item_id");
-    if (phase == "youtube_comments") {
+    if (phase == compat::video::comments) {
         const auto& snippet = object_field(provider, "snippet");
         const auto& top = object_field(snippet, "topLevelComment");
-        checkpoint.set("key", "youtube_comment:" + id);
+        checkpoint.set("key", compat::video::comment_key + id);
         checkpoint.set("video", object_field(wire, "thread").str("root_id"));
-        checkpoint.set("updated", top.size() ? object_field(top, "snippet").str("updatedAt") : snippet.str("updatedAt"));
+        checkpoint.set("updated",
+                       top.size() ? object_field(top, "snippet").str("updatedAt") : snippet.str("updatedAt"));
     } else {
         EventRecord item;
         item.item_id = id;
         item.url = wire.str("url");
         item.collected_via = wire.str("collected_via");
-        item.revision = phase == "youtube_videos" ? "youtube-videos" : "";
-        if (phase == "youtube_videos") {
+        item.revision = phase == compat::video::videos ? compat::video::video_read : "";
+        if (phase == compat::video::videos) {
             const auto& snippet = object_field(provider, "snippet");
             item.language = snippet.str("defaultAudioLanguage");
             if (item.language.empty()) item.language = snippet.str("defaultLanguage");
@@ -331,33 +346,39 @@ json::Value youtube_delivery_checkpoint(const json::Value& wire) {
         item.provider = provider;
         item.provider.erase("http");
         item.provider.erase("raw");
-        for (auto [name, data] : {std::pair{"author", &item.author}, {"thread", &item.thread}, {"community", &item.community},
-                {"engagement", &item.engagement}, {"reach", &item.reach}, {"place", &item.place}, {"media", &item.media}})
+        for (auto [name, data] : {std::pair{"author", &item.author},
+                                  {"thread", &item.thread},
+                                  {"community", &item.community},
+                                  {"engagement", &item.engagement},
+                                  {"reach", &item.reach},
+                                  {"place", &item.place},
+                                  {"media", &item.media}})
             if (const auto* field = wire.find(name)) *data = *field;
         if (!item.engagement.is_null()) item.engagement.erase("captured_at");
         if (!item.reach.is_null()) item.reach.erase("captured_at");
-        checkpoint.set("key", "youtube:" + id);
+        checkpoint.set("key", compat::video::item_key + id);
         checkpoint.set("video", id);
-        checkpoint.set("digest", youtube_legacy_fingerprint(item).substr(sizeof("youtube-video:") - 1));
+        checkpoint.set("digest", video_legacy_fingerprint(item).substr(sizeof(compat::video::legacy_video) - 1));
         checkpoint.set("published", wire.str("published_at"));
     }
     return checkpoint;
 }
 
-YoutubeCommentPage youtube_comment_page(const json::Value& document, const YoutubeAtomRecipe& recipe,
-                                        const std::string& video, const std::string& channel_name,
-                                        const std::string& parent) {
+VideoCommentPage video_comment_page(const json::Value& document, const VideoChannelRecipe& recipe,
+                                    const std::string& video, const std::string& channel_name,
+                                    const std::string& parent) {
     const auto* items = document.find("items");
-    if (!items || !items->is_array()) throw std::invalid_argument("YouTube comments response has no items array");
-    YoutubeCommentPage page;
+    if (!items || !items->is_array()) throw std::invalid_argument("video comments response has no items array");
+    VideoCommentPage page;
     if (const auto* token = document.find("nextPageToken")) {
         if (!token->is_string() || token->as_string().size() > 2048)
-            throw std::invalid_argument("invalid YouTube page token");
+            throw std::invalid_argument("invalid video page token");
         page.next = token->as_string();
     }
     for (const auto& row : items->as_array()) {
         if (!parent.empty()) {
-            if (auto reply = youtube_comment(row, recipe, video, channel_name, parent)) page.items.push_back(std::move(*reply));
+            if (auto reply = channel_comment(row, recipe, video, channel_name, parent))
+                page.items.push_back(std::move(*reply));
             continue;
         }
         const auto& snippet = object_field(row, "snippet");
@@ -366,12 +387,13 @@ YoutubeCommentPage youtube_comment_page(const json::Value& document, const Youtu
         const auto& top = object_field(snippet, "topLevelComment");
         const auto top_id = top.str("id");
         if (!comment_id(top_id) || top_id == video) continue;
-        if (auto root = youtube_comment(top, recipe, video, channel_name, video, &row)) page.items.push_back(std::move(*root));
+        if (auto root = channel_comment(top, recipe, video, channel_name, video, &row))
+            page.items.push_back(std::move(*root));
         const auto* replies = object_field(row, "replies").find("comments");
         std::set<std::string> inline_ids;
         if (replies && replies->is_array()) {
             for (const auto& inline_row : replies->as_array()) {
-                if (auto reply = youtube_comment(inline_row, recipe, video, channel_name, top_id);
+                if (auto reply = channel_comment(inline_row, recipe, video, channel_name, top_id);
                     reply && inline_ids.insert(reply->item_id).second)
                     page.items.push_back(std::move(*reply));
             }
@@ -382,12 +404,12 @@ YoutubeCommentPage youtube_comment_page(const json::Value& document, const Youtu
     return page;
 }
 
-std::string youtube_channel_scope(const Spec& spec, const Site& site, const YoutubeAtomRecipe& recipe) {
+std::string video_comment_scope(const Spec& spec, const Site& site, const VideoChannelRecipe& recipe) {
     return sha256_hex(spec.watch_id + "\n" + site.site_id + "\n" + recipe.channel_id);
 }
 
-json::Value youtube_comment_schedule(const YoutubeCommentsRecipe& recipe, const EventRecord& video,
-                                     double now, bool known, bool mission) {
+json::Value video_comment_schedule(const VideoCommentsRecipe& recipe, const EventRecord& video, double now, bool known,
+                                   bool mission) {
     if (known && !mission && (!video.published || now - video.published->epoch > recipe.backfill_seconds)) return {};
     auto times = json::Value::array();
     const double published = video.published && video.published->epoch <= now ? video.published->epoch : now;

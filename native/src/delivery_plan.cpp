@@ -37,7 +37,7 @@ Plan configure(SinkConfig& sink, const Spec& spec, State& state, int comment_cap
     plan.check_first = format.extension == RecordExtension::change_stream;
     plan.site_receipts = spec.jetstream_shards;
     if (!sink.mission_evidence && format.extension == RecordExtension::channel_feed)
-        sink.youtube_comment_daily_cap = comment_cap;
+        sink.video_comment_daily_cap = comment_cap;
     const auto* feed = provider_feed(spec);
     if (!feed) return plan;
     plan.limit_primary = true;

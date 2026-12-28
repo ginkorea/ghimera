@@ -298,7 +298,7 @@ PageReader::PageReader(const SealedPages& rules) {
 std::string PageReader::unsupported(const Site& site) const {
     if (!sealed()) return "";
     for (const auto& seed : site.seeds)
-        if (site.owner_post || seed.youtube_atom || seed.kind == "first_alert")
+        if (site.owner_post || seed.video_channel || seed.kind == "first_alert")
             return "--sealed-pages does not cover " + seed.kind + " seeds, whose answers are parsed inside the collector";
     return "";
 }

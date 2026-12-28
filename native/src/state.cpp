@@ -1324,14 +1324,14 @@ void State::finish_publisher_sitemap(const std::string& watch, const std::string
     });
 }
 
-void State::queue_youtube_visit(const std::string& scope, const std::string& video, double due, const std::string& payload) {
+void State::queue_video_visit(const std::string& scope, const std::string& video, double due, const std::string& payload) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
     Stmt stmt(db_, "INSERT INTO native_video_visits(scope,video,due,payload) VALUES(?,?,?,?)"
                    " ON CONFLICT(scope,video) DO NOTHING");
     stmt.text(1, scope).text(2, video).real(3, due).text(4, payload).step();
 }
 
-std::vector<std::pair<double, std::string>> State::due_youtube_visits(const std::string& scope, double now, int limit) {
+std::vector<std::pair<double, std::string>> State::due_video_visits(const std::string& scope, double now, int limit) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
     Stmt stmt(db_, "SELECT due,video FROM native_video_visits WHERE scope=? AND due >= 0 AND due <= ? ORDER BY due,video LIMIT ?");
     stmt.text(1, scope).real(2, now).integer(3, limit);
@@ -1340,30 +1340,30 @@ std::vector<std::pair<double, std::string>> State::due_youtube_visits(const std:
     return result;
 }
 
-std::string State::youtube_visit(const std::string& scope, const std::string& video) {
+std::string State::video_visit(const std::string& scope, const std::string& video) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
     Stmt stmt(db_, "SELECT payload FROM native_video_visits WHERE scope=? AND video=?");
     stmt.text(1, scope).text(2, video);
-    if (!stmt.step()) throw std::runtime_error("state: missing YouTube visit");
+    if (!stmt.step()) throw std::runtime_error("state: missing video visit");
     return stmt.col_text(0);
 }
 
-std::vector<State::YoutubeVisit> State::youtube_visits(const std::string& scope) {
+std::vector<State::VideoVisit> State::video_visits(const std::string& scope) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
     Stmt stmt(db_, "SELECT video,payload,due FROM native_video_visits WHERE scope=? ORDER BY video");
     stmt.text(1, scope);
-    std::vector<YoutubeVisit> visits;
+    std::vector<VideoVisit> visits;
     while (stmt.step()) visits.push_back({stmt.col_text(0), stmt.col_text(1), stmt.col_real(2)});
     return visits;
 }
 
-void State::save_youtube_visit(const std::string& scope, const std::string& video, double due, const std::string& payload) {
+void State::save_video_visit(const std::string& scope, const std::string& video, double due, const std::string& payload) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
     Stmt stmt(db_, "UPDATE native_video_visits SET due=?,payload=? WHERE scope=? AND video=?");
     stmt.real(1, due).text(2, payload).text(3, scope).text(4, video).step();
 }
 
-YoutubeVideoWork State::queue_youtube_video(const std::string& scope, const std::string& video,
+ChannelVideoWork State::queue_channel_video(const std::string& scope, const std::string& video,
                                              const std::string& signature, double due) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
     Stmt queue(db_, "INSERT INTO native_channel_videos(scope,video,signature,due) VALUES(?,?,?,?)"
@@ -1371,30 +1371,30 @@ YoutubeVideoWork State::queue_youtube_video(const std::string& scope, const std:
                      " due=CASE WHEN native_channel_videos.signature='' THEN native_channel_videos.due ELSE excluded.due END"
                      " WHERE native_channel_videos.signature<>excluded.signature");
     queue.text(1, scope).text(2, video).text(3, signature).real(4, due).step();
-    return youtube_video(scope, video).value();
+    return channel_video(scope, video).value();
 }
 
-std::optional<YoutubeVideoWork> State::youtube_video(const std::string& scope, const std::string& video) {
+std::optional<ChannelVideoWork> State::channel_video(const std::string& scope, const std::string& video) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
     Stmt read(db_, "SELECT due,enriched FROM native_channel_videos WHERE scope=? AND video=?");
     if (!read.text(1, scope).text(2, video).step()) return std::nullopt;
-    return YoutubeVideoWork{read.col_real(0), read.col_int(1) != 0};
+    return ChannelVideoWork{read.col_real(0), read.col_int(1) != 0};
 }
 
-void State::import_youtube_video(const std::string& scope, const std::string& video, double due, bool enriched) {
+void State::import_channel_video(const std::string& scope, const std::string& video, double due, bool enriched) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
     Stmt stmt(db_, "INSERT INTO native_channel_videos(scope,video,signature,due,enriched) VALUES(?,?,'',?,?)");
     stmt.text(1, scope).text(2, video).real(3, due).integer(4, enriched).step();
 }
 
-bool State::has_youtube_work(const std::string& video_scope, const std::string& comment_scope) {
+bool State::has_video_work(const std::string& video_scope, const std::string& comment_scope) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
     Stmt stmt(db_, "SELECT 1 FROM native_channel_videos WHERE scope=? UNION ALL"
                    " SELECT 1 FROM native_video_visits WHERE scope=? LIMIT 1");
     return stmt.text(1, video_scope).text(2, comment_scope).step();
 }
 
-std::vector<std::string> State::due_youtube_videos(const std::string& scope, double now, int limit) {
+std::vector<std::string> State::due_channel_videos(const std::string& scope, double now, int limit) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
     Stmt stmt(db_, "SELECT video FROM native_channel_videos WHERE scope=? AND due>=0 AND due<=? ORDER BY due,video LIMIT ?");
     stmt.text(1, scope).real(2, now).integer(3, limit);
@@ -1403,7 +1403,7 @@ std::vector<std::string> State::due_youtube_videos(const std::string& scope, dou
     return result;
 }
 
-void State::finish_youtube_video(const std::string& scope, const std::string& video, bool enriched) {
+void State::finish_channel_video(const std::string& scope, const std::string& video, bool enriched) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
     Stmt stmt(db_, "UPDATE native_channel_videos SET due=-1,enriched=max(enriched,?) WHERE scope=? AND video=?");
     stmt.integer(1, enriched).text(2, scope).text(3, video).step();

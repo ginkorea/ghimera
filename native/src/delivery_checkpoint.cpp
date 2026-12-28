@@ -10,7 +10,7 @@
 #include "state.hpp"
 #include "telegram.hpp"
 #include "util.hpp"
-#include "youtube.hpp"
+#include "video_channel.hpp"
 
 namespace ghn::delivery {
 namespace {
@@ -67,7 +67,7 @@ struct Rule {
 
 const Rule article{position<official_watch_delivery_checkpoint>};
 const Rule conversation{position<forum_delivery_checkpoint>};
-const Rule video{position<youtube_delivery_checkpoint>};
+const Rule video{position<video_delivery_checkpoint>};
 const Rule stream{position<bluesky_delivery_checkpoint>, nullptr, Scope::shard};
 const Rule channel{position<telegram_delivery_checkpoint>, telegram_delivery_counter};
 const Rule activity{position<first_alert_delivery_checkpoint>, activity_counter, Scope::activity};

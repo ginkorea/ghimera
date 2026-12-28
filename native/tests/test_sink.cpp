@@ -11,8 +11,8 @@
 #include "state.hpp"
 #include "testing.hpp"
 #include "util.hpp"
-#include "youtube.hpp"
-#include "youtube_import.hpp"
+#include "video_channel.hpp"
+#include "video_import.hpp"
 
 using namespace ghn;
 
@@ -599,7 +599,7 @@ robots = "obey"
     {
         State reopened(dir + "/state");
         config.daily_cap = 1;
-        config.youtube_comment_daily_cap = 1;
+        config.video_comment_daily_cap = 1;
         FeedSink sink(config, store, reopened, decisions);
         sink.stage("youtube", video_item(4, "comments"),
                    json::Array{video_item(5, "watchlist"), video_item(6, "watchlist")}, {});
@@ -608,7 +608,7 @@ robots = "obey"
         CHECK_EQ(reserved.integer("written"), 2);
         CHECK_EQ(reserved.find("keys")->as_array().front().str("key"), original_key);
         CHECK_EQ(store.objects.size(), size_t(1));
-        const auto comments = config.collector + kYoutubeCommentQuotaSuffix;
+        const auto comments = config.collector + kVideoCommentQuotaSuffix;
         CHECK_EQ(reopened.written_on("youtube", config.collector, utc_day(now)), 1);
         CHECK_EQ(reopened.written_on("youtube", comments, utc_day(now)), 1);
         const auto first_video = sink.drain_one("youtube", next_day);
@@ -680,7 +680,7 @@ cursor_parameter = "pageToken"
     const std::string comments = R"({"schema":"ghimera.external-collector-state/1","day":"2026-12-09","written_today":4,"cursor":{"schema":"ghimera.youtube-comments/1","videos":{"video-a":{"channel_id":"channel-a","channel_title":"Fixture","published_at":"2026-12-09T06:00:00Z","found_at":"2026-12-09T07:00:00Z","due":["2026-12-09T13:00:00Z"],"seen":{"old":["2026-12-09T09:00:00Z",2]}}}}})";
     const std::string quota = R"({"schema":"ghimera.youtube-quota/1","days":{"2026-12-09":{"units":10}}})";
     const auto now = parse_instant("2026-12-09T10:00:00Z").value();
-    import_youtube_state(spec, "fixture", videos, comments, quota, &state, now);
+    import_video_state(spec, "fixture", videos, comments, quota, &state, now);
     auto deliver = [&](const char* id, int version, bool comment) {
         auto item = valid_item();
         item.set("record_source", "youtube");
@@ -706,7 +706,7 @@ cursor_parameter = "pageToken"
     LiveStore store;
     SinkConfig config;
     config.person_ruling = "decided";
-    config.youtube_comment_daily_cap = 10;
+    config.video_comment_daily_cap = 10;
     FeedSink sink(config, store, state, decisions);
     state.transaction([&] {
         sink.stage("youtube", video, {}, {});
@@ -714,7 +714,7 @@ cursor_parameter = "pageToken"
         state.save_item(spec.watch_id, "youtube:video-a", "video-a", video.str("url"), "", "", "native", 3, now, true, false);
         state.save_item(spec.watch_id, "youtube_comment:old", "old", edit.str("url"), "", "", "native", 3, now, true, false);
     });
-    auto rollback = [&] { return export_youtube_state(spec, "fixture", videos, comments, quota, state, now); };
+    auto rollback = [&] { return export_video_state(spec, "fixture", videos, comments, quota, state, now); };
     CHECK_THROWS(rollback());
     store.corrupt = true;
     store.corrupt_suffix = ".gz";
@@ -726,14 +726,14 @@ cursor_parameter = "pageToken"
     CHECK_EQ(sink.drain_one("youtube", now).integer("written"), 1);
     CHECK(!sink.pending("youtube"));
     const auto& site = spec.sites.front();
-    const auto& recipe = *site.seeds.front().youtube_atom;
-    const auto scope = youtube_channel_scope(spec, site, recipe);
-    auto saved = json::parse(state.youtube_visit(scope, "video-a"));
+    const auto& recipe = *site.seeds.front().video_channel;
+    const auto scope = video_comment_scope(spec, site, recipe);
+    auto saved = json::parse(state.video_visit(scope, "video-a"));
     auto in_flight = saved;
     in_flight.find("progress")->set("thread_pages", 1);
-    state.save_youtube_visit(scope, "video-a", now, json::dump(in_flight));
+    state.save_video_visit(scope, "video-a", now, json::dump(in_flight));
     CHECK_THROWS(rollback());
-    state.save_youtube_visit(scope, "video-a", now, json::dump(saved));
+    state.save_video_visit(scope, "video-a", now, json::dump(saved));
     state.control_set("api_quota_units", "fixture:2026-12-09", "7");
     state.control_set("api_quota_holds", "fixture:2026-12-09", "1");
     auto package = rollback();
@@ -749,7 +749,7 @@ cursor_parameter = "pageToken"
     const auto& exported_day = *package.quota.find("days")->find("2026-12-09");
     CHECK_EQ(exported_day.integer("units"), 17);
     CHECK_EQ(exported_day.str("deferred_until"), "2026-12-10T08:00:00Z");
-    auto preview = import_youtube_state(spec, "fixture", json::dump(package.videos), json::dump(package.comments),
+    auto preview = import_video_state(spec, "fixture", json::dump(package.videos), json::dump(package.comments),
                                         json::dump(package.quota), nullptr, now);
     CHECK_EQ(preview.integer("comment_versions"), 1);
     state.save_item(spec.watch_id, "youtube:unacknowledged", "unacknowledged", video.str("url"), "", "", "native", 1, now, true, false);

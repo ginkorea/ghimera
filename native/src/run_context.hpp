@@ -100,7 +100,7 @@ struct Runner::Run {
     int emitted_new = 0, emitted_changed = 0;
     std::string newest;
     std::mutex flush_mu;
-    std::mutex youtube_channel_mu;
+    std::mutex video_channel_mu;
     std::mutex owner_post_budget_mu;
     std::mutex copies_mu;  // held from the look for a main copy until the page is kept as one
     std::optional<CopyIndex> copies;

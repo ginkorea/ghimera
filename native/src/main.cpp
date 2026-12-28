@@ -55,6 +55,7 @@
 //              person keeps open, without the worker; [human_assistance] in it says how to ask them past a login)
 //          --documents FILE (ghimera.native-documents/1: read PDF, Word and picture files without Python, for sites
 //                          whose document_config_sha256 is this file's digest, and PDFs where no worker reads them)
+#include "compat/video.hpp"
 #include "compat/posts.hpp"
 #include "compat/events.hpp"
 #include "compat/messages.hpp"
@@ -168,7 +169,7 @@ struct Options {
     int max_requests = 6;
     double requests_per_second = 0;
     std::vector<std::string> test_servers;
-    int daily_cap = 20000, workers = 4, youtube_comment_daily_cap = 50000;
+    int daily_cap = 20000, workers = 4, video_comment_daily_cap = 50000;
     bool native_only = false, raw_store = false, once = false, requests_under_decision = false, reload_decisions = false, detect_languages = false;
     bool parallel_standing = false, parallel_standing_sources = false;
     bool parallel_board_standing = false;
@@ -253,9 +254,9 @@ Options parse(int argc, char** argv, int start, bool preflight = false) {
         else if (a == "--reload-decisions") o.reload_decisions = true;
         else if (a == "--detect-languages") o.detect_languages = true;
         else if (a == "--daily-cap") o.daily_cap = std::stoi(next());
-        else if (a == "--youtube-comment-daily-cap") {
-            o.youtube_comment_daily_cap = std::stoi(next());
-            if (o.youtube_comment_daily_cap < 0) throw std::invalid_argument("YouTube comment daily cap must be nonnegative");
+        else if (a == "--video-comment-daily-cap" || a == compat::video::daily_option) {
+            o.video_comment_daily_cap = std::stoi(next());
+            if (o.video_comment_daily_cap < 0) throw std::invalid_argument("video comment daily cap must be nonnegative");
         }
         else if (a == "--workers") o.workers = std::stoi(next());
         else if (a == "--max-requests") {
@@ -689,7 +690,7 @@ struct Core {
                 return error_line("standing_prefix_change_pending", "drain this source under the prior standing prefix first");
         }
         delivery::Plan plan;
-        try { plan = delivery::configure(sc, spec, *state, opt.youtube_comment_daily_cap); }
+        try { plan = delivery::configure(sc, spec, *state, opt.video_comment_daily_cap); }
         catch (const SinkRefused& e) { return error_line(e.code(), e.what()); }
         std::string publication_target;
         if (publishing) {
@@ -734,7 +735,7 @@ struct Core {
         // Only producers sharing a standing queue must serialize by source.
         std::mutex private_delivery;
         auto& delivery_gate = private_store ? private_delivery : delivery_mutex(source);
-        if (sc.youtube_comment_daily_cap) {
+        if (sc.video_comment_daily_cap) {
             ro.comment_delivery_room = [&] {
                 std::lock_guard<std::mutex> lock(delivery_gate);
                 return sink.comment_delivery_room(now_seconds());
@@ -1124,7 +1125,7 @@ json::Value collection_capabilities(const Options& o, bool text_streams, const W
     capabilities.set("api", "ghimera.collection/1");
     capabilities.set("configurations", json::Array{"ghimera.watch/1", "ghimera.watch/2"});
     capabilities.set("modes", json::Array{"mission", "standing"});
-    json::Array seeds{"item", "feed", "list", "sitemap", "records", "index", "api", "youtube_atom",
+    json::Array seeds{"item", "feed", "list", "sitemap", "records", "index", "api", compat::video::atom,
                       compat::posts::search, compat::posts::rss, compat::posts::section, "first_alert", "ranked_html", "owner_post"};
     if (text_streams) seeds.emplace_back("jetstream");
     const bool telegram = o.replay.empty() && worker && worker->supports("telegram_poll");
@@ -1153,10 +1154,12 @@ json::Value collection_capabilities(const Options& o, bool text_streams, const W
     capabilities.set("parallel_outlet_standing", o.parallel_outlet_standing());
     capabilities.set(compat::boards::parallel, o.parallel_board_standing);
     capabilities.set("parallel_private_mission", o.parallel_standing && o.parallel_standing_sources);
-    capabilities.set("youtube_comment_visits", true);
-    capabilities.set("youtube_priority_comment_visits", true);
-    capabilities.set("youtube_comment_daily_cap", o.youtube_comment_daily_cap);
-    capabilities.set("youtube_video_enrichment", true);
+    capabilities.set("video_channel", true);
+    capabilities.set("video_comment_daily_cap", o.video_comment_daily_cap);
+    capabilities.set(compat::video::comment_visits, true);
+    capabilities.set(compat::video::priority_comment_visits, true);
+    capabilities.set(compat::video::comment_daily_cap, o.video_comment_daily_cap);
+    capabilities.set(compat::video::video_enrichment, true);
     capabilities.set("single_hop_capture", true);
     capabilities.set("private_original_response", true);
     capabilities.set("mission_site_resolution", true);
@@ -1264,8 +1267,8 @@ RecipeRouteChecks check_recipe_routes(const Spec& spec, const Decisions& decisio
             if (credentialed_feed) credential(site.first_alert->credential_env, "seed");
             if (seed.jetstream)
                 check(seed.jetstream->profile_url, seed.jetstream->profile_terms_decision, "profile", true);
-            if (!seed.youtube_atom) continue;
-            const auto& atom = *seed.youtube_atom;
+            if (!seed.video_channel) continue;
+            const auto& atom = *seed.video_channel;
             if (const auto& comments = atom.comments) {
                 check(comments->threads_url, comments->terms_decision, "comment_threads", true);
                 if (comments->reply_pages_per_visit > 0)
@@ -1659,7 +1662,7 @@ json::Value options_in_force(const Options& o) {
     v.set("allow_sources", json::Array(o.allow_sources.begin(), o.allow_sources.end()));
     v.set("watch_request_sources", json::Array(o.watch_request_sources.begin(), o.watch_request_sources.end()));
     v.set("daily_cap", o.daily_cap);
-    v.set("youtube_comment_daily_cap", o.youtube_comment_daily_cap);
+    v.set(compat::video::comment_daily_cap, o.video_comment_daily_cap);
     v.set("workers", o.workers);
     v.set("max_requests", o.max_requests);
     v.set("requests_per_second", o.requests_per_second);

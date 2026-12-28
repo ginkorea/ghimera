@@ -25,8 +25,8 @@
 #include "state.hpp"
 #include "testing.hpp"
 #include "util.hpp"
-#include "youtube.hpp"
-#include "youtube_import.hpp"
+#include "video_channel.hpp"
+#include "video_import.hpp"
 
 using namespace ghn;
 
@@ -2279,14 +2279,14 @@ canonical_origin = "https://video.example.test"
 }
 
 TEST(youtube_comment_schedule_keeps_future_offsets_and_bounds_known_video_backfill) {
-    YoutubeCommentsRecipe plan;
+    VideoCommentsRecipe plan;
     plan.offsets_seconds = {3600, 21600, 86400};
     plan.backfill_seconds = 172800;
     EventRecord video;
     video.published = parse_date("2026-12-01T12:00:00Z");
     const double published = video.published->epoch;
     auto due = [&](double now, bool known, bool mission) {
-        auto schedule = youtube_comment_schedule(plan, video, now, known, mission);
+        auto schedule = video_comment_schedule(plan, video, now, known, mission);
         return schedule.is_null() ? json::Array{} : schedule.find("times")->as_array();
     };
     CHECK(due(published, false, false) == json::Array({published + 3600, published + 21600, published + 86400}));
@@ -2354,27 +2354,27 @@ cursor_parameter = "pageToken"
     const auto videos = json::dump(video_snapshot);
     const std::string comments = R"({"schema":"ghimera.external-collector-state/1","day":"2026-12-09","written_today":20,"cursor":{"schema":"ghimera.youtube-comments/1","videos":{"rolled":{"channel_id":"channel-a","channel_title":"Channel A","due":["2026-12-09T08:30:00+00:00"],"seen":{"old":["2026-12-09T06:00:00Z",3],"edit":["2026-12-09T05:00:00Z",8]},"errors":0}}}})";
     const std::string quota = R"({"schema":"ghimera.youtube-quota/1","days":{"2026-12-08":{"units":5,"exhausted_at":"2026-12-08T23:00:00Z"},"2026-12-09":{"units":38}}})";
-    const auto preview = import_youtube_state(spec, "youtube-rss", videos, comments, quota, nullptr, h.clock);
+    const auto preview = import_video_state(spec, "youtube-rss", videos, comments, quota, nullptr, h.clock);
     CHECK(!preview.find("applied")->as_bool());
     auto invalid = json::parse(comments);
     invalid.find("cursor")->find("videos")->find("rolled")->set("channel_id", "unknown");
     bool refused = false;
-    try { import_youtube_state(spec, "youtube-rss", videos, json::dump(invalid), quota, &h.state, h.clock); }
+    try { import_video_state(spec, "youtube-rss", videos, json::dump(invalid), quota, &h.state, h.clock); }
     catch (const std::invalid_argument&) { refused = true; }
     CHECK(refused);
     CHECK(!h.state.has_items(spec.watch_id));
     CHECK(!h.state.control_get("api_quota_imported_units", "cutover:2026-12-09"));
 
-    auto receipt = import_youtube_state(spec, "youtube-rss", videos, comments, quota, &h.state, h.clock);
+    auto receipt = import_video_state(spec, "youtube-rss", videos, comments, quota, &h.state, h.clock);
     CHECK_EQ(receipt.integer("video_versions"), 3);
     CHECK_EQ(receipt.integer("comment_versions"), 2);
     CHECK_EQ(receipt.integer("pending_videos"), 2);
     CHECK_EQ(receipt.integer("completed_videos"), 1);
     CHECK_EQ(receipt.integer("cached_channels"), 1);
     CHECK_EQ(receipt.integer("comment_rows_written_today"), 20);
-    CHECK(import_youtube_state(spec, "youtube-rss", videos, comments, quota, &h.state, h.clock).find("replayed")->as_bool());
+    CHECK(import_video_state(spec, "youtube-rss", videos, comments, quota, &h.state, h.clock).find("replayed")->as_bool());
     CHECK_EQ(h.state.written_on("youtube", kCollector, "2026-12-09"), 9);
-    CHECK_EQ(h.state.written_on("youtube", std::string(kCollector) + kYoutubeCommentQuotaSuffix, "2026-12-09"), 20);
+    CHECK_EQ(h.state.written_on("youtube", std::string(kCollector) + kVideoCommentQuotaSuffix, "2026-12-09"), 20);
     CHECK_EQ(*h.state.control_get("api_quota_imported_units", "cutover:2026-12-09"), "38");
     CHECK(h.state.control_get("api_quota_holds", "cutover:2026-12-08").has_value());
 
@@ -2398,7 +2398,7 @@ cursor_parameter = "pageToken"
     CHECK_EQ(h.net.count(endpoint), 1);
     CHECK_EQ(h.net.count(thread_endpoint), 1);
     CHECK_EQ(*h.state.control_get("api_quota_units", "cutover:2026-12-09"), "2");
-    CHECK(!reserve_api_units(h.state, spec.sites.front().seeds.front().youtube_atom->enrichment->api, h.clock));
+    CHECK(!reserve_api_units(h.state, spec.sites.front().seeds.front().video_channel->enrichment->api, h.clock));
 }
 
 TEST(youtube_comment_visits_use_channel_priority_and_oldest_due_before_spending_delivery_room) {
@@ -2435,9 +2435,9 @@ title = "YouTube priority fixture"
 record_source = "youtube"
 schedule = "0 0 * * *"
 )" + channel("later-regular", false) + channel("oldest-regular", false) + channel("priority", true));
-    CHECK_EQ(spec.sites.back().seeds.front().youtube_atom->comments->pages_per_visit, 20);
-    CHECK_EQ(spec.sites.back().seeds.front().youtube_atom->comments->reply_pages_per_visit, 20);
-    CHECK_EQ(spec.sites.front().seeds.front().youtube_atom->comments->pages_per_visit, 5);
+    CHECK_EQ(spec.sites.back().seeds.front().video_channel->comments->pages_per_visit, 20);
+    CHECK_EQ(spec.sites.back().seeds.front().video_channel->comments->reply_pages_per_visit, 20);
+    CHECK_EQ(spec.sites.front().seeds.front().video_channel->comments->pages_per_visit, 5);
     const auto endpoint = [](const std::string& video) {
         return "https://api.example.test/threads?part=snippet%2Creplies&videoId=" + video + "&order=time&maxResults=100&textFormat=plainText";
     };
@@ -2447,7 +2447,7 @@ schedule = "0 0 * * *"
         const auto due = h.clock - age;
         visit.set("times", json::Array{json::Value(due)});
         visit.set("progress", json::Value::object());
-        h.state.queue_youtube_visit(youtube_channel_scope(spec, *site, *seed.youtube_atom), site->site_id, due, json::dump(visit));
+        h.state.queue_video_visit(video_comment_scope(spec, *site, *seed.video_channel), site->site_id, due, json::dump(visit));
         h.net.page(endpoint(site->site_id), R"({"items":[{"snippet":{"topLevelComment":{"id":")" + site->site_id +
                    R"(-comment","snippet":{"textOriginal":"Public discussion","authorDisplayName":"Viewer"}}}}]})", "application/json");
     }

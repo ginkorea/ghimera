@@ -9,7 +9,7 @@ namespace ghn {
 class SourceReaders {
     using Run = Runner::Run;
     struct ThreadPages;
-    struct YoutubeVideoBatch;
+    struct ChannelVideoBatch;
     Runner& engine_;
 
 public:
@@ -36,15 +36,15 @@ public:
                           double observed, const std::vector<MovementAlert>& alerts);
     void emit_jetstream(Run& run, const Site& site, const Seed& seed);
     void emit_telegram(Run& run, const Site& site, const Seed& seed);
-    void emit_youtube_atom(Run& run, const Site& site, const Seed& seed, int& emitted, int& video_batches);
-    void emit_youtube_backlog(Run& run, const Site& site, const YoutubeAtomRecipe& recipe, int& emitted, int& video_batches);
-    bool fetch_youtube_api(Run& run, const Site& site, const YoutubeAtomRecipe::VideoRecipe& plan,
+    void emit_channel_feed(Run& run, const Site& site, const Seed& seed, int& emitted, int& video_batches);
+    void emit_channel_backlog(Run& run, const Site& site, const VideoChannelRecipe& recipe, int& emitted, int& video_batches);
+    bool fetch_video_api(Run& run, const Site& site, const VideoChannelRecipe::VideoRecipe& plan,
                            const std::string& endpoint, const std::string& query, Got& got, json::Array& rows);
-    std::optional<json::Value> youtube_channel_info(Run& run, const Site& site, const YoutubeAtomRecipe& recipe);
-    bool fetch_youtube_videos(Run& run, const Site& site, const YoutubeAtomRecipe& recipe,
-                              const std::vector<std::string>& ids, int& batches, YoutubeVideoBatch& batch);
-    bool emit_youtube_video(Run& run, const Site& site, const YoutubeAtomRecipe& recipe,
-                            const YoutubeVideoBatch& batch, EventRecord& item, const std::optional<SeenItem>& known);
+    std::optional<json::Value> video_channel_info(Run& run, const Site& site, const VideoChannelRecipe& recipe);
+    bool fetch_channel_videos(Run& run, const Site& site, const VideoChannelRecipe& recipe,
+                              const std::vector<std::string>& ids, int& batches, ChannelVideoBatch& batch);
+    bool emit_channel_video(Run& run, const Site& site, const VideoChannelRecipe& recipe,
+                            const ChannelVideoBatch& batch, EventRecord& item, const std::optional<SeenItem>& known);
 };
 
 std::string message_page_revision(const Spec&);

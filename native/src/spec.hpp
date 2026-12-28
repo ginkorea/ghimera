@@ -2,6 +2,7 @@
 // ghimera.watch/2, the superset: /1 plus [sites.conversation] and a site's terms_decision.
 #pragma once
 #include "owner_post_config.hpp"
+#include "video_config.hpp"
 #include <map>
 #include <optional>
 #include <string>
@@ -45,38 +46,6 @@ struct RecordsMapping {
 struct RankedChartMapping {
     std::string kind, name, rows, rank, headline, platform, heat, date;
     int min_rows = 1;
-};
-
-struct ApiRecipe {
-    std::string cursor_path, cursor_parameter, cursor_error_path;
-    std::string credential_env, credential_header, credential_prefix;
-    std::string quota_scope, quota_timezone = "UTC", quota_error_path;
-    std::vector<std::string> quota_errors, cursor_errors;
-    int daily_units = 0, request_units = 1, reserve_units = 0;
-    std::string pagination = "cursor", children_path;
-    int max_children = 1000, max_stale_pages = 0;
-    bool public_cursor = false;
-    bool operator==(const ApiRecipe&) const = default;
-};
-
-struct YoutubeCommentsRecipe {
-    std::string threads_url, replies_url, terms_decision;
-    ApiRecipe api;
-    std::vector<int> offsets_seconds;
-    int pages_per_visit, reply_pages_per_visit, videos_per_run, backfill_seconds, items_per_run;
-    bool priority = false;
-};
-
-struct YoutubeAtomRecipe {
-    std::string channel_id, canonical_origin;
-    std::optional<YoutubeCommentsRecipe> comments;
-    struct VideoRecipe {
-        std::string videos_url, channels_url, terms_decision;
-        ApiRecipe api;
-        int channel_cache_seconds = 86400, batches_per_run = 4;
-        bool operator==(const VideoRecipe&) const = default;
-    };
-    std::optional<VideoRecipe> enrichment;
 };
 
 struct JetstreamRecipe {
@@ -123,7 +92,7 @@ struct Seed {
     std::optional<RecordsMapping> records;
     std::optional<RankedChartMapping> ranked_chart;
     std::optional<ApiRecipe> api;
-    std::optional<YoutubeAtomRecipe> youtube_atom;
+    std::optional<VideoChannelRecipe> video_channel;
     std::optional<JetstreamRecipe> jetstream;
     std::optional<TelegramRecipe> telegram;
     std::vector<ApiLinks> links;  // json

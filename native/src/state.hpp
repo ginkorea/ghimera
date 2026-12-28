@@ -99,7 +99,7 @@ struct PendingDelivery {
     std::string publication_pin;
 };
 
-struct YoutubeVideoWork {
+struct ChannelVideoWork {
     double due;
     bool enriched;
 };
@@ -262,23 +262,23 @@ public:
                                   const PublisherSitemap& map, const std::vector<std::string>& children,
                                   const std::vector<PublisherLead>& articles);
 
-    void queue_youtube_visit(const std::string& scope, const std::string& video, double due, const std::string& payload);
-    std::vector<std::pair<double, std::string>> due_youtube_visits(const std::string& scope, double now, int limit);
-    std::string youtube_visit(const std::string& scope, const std::string& video);
-    struct YoutubeVisit {
+    void queue_video_visit(const std::string& scope, const std::string& video, double due, const std::string& payload);
+    std::vector<std::pair<double, std::string>> due_video_visits(const std::string& scope, double now, int limit);
+    std::string video_visit(const std::string& scope, const std::string& video);
+    struct VideoVisit {
         std::string video, payload;
         double due;
     };
-    std::vector<YoutubeVisit> youtube_visits(const std::string& scope);
-    void save_youtube_visit(const std::string& scope, const std::string& video, double due, const std::string& payload);
+    std::vector<VideoVisit> video_visits(const std::string& scope);
+    void save_video_visit(const std::string& scope, const std::string& video, double due, const std::string& payload);
 
-    YoutubeVideoWork queue_youtube_video(const std::string& scope, const std::string& video,
+    ChannelVideoWork queue_channel_video(const std::string& scope, const std::string& video,
                                          const std::string& signature, double due);
-    std::optional<YoutubeVideoWork> youtube_video(const std::string& scope, const std::string& video);
-    void import_youtube_video(const std::string& scope, const std::string& video, double due, bool enriched);
-    bool has_youtube_work(const std::string& video_scope, const std::string& comment_scope);
-    std::vector<std::string> due_youtube_videos(const std::string& scope, double now, int limit);
-    void finish_youtube_video(const std::string& scope, const std::string& video, bool enriched);
+    std::optional<ChannelVideoWork> channel_video(const std::string& scope, const std::string& video);
+    void import_channel_video(const std::string& scope, const std::string& video, double due, bool enriched);
+    bool has_video_work(const std::string& video_scope, const std::string& comment_scope);
+    std::vector<std::string> due_channel_videos(const std::string& scope, double now, int limit);
+    void finish_channel_video(const std::string& scope, const std::string& video, bool enriched);
 
     void transaction(const std::function<void()>& operation, bool commit = true);
     // Only for local updates safe to run on a peer thread. No callbacks to

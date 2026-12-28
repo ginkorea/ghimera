@@ -13,7 +13,7 @@
 #include "state.hpp"
 #include "telegram.hpp"
 #include "util.hpp"
-#include "youtube_import.hpp"
+#include "video_import.hpp"
 
 namespace ghn {
 namespace {
@@ -49,8 +49,8 @@ Value video_channel(const Options& args) {
     if (inputs.size() == 4 && comments.empty()) throw std::invalid_argument("empty video comment state file");
     Access state(args);
     const auto now = now_seconds();
-    if (!args.exporting) return import_youtube_state(spec, args.writer, videos, comments, quota, state.target(), now);
-    auto packet = export_youtube_state(spec, args.writer, videos, comments, quota, *state.db, now);
+    if (!args.exporting) return import_video_state(spec, args.writer, videos, comments, quota, state.target(), now);
+    auto packet = export_video_state(spec, args.writer, videos, comments, quota, *state.db, now);
     if (::mkdir(args.output.c_str(), 0700) != 0) throw std::runtime_error("cannot create new video rollback directory");
     auto files = Value::object();
     auto write = [&](const std::string& suffix, const Value& value) {

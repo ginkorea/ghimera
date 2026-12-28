@@ -1,3 +1,4 @@
+#include "compat/video.hpp"
 #include "compat/boards.hpp"
 #include "sink.hpp"
 #include "compat/records.hpp"
@@ -408,7 +409,7 @@ json::Value FeedSink::put_batch(const std::string& source, const std::vector<jso
 
 std::string FeedSink::destination(bool comments) const {
     json::Array parts{store_.identity(), config_.prefix, config_.collector};
-    if (comments) parts.emplace_back("youtube-comments");
+    if (comments) parts.emplace_back(compat::video::comment_read);
     if (!config_.stream_watch.empty()) parts.emplace_back(bluesky_shard_counter(config_.stream_watch));
     if (!config_.outbox_shard.empty()) parts.emplace_back(config_.outbox_shard);
     return sha256_hex(json::dump(parts));
@@ -417,7 +418,7 @@ std::string FeedSink::destination(bool comments) const {
 std::string FeedSink::quota_counter(bool comments) const {
     if (!config_.stream_watch.empty()) return bluesky_shard_counter(config_.stream_watch);
     const auto& base = config_.quota_scope.empty() ? config_.collector : config_.quota_scope;
-    return comments ? base + kYoutubeCommentQuotaSuffix : base;
+    return comments ? base + kVideoCommentQuotaSuffix : base;
 }
 
 void FeedSink::stage(const std::string& source, const json::Value& first, const json::Array& rest, const RawBody& raw) {
@@ -429,7 +430,7 @@ void FeedSink::stage(const std::string& source, const json::Value& first, const 
         size_t count = 0;
         bool protected_origin = false;
     } items, comments;
-    const bool split = record_contract(source).extension == RecordExtension::channel_feed && config_.youtube_comment_daily_cap.has_value();
+    const bool split = record_contract(source).extension == RecordExtension::channel_feed && config_.video_comment_daily_cap.has_value();
     auto add = [&](const json::Value& item) {
         check(source, item, items.count + comments.count);
         if (!admits(item)) return;
@@ -460,13 +461,13 @@ void FeedSink::stage(const std::string& source, const json::Value& first, const 
 
 bool FeedSink::pending(const std::string& source) {
     return state_.has_pending_delivery(destination(), source) ||
-           (record_contract(source).extension == RecordExtension::channel_feed && config_.youtube_comment_daily_cap &&
+           (record_contract(source).extension == RecordExtension::channel_feed && config_.video_comment_daily_cap &&
             state_.has_pending_delivery(destination(true), source));
 }
 
 int FeedSink::comment_delivery_room(double now) const {
-    if (!config_.youtube_comment_daily_cap) return config_.daily_cap;
-    return queue_room(compat::records::video, *config_.youtube_comment_daily_cap, now, true);
+    if (!config_.video_comment_daily_cap) return config_.daily_cap;
+    return queue_room(compat::records::video, *config_.video_comment_daily_cap, now, true);
 }
 
 int FeedSink::delivery_room(const std::string& source, double now) const {
@@ -480,7 +481,7 @@ int FeedSink::queue_room(const std::string& source, int cap, double now, bool co
 }
 
 json::Value FeedSink::drain_one(const std::string& source, double now, const json::Value* acquisition) {
-    const bool split = record_contract(source).extension == RecordExtension::channel_feed && config_.youtube_comment_daily_cap.has_value();
+    const bool split = record_contract(source).extension == RecordExtension::channel_feed && config_.video_comment_daily_cap.has_value();
     if (split && !partitioned_comments_) {
         state_.partition_comment_rows(destination(), destination(true));
         partitioned_comments_ = true;
@@ -510,7 +511,7 @@ json::Value FeedSink::drain_queue(const std::string& source, double now, bool co
     const bool retry = pending.front().count > 0;
     const double attempt_at = retry ? pending.front().attempt_at : now;
     const auto day = utc_day(attempt_at);
-    const int cap = comments ? *config_.youtube_comment_daily_cap : config_.daily_cap;
+    const int cap = comments ? *config_.video_comment_daily_cap : config_.daily_cap;
     const auto& pin = pending.front().publication_pin;
     const bool shared_queue = config_.shared_standing_queue || !pin.empty();
     int room = retry ? 0 : std::min(config_.batch_max_items,
@@ -573,7 +574,7 @@ json::Value FeedSink::drain_queue(const std::string& source, double now, bool co
     const int duplicates = sent - static_cast<int>(batch.size());
     int legacy_comments = 0;
     const delivery::Progress progress(source, config_, batch, day);
-    if (!comments && record_contract(source).extension == RecordExtension::channel_feed && config_.youtube_comment_daily_cap)
+    if (!comments && record_contract(source).extension == RecordExtension::channel_feed && config_.video_comment_daily_cap)
         legacy_comments = static_cast<int>(std::count_if(batch.begin(), batch.end(), [](const json::Value& item) {
             return item.str("collected_via") == "comments";
         }));
@@ -700,7 +701,7 @@ json::Value FeedSink::write_batch(const std::string& source, std::vector<json::V
         if (outbox || seen.insert(delivery_identity(items[i])).second) unique.push_back(i);
         else ++duplicates;
     }
-    const int cap = comments ? *config_.youtube_comment_daily_cap : config_.daily_cap;
+    const int cap = comments ? *config_.video_comment_daily_cap : config_.daily_cap;
     int used = state_.written_on(source, quota_counter(comments), day);
     int room = std::max(0, cap - used);
     size_t keep = outbox ? unique.size() : std::min<size_t>(static_cast<size_t>(room), unique.size());
@@ -762,7 +763,7 @@ json::Value FeedSink::write_batch(const std::string& source, std::vector<json::V
     receipt.set("capped", static_cast<long long>(unique.size() - keep));
     receipt.set("written_today", used + static_cast<int>(keep));
     receipt.set("daily_cap", cap);
-    if (comments) receipt.set("stream", "youtube_comments");
+    if (comments) receipt.set("stream", compat::video::comments);
     receipt.set("spilled", static_cast<long long>(spilled));
     receipt.set("raw_objects", static_cast<long long>(raw_keys.size()));
     receipt.set("at", utc_iso(now));

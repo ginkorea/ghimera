@@ -1,6 +1,7 @@
 // ghimera.external-item/2 (docs/EXTERNAL-ITEM-2.md): /1 plus the watch, event, grounding,
 // conversation and context blocks. One line = one JSON object, schema first, nulls left out.
 #pragma once
+#include "compat/video.hpp"
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -12,7 +13,7 @@ namespace ghn {
 std::string item_schema();      // "ghimera.external-item/2"
 extern const char* const kCollector;       // "ghimera-native"
 extern const char* const kVersion;         // the core's version
-inline constexpr auto kYoutubeCommentQuotaSuffix = ":youtube-comments";
+inline constexpr auto kVideoCommentQuotaSuffix = compat::video::quota_suffix;
 extern const std::vector<std::string> kItemFields;  // wire order
 
 class ItemRefused : public std::runtime_error {

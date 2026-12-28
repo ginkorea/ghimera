@@ -2686,6 +2686,14 @@ robots = "api_terms"
                 assert subsequent["feed"]["written"] == 1 and all(h["host"] != "api.example.test" for h in subsequent["hosts"]), subsequent
                 assert subsequent["sites"]["channel"]["youtube_comment_delivery_deferred"] == 1
                 assert {row["item_id"] for row in items(root / "cap-out")} == {"top", "video-a", "video-b"}
+            generic_cap = list(capped_command)
+            generic_cap[generic_cap.index("--youtube-comment-daily-cap")] = "--video-comment-daily-cap"
+            with service(generic_cap, sock):
+                limits = request(sock, "capabilities")
+                assert limits["video_comment_daily_cap"] == limits["youtube_comment_daily_cap"] == 1
+                unchanged = poll(capped, "generic-comment-cap")
+                assert unchanged["feed"]["written"] == 0, unchanged
+                assert all(h["host"] != "api.example.test" for h in unchanged["hosts"]), unchanged
 
 
 def test_youtube_video_enrichment(binary):

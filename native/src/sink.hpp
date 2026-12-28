@@ -90,7 +90,7 @@ struct SinkConfig {
     std::string stream_watch;
     std::string outbox_shard;  // queue partition when a collection shares a delivery allowance
     int daily_cap = 20000;           // items per UTC day per (source, collector)
-    std::optional<int> youtube_comment_daily_cap;
+    std::optional<int> video_comment_daily_cap;
     int batch_max_items = 2000;
     std::string person_ruling;         // what the operator decided on sources that hold posts by private persons
     bool raw_store = false;          // keep original bytes, create-only, by digest

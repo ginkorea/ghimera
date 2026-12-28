@@ -1,3 +1,4 @@
+#include "compat/video.hpp"
 #include "comments.hpp"
 
 #include <algorithm>
@@ -5,35 +6,38 @@
 
 #include "api.hpp"
 #include "record_shapes.hpp"
-#include "youtube.hpp"
+#include "video_channel.hpp"
 #include "run_context.hpp"
 
 namespace ghn {
 
 void Comments::finish(Run& run) {
     for (const auto& site : run.spec.sites) {
-        if (std::none_of(site.seeds.begin(), site.seeds.end(), [](const Seed& s) { return s.youtube_atom.has_value(); }))
+        if (std::none_of(site.seeds.begin(), site.seeds.end(),
+                         [](const Seed& s) { return s.video_channel.has_value(); }))
             continue;
-        emit_youtube_comments(run);
+        emit_video_comments(run);
         if (engine_.options_.on_items) engine_.flush(run);
         break;
     }
 }
 
-void Comments::schedule_youtube_comments(Run& run, const Site& site, const YoutubeAtomRecipe& recipe,
+void Comments::schedule_video_comments(Run& run, const Site& site, const VideoChannelRecipe& recipe,
                                        const EventRecord& item, bool known) {
     if (!recipe.comments) return;
-    auto visit = youtube_comment_schedule(*recipe.comments, item, engine_.pacer_.now(), known, !engine_.options_.page_namespace.empty());
+    auto visit = video_comment_schedule(*recipe.comments, item, engine_.pacer_.now(), known,
+                                        !engine_.options_.page_namespace.empty());
     if (visit.is_null()) return;
-    const auto scope = youtube_channel_scope(run.spec, site, recipe);
-    engine_.state_.queue_youtube_visit(scope, item.item_id, visit.find("times")->as_array().front().as_number(), json::dump(visit));
+    const auto scope = video_comment_scope(run.spec, site, recipe);
+    engine_.state_.queue_video_visit(scope, item.item_id, visit.find("times")->as_array().front().as_number(),
+                                     json::dump(visit));
 }
 
-void Comments::emit_youtube_comments(Run& run) {
+void Comments::emit_video_comments(Run& run) {
     if ((engine_.options_.cancelled && engine_.options_.cancelled())) return;
     struct Route {
         const Site& site;
-        const YoutubeAtomRecipe& recipe;
+        const VideoChannelRecipe& recipe;
         std::string scope;
         int emitted = 0;
         bool deferred = false;
@@ -48,12 +52,13 @@ void Comments::emit_youtube_comments(Run& run) {
     const double now = engine_.pacer_.now();
     for (const auto& site : run.spec.sites) {
         for (const auto& seed : site.seeds) {
-            if (!seed.youtube_atom || !seed.youtube_atom->comments) continue;
-            const auto& recipe = *seed.youtube_atom;
-            auto scope = youtube_channel_scope(run.spec, site, recipe);
-            auto ready = engine_.state_.due_youtube_visits(scope, now, recipe.comments->videos_per_run);
+            if (!seed.video_channel || !seed.video_channel->comments) continue;
+            const auto& recipe = *seed.video_channel;
+            auto scope = video_comment_scope(run.spec, site, recipe);
+            auto ready = engine_.state_.due_video_visits(scope, now, recipe.comments->videos_per_run);
             if (ready.empty()) continue;
-            for (auto& [due, video] : ready) visits.push_back({routes.size(), due, std::move(video)});
+            for (auto& [due, video] : ready)
+                visits.push_back({routes.size(), due, std::move(video)});
             routes.push_back({site, recipe, std::move(scope)});
         }
     }
@@ -71,24 +76,27 @@ void Comments::emit_youtube_comments(Run& run) {
         const auto& plan = *route.recipe.comments;
         if (route.deferred || route.emitted >= plan.items_per_run) continue;
         const int remaining = std::min(plan.items_per_run - route.emitted, delivery_room);
-        if (!remaining) { run.count(route.site, "youtube_comment_delivery_deferred"); break; }
+        if (!remaining) {
+            run.count(route.site, compat::video::comment_delivery_deferred);
+            break;
+        }
         const auto before = route.emitted;
         try {
-            route.deferred = !visit_youtube_comments(run, route.site, route.recipe, route.scope, visit.video,
-                                                     route.emitted, route.emitted + remaining);
+            route.deferred = !visit_video_comments(run, route.site, route.recipe, route.scope, visit.video,
+                                                   route.emitted, route.emitted + remaining);
         } catch (const std::exception& e) {
-            run.refuse(plan.threads_url, "youtube_comments_failed", e.what());
+            run.refuse(plan.threads_url, compat::video::comments_failed, e.what());
             route.deferred = true;
         }
         delivery_room -= route.emitted - before;
     }
 }
 
-bool Comments::visit_youtube_comments(Run& run, const Site& site, const YoutubeAtomRecipe& recipe,
+bool Comments::visit_video_comments(Run& run, const Site& site, const VideoChannelRecipe& recipe,
                                     const std::string& scope, const std::string& video, int& emitted, int limit) {
     const auto& plan = *recipe.comments;
     const auto& spec = run.spec;
-    auto visit = json::parse(engine_.state_.youtube_visit(scope, video));
+    auto visit = json::parse(engine_.state_.video_visit(scope, video));
     auto& schedule = visit.find("times")->as_array();
     auto& progress = *visit.find("progress");
     if (progress.str("recipe") != spec.digest) {
@@ -96,11 +104,12 @@ bool Comments::visit_youtube_comments(Run& run, const Site& site, const YoutubeA
         progress.set("recipe", spec.digest);
         progress.set("parents", json::Value::array());
     }
-    auto save = [&](double due) { engine_.state_.save_youtube_visit(scope, video, due, json::dump(visit)); };
+    auto save = [&](double due) { engine_.state_.save_video_visit(scope, video, due, json::dump(visit)); };
     bool finished = false, closed = false;
     while (emitted < limit && !(engine_.options_.cancelled && engine_.options_.cancelled())) {
         // Extra pages of replies belong to the current thread page and precede the next one.
-        const bool replies = progress.find("parents")->size() && progress.integer("reply_pages") < plan.reply_pages_per_visit;
+        const bool replies =
+            progress.find("parents")->size() && progress.integer("reply_pages") < plan.reply_pages_per_visit;
         if (!replies && progress.integer("thread_pages") > 0 &&
             (progress.str("thread_cursor").empty() || progress.integer("thread_pages") >= plan.pages_per_visit)) {
             finished = true;
@@ -127,17 +136,22 @@ bool Comments::visit_youtube_comments(Run& run, const Site& site, const YoutubeA
             response.body = progress.str("body");
         } else {
             const auto credential = api_credential(plan.api);
-            if (!credential) { run.refuse(endpoint.url, "api_credential_unavailable"); return false; }
+            if (!credential) {
+                run.refuse(endpoint.url, "api_credential_unavailable");
+                return false;
+            }
             auto query = endpoint;
-            query.url += replies ? "?part=snippet&parentId=" + parent : "?part=snippet%2Creplies&videoId=" + video + "&order=time";
+            query.url += replies ? "?part=snippet&parentId=" + parent
+                                 : "?part=snippet%2Creplies&videoId=" + video + "&order=time";
             query.url += "&maxResults=100&textFormat=plainText";
-            if (!engine_.paced(run, site, api_url(query, cursor), credential->headers, response,
-                       nullptr, got.gate, true, nullptr, nullptr, 0, &endpoint)) return false;
+            if (!engine_.paced(run, site, api_url(query, cursor), credential->headers, response, nullptr, got.gate,
+                               true, nullptr, nullptr, 0, &endpoint))
+                return false;
             if (!cursor.empty() && api_cursor_expired(plan.api, response.status, response.body)) {
                 progress.erase(cursor_field);
                 if (!replies) progress.set(pages_field, 0);
                 save(engine_.pacer_.now() + 60);
-                run.refuse(endpoint.url, "api_cursor_reset", "the provider expired a YouTube comment cursor");
+                run.refuse(endpoint.url, "api_cursor_reset", "the provider expired a video comment cursor");
                 return true;
             }
             if (response.status != 200 || response.truncated) {
@@ -147,10 +161,12 @@ bool Comments::visit_youtube_comments(Run& run, const Site& site, const YoutubeA
                         const auto document = json::parse(response.body);
                         for (const auto* reason : record_fields(document, "error.errors[].reason", false))
                             if (reason->is_string() && reason->as_string() == "commentsDisabled") missing = true;
-                    } catch (const std::exception&) {}
+                    } catch (const std::exception&) {
+                    }
                 }
-                run.refuse(endpoint.url, missing ? "youtube_comments_unavailable" : "api_page_unavailable",
-                           response.truncated ? "response exceeded the byte limit" : "HTTP " + std::to_string(response.status));
+                run.refuse(endpoint.url, missing ? compat::video::comments_unavailable : "api_page_unavailable",
+                           response.truncated ? "response exceeded the byte limit"
+                                              : "HTTP " + std::to_string(response.status));
                 if (missing && replies) {
                     auto& parents = progress.find("parents")->as_array();
                     parents.erase(parents.begin());
@@ -159,12 +175,16 @@ bool Comments::visit_youtube_comments(Run& run, const Site& site, const YoutubeA
                     save(schedule.front().as_number());
                     continue;
                 }
-                if (missing) { finished = closed = true; break; }
+                if (missing) {
+                    finished = closed = true;
+                    break;
+                }
                 save(engine_.pacer_.now() + 900);
                 return true;
             }
-            if (response.body.find(credential->secret) != std::string::npos || utf8_sanitize(response.body) != response.body) {
-                run.refuse(endpoint.url, "api_response_refused", "YouTube comment response cannot be retained");
+            if (response.body.find(credential->secret) != std::string::npos ||
+                utf8_sanitize(response.body) != response.body) {
+                run.refuse(endpoint.url, "api_response_refused", "video comment response cannot be retained");
                 save(engine_.pacer_.now() + 900);
                 return true;
             }
@@ -172,10 +192,11 @@ bool Comments::visit_youtube_comments(Run& run, const Site& site, const YoutubeA
         response.url = response.final_url = endpoint.url;
         response.headers.clear();
         response.headers["content-type"] = "application/json";
-        YoutubeCommentPage page;
-        try { page = youtube_comment_page(json::parse(response.body), recipe, video, visit.str("channel_name"), parent); }
-        catch (const std::exception&) {
-            run.refuse(endpoint.url, "api_page_unreadable", "YouTube comment response has an invalid shape");
+        VideoCommentPage page;
+        try {
+            page = video_comment_page(json::parse(response.body), recipe, video, visit.str("channel_name"), parent);
+        } catch (const std::exception&) {
+            run.refuse(endpoint.url, "api_page_unreadable", "video comment response has an invalid shape");
             save(engine_.pacer_.now() + 900);
             return true;
         }
@@ -191,9 +212,10 @@ bool Comments::visit_youtube_comments(Run& run, const Site& site, const YoutubeA
         offset = batch.consume(offset, page.items.size(), Batch::Limit::stop, [&](size_t row) {
             auto& item = page.items[row];
             item.fetched_at = progress.find("fetched_at")->as_number();
-            const auto key = "youtube_comment:" + item.item_id;
-            Extracted extracted{"", item.published, "", std::move(item.body), "und", "undetermined",
-                                std::move(item.links), {}, "youtube_comments"};
+            const auto key = compat::video::comment_key + item.item_id;
+            Extracted extracted{
+                "", item.published,         "", std::move(item.body), "und", "undetermined", std::move(item.links),
+                {}, compat::video::comments};
             batch.keep(key, engine_.state_.item(spec.watch_id, key), true, item.url, std::move(extracted), item);
             return true;
         });
@@ -201,7 +223,7 @@ bool Comments::visit_youtube_comments(Run& run, const Site& site, const YoutubeA
         if (offset < page.items.size()) {
             progress.set("row", offset);
             save(schedule.front().as_number());
-            run.count(site, "youtube_comments_pending", static_cast<int>(page.items.size() - offset));
+            run.count(site, compat::video::comments_pending, static_cast<int>(page.items.size() - offset));
             return false;
         }
         if (page.next == cursor) page.next.clear();
@@ -212,24 +234,27 @@ bool Comments::visit_youtube_comments(Run& run, const Site& site, const YoutubeA
             if (page.next.empty()) parents.erase(parents.begin());
         } else {
             parents.clear();
-            for (const auto& id : page.incomplete_parents) parents.emplace_back(id);
+            for (const auto& id : page.incomplete_parents)
+                parents.emplace_back(id);
         }
         progress.erase("body");
         progress.erase("fetched_at");
         progress.erase("row");
         save(schedule.front().as_number());
-        run.count(site, "youtube_comment_pages");
+        run.count(site, compat::video::comment_pages);
     }
     if (finished) {
-        if (closed) schedule.clear();
-        else schedule.erase(schedule.begin());
+        if (closed)
+            schedule.clear();
+        else
+            schedule.erase(schedule.begin());
         progress = json::Value::object();
         if (schedule.empty()) {
-            engine_.state_.save_youtube_visit(scope, video, -1, "{}");
+            engine_.state_.save_video_visit(scope, video, -1, "{}");
         } else {
             save(schedule.front().as_number());
         }
-        run.count(site, "youtube_comment_visits");
+        run.count(site, compat::video::comment_visits);
     }
     return true;
 }

@@ -34,10 +34,10 @@ public:
     void schedule_owner_post_comments(const Run& run, const Site& site, const std::string& article,
                                  const OwnerPostLead& lead, const json::Value& community);
     void emit_owner_post_comments(Run& run, const Site& site);
-    void schedule_youtube_comments(Run& run, const Site& site, const YoutubeAtomRecipe& recipe,
+    void schedule_video_comments(Run& run, const Site& site, const VideoChannelRecipe& recipe,
                                    const EventRecord& item, bool known);
-    void emit_youtube_comments(Run& run);
-    bool visit_youtube_comments(Run& run, const Site& site, const YoutubeAtomRecipe& recipe,
+    void emit_video_comments(Run& run);
+    bool visit_video_comments(Run& run, const Site& site, const VideoChannelRecipe& recipe,
                                 const std::string& scope, const std::string& video, int& emitted, int limit);
 
 private:

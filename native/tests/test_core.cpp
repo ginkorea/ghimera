@@ -130,13 +130,13 @@ TEST(reader_layout_preflight_reads_old_post_and_video_queues_without_changing_th
         auto pending = state.owner_post_leads("space", 4);
         CHECK_EQ(pending.size(), 1u);
         CHECK_EQ(pending.front().first, std::string("key"));
-        CHECK_EQ(state.youtube_visit("space", "video"), std::string(R"({"remaining":2})"));
+        CHECK_EQ(state.video_visit("space", "video"), std::string(R"({"remaining":2})"));
         CHECK_THROWS(state.finish_owner_post_lead("space", "key"));
     }
     CHECK_EQ(read_file(path), before);
     State upgraded(dir);
     CHECK_EQ(upgraded.owner_post_leads("space", 4).size(), 1u);
-    CHECK_EQ(upgraded.youtube_visit("space", "video"), std::string(R"({"remaining":2})"));
+    CHECK_EQ(upgraded.video_visit("space", "video"), std::string(R"({"remaining":2})"));
 }
 
 TEST(state_group_commits_are_bounded_and_isolate_local_refusals) {

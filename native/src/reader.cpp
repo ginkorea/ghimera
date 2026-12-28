@@ -1,3 +1,4 @@
+#include "compat/video.hpp"
 #include "compat/posts.hpp"
 #include "reader.hpp"
 
@@ -36,7 +37,7 @@ constexpr Reader readers[] = {
     {"artifact", artifact, dedicated, make<artifacts::Reader>},
     {"records", rows, dedicated, make<DocumentReader>, ResearchInput::structured},
     {"api", rows, dedicated, make<ApiReader>, ResearchInput::structured},
-    {"youtube_atom", rows, dedicated, make<ProtocolReader<&Visit::video_channel>>},
+    {compat::video::atom, rows, dedicated, make<ProtocolReader<&Visit::video_channel>>},
     {"jetstream", stream, dedicated, make<ProtocolReader<&Visit::stream>>},
     {"telegram", channel, dedicated, make<ProtocolReader<&Visit::channel>>},
     {"owner_post", pages, site, make<ProtocolReader<&Visit::owner_post>>},
@@ -68,7 +69,7 @@ constexpr AbilityRule abilities[] = {
      [](const Site& s) {
          return s.publisher_comments.has_value() || (s.owner_post && s.owner_post->comments) ||
              std::any_of(s.seeds.begin(), s.seeds.end(), [](const Seed& seed) {
-                 return seed.youtube_atom && seed.youtube_atom->comments;
+                 return seed.video_channel && seed.video_channel->comments;
              });
      }, "configure a comment mapping for the reader"},
 };
@@ -171,9 +172,9 @@ void Visit::stream(const Seed& seed) { SourceReaders(runner_).emit_jetstream(run
 void Visit::channel(const Seed& seed) { SourceReaders(runner_).emit_telegram(run_, site, seed); }
 void Visit::video_channel(const Seed& seed) {
     int emitted = 0;
-    int batches = seed.youtube_atom->enrichment ? seed.youtube_atom->enrichment->batches_per_run : 0;
-    if (batches) SourceReaders(runner_).emit_youtube_backlog(run_, site, *seed.youtube_atom, emitted, batches);
-    if (emitted < site.max_items_per_run) SourceReaders(runner_).emit_youtube_atom(run_, site, seed, emitted, batches);
+    int batches = seed.video_channel->enrichment ? seed.video_channel->enrichment->batches_per_run : 0;
+    if (batches) SourceReaders(runner_).emit_channel_backlog(run_, site, *seed.video_channel, emitted, batches);
+    if (emitted < site.max_items_per_run) SourceReaders(runner_).emit_channel_feed(run_, site, seed, emitted, batches);
 }
 
 }  // namespace ghn

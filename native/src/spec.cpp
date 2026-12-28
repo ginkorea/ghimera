@@ -57,11 +57,6 @@ json::Value node_to_json(const toml::node& n) {
     return json::Value("");  // times: no spec field takes one; the field check refuses it
 }
 
-const Regex& id_pattern() {
-    static const Regex re("\\A[A-Za-z0-9][A-Za-z0-9._-]*\\Z");
-    return re;
-}
-
 void check_template(const std::string& value, const std::string& where, bool dotted) {
     // {name} placeholders over top-level fields; {{ and }} are literal braces.
     static const Regex name("\\A[^\\W\\d]\\w*\\Z");
@@ -155,138 +150,6 @@ RecordsMapping read_records(const json::Value& raw, const std::string& where, js
     m.finish();
     out = m.out();
     return r;
-}
-
-ApiRecipe read_api(const json::Value& raw, const std::string& where, const std::string& url, json::Value& out, bool mapped = false) {
-    Model m(raw, where);
-    ApiRecipe a;
-    a.cursor_path = m.str("cursor_path", "");
-    a.cursor_parameter = m.str("cursor_parameter", "");
-    a.cursor_error_path = m.str("cursor_error_path", "");
-    a.cursor_errors = m.strs("cursor_errors");
-    a.credential_env = m.str("credential_env", "");
-    a.credential_header = m.str("credential_header", "");
-    a.credential_prefix = m.str("credential_prefix", "");
-    a.quota_scope = m.str("quota_scope", "");
-    a.quota_timezone = m.str("quota_timezone", "UTC");
-    a.daily_units = static_cast<int>(m.integer("daily_units", 0, 0, 1000000000));
-    a.request_units = static_cast<int>(m.integer("request_units", 1, 1, 1000000));
-    a.reserve_units = static_cast<int>(m.integer("reserve_units", 0, 0, 1000000000));
-    a.quota_error_path = m.str("quota_error_path", "");
-    a.quota_errors = m.strs("quota_errors");
-    static const Regex name("\\A[A-Za-z_][A-Za-z0-9_]{0,95}\\z");
-    static const Regex header("\\A(?:authorization|x-[a-z0-9-]{1,60})\\z");
-    static const Regex path("\\A[A-Za-z_][A-Za-z0-9_]*(?:[.][A-Za-z_][A-Za-z0-9_]*)*\\z");
-    static const Regex list_path("\\A[A-Za-z_][A-Za-z0-9_]*(?:\\[\\])?(?:[.][A-Za-z_][A-Za-z0-9_]*(?:\\[\\])?)*\\z");
-    if (mapped) {
-        if (m.get("pagination")) {
-            a.pagination = m.literal("pagination", "cursor", {"cursor", "page", "offset", "next"});
-            if (a.cursor_path.empty()) refuse(where + ".pagination", "requires cursor_path and cursor_parameter");
-        }
-        if (m.get("max_stale_pages"))
-            a.max_stale_pages = static_cast<int>(m.integer("max_stale_pages", 2, 1, 100));
-        if (m.get("children_path")) {
-            a.children_path = m.str("children_path", "", true);
-            if (!path.search(a.children_path)) refuse(where + ".children_path", "expected a dotted array path");
-            a.max_children = static_cast<int>(m.integer("max_children", 1000, 1, 10000));
-        }
-        if (m.get("public_cursor")) {
-            a.public_cursor = m.boolean("public_cursor", false);
-            if (a.public_cursor && (a.cursor_path.empty() || !a.credential_env.empty() || !a.quota_scope.empty()))
-                refuse(where + ".public_cursor", "requires an uncredentialed, unmetered paginated endpoint");
-        }
-    }
-    const auto endpoint = url_split(url);
-    if (url.size() > 4096 || public_http_host(url).empty() || endpoint.has_fragment || endpoint.scheme != "https")
-        refuse(where, "API seeds require a credential-free HTTPS URL");
-    if (a.cursor_path.empty() != a.cursor_parameter.empty() ||
-        (!a.cursor_path.empty() && (!path.search(a.cursor_path) || !name.search(a.cursor_parameter))))
-        refuse(where, "cursor_path and cursor_parameter are a pair of field names");
-    if (a.cursor_error_path.empty() != a.cursor_errors.empty() ||
-        (!a.cursor_error_path.empty() && (a.cursor_path.empty() || !list_path.search(a.cursor_error_path))))
-        refuse(where, "cursor errors require a configured cursor and a complete error mapping");
-    for (const auto& param : split(endpoint.query, '&'))
-        if (!a.cursor_parameter.empty() && param.substr(0, param.find('=')) == a.cursor_parameter)
-            refuse(where, "omit the cursor parameter from the seed URL");
-    if (a.credential_env.empty() != a.credential_header.empty() ||
-        (!a.credential_env.empty() && (!name.search(a.credential_env) || !header.search(ascii_lower(a.credential_header)))) ||
-        (!a.credential_prefix.empty() && (a.credential_prefix != "Bearer " ||
-                                           ascii_lower(a.credential_header) != "authorization")))
-        refuse(where, "credentials require an environment name and an Authorization or X- header");
-    if (a.quota_scope.empty() != (a.daily_units == 0) || (!a.quota_scope.empty() &&
-        (!id_pattern().search(a.quota_scope) || a.quota_scope.size() > 96 ||
-         static_cast<long long>(a.request_units) + a.reserve_units > a.daily_units)) ||
-        (a.quota_scope.empty() && a.reserve_units) || (a.quota_error_path.empty() != a.quota_errors.empty()) ||
-        (!a.quota_error_path.empty() && (a.quota_scope.empty() || !list_path.search(a.quota_error_path))))
-        refuse(where, "quota requires a scope, units, and a complete error mapping when configured");
-    check_zone(a.quota_timezone, where + ".quota_timezone");
-    m.finish();
-    out = m.out();
-    return a;
-}
-
-void check_youtube_endpoint(const std::string& endpoint, const std::string& where) {
-    const auto url = url_split(endpoint);
-    if (endpoint.size() > 4096 || url.scheme != "https" || url.has_query || url.has_fragment || public_http_host(endpoint).empty())
-        refuse(where, "YouTube API endpoints must be credential-free HTTPS URLs without query parameters");
-}
-
-YoutubeAtomRecipe::VideoRecipe read_youtube_enrichment(const json::Value& raw, const std::string& where, json::Value& out) {
-    Model m(raw, where);
-    YoutubeAtomRecipe::VideoRecipe recipe;
-    recipe.videos_url = m.str("videos_url", "", true);
-    recipe.channels_url = m.str("channels_url", "", true);
-    recipe.terms_decision = m.str("terms_decision", "");
-    check_youtube_endpoint(recipe.videos_url, where + ".videos_url");
-    check_youtube_endpoint(recipe.channels_url, where + ".channels_url");
-    recipe.channel_cache_seconds = m.integer("channel_cache_seconds", 86400, 60, 30 * 86400);
-    recipe.batches_per_run = m.integer("batches_per_run", 4, 1, 100);
-    const auto* api = m.get("api");
-    if (!api) refuse(where, "video enrichment requires API settings");
-    json::Value api_out;
-    recipe.api = read_api(*api, where + ".api", recipe.videos_url, api_out);
-    if (recipe.api.quota_scope.empty() || recipe.api.credential_env.empty() || !recipe.api.cursor_path.empty())
-        refuse(where, "video enrichment requires a quota and header credential and uses ID batches");
-    m.put("api", std::move(api_out));
-    m.finish();
-    out = m.out();
-    return recipe;
-}
-
-YoutubeCommentsRecipe read_youtube_comments(const json::Value& raw, const std::string& where, json::Value& out) {
-    Model m(raw, where);
-    YoutubeCommentsRecipe recipe;
-    recipe.threads_url = m.str("threads_url", "", true);
-    recipe.replies_url = m.str("replies_url", "", true);
-    recipe.terms_decision = m.str("terms_decision", "");
-    check_youtube_endpoint(recipe.threads_url, where + ".threads_url");
-    check_youtube_endpoint(recipe.replies_url, where + ".replies_url");
-    recipe.offsets_seconds = m.ints("offsets_seconds", {3600, 21600, 86400});
-    if (const auto* offsets = raw.find("offsets_seconds"))
-        for (const auto& value : offsets->as_array())
-            if (value.as_int() < 0 || value.as_int() > 30 * 86400)
-                refuse(where, "comment offset is outside the supported range");
-    if (recipe.offsets_seconds.empty() || recipe.offsets_seconds.size() > 32 ||
-        !std::is_sorted(recipe.offsets_seconds.begin(), recipe.offsets_seconds.end()) ||
-        recipe.offsets_seconds.front() < 0 || recipe.offsets_seconds.back() > 30 * 86400)
-        refuse(where, "comment offsets must be ordered and within 30 days");
-    if (m.get("priority")) recipe.priority = m.boolean("priority", false);
-    recipe.pages_per_visit = m.integer("pages_per_visit", recipe.priority ? 20 : 5, 1, 100);
-    recipe.reply_pages_per_visit = m.integer("reply_pages_per_visit", recipe.priority ? 20 : 5, 0, 100);
-    recipe.videos_per_run = m.integer("videos_per_run", 10, 1, 500);
-    recipe.backfill_seconds = m.integer("backfill_seconds", 172800, 0, 30 * 86400);
-    recipe.items_per_run = m.integer("items_per_run", 500, 1, 10000);
-    const auto* api = m.get("api");
-    if (!api) refuse(where, "comment collection requires API settings");
-    json::Value api_out;
-    recipe.api = read_api(*api, where + ".api", recipe.threads_url, api_out);
-    if (recipe.api.quota_scope.empty() || recipe.api.credential_env.empty() ||
-        recipe.api.cursor_path != "nextPageToken" || recipe.api.cursor_parameter != "pageToken")
-        refuse(where, "comments need a quota, header credential and YouTube page token mapping");
-    m.put("api", std::move(api_out));
-    m.finish();
-    out = m.out();
-    return recipe;
 }
 
 void check_host_list(const std::vector<std::string>& hosts, const std::string& where) {
@@ -383,34 +246,7 @@ Seed read_seed(const json::Value& raw, const std::string& where, json::Value& ou
         refuse(where, "records and API seeds require a records mapping");
     if (s.kind == "api" && (!s.api || s.records->format == "csv"))
         refuse(where, "API seeds require API settings and a JSON records mapping");
-    if (const auto* recipe = m.get("youtube_atom")) {
-        if (!v2 || s.kind != "youtube_atom")
-            refuse(where + ".youtube_atom", "requires a ghimera.watch/2 youtube_atom seed");
-        Model atom(*recipe, where + ".youtube_atom");
-        YoutubeAtomRecipe youtube{atom.str("channel_id", "", true), atom.str("canonical_origin", "", true), {}, {}};
-        static const Regex channel("\\A[A-Za-z0-9_-]{1,128}\\z");
-        if (!channel.search(youtube.channel_id)) refuse(where, "invalid YouTube channel ID");
-        const auto endpoint = url_split(s.url);
-        const auto origin = url_split(youtube.canonical_origin);
-        if (endpoint.scheme != "https" || public_http_host(s.url).empty() || endpoint.has_fragment ||
-            origin.scheme != "https" || public_http_host(youtube.canonical_origin).empty() ||
-            (!origin.path.empty() && origin.path != "/") || origin.has_query || origin.has_fragment)
-            refuse(where, "YouTube Atom requires an HTTPS feed URL and canonical origin");
-        if (const auto* comments = atom.get("comments")) {
-            json::Value comment_out;
-            youtube.comments = read_youtube_comments(*comments, atom.where() + ".comments", comment_out);
-            atom.put("comments", std::move(comment_out));
-        }
-        if (const auto* enrichment = atom.get("enrichment")) {
-            json::Value enrichment_out;
-            youtube.enrichment = read_youtube_enrichment(*enrichment, atom.where() + ".enrichment", enrichment_out);
-            atom.put("enrichment", std::move(enrichment_out));
-        }
-        atom.finish();
-        m.put("youtube_atom", atom.out());
-        s.youtube_atom = std::move(youtube);
-    }
-    if (s.kind == "youtube_atom" && !s.youtube_atom) refuse(where, "missing YouTube Atom settings");
+    read_channel_feed(m, s, v2);
     if (const auto* raw_stream = m.get("jetstream")) {
         if (!v2 || s.kind != "jetstream") refuse(where, "Jetstream requires a ghimera.watch/2 jetstream seed");
         Model stream(*raw_stream, where + ".jetstream");
@@ -1011,16 +847,7 @@ Site read_site(const json::Value& raw, const std::string& where, bool v2, bool p
             refuse(w, "Jetstream requires listed endpoint hosts, a stream terms decision and no site cookies");
         if (seed.telegram && (!s.allows(url_host(seed.url)) || s.terms_decision.empty() || !s.cookies.empty()))
             refuse(w, "Telegram requires a listed policy origin, a terms decision and no site cookies");
-        if (seed.youtube_atom && seed.youtube_atom->comments) {
-            const auto& plan = *seed.youtube_atom->comments;
-            if (!s.allows(url_host(plan.threads_url)) || !s.allows(url_host(plan.replies_url)))
-                refuse(w, "YouTube comment endpoint hosts must be listed under sites.hosts");
-        }
-        if (seed.youtube_atom && seed.youtube_atom->enrichment) {
-            const auto& plan = *seed.youtube_atom->enrichment;
-            if (!s.allows(url_host(plan.videos_url)) || !s.allows(url_host(plan.channels_url)))
-                refuse(w, "YouTube enrichment endpoint hosts must be listed under sites.hosts");
-        }
+        check_video_endpoints(s, seed, w);
     }
     if (inline_comments) {
         if (s.conversation || s.thread) refuse(w + ".comments", "does not fit forum. Replies are already collected as posts");
@@ -1164,7 +991,7 @@ Spec spec_from_value(const json::Value& raw, const std::string& path) {
         if (!sites || !sites->is_array() || sites->as_array().empty()) refuse("spec.sites", "names at least one site");
         json::Value arr = json::Value::array();
         std::set<std::string> ids;
-        std::set<std::string> youtube_channels;
+        std::set<std::string> video_channels;
         bool jetstream = false;
         bool telegram = false;
         std::set<std::string> owner_post_kinds;
@@ -1231,11 +1058,11 @@ Spec spec_from_value(const json::Value& raw, const std::string& path) {
                         (sites->size() != 1 || configured.seeds.size() != 1))
                         refuse("spec.sites", "an independent Jetstream daily cap requires a dedicated watch");
                 }
-                if (!seed.youtube_atom) continue;
+                if (!seed.video_channel) continue;
                 if (output.extension != RecordExtension::channel_feed)
-                    refuse("spec.record_source", "YouTube Atom publishes under the youtube source");
-                if (!youtube_channels.insert(seed.youtube_atom->channel_id).second)
-                    refuse("spec.sites", "YouTube Atom channel IDs repeat");
+                    refuse("spec.record_source", "a platform channel feed needs its matching video output contract");
+                if (!video_channels.insert(seed.video_channel->channel_id).second)
+                    refuse("spec.sites", "video channel channel IDs repeat");
             }
             arr.push(site_out);
         }

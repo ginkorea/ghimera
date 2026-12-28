@@ -1,3 +1,4 @@
+#include "compat/video.hpp"
 #include "compat/messages.hpp"
 #include "reader_policy.hpp"
 #include "record_contract.hpp"
@@ -10,7 +11,7 @@
 #include "rx.hpp"
 #include "url.hpp"
 #include "util.hpp"
-#include "youtube.hpp"
+#include "video_channel.hpp"
 
 namespace ghn {
 
@@ -65,15 +66,15 @@ bool item_access_refused(const Site& site, const std::string& url, const Respons
 }
 
 bool matches_legacy_item(const Spec& spec, const Extracted& ex, const EventRecord* event, const SeenItem& known) {
-    const bool matches_youtube = event && spec.output().extension == RecordExtension::channel_feed &&
-        (starts_with(known.content_sha256, "youtube-comment:") || starts_with(known.content_sha256, "youtube-video:")) &&
-        (!event->item_id.empty() && known.content_sha256 == youtube_legacy_fingerprint(*event));
+    const bool matches_channel_video = event && spec.output().extension == RecordExtension::channel_feed &&
+        (starts_with(known.content_sha256, compat::video::legacy_comment) || starts_with(known.content_sha256, compat::video::legacy_video)) &&
+        (!event->item_id.empty() && known.content_sha256 == video_legacy_fingerprint(*event));
     const bool matches_bluesky = event && ex.method == "jetstream" &&
         starts_with(known.content_sha256, "bluesky:") &&
         known.content_sha256 == "bluesky:" + bluesky_writer_digest(*event);
     const bool matches_telegram = event && ex.method == "telegram" &&
         known.content_sha256 == "telegram:" + event->revision;
-    return matches_youtube || matches_bluesky || matches_telegram;
+    return matches_channel_video || matches_bluesky || matches_telegram;
 }
 
 std::string observation_scope(const Spec& spec, const Site& site, const Extracted& ex) {
