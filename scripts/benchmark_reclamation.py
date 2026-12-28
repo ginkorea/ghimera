@@ -176,6 +176,8 @@ def reclaim(bench, config, grant, remote):
         expected = SHARED["original"].format(edition=PLAN["editions"][row["version"] - 1])
         assert gzip.decompress((bench.root / "out" / raw["key"]).read_bytes()).decode() == expected
     assert applied == transferred()
+    assert (applied - preview) == 2 * (preview - initial) == plan["readback_budget_used"]
+    assert plan["readback_budget_used"] <= plan["max_bytes"]
     return dict(
         **before,
         reserved_readback=plan["readback_budget_used"],

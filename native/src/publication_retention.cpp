@@ -109,7 +109,10 @@ json::Value reclaim(const Policy& policy, const std::string& destination, long l
     for (const auto& copy : candidates) {
         const auto ticket = ledger.ticket(copy.delivery);
         require(copy.sequence == through + 1, "sequence_gap");
-        const auto needed = ticket.manifest.transferred() + static_cast<long long>(ticket.wire.size());
+        // Apply rebuilds the review, then rechecks each destination immediately
+        // before unlink. Reserve both passes so the preview fits the same cap.
+        const auto receipt = ticket.wire.size() + ticket.manifest.owner().size();
+        const auto needed = 2 * (ticket.manifest.transferred() + static_cast<long long>(receipt));
         std::string reason;
         if (copy.status == "original")
             reason = "source_evidence";

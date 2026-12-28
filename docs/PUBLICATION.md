@@ -296,7 +296,13 @@ S3 uses one. Unrelated producer installations use their own queues.
 
 Destruction is off by default. Adding `retention` requires review.
 Its default minimum age is 604,800 seconds, maximum 64 entries and
-64 MiB of readback per pass. With writers stopped, preview
+64 MiB of remote object reads per invocation. The preview reserves the
+entire apply cost in `readback_budget_used`. This includes the producer
+record, manifest and each member twice, once to check the reviewed plan
+and again immediately before removal. Preview alone reads one pass.
+Protocol headers and error replies are separate. An entry too large for
+both checks stays local with reason `readback_limit`. Review any increase
+in `retention.max_bytes` before retrying. With writers stopped, preview
 `publish reclaim CONFIG DESTINATION AFTER_SEQUENCE`. For sealed studies
 use `--bindings FILE` as needed for offline replay. Apply the reviewed
 plan by appending `--apply SHA256`. Page through subsequent windows.

@@ -38,6 +38,20 @@ def setup(b):
     return data, args, stream, export, b.root / "out" / obj["name"], stream / obj["key"]
 
 
+def check_budget(b, data, args, stream, export):
+    # Each check includes the owner, manifest and every transferred object.
+    cost = 2 * sum(p.stat().st_size for p in stream.rglob("*") if p.is_file())
+    for limit in (cost - 1, cost):
+        limits = dict(data["retention"], max_bytes=limit)
+        enable(b, dict(data, retention=limits))
+        (plan,) = b.call(*args)
+        assert plan["eligible"] == int(limit == cost) and export.is_file()
+        assert plan["readback_budget_used"] == (cost if limit == cost else 0)
+        if limit < cost:
+            assert plan["entries"][0]["reason"] == "readback_limit"
+    enable(b, data)
+
+
 def check_archive(binary, b, removed):
     with fenced(b) as root:
 
@@ -103,6 +117,7 @@ def trial(binary, injected=None, point=None):
         if point:
             cut(injected, point, *apply)
         else:
+            check_budget(b, data, args, stream, export)
             check_archive(binary, b, False)
             for file in (remote, original, export):
                 saved = file.read_bytes()
