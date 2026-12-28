@@ -91,7 +91,7 @@ def read_batch(stream, path, portable, watches):
     )
 
 
-def receive(root, profile):
+def receive(root, profile, receiver_ms=LOAD["slow_receiver_ms"]):
     portable = profile != "legacy"
     hourly = profile == "hour"
     watches = [w["name"] for w in HOUR["watches"]] if hourly else RULES["standing"]
@@ -112,7 +112,7 @@ def receive(root, profile):
                 time.sleep(0.05)
             for path in paths:
                 arrived = read_batch(stream, path, portable, watches)
-                time.sleep(LOAD["slow_receiver_ms"] / 1000)
+                time.sleep(receiver_ms / 1000)
                 line = json.dumps(arrived).encode() + b"\n"
                 assert output.write(line) == len(line)
                 os.fsync(output.fileno())
@@ -199,4 +199,5 @@ if __name__ == "__main__":
     else:
         assert sys.argv[1] == "receiver"
         assert sys.argv[3] in ("portable", "legacy", "hour")
-        receive(Path(sys.argv[2]), sys.argv[3])
+        delay = int(sys.argv[4]) if len(sys.argv) > 4 else LOAD["slow_receiver_ms"]
+        receive(Path(sys.argv[2]), sys.argv[3], delay)

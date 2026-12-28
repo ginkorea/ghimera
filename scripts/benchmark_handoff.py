@@ -36,6 +36,11 @@ from test_service_command import recipe, research_fixture, toml
 WATCH = PLAN["watch"]
 HISTORY = PLAN["imports"]
 RECEIVER = Path(__file__).with_name("handoff_receiver.py")
+LATENCY = json.loads(
+    (
+        Path(__file__).resolve().parents[1] / "native/tests/fixtures/portable-latency.json"
+    ).read_bytes()
+)
 
 
 class Commands:
@@ -155,11 +160,11 @@ def configure(f, target, portable, workers, watches, hourly, *, limits=LIMITS, w
     return options, shipper
 
 
-def changes(f, start, rate, offered, offers):
+def changes(f, start, rate, offered, offers, delay_ms=0):
     delays = []
     for i in range(offered):
         at = start + i / rate
-        until(at)
+        until(at + delay_ms / 1000)
         for name, (_, body) in pages(i):
             update(f.root / "bodies" / name, body)
         delays.append(1000 * (offers.publish() - at))
@@ -229,8 +234,8 @@ def monitor(f, start, editions, period):
     return dict(distribution(latencies), queue_retries=retries)
 
 
-def resume_target(target, start):
-    until(start + LOAD["outage_seconds"])
+def resume_target(target, start, outage=LOAD["outage_seconds"]):
+    until(start + outage)
     assert not any((target / RULES["prefix"]).iterdir())
     (target / RULES["prefix"]).chmod(0o700)
     return time.monotonic() - start
@@ -296,7 +301,20 @@ def verify_history(folder):
 
 
 def verify(
-    f, target, clock, metrics, admitted, history, editions, period, watches, hourly, keys, offers
+    f,
+    target,
+    clock,
+    metrics,
+    admitted,
+    history,
+    editions,
+    period,
+    watches,
+    hourly,
+    keys,
+    offers,
+    declined,
+    outage,
 ):
     local = collections.Counter()
     jobs = f.root / "state/missions"
@@ -308,7 +326,11 @@ def verify(
     assert len(eligible) == metrics["offered"] * 2
     requested = {job: number for _, number, job in keys}
     assert set(requested) == set(admitted)
+    assert set(requested.values()).isdisjoint(declined)
+    assert len(requested) + len(declined) == metrics["offered"]
     observations = []
+    missed = collections.Counter()
+    outcomes = {}
     assert {p.name for p in jobs.iterdir()} == set(admitted) | {history["id"]}
     for job, name in admitted.items():
         rows = list(records(jobs / job))
@@ -317,7 +339,10 @@ def verify(
             f"https://{name}.test/{p.format(site=name)}" for p in PLAN["paths"]
         }
         for _, (_, url, _, sha, _) in rows:
-            observations.append((requested[job], eligible[url, sha]))
+            expected = requested[job]
+            observed = eligible[url, sha]
+            observations.append((expected, observed))
+            outcomes[expected, url] = observed
         local.update(rows)
     local.update(records(f.root / "out", watches))
     assert sum(local.values()) == len(local) == len(admitted) * 2 + editions
@@ -336,7 +361,7 @@ def verify(
     watch = {name: [None] * (editions // len(watches)) for name in watches}
     backlog = []
     for t, entry in zip(arrivals, receipts, strict=True):
-        assert t >= LOAD["outage_seconds"]
+        assert t >= outage
         for name, url, _title, sha, version in entry["records"]:
             if name in watches:
                 number = version - 1
@@ -351,7 +376,7 @@ def verify(
                 if (url, sha) in seen:
                     continue
                 seen.add((url, sha))
-            if due < LOAD["outage_seconds"]:
+            if due < outage:
                 backlog.append(t)
             assert t >= due
             delays[name].append(1000 * (t - due))
@@ -361,8 +386,25 @@ def verify(
     assert all(None not in times for times in watch.values())
     assert all(timely[p] >= LOAD["min_progress_each"] for p in [*PLAN["publishers"], *watches])
     watch_ontime = sum(timely[name] for name in watches)
+    for key, number in eligible.items():
+        if key in seen:
+            continue
+        if number in declined:
+            missed[declined[number]] += 1
+        else:
+            observed = outcomes[number, key[0]]
+            assert observed != number
+            if observed > number:
+                missed["superseded"] += 1
+            elif offers.started[number] < offers.published[number]:
+                missed["read_previous_before_publication"] += 1
+            else:
+                missed["read_previous_after_publication"] += 1
+    assert missed.total() == len(eligible) - len(seen)
     return dict(
         offer_editions=offers.report(observations),
+        missed_reasons=missed,
+        verified_after_cutoff={k: n - timely[k] for k, n in collected.items()},
         versions_by_cutoff=timely.total() - watch_ontime,
         watch_by_cutoff=watch_ontime,
         eligible_versions=len(eligible),
@@ -374,7 +416,7 @@ def verify(
         history_local=historical,
         lag_ms={k: distribution(v) for k, v in delays.items()},
         publication_lag_ms=distribution(list(itertools.chain.from_iterable(delays.values()))),
-        oldest_cohort_drain_seconds=round(max(backlog) - LOAD["outage_seconds"], 3),
+        oldest_cohort_drain_seconds=round(max(backlog) - outage, 3),
         last_receiver_seconds=round(max(arrivals), 3),
         verified_batches=len(arrivals),
     )
@@ -419,8 +461,14 @@ def measure(
     *,
     wake=False,
     after_publication=False,
+    delayed=False,
+    ready_delay_ms=0,
 ):
     offers = OfferClock(after_publication)
+    outage_seconds = LATENCY["outage_seconds"] if delayed else LOAD["outage_seconds"]
+    receiver_ms = LATENCY["receiver_ms"] if delayed else LOAD["slow_receiver_ms"]
+    delay_ms = LATENCY["publisher_delay_ms"] if delayed else 0
+    declined = {}
     watches = {w["name"]: w for w in (HOUR["watches"] if hourly else [WATCH])}
     period = HOUR["period_seconds"] if hourly else WATCH["interval_seconds"]
     editions = ((seconds + period - 1) // period + int(hourly)) * len(watches)
@@ -432,7 +480,14 @@ def measure(
             configure_research(f, CONCURRENT["hour"]["research"])
         opts, cmd = configure(f, target, portable, workers, watches, hourly, wake=wake)
         (target / RULES["prefix"]).mkdir(mode=0o500)
-        inbox = [sys.executable, RECEIVER, "receiver", target, "hour" if hourly else role]
+        inbox = [
+            sys.executable,
+            RECEIVER,
+            "receiver",
+            target,
+            "hour" if hourly else role,
+            str(receiver_ms),
+        ]
         for i in range(len(f.names)):
             for key, (_, body) in pages(i):
                 update(f.root / "bodies" / key, body)
@@ -445,8 +500,8 @@ def measure(
             ThreadPoolExecutor(1) as pool,
         ):
             start = anchor() if hourly else time.monotonic() + 0.35
-            source = tasks.submit(changes, f, start, rate, seconds * rate, offers)
-            outage = tasks.submit(resume_target, target, start)
+            source = tasks.submit(changes, f, start, rate, seconds * rate, offers, delay_ms)
+            outage = tasks.submit(resume_target, target, start, outage_seconds)
             if hourly:
                 monitors = {
                     name: tasks.submit(scheduled, f, start, editions // len(watches), watch)
@@ -469,6 +524,8 @@ def measure(
                 clock=start,
                 retained_elsewhere=1,
                 on_offer=offers.offer,
+                ready_delay_ms=ready_delay_ms,
+                declined=declined,
             )
             watch_ms = (
                 {k: v.result() for k, v in monitors.items()} if hourly else live_task.result()
@@ -508,6 +565,8 @@ def measure(
             hourly,
             keys,
             offers,
+            declined,
+            outage_seconds,
         )
         repeated = replay(f, opts, keys, target, portable)
         with fenced(f) as bundle:
@@ -526,6 +585,9 @@ def measure(
         return dict(
             binary_sha256=digest(binary),
             role=role,
+            publisher_delay_ms=delay_ms,
+            receiver_ms=receiver_ms,
+            ready_delay_ms=ready_delay_ms,
             wake_on_write=portable and wake,
             reserved_watch_queue=int(portable),
             workers=workers if portable else 1,
@@ -557,6 +619,21 @@ def main():
     profiles = parser.add_mutually_exclusive_group()
     profiles.add_argument("--quick", action="store_true")
     profiles.add_argument("--hour", choices=("pilot", "full"))
+    parser.add_argument(
+        "--delayed",
+        action="store_true",
+        help="vary source availability, receiver speed and outage in a scoped pilot",
+    )
+    parser.add_argument(
+        "--wait-for-source",
+        action="store_true",
+        help="apply the measured independent publication lag to mission eligibility",
+    )
+    parser.add_argument(
+        "--compare-native",
+        action="store_true",
+        help="compare two native publishers under the original overload",
+    )
     parser.add_argument(
         "--after-publication",
         action="store_true",
@@ -591,6 +668,12 @@ def main():
         parser.error("--scoped requires --hour")
     if args.after_publication and not args.scoped:
         parser.error("--after-publication requires --hour and --scoped")
+    if args.delayed and not (args.scoped and args.hour == "pilot"):
+        parser.error("--delayed requires --hour pilot and --scoped")
+    if args.wait_for_source and (not args.delayed or args.after_publication):
+        parser.error("--wait-for-source requires --delayed and independent offers")
+    if args.compare_native and (args.hour or args.only):
+        parser.error("--compare-native requires paired overload trials")
     if args.hour:
         assert args.workers == HOUR["directory_workers"] and args.only != "legacy"
         assert all(HOUR[k] == LOAD[k] for k in ("outage_seconds", "slow_receiver_ms"))
@@ -621,6 +704,8 @@ def main():
             args.scoped,
             wake=args.wake_on_write,
             after_publication=args.after_publication,
+            delayed=args.delayed,
+            ready_delay_ms=LATENCY["independent_ready_delay_ms"] if args.wait_for_source else 0,
         )
         print(
             json.dumps(
@@ -639,6 +724,11 @@ def main():
         assert m["full_rate"] and m["verified"] == duration * rate
         assert not m["client_missed"] and not m["refused"]
         if args.scoped:
+            assert e["watch_by_cutoff"] == len(HOUR["watches"]) * (
+                1 + duration // HOUR["period_seconds"]
+            )
+            assert result["shipper_result"]["publication"]["queues_empty"]
+            assert result["offline_replay"]["keys"] == m["verified"]
             assert (
                 e["short_lived_missed"]
                 == e["repeated_observations"]
@@ -663,7 +753,7 @@ def main():
             assert e["verified_batches"] == expected["admissions"] + expected["watch_versions"]
             assert e["eligible_versions"] == expected["bounded_records"]
         return
-    arms = [(args.prior, False), (args.candidate, True)]
+    arms = [(args.prior, args.compare_native), (args.candidate, True)]
     seconds, rate = (9, 8) if args.quick else (LOAD["seconds"], LOAD["offers_per_second"])
     for pair in range(args.pairs):
         for binary, portable in arms[:: (-1 if pair % 2 else 1)]:
@@ -674,6 +764,8 @@ def main():
             )
             if not args.quick:
                 assert result["evidence"]["eligible_versions"] == LOAD["eligible_versions"]
+            if args.compare_native:
+                result["arm"] = "prior" if binary == args.prior else "candidate"
             print(
                 json.dumps(dict(pair=pair + 1, cpus=cpus, quick=args.quick, **result)), flush=True
             )

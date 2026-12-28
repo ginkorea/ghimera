@@ -81,7 +81,7 @@ def admit(sock, config, number):
         return None, body["error"]
 
 
-def settle(sock, job, scheduled):
+def settle(sock, job, scheduled, *, with_requests=False):
     # A fresh bounded mission has exactly one run. Measure native times even
     # when the single receipt reader falls behind the collection workers.
     route = "collections/" + job
@@ -98,11 +98,14 @@ def settle(sock, job, scheduled):
     request(sock, route + "/actions", dict(action="forget", idempotency_key="forget"), 202)
     start = result["queued_at"]
     assert start <= result["started_at"] <= result["finished_at"]
-    return (
+    times = (
         result["started_at"] - start,
         result["finished_at"] - start,
         time.monotonic() - scheduled,
     )
+    if not with_requests:
+        return times
+    return times, sum(host["requests"] for host in result["receipt"]["hosts"])
 
 
 def verify(binary, state, accepted, *, edits=0):
@@ -185,19 +188,22 @@ def drive(
     clock=None,
     retained_elsewhere=0,
     on_offer=None,
+    ready_delay_ms=0,
+    declined=None,
 ):
+    timing = dict(source_ready_delay_ms=ready_delay_ms) if ready_delay_ms else {}
     configs = [
         request(
             f.sock,
             "configurations",
-            dict(id=name, mode="mission", recipe=name, max_requests=50, max_seconds=60),
+            dict(id=name, mode="mission", recipe=name, max_requests=50, max_seconds=60, **timing),
             201,
         )
         for name in f.names
     ]
     committed, refusals = {}, Counter()
     pending = deque()
-    finished, drift, samples = [], [], []
+    finished, drift, samples, submissions = [], [], [], []
     cpu0, _, written = usage(proc.pid)
     calls, chars = write_calls(proc.pid)
     missed = queued = retained = active = 0
@@ -214,18 +220,23 @@ def drive(
         now = time.monotonic()
         if now >= start + seconds or (now - due) * rate > POLICY["max_client_backlog"]:
             missed += 1
+            if declined is not None:
+                declined[number] = "client_missed"
             continue
         drift.append(1000 * (now - due))
         config = configs[number % len(configs)]
         job, error = admit(f.sock, config, number)
+        submissions.append(1000 * (time.monotonic() - now))
         if error:
             refusals[error] += 1
+            if declined is not None:
+                declined[number] = error
         else:
             assert job not in committed
             committed[job] = config["id"]
             if keys is not None:
                 keys.append((config, number, job))
-            pending.append(pool.submit(settle, f.sock, job, due))
+            pending.append(pool.submit(settle, f.sock, job, due, with_requests=True))
         while pending and pending[0].done():
             finished.append(pending.popleft().result())
         assert len(pending) <= PLAN["retained_jobs"] + 1
@@ -260,9 +271,11 @@ def drive(
     )
     assert active <= LIMITS["max_active"] and queued <= LIMITS["max_queued"]
     assert retained <= PLAN["retained_jobs"] and observed_peak <= LIMITS["max_rss_kib"]
+    timings, requests_per_job = zip(*finished, strict=True)
     queue, completion, release = (
-        distribution([v * 1000 for v in values]) for values in zip(*finished, strict=True)
+        distribution([v * 1000 for v in values]) for values in zip(*timings, strict=True)
     )
+    assert all(len(EXPECTED["paths"]) <= n <= 50 for n in requests_per_job)
     return committed, dict(
         seconds=seconds,
         per_second=rate,
@@ -275,6 +288,9 @@ def drive(
         verified_per_second=round(len(finished) / max(seconds, end - start), 3),
         drain_ms=round(1000 * max(0, end - start - seconds), 3),
         client_lag_ms=distribution(drift),
+        submission_ms=distribution(submissions),
+        bounded_requests=sum(requests_per_job),
+        requests_per_job=Counter(requests_per_job),
         queue_ms=queue,
         completion_ms=completion,
         offer_to_release_ms=release,

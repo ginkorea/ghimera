@@ -1,0 +1,20 @@
+{
+  "schema": "ghimera.portable-latency/1",
+  "inventory": "portable-hour.json#pilot_seconds",
+  "offers": "portable-offers.json",
+  "rates": [6, 2],
+  "publisher_delay_ms": 70,
+  "receiver_ms": 30,
+  "outage_seconds": 11,
+  "independent_ready_delay_ms": 95,
+  "after_publication_ready_delay_ms": 0,
+  "expected": {
+    "changed_request_limits": 0,
+    "additional_requests": 0,
+    "deadline_extension_seconds": 0,
+    "missed_versions": 0,
+    "watch_polls": 3,
+    "watch_versions": 6,
+    "retired_studies": 1
+  }
+}
