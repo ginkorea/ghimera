@@ -336,7 +336,9 @@ Value transfer(const Policy& p, const std::string& source, const std::string& re
     std::sort(scan.plan.begin(), scan.plan.end(),
               [](const Change& a, const Change& b) { return a.batch.name < b.batch.name; });
     Sha256 hash;
-    long long adopting = 0, bytes = 0;
+    long long adopting = 0;
+    auto backlog = ledger.pending(p.limits);
+    applicable &= backlog.deliveries <= p.limits.deliveries && backlog.bytes <= p.limits.bytes;
     for (const auto& change : scan.plan) {
         const auto key = change.adoption ? change.adoption->id() : "archive";
         require(hash.update(sha256_hex(change.batch.name) + change.batch.sha256 + key), "digest_failure");
@@ -345,11 +347,11 @@ Value transfer(const Policy& p, const std::string& source, const std::string& re
             auto m = *change.adoption;
             m.sequence = 9223372036854775807LL;
             m.previous_manifest_sha256 = std::string(64, '0');
-            bytes += m.transferred() + m.bytes().size();
+            const auto bytes = m.transferred() + static_cast<long long>(m.bytes().size());
+            applicable &= !backlog.full(p.limits, m.destination, bytes);
+            backlog.add(m.destination, bytes);
         }
     }
-    const auto backlog = ledger.pending();
-    applicable &= adopting + backlog.deliveries <= p.limits.deliveries && bytes + backlog.bytes <= p.limits.bytes;
     report.set("source", source);
     report.set("admit", adopting);
     report.set("archive", static_cast<long long>(scan.plan.size()) - adopting);

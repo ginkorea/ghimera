@@ -63,11 +63,14 @@ Value destination_record(const Destination& d) {
                    {"endpoint", d.endpoint}});
 }
 
-Destination read_target(const Value& row) {
+Destination read_target(const Value& row, Limits& limits) {
     strict::Model t(row, "destination");
     Destination d{t.str("id", "", true), t.str("prefix", ""), t.str("directory", ""),
                   t.str("bucket", ""),   t.str("region", ""), t.str("endpoint", "")};
+    const auto count = t.integer("max_pending", limits.deliveries, 1, limits.deliveries);
+    const auto bytes = t.integer("max_bytes", limits.bytes, 1, limits.bytes);
     t.finish();
+    if (count < limits.deliveries || bytes < limits.bytes) limits.destinations.emplace(d.id, QueueSize{count, bytes});
     require(identifier(d.id) && (d.prefix.empty() || (d.prefix.ends_with('/') && relative_key(d.prefix + "object") &&
                                                       d.prefix.size() <= 500)),
             "invalid_destination");
@@ -199,6 +202,11 @@ std::string Destination::stream(const std::string& producer) const {
     return prefix + "portable/v1/" + producer + "/" + id + "/";
 }
 
+QueueSize Limits::capacity(const std::string& destination) const {
+    const auto target = destinations.find(destination);
+    return target == destinations.end() ? QueueSize{deliveries, bytes} : target->second;
+}
+
 Policy Policy::load(const fs::path& path) {
     Policy p;
     p.path = fs::absolute(path);
@@ -215,9 +223,13 @@ Policy Policy::load(const fs::path& path) {
     if (auto s = config.str("originals", ""); !s.empty()) p.originals = root(s);
     if (auto s = config.str("research", ""); !s.empty()) p.research = root(s);
     require(identifier(p.producer) && !inside(p.state, p.out), "invalid_installation");
-    p.limits = {config.integer("max_pending", 256, 1, 100000), config.integer("max_bytes", 1LL << 30, 1, 1LL << 44),
-                config.integer("retry_seconds", 30, 1, 86400), config.integer("poll_seconds", 5, 1, 3600),
-                config.integer("directory_workers", 1, 1, 4),  config.boolean("wake_on_write", false)};
+    p.limits = {config.integer("max_pending", 256, 1, 100000),
+                config.integer("max_bytes", 1LL << 30, 1, 1LL << 44),
+                config.integer("retry_seconds", 30, 1, 86400),
+                config.integer("poll_seconds", 5, 1, 3600),
+                config.integer("directory_workers", 1, 1, 4),
+                config.boolean("wake_on_write", false),
+                {}};
     if (const auto* raw_policy = config.get("retention")) {
         strict::Model policy(*raw_policy, "retention");
         auto& retention = p.retention.emplace();
@@ -233,7 +245,7 @@ Policy Policy::load(const fs::path& path) {
                 grants->is_array() && grants->size() <= 1024,
             "invalid_routes");
     for (const auto& row : targets->as_array()) {
-        const auto d = read_target(row);
+        const auto d = read_target(row, p.limits);
         require(!d.directory.empty() || p.limits.directory_workers == 1, "directory_workers_require_directory");
         if (!d.directory.empty()) {
             for (const auto& dir : {p.state, p.out, p.originals, p.research})

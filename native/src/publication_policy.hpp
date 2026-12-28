@@ -14,10 +14,17 @@ struct Destination {
     std::string stream(const std::string& producer) const;
 };
 
+struct QueueSize {
+    long long deliveries = 0, bytes = 0;
+    bool full(QueueSize limit, long long extra_bytes = 0, long long in_flight = 0) const;
+};
+
 struct Limits {
     long long deliveries, bytes, retry_seconds, poll_seconds;
     long long directory_workers = 1;
     bool wake_on_write = false;
+    std::map<std::string, QueueSize> destinations;
+    QueueSize capacity(const std::string& destination) const;
 };
 
 struct Retention {

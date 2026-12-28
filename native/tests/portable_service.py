@@ -137,7 +137,7 @@ def idle_publisher(binary):
             assert proof[key] == plan[key]
 
 
-def watch_and_mission(binary, sample=None):
+def watch_and_mission(binary, sample=None, *, split=False):
     requires_native_helper(binary)
     storage_settings(binary)
     watches.BINARY = binary
@@ -149,7 +149,11 @@ def watch_and_mission(binary, sample=None):
         private = dict(public, mode="mission", destination="private", id="bounded")
         private.pop("subject")
         targets = [dict(id=name, directory=str(target)) for name in ("news", "private")]
-        config = enable(b, policy(b.root, "primary", targets, [public, private], max_pending=2))
+        if split:
+            targets[0].update(max_pending=1, max_bytes=1048576)
+        config = enable(
+            b, policy(b.root, "primary", targets, [public, private], max_pending=3 if split else 2)
+        )
         sock = b.root / "control"
         command = [
             binary,
@@ -206,7 +210,17 @@ def watch_and_mission(binary, sample=None):
                     route = f"collections/{collection['id']}"
             pressure = request(sock, "operations")["publication"]
             assert {row["delivery_id"] for row in pressure["oldest"]} == set(ids.values())
-            assert pressure["pending"] == 2 and pressure["pressure"]
+            assert pressure["pending"] == 2
+            if split:
+                # The watch exhausted its own allowance. The bounded mission
+                # still acquired and queued its independently approved batch.
+                assert not pressure["pressure"]
+                news = pressure["by_destination"]["news"]
+                assert news["max_pending"] == news["pending"] == 1
+                assert 0 < news["pending_bytes"] < news["max_bytes"] == 1048576
+                assert news["pressure"]
+            else:
+                assert pressure["pressure"]
             assert pressure["states"] == {"queued": 2}
             assert not pressure["queues_empty"] and pressure["pending_bytes"] > 0
             assert "last_verified" not in pressure
@@ -234,6 +248,9 @@ def watch_and_mission(binary, sample=None):
             assert not settled["oldest"] and not settled["states"] and not settled["pressure"]
             assert settled["last_verified"]["delivery_id"] in ids.values()
             assert settled["last_verified"]["at"] > 0
+            if split:
+                news = settled["by_destination"]["news"]
+                assert not news["pressure"] and news["pending"] == news["pending_bytes"] == 0
             (online,) = b.call("publish", "status", config)
             assert online["publication"] == settled
         published = {}
@@ -257,4 +274,5 @@ if __name__ == "__main__":
         controller_loss(sys.argv[1], encoding)
     idle_publisher(sys.argv[1])
     watch_and_mission(sys.argv[1])
+    watch_and_mission(sys.argv[1], split=True)
     print("OK independent watch and mission grants with API backpressure")

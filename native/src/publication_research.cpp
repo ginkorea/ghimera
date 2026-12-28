@@ -327,7 +327,7 @@ void Research::reserve(const Value& job, const Value& request, bool profile) {
     if (!grant) return;
     policy_.check_storage();
     policy_.check_research();
-    require(!Ledger(*state_).pending().full(policy_.limits), "publication_backpressure");
+    require(!Ledger(*state_).full(policy_.limits, grant->destination), "publication_backpressure");
     const auto proof = admission(job, request, *grant);
     if (!create_exclusive(pin(id), proof))
         require(read_private_file(pin(id), 64) == proof, "research_admission_conflict");

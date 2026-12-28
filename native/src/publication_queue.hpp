@@ -23,7 +23,11 @@ struct Copy {
 
 struct Backlog {
     long long deliveries = 0, bytes = 0;
-    bool full(const Limits& limits, long long extra_bytes = 0) const;
+    std::map<std::string, QueueSize> destinations;
+    QueueSize usage(const std::string& destination = {}) const;
+    void add(const std::string& destination, long long size = 0, long long count = 1);
+    bool full(const Limits& limits, const std::string& destination = {}, long long extra_bytes = 0) const;
+    bool near_capacity(const Limits& limits, long long in_flight = 0) const;
 };
 
 // Same SQLite connection as the local outbox. Admission and local settlement
@@ -37,7 +41,9 @@ public:
     void audit(const std::filesystem::path& root, bool bundled, json::Value& report) const;
     bool legacy_watch() const;
     std::map<std::string, long long> pending_runs() const;
-    Backlog pending() const;
+    // Include destination totals when the policy contains smaller limits.
+    Backlog pending(const Limits& limits = {}) const;
+    bool full(const Limits& limits, const std::string& destination, long long extra_bytes = 0) const;
     std::string enqueue(Manifest manifest, const Policy&);
     json::Value status(const Limits&) const;
     static bool pauses_destination(const std::string& reason);

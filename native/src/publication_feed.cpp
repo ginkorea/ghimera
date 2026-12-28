@@ -44,14 +44,15 @@ void preflight(const Policy& p, const std::string& mode, const Spec& spec, bool 
     route(p, mode, spec, raw_store);
 }
 
-void bind(SinkConfig& sink, const Policy& p, State& state, const Spec& s, bool request) {
+std::string bind(SinkConfig& sink, const Policy& p, State& state, const Spec& s, bool request) {
     p.check_storage();
     sink.publication = &p;
     const auto mode = sink.mission_evidence ? "mission" : request ? "request" : "standing";
     auto grant = route(p, mode, s, sink.raw_store);
-    if (!grant) return;
+    if (!grant) return {};
     sink.publication_pin = grant->approval.sha256;
-    require(!Ledger(state).pending().full(p.limits), "publication_backpressure");
+    require(!Ledger(state).full(p.limits, grant->destination), "publication_backpressure");
+    return grant->destination;
 }
 
 // A shared source queue may be drained by a different watch. Only the

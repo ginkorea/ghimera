@@ -205,6 +205,36 @@ manifest and member lengths conservatively even when objects are shared.
 Choose capacity from observed publication rate, outage duration and
 workspace. Preserve separate free byte, inode and temporary reserves.
 A full queue defers affected work. Verify that single deliveries fit.
+
+For isolation on one producer, set smaller `max_pending` and `max_bytes`
+inside each destination that could consume the shared allowance. For
+example, with 256 deliveries and 1 GiB overall, the following destination
+can occupy at most 64 deliveries and 256 MiB. A long outage there leaves
+space for other approved work.
+
+```json
+{
+  "id": "news",
+  "directory": "/srv/ghimera/edge01",
+  "max_pending": 64,
+  "max_bytes": 268435456
+}
+```
+
+Omitted fields inherit the producer limits. A destination cannot exceed
+either producer limit. For hard partitions keep the sum of all destination
+limits within both producer limits. Check `by_destination` on the CLI or
+in the API for destinations with tighter limits. Each reports its counts,
+bytes and effective pressure. Top-level `pressure` reports the shared
+limit. The controller accounts for active runs before dispatch. Final
+admission checks the exact member and manifest sizes in the settlement
+transaction. A batch that cannot fit remains recoverable locally. Inspect
+`staged_outbox` and the run receipt. Keep the original approval when
+resizing the queue. Limits cannot reroute a delivery. A held reservation
+at the head of the same local source queue still preserves source order.
+Use separate producer roots when independent quotas and outage recovery
+are required for that source.
+
 Use `poll_seconds` and `retry_seconds` to bound service intervals.
 If a directory is unavailable or an S3 read or write fails, the
 publisher backs off that destination until the recorded retry time.

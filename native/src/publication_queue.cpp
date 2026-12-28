@@ -45,8 +45,35 @@ void changed(sqlite3* db) {
 }
 }  // namespace
 
-bool Backlog::full(const Limits& limits, long long extra) const {
-    return deliveries >= limits.deliveries || bytes >= limits.bytes || extra > limits.bytes - bytes;
+void Backlog::add(const std::string& destination, long long size, long long count) {
+    deliveries += count;
+    bytes += size;
+    auto& target = destinations[destination];
+    target.deliveries += count;
+    target.bytes += size;
+}
+
+bool QueueSize::full(QueueSize limit, long long extra_bytes, long long in_flight) const {
+    return deliveries + in_flight >= limit.deliveries || bytes >= limit.bytes || extra_bytes > limit.bytes - bytes;
+}
+
+QueueSize Backlog::usage(const std::string& destination) const {
+    if (destination.empty()) return {deliveries, bytes};
+    const auto it = destinations.find(destination);
+    return it == destinations.end() ? QueueSize{} : it->second;
+}
+
+bool Backlog::full(const Limits& limits, const std::string& destination, long long extra) const {
+    if (usage().full({limits.deliveries, limits.bytes}, extra)) return true;
+    const auto cap = limits.destinations.find(destination);
+    return cap != limits.destinations.end() && usage(destination).full(cap->second, extra);
+}
+
+bool Backlog::near_capacity(const Limits& limits, long long in_flight) const {
+    if (usage().full({limits.deliveries, limits.bytes}, 0, in_flight)) return true;
+    for (const auto& [id, limit] : limits.destinations)
+        if (usage(id).full(limit, 0, in_flight)) return true;
+    return false;
 }
 
 void Ledger::install(const Policy& p) {
@@ -73,11 +100,24 @@ bool Ledger::installed() const {
     return state_.has_column("publication_queue", "verified_at");
 }
 
-Backlog Ledger::pending() const {
+bool Ledger::full(const Limits& limits, const std::string& destination, long long extra) const {
+    return pending(limits).full(limits, destination, extra);
+}
+
+Backlog Ledger::pending(const Limits& limits) const {
     std::lock_guard lock(state_.mu_);
-    Sql rows(state_.db_, "SELECT count(*), coalesce(sum(bytes),0) FROM publication_queue WHERE status <> 'verified'");
-    require(rows.step(), "missing_queue");
-    return {rows.number(0), rows.number(1)};
+    if (limits.destinations.empty()) {
+        Sql rows(state_.db_,
+                 "SELECT count(*),coalesce(sum(bytes),0) FROM publication_queue WHERE status <> 'verified'");
+        require(rows.step(), "missing_queue");
+        return {rows.number(0), rows.number(1), {}};
+    }
+    Sql rows(state_.db_, "SELECT destination,count(*),sum(bytes) FROM publication_queue INDEXED BY publication_open"
+                         " WHERE status <> 'verified' GROUP BY destination");
+    Backlog backlog;
+    while (rows.step())
+        backlog.add(rows.bytes(0), rows.number(2), rows.number(1));
+    return backlog;
 }
 
 std::string Ledger::enqueue(Manifest m, const Policy& p) {
@@ -114,8 +154,8 @@ std::string Ledger::enqueue(Manifest m, const Policy& p) {
         }
         auto wire = m.bytes();
         auto bytes = m.transferred() + static_cast<long long>(wire.size());
-        require(bytes <= p.limits.bytes, "delivery_too_large");
-        require(!pending().full(p.limits, bytes), "publication_backpressure");
+        require(bytes <= p.limits.capacity(m.destination).bytes, "delivery_too_large");
+        require(!full(p.limits, m.destination, bytes), "publication_backpressure");
         Sql(db, "INSERT INTO publication_manifest VALUES(?,?,?)").text(id).text(wire).text(sha256_hex(wire)).run();
         Sql(db,
             "INSERT INTO publication_queue(delivery,destination,sequence,source,mode,subject,approval,bytes,created)"
@@ -157,14 +197,15 @@ Value Ledger::status(const Limits& limits) const {
     if (staged.number(0)) local.set("action", "inspect_collector_receipts");
     info.set("staged_outbox", std::move(local));
     auto categories = Value::object();
-    Sql counts(db, "SELECT status,count(*),sum(bytes),min(created),min(nullif(retry_at,0))"
-                   " FROM publication_queue WHERE status <> 'verified' GROUP BY status");
+    Sql counts(db, "SELECT status,count(*),sum(bytes),min(created),min(nullif(retry_at,0)),destination"
+                   " FROM publication_queue INDEXED BY publication_open WHERE status <> 'verified'"
+                   " GROUP BY status,destination");
     Backlog backlog;
     double retry = 0, now = now_seconds(), oldest = now;
     while (counts.step()) {
-        categories.set(counts.bytes(0), counts.number(1));
-        backlog.deliveries += counts.number(1);
-        backlog.bytes += counts.number(2);
+        const auto name = counts.bytes(0);
+        categories.set(name, categories.integer(name) + counts.number(1));
+        backlog.add(counts.bytes(5), counts.number(2), counts.number(1));
         oldest = std::min(oldest, counts.real_at(3));
         if (!counts.null(4)) retry = retry ? std::min(retry, counts.real_at(4)) : counts.real_at(4);
     }
@@ -172,6 +213,18 @@ Value Ledger::status(const Limits& limits) const {
     info.set("queues_empty", backlog.deliveries == 0 && staged.number(0) == 0);
     info.set("pending_bytes", backlog.bytes);
     info.set("pressure", backlog.full(limits));
+    if (!limits.destinations.empty()) {
+        auto targets = Value::object();
+        for (const auto& [id, limit] : limits.destinations) {
+            const auto usage = backlog.usage(id);
+            targets.set(id, fields({{"max_pending", limit.deliveries},
+                                    {"max_bytes", limit.bytes},
+                                    {"pending", usage.deliveries},
+                                    {"pending_bytes", usage.bytes},
+                                    {"pressure", backlog.full(limits, id)}}));
+        }
+        info.set("by_destination", std::move(targets));
+    }
     info.set("oldest_seconds", now - oldest);
     info.set("retry_at", retry);
     info.set("states", std::move(categories));

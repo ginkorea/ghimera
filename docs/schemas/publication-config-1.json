@@ -49,6 +49,8 @@
       "required": ["id"],
       "properties": {
         "id": {"$ref": "#/$defs/id"},
+        "max_pending": {"type": "integer", "minimum": 1, "maximum": 100000, "description": "Destination count cap, at most the producer limit."},
+        "max_bytes": {"type": "integer", "minimum": 1, "maximum": 17592186044416, "description": "Destination byte cap, at most the producer limit."},
         "prefix": {"type": "string", "maxLength": 500, "pattern": "^(?!.*\\.\\.)(?:(?!\\./)[A-Za-z0-9._~-]{1,255}/)*$"},
         "directory": {"$ref": "#/$defs/directory"},
         "bucket": {"type": "string", "pattern": "^(?!.*\\.\\.)[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"},

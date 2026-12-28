@@ -286,6 +286,12 @@ TEST(publication_policy_refuses_ambiguous_and_unsafe_configurations) {
                                                     std::string("\"directory_workers\":") + n + ",\"max_pending\":"));
         CHECK_THROWS(Policy::load(files.config));
     }
+    for (const auto* limit :
+         {R"("max_pending":0)", R"("max_pending":3)", R"("max_bytes":1073741825)", R"("max_bytes":false)"}) {
+        write_file_atomic(files.config,
+                          replace_all(original, R"("directory":)", std::string(limit) + R"(,"directory":)"));
+        CHECK_THROWS(Policy::load(files.config));
+    }
     write_file_atomic(files.config, replace_all(original, files.remote.string(), files.state.string() + "/delivery"));
     CHECK_THROWS(Policy::load(files.config));
     write_file_atomic(files.config, replace_all(original, "\"standing\"", "\"request\""));
@@ -297,6 +303,48 @@ TEST(publication_policy_refuses_ambiguous_and_unsafe_configurations) {
     CHECK_THROWS(p.select("standing", "web_news", "harbour", sha256_hex("site")));
     write_file_atomic(files.config, replace_all(original, "\"producer\":", R"("password":"unexpected","producer":)"));
     CHECK_THROWS(Policy::load(files.config));
+}
+
+TEST(publication_destination_limits_count_pending_bytes_and_release_capacity_on_verification) {
+    Installation files;
+    auto p = files.provision();
+    State state(files.state);
+    Ledger queue(state);
+    auto first = sample_manifest();
+    first.approval = p.grants.front().approval;
+    first.installation_sha256 = sha256_hex(p.installation());
+    auto next = first;
+    next.objects[0].sha256 = sha256_hex("next entry");
+    const auto id = queue.enqueue(first, p);
+    const auto bytes = queue.pending().bytes;
+    const auto original = read_file(files.config);
+    write_file_atomic(files.config, replace_all(original, R"("directory":)",
+                                                R"("max_bytes":)" + std::to_string(bytes + 10) + R"(,"directory":)"));
+    const auto limited = Policy::load(files.config);
+    limited.check_active();
+    const auto held = queue.pending(limited.limits);
+    CHECK(!held.full(limited.limits));
+    CHECK(!held.full(limited.limits, "station", 10));
+    CHECK(held.full(limited.limits, "station", 11));
+    CHECK(!held.full(limited.limits, "other", 11));
+    CHECK_EQ(queue.enqueue(first, limited), id);
+    CHECK_THROWS(queue.enqueue(next, limited));
+    CHECK_EQ(queue.pending().deliveries, 1);
+    CHECK_EQ(queue.pending().bytes, bytes);
+    CHECK_EQ(queue.ticket(id).manifest.sequence, 1);
+
+    auto sending = queue.ticket(id);
+    queue.begin(sending);
+    queue.published(sending);
+    queue.verified(sending);
+    CHECK_EQ(queue.pending(limited.limits).usage("station").bytes, 0);
+    // The next manifest also carries its predecessor. A too-small cap
+    // cannot silently waive that cost, even on an empty queue.
+    CHECK_THROWS(queue.enqueue(next, limited));
+    CHECK_EQ(queue.pending().deliveries, 0);
+    write_file_atomic(files.config, original);
+    const auto admitted = queue.enqueue(next, p);
+    CHECK_EQ(queue.ticket(admitted).manifest.sequence, 2);
 }
 
 TEST(publication_atomic_queue_admission_pressure_and_reconciliation) {

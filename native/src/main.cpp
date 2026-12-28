@@ -958,8 +958,9 @@ struct Core {
                 sc.outbox_shard = sc.quota_scope = first_alert_counter(alert->provider);
             }
         }
+        std::string publication_target;
         if (publishing) {
-            try { publication::bind(sc, *publishing, *state, spec, watch_request_max_items > 0); }
+            try { publication_target = publication::bind(sc, *publishing, *state, spec, watch_request_max_items > 0); }
             catch (const publication::Refusal& e) { return error_line(e.what(), "check publication grants and backlog"); }
         }
         ro.retain_origin_evidence = sc.raw_store || sc.ptt_origin_spool;
@@ -1107,7 +1108,7 @@ struct Core {
         drain(true);
         if (!publication_hold.empty())
             return error_line(publication_hold, "resolve the prior publication before collecting");
-        if (!sc.publication_pin.empty() && publication::Ledger(*state).pending().full(publishing->limits))
+        if (!publication_target.empty() && publication::Ledger(*state).full(publishing->limits, publication_target))
             return error_line("publication_backpressure", "drain the publisher before collecting");
         if (watch_files && !private_store) {
             const auto waiting = state->archive_delivery(spec.watch_id);
