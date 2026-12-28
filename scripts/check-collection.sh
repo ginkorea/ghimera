@@ -11,7 +11,7 @@ modules=(
     scripts/{capabilities,evidence_pressure,inode_pressure,qualification_portable,qualification_report,recovery_trial,verify_install}.py
     scripts/{sustained,compare_sustained,verify_sustained_inventory,sustained_report,profile_sustained,profile_publication,profile_target,check_sustained_report}.py
     scripts/benchmark_{archive,archive_turnover,arrivals,artifacts,audit,confirmation,contention,delegation,handoff,health,history,interleaved,metadata,readers,reclamation,retained,scheduled,service,storage,turnover,windows,writes}.py
-    scripts/archive_pressure.py scripts/trial_cost.py scripts/handoff_{receiver,watch}.py native/tests/portable_*.py native/tests/archive_*.py native/tests/reader_{handoff,pages}.py
+    scripts/archive_pressure.py scripts/trial_cost.py scripts/handoff_{receiver,watch}.py native/tests/portable_*.py native/tests/archive_*.py native/tests/reader_{handoff,pages,conversion}.py
     src/ghimera/{continuation,journal,retained,result_archive}.py tests/test_retained.py
     native/tests/{artifact,resilience}_samples.py native/tests/relocated_{bundle,bursts,history}.py
     native/tests/control_{capacity,compaction,confirmation,disclosure,pressure,receivers,repack,resilience,storage,transfers,turnover,upgrade,versions}.py
@@ -37,7 +37,7 @@ sh -n native/tests/guest/init
 "$formatter" --dry-run --Werror native/src/{forum,forum_markup}.{cpp,hpp} native/src/{event_format,first_alert}.{cpp,hpp} native/src/{alerts_reader,first_alert_state}.cpp \
     native/src/{mtproto_channels,mtproto_config,mtproto_import}.{cpp,hpp} native/src/channel_reader.cpp \
     native/src/{atproto_stream,atproto_config,atproto_import}.{cpp,hpp} native/src/stream_reader.cpp native/src/{message_policy,messages_reader,bbs_article,numbered_board,forum_reader}.cpp \
-    native/src/{delivery_plan,delivery_checkpoint,record_contract,coverage,site_discovery,page_frontier,recipe_policy,page_reader,page_collector,profile_reader,run_reports}.{cpp,hpp} \
+    native/src/{delivery_plan,delivery_checkpoint,record_contract,coverage,site_discovery,page_frontier,recipe_policy,watch_format,page_reader,page_collector,profile_reader,run_reports}.{cpp,hpp} \
     native/src/{discovery_links,discovery_frontier,extraction_review,api_page,dynamic}.{cpp,hpp} native/src/runner_discovery.cpp \
     native/src/gzip_stream.hpp native/src/{thread_comments,video_reader,video_comments}.cpp native/src/{api_config,video_config,video_channel,video_import}.{cpp,hpp} \
     native/src/{owner_post,owner_post_config,owner_post_import,owner_post_comments,spec_checks}.{cpp,hpp} native/src/owner_post_reader.cpp native/src/{reader_layout,state_handoff,compaction,retained,repack,outbox_codec}.{cpp,hpp} native/src/commit_group.cpp native/src/research_executor.cpp native/src/deployment.{cpp,hpp} native/src/publication_*.{cpp,hpp} native/tests/test_publication.cpp \

@@ -1127,7 +1127,7 @@ json::Value collection_capabilities(const Options& o, bool text_streams, const W
     json::Value capabilities = json::Value::object();
     const bool searches = (!o.search.empty() && o.replay.empty()) || (worker && worker->supports("ground_search"));
     capabilities.set("api", "ghimera.collection/1");
-    capabilities.set("configurations", json::Array{"ghimera.watch/1", "ghimera.watch/2"});
+    capabilities.set("configurations", json::Array{"ghimera.watch/1", "ghimera.watch/2", "ghimera.watch/3"});
     capabilities.set("modes", json::Array{"mission", "standing"});
     const bool mtproto = o.replay.empty() && worker && worker->supports(compat::mtproto::poll);
     capabilities.set("jetstream", text_streams);

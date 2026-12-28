@@ -2,6 +2,7 @@
 #include "compat/messages.hpp"
 #include "registry.hpp"
 #include "spec.hpp"
+#include "watch_format.hpp"
 #include "spec_checks.hpp"
 #include "owner_post_config.hpp"
 #include "record_contract.hpp"
@@ -33,6 +34,34 @@ using strict::Model;
 using strict::refuse;
 
 namespace {
+
+toml::table as_table(const json::Value& value);
+toml::array as_array(const json::Value& value);
+
+template <class Insert>
+void append_toml(const json::Value& value, Insert insert) {
+    if (value.is_object()) insert(as_table(value));
+    else if (value.is_array()) insert(as_array(value));
+    else if (value.is_string()) insert(value.as_string());
+    else if (value.is_int()) insert(value.as_int());
+    else if (value.is_number()) insert(value.as_number());
+    else if (value.is_bool()) insert(value.as_bool());
+    else refuse("watch", "null has no TOML representation");
+}
+
+toml::table as_table(const json::Value& value) {
+    toml::table table;
+    for (const auto& [key, item] : value.members())
+        append_toml(item, [&](auto&& node) { table.insert(key, std::forward<decltype(node)>(node)); });
+    return table;
+}
+
+toml::array as_array(const json::Value& value) {
+    toml::array array;
+    for (const auto& item : value.as_array())
+        append_toml(item, [&](auto&& node) { array.push_back(std::forward<decltype(node)>(node)); });
+    return array;
+}
 
 json::Value node_to_json(const toml::node& n) {
     if (auto t = n.as_table()) {
@@ -816,6 +845,12 @@ bool port_allowed(const Site& site, const std::string& url) {
     return site.ports.empty() || std::find(site.ports.begin(), site.ports.end(), port) != site.ports.end();
 }
 
+std::string watch_toml(const json::Value& watch) {
+    std::ostringstream output;
+    output << as_table(watch) << '\n';
+    return output.str();
+}
+
 json::Value toml_to_json(const std::string& toml_text) {
     try {
         toml::table t = toml::parse(toml_text);
@@ -856,6 +891,11 @@ bool Spec::wants_board_origin() const {
 }
 
 Spec spec_from_value(const json::Value& raw, const std::string& path) {
+    if (raw.str("schema") == watch_format::schema) {
+        auto spec = spec_from_value(watch_format::expand(raw), path);
+        watch_format::check_collectors(raw, spec);
+        return spec;
+    }
     Model m(raw, "spec");
     Spec spec;
     spec.path = path;

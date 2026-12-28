@@ -405,6 +405,7 @@ Spec spec_from_value(const json::Value& raw, const std::string& path = "");
 // The canonical bytes (sorted keys, compact, UTF-8) whose sha256 is the digest.
 std::string canonical_bytes(const json::Value& canonical);
 // TOML text to a JSON value (tables to objects, arrays to arrays).
+std::string watch_toml(const json::Value& watch);
 json::Value toml_to_json(const std::string& toml_text);
 
 }  // namespace ghn

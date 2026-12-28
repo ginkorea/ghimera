@@ -44,7 +44,7 @@ ghn_labels(boards)
 
 add_library(ghn_core STATIC
   src/record_contract.cpp
-  src/json.cpp src/names.cpp src/util.cpp src/rx.cpp src/url.cpp src/schedule.cpp src/spec.cpp src/dates.cpp
+  src/json.cpp src/names.cpp src/util.cpp src/rx.cpp src/url.cpp src/schedule.cpp src/spec.cpp src/watch_format.cpp src/dates.cpp
   src/html.cpp src/publisher.cpp src/publisher_state.cpp src/sitemap.cpp src/index.cpp src/records.cpp src/api.cpp src/api_page.cpp src/atproto_config.cpp src/atproto_stream.cpp src/atproto_import.cpp src/api_config.cpp src/video_config.cpp src/video_channel.cpp src/video_import.cpp src/mtproto_config.cpp src/mtproto_channels.cpp src/mtproto_import.cpp src/spec_checks.cpp src/owner_post_config.cpp src/owner_post.cpp src/owner_post_comments.cpp src/owner_post_import.cpp src/event_format.cpp src/first_alert.cpp src/first_alert_state.cpp src/state.cpp src/state_handoff.cpp src/reader_layout.cpp src/commit_group.cpp src/outbox_codec.cpp src/retained.cpp src/repack.cpp src/policy.cpp src/fetch.cpp src/pace.cpp src/forum.cpp src/forum_markup.cpp src/bbs_article.cpp src/numbered_board.cpp src/forum_growth.cpp src/item.cpp
   src/sink.cpp src/delivery_checkpoint.cpp src/delivery_plan.cpp src/media.cpp src/movement.cpp src/pageviews.cpp src/ranking.cpp src/sse.cpp src/runner.cpp src/runner_discovery.cpp src/reader.cpp src/picture_ability.cpp src/page_revisits.cpp
   src/reader_policy.cpp src/recipe_policy.cpp src/forum_reader.cpp src/item_evidence.cpp
@@ -213,6 +213,8 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME ghn_parquet_trial COMMAND ${Python3_EXECUTABLE} ${GHN_PROJECT_ROOT}/scripts/benchmark_artifacts.py
       $<TARGET_FILE:ghimera-native> --parquet-trial $<TARGET_FILE:ghn_parquet_trial>)
   endif()
+  add_test(NAME ghn_reader_conversion COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/reader_conversion.py
+    $<TARGET_FILE:ghimera-native>)
   add_test(NAME ghn_reader_pages COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/reader_pages.py
     $<TARGET_FILE:ghimera-native>)
   add_test(NAME ghn_reader_handoff COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/reader_handoff.py

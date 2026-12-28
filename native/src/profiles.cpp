@@ -1,4 +1,5 @@
 #include "profiles.hpp"
+#include "watch_format.hpp"
 #include "delegation.hpp"
 #include "extraction_review.hpp"
 
@@ -37,12 +38,14 @@ Value settings(Model& model, const std::string& key) {
 
 // A research page is read by RunnerPages. Its host mapping has a single
 // selector per field. Reject unsupported access requirements before admission.
-Value research_plan(Model& model, const Spec& spec, const Value& definitions) {
+Value research_plan(Model& model, const Spec& spec, json::Array& inputs) {
     auto seeds = Value::array(), profiles = Value::array(), hosts = Value::array();
     std::set<std::string> seen;
-    for (const auto& site : spec.sites) {
+    for (size_t i = 0; i < spec.sites.size(); ++i) {
+        const auto& site = spec.sites[i];
         const auto where = model.where() + "." + site.site_id;
-        const auto& raw = *definitions.find(site.site_id);
+        auto& raw = inputs.at(i);
+        raw.erase("site_id");
         ai::validate_reader(site, raw, where);
         bool shared = site.discovery_depth || raw.has("robots") || site.conversation.has_value() || !site.follow.empty() || !site.stop.empty() ||
                       !site.paginate.empty() || site.max_links_per_page || !site.document_config_sha256.empty() || raw.has("media");
@@ -91,7 +94,8 @@ Plan plan(const std::string& id, const Value& raw, const Value& definitions) {
     auto recipe = settings(model, "options");
     for (auto key : {"sites", "route", "tor", "user_agent", "watch_id", "title", "schedule", "record_source"})
         if (recipe.has(key)) refuse(model.where() + ".options." + key, "belongs in the profile or the site");
-    if (!recipe.has("schema")) recipe.set("schema", "ghimera.watch/2");
+    const bool inherit_format = !recipe.has("schema");
+    if (inherit_format) recipe.set("schema", "ghimera.watch/2");
     recipe.set("watch_id", model.str("watch_id", id));
     recipe.set("title", model.str("title", id));
     recipe.set("record_source", model.str("record_source", "", true));
@@ -105,6 +109,7 @@ Plan plan(const std::string& id, const Value& raw, const Value& definitions) {
         const auto path = model.where() + ".sites." + key;
         auto site = table(definitions.find(key), path);
         if (site.has("site_id")) refuse(path, "site_id is the site table name");
+        if (inherit_format && site.has("collector")) recipe.set("schema", watch_format::schema);
         out.sites.set(key, ai::content_digest_of(site));
         site.set("site_id", key);
         if (const auto* patch = overrides.find(key)) {
@@ -121,8 +126,15 @@ Plan plan(const std::string& id, const Value& raw, const Value& definitions) {
     }
     for (const auto& [key, _] : overrides.members())
         if (!out.sites.has(key)) refuse(model.where() + ".overrides." + key, "site is not selected");
-    recipe.set("sites", sites);
-    out.spec = spec_from_value(recipe);
+    recipe.set("sites", std::move(sites));
+    if (recipe.str("schema") == watch_format::schema) {
+        auto expanded = watch_format::expand(recipe);
+        out.spec = spec_from_value(expanded);
+        watch_format::check_collectors(recipe, out.spec);
+        recipe = std::move(expanded);
+    } else {
+        out.spec = spec_from_value(recipe);
+    }
     out.limits = Value::object();
     if (out.mode != "standing") {
         Model limits(table(model.get("limits"), model.where() + ".limits"), model.where() + ".limits");
@@ -132,7 +144,9 @@ Plan plan(const std::string& id, const Value& raw, const Value& definitions) {
             if (limits.get("source_ready_delay_ms"))
                 limits.integer("source_ready_delay_ms", 0, 0, max_source_ready_delay_ms(seconds));
         } else {
-            out.research = research_plan(model, out.spec, definitions);
+            if (recipe.has("duplicates"))
+                refuse(model.where(), "use the research evidence policy or a separate collection profile for duplicates");
+            out.research = research_plan(model, out.spec, recipe.find("sites")->as_array());
             if (model.get("delegation")) {
                 const auto id = model.str("delegation", "", true);
                 name(id, model.where() + ".delegation");
@@ -250,10 +264,11 @@ Catalog compile(const Value& document) {
         const auto* pattern = templates.find(key);
         if (!pattern || !pattern->has("extraction")) refuse("sites." + id + ".template", "select a named extraction template");
         auto extraction = *pattern->find("extraction");
-        if (site.has("extraction"))
-            for (const auto& [field, value] : table(site.find("extraction"), "sites." + id + ".extraction").members())
+        const std::string overrides = site.has("pages") ? "pages" : "extraction";
+        if (site.has(overrides))
+            for (const auto& [field, value] : table(site.find(overrides), "sites." + id + "." + overrides).members())
                 extraction.set(field, value);
-        site.set("extraction", std::move(extraction));
+        site.set(overrides, std::move(extraction));
         site.erase("template");
         applied.insert(key);
     }
@@ -345,8 +360,9 @@ Catalog installed(const std::string& directory) {
     return compile(read(path + (toml ? "toml" : "json")));
 }
 
-Value migrate(const Value& watch) {
-    const auto spec = spec_from_value(watch);
+Value migrate(const Value& written) {
+    const auto spec = spec_from_value(written);
+    const auto watch = watch_format::expand(written);
     auto definitions = Value::object(), names = Value::array(), options = watch;
     for (auto site : watch.find("sites")->as_array()) {
         const auto id = site.str("site_id");
@@ -357,7 +373,7 @@ Value migrate(const Value& watch) {
                 site.set(key, *value);
         definitions.set(id, site);
     }
-    options.erase("sites");
+    for (const auto* key : {"sites", "route", "tor", "user_agent"}) options.erase(key);
     auto profile = fields({{"mode", "standing"}, {"sites", names}});
     for (auto key : {"watch_id", "title", "record_source", "schedule"}) {
         profile.set(key, *watch.find(key));
@@ -390,6 +406,10 @@ Value starter(const std::string& id, const std::string& url, const std::string& 
 }
 
 Value command(const std::vector<std::string>& args) {
+    if (!args.empty() && args[0] == "convert-watch") {
+        if (args.size() != 4 || args[2] != "--out") refuse("profiles convert-watch", "use ORIGINAL.toml --out COPY.toml");
+        return watch_format::convert(args[1], args[3]);
+    }
     if (!args.empty() && args[0] == "repair") {
         if ((args.size()!=4 && args.size()!=6) || (args.size()==6 && args[4]!="--selector"))
             refuse("profiles repair","use FILE SITE SAMPLES.json [--selector CSS]");
@@ -427,6 +447,6 @@ Value command(const std::vector<std::string>& args) {
         if (reply.status < 200 || reply.status >= 300) refuse("profiles api", json::dump(reply.body));
         return reply.body;
     }
-    refuse("profiles", "use init [NAME URL [KIND [RECORD_SOURCE]]] or check|preview|migrate FILE or repair FILE SITE SAMPLES.json or api SOCKET|URL PATH [JSON]");
+    refuse("profiles", "use init [NAME URL [KIND [RECORD_SOURCE]]] or check|preview|migrate FILE or convert-watch FILE --out COPY or repair FILE SITE SAMPLES.json or api SOCKET|URL PATH [JSON]");
 }
 }  // namespace ghn::profiles

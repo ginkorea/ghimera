@@ -12,6 +12,7 @@
 #include "testing.hpp"
 #include "video_channel.hpp"
 #include "recipe_policy.hpp"
+#include "watch_format.hpp"
 
 using namespace ghn;
 using ai::fields;
@@ -332,6 +333,63 @@ TEST(profile_catalog_maps_a_channel_only_within_approved_origins) {
     CHECK_EQ(parsed.malformed_ids, 1);
     CHECK_EQ(parsed.other_channels, 1);
     CHECK_EQ(parsed.repeated_ids, 1);
+}
+
+TEST(reader_matrix_watch_three_preserves_reader_settings_and_policies) {
+    auto catalog = profiles::read(std::string(GHN_FIXTURES) + "/../../../examples/readers.toml");
+    const auto expected = profiles::compile(catalog);
+    const auto directory = temp_dir();
+    // Apply the example's extraction template and ceilings exactly once.
+    auto definitions = *catalog.find("sites");
+    definitions.find("news")->erase("template");
+    definitions.find("news")->set("extraction", *catalog.find("templates")->find("story")->find("extraction"));
+    catalog.erase("templates");
+    for (auto& [_, site] : definitions.members())
+        for (const auto& [field, value] : catalog.find("defaults")->members())
+            if (!site.has(field)) site.set(field, value);
+    catalog.erase("defaults");
+
+    std::set<std::string> converted;
+    for (const auto& [id, plan] : expected.plans) {
+        if (plan.mode != "standing") continue;
+        auto watch = fields({{"schema", "ghimera.watch/2"},
+                             {"watch_id", plan.spec.watch_id},
+                             {"record_source", plan.spec.record_source},
+                             {"title", plan.spec.title},
+                             {"schedule", plan.spec.schedule}});
+        auto sites = json::Value::array();
+        for (const auto& site : plan.spec.sites) {
+            CHECK(converted.insert(site.site_id).second);
+            auto definition = *definitions.find(site.site_id);
+            definition.set("site_id", site.site_id);
+            sites.push(std::move(definition));
+        }
+        watch.set("sites", sites);
+        const auto path = directory + "/" + id + ".toml";
+        const auto copy = directory + "/" + id + ".v3.toml";
+        write_file_atomic(path, watch_toml(watch));
+        const auto verified = watch_format::convert(path, copy);
+        CHECK_EQ(verified.str("digest"), plan.spec.digest);
+        CHECK_EQ(load_spec_file(copy).digest, plan.spec.digest);
+        auto recipe = profiles::read(copy);
+        for (auto& site : recipe.find("sites")->as_array()) {
+            CHECK(!site.str("collector").empty());
+            const auto key = site.str("site_id");
+            site.erase("site_id");
+            definitions.set(key, std::move(site));
+        }
+    }
+    CHECK_EQ(converted.size(), definitions.size());
+    catalog.set("sites", std::move(definitions));
+    const auto actual = profiles::compile(catalog);
+    for (const auto& [id, plan] : expected.plans) {
+        const auto& check = actual.plans.at(id);
+        CHECK_EQ(plan.spec.digest, check.spec.digest);
+        CHECK_EQ(canonical_bytes(plan.research), canonical_bytes(check.research));
+        CHECK_EQ(canonical_bytes(plan.limits), canonical_bytes(check.limits));
+        CHECK(plan.enabled == check.enabled);
+        CHECK(profiles::compatible(plan.spec, check.spec));
+    }
 }
 
 TEST(reader_matrix_reports_registered_dependencies_and_native_worker_fallback) {
