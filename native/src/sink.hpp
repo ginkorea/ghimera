@@ -62,6 +62,8 @@ public:
     std::string read_sha256(const std::string& key, uint64_t bytes) override;
     std::string read(const std::string& key) override;
     std::string read_bounded(const std::string& key, uint64_t max_bytes);
+    // An archive or scheduled batch can end before an individual transfer timeout.
+    void cancel_when(std::function<bool()> interrupted) { interrupted_ = std::move(interrupted); }
     // A missing key is distinct from an inaccessible destination or damaged content.
     std::optional<std::string> probe_sha256(const std::string& key, uint64_t bytes);
     bool live() const override { return true; }
@@ -76,6 +78,7 @@ private:
     std::string object_url(const std::string& key) const;
     std::string bucket_, region_, endpoint_;
     std::string access_, secret_, token_;
+    std::function<bool()> interrupted_;
 };
 
 struct SinkConfig {

@@ -16,7 +16,7 @@ public:
     json::Value finish();
 
 private:
-    void advance(const Manifest&, bool retiring);
+    void advance(const Manifest&, bool retiring, std::stop_token);
     const Policy& policy_;
     Catalog catalog_;
     std::map<std::pair<std::string, bool>, long long> after_;

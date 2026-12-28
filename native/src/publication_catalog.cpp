@@ -163,9 +163,8 @@ ArchiveBatch Catalog::next(const ArchivePolicy& policy, const Manifest& grant, l
     pending.text(grant.approval.sha256).integer(after);
     if (pending.step()) return batch(pending.bytes(0));
     ArchiveBatch result;
-    Sql rows(state_.db_,
-             "SELECT delivery,sequence,bytes FROM publication_queue WHERE status='verified' AND archive IS NULL "
-             "AND approval=? AND sequence>? ORDER BY sequence LIMIT ?");
+    Sql rows(state_.db_, "SELECT delivery,sequence FROM publication_queue WHERE status='verified' AND archive IS NULL "
+                         "AND approval=? AND sequence>? ORDER BY sequence LIMIT ?");
     rows.text(grant.approval.sha256).integer(after).integer(policy.max_entries);
     auto left = policy.max_read_bytes;
     auto records = policy.max_rows;
@@ -175,10 +174,11 @@ ArchiveBatch Catalog::next(const ArchivePolicy& policy, const Manifest& grant, l
         if (!current.empty() && rows.number(1) - 1 != current.back().manifest.sequence) break;
         auto t = Ledger(state_).ticket(rows.bytes(0));
         records -= t.manifest.records;
-        left -= 3 * (rows.number(2) + static_cast<long long>(t.manifest.owner().size()));
+        left -= 2 * (receipt_size(t) + t.manifest.objects.front().bytes);
         manifest_limit -= t.wire.size();
-        if (!current.empty() &&
-            (records < 0 || left < 0 || manifest_limit < 0 || t.manifest.format != current.front().manifest.format))
+        if (!current.empty() && (records < 0 || left < 0 || manifest_limit < 0 ||
+                                 t.manifest.objects.front().bytes > policy.max_file_bytes ||
+                                 t.manifest.format != current.front().manifest.format))
             break;
         result.entries.push_back(std::move(t));
     }

@@ -13,25 +13,10 @@ namespace {
 using ai::fields;
 using json::Value;
 
-// Split only on a declared capacity boundary. An invalid member always
-// stops this batch. A pending reservation keeps its original interval.
-Packed pack(const Policy& p, ArchiveBatch& work) {
-    for (;;) {
-        try {
-            return pack_archive(p, work.entries);
-        } catch (const Refusal& e) {
-            const std::string_view reason = e.what();
-            if (work.pending || work.entries.size() <= 1 ||
-                (reason != "expanded_limit" && reason != "archive_expansion_limit" && reason != "archive_file_limit" &&
-                 reason != "archive_source_limit"))
-                throw;
-            work.entries.resize(work.entries.size() / 2);
-        }
-    }
-}
-
-Value process(const Policy& p, Catalog& catalog, ArchiveBatch work, const std::string& token, bool automatic) {
-    auto packed = pack(p, work);
+Value process(ArchiveRun& run, Catalog& catalog, ArchiveBatch work, const std::string& token, bool automatic) {
+    const auto& p = run.policy;
+    auto packed = pack_archive(run, work.entries, work.pending);
+    run.check();
     const auto& seal = packed.seal;
     const auto sha = seal.id();
     if (work.pending) require(sha == work.seal.id(), "archive_codec_changed");
@@ -58,9 +43,9 @@ Value process(const Policy& p, Catalog& catalog, ArchiveBatch work, const std::s
     require(automatic || review == token, "stale_review");
     p.authorize_archive(first.manifest);
     if (!work.pending) catalog.reserve(seal, work.entries);
-    publish_archive_member(p, first, seal.table_key(), packed.table);
-    publish_archive_member(p, first, seal_key(sha), seal.wire());
-    confirm_archive(p, seal, work.entries);
+    publish_archive_member(run, first, seal.table_key(), packed.table);
+    publish_archive_member(run, first, seal_key(sha), seal.wire());
+    confirm_archive(run, seal, work.entries);
     catalog.confirm(seal);
     result.set("applied", true);
     return result;
@@ -68,10 +53,11 @@ Value process(const Policy& p, Catalog& catalog, ArchiveBatch work, const std::s
 }  // namespace
 
 Value archive_pass(const Policy& p, const std::string& destination, long long after, const std::string& review,
-                   const std::string& automatic_grant) {
+                   const std::string& automatic_grant, std::stop_token stop) {
     const bool automatic = !automatic_grant.empty();
     require(p.archive && (!automatic || p.archive->automatic), "archive_disabled");
     require(p.destinations.contains(destination) && after >= 0, "invalid_destination");
+    ArchiveRun run(p, stop);
     p.check_active();
     require_unfenced(p.state);
     auto lease = open_private_file(p.state / ".ghimera-producer", O_RDONLY, 1024);
@@ -101,6 +87,6 @@ Value archive_pass(const Policy& p, const std::string& destination, long long af
                        {"applied", false},
                        {"reason", "no_eligible_batch"}});
     }
-    return process(p, catalog, std::move(chosen), review, automatic);
+    return process(run, catalog, std::move(chosen), review, automatic);
 }
 }  // namespace ghn::publication

@@ -50,10 +50,13 @@ public:
                 if (part.role == "raw") owners_.try_emplace(part.name, 0);
     }
 
-    void inspect(const fs::path& root, const Retirement& policy) {
+    void inspect(const ArchiveRun& run) {
+        const auto& root = run.policy.out;
+        const auto& policy = *run.policy.archive->retire;
         if (owners_.empty()) return;
         auto budget = policy.max_scan_bytes;
         for (const auto& entry : fs::recursive_directory_iterator(root)) {
+            run.check();
             const auto& file = entry.path();
             require(++files <= policy.max_scan_files, "reference_scan_limit");
             require(!entry.is_symlink(), "ambiguous_reference");
@@ -161,14 +164,16 @@ struct Plan {
     std::string token;
 };
 
-Plan plan(const Policy& p, Catalog& catalog, const ArchiveBatch& batch, long long after) {
+Plan plan(const ArchiveRun& run, Catalog& catalog, const ArchiveBatch& batch, long long after) {
+    const auto& p = run.policy;
     auto locked = exclusive(p.out);
     References refs(batch);
-    refs.inspect(p.out, *p.archive->retire);
+    refs.inspect(run);
     Plan result;
     auto entries = Value::array();
     long long bytes = 0, allocated = 0;
     for (const auto& t : batch.entries) {
+        run.check();
         if (t.manifest.sequence <= after) continue;
         auto entry = fields({{"delivery_id", t.id}, {"sequence", t.manifest.sequence}});
         try {
@@ -227,18 +232,26 @@ void unlink_member(const Policy& p, const Ticket& t, const Member& part, const s
     require(!::fsync(fd.get()), "copy_sync_failed");
 }
 
-void apply(const Policy& p, State& db, Catalog& catalog, const ArchiveBatch& batch, Plan& plan) {
+void apply(ArchiveRun& run, State& db, Catalog& catalog, const ArchiveBatch& batch, Plan& plan) {
+    const auto& p = run.policy;
     if (plan.selected.empty()) return;
+    run.check();
+    auto allowance = run.remaining - batch.seal.bytes - static_cast<long long>(batch.seal.wire().size());
+    for (const auto& entry : batch.entries) {
+        allowance -= receipt_size(entry) + entry.manifest.objects.front().bytes;
+        require(allowance >= 0, "archive_read_limit");
+    }
     db.transaction([&] {
         for (const auto& item : plan.selected)
             if (!item.resume) catalog.mark(*item.ticket, item.identity, false);
     });
     // Keep recipient I/O outside SQLite transactions and spool locks.
-    confirm_archive(p, batch.seal, batch.entries);
+    confirm_archive(run, batch.seal, batch.entries);
     auto locked = exclusive(p.out);
     References refs(batch);
-    refs.inspect(p.out, *p.archive->retire);
+    refs.inspect(run);
     for (const auto& candidate : plan.selected) {
+        run.check();
         auto ticket = Ledger(db).ticket(candidate.ticket->id);
         require(ticket.wire == candidate.ticket->wire, "copy_changed");
         auto checked = inspect(p, catalog, ticket, refs);
@@ -259,10 +272,11 @@ void apply(const Policy& p, State& db, Catalog& catalog, const ArchiveBatch& bat
 }  // namespace
 
 Value retire_pass(const Policy& p, const std::string& destination, long long after, const std::string& review,
-                  const std::string& automatic_grant) {
+                  const std::string& automatic_grant, std::stop_token stop) {
     const bool automatic = !automatic_grant.empty();
     require(p.archive && p.archive->retire && (!automatic || p.archive->retire->automatic), "retirement_disabled");
     require(after >= 0 && p.destinations.contains(destination), "invalid_destination");
+    ArchiveRun run(p, stop);
     p.check_active();
     require_unfenced(p.state);
     auto lease = open_private_file(p.state / ".ghimera-producer", O_RDONLY, 1024);
@@ -287,11 +301,11 @@ Value retire_pass(const Policy& p, const std::string& destination, long long aft
                        {"applied", false},
                        {"reason", "no_eligible_archive"}});
     }
-    confirm_archive(p, batch.seal, batch.entries);
-    auto selected = plan(p, catalog, batch, after);
+    confirm_archive(run, batch.seal, batch.entries);
+    auto selected = plan(run, catalog, batch, after);
     if (automatic || !review.empty()) {
         require(automatic || review == selected.token, "stale_review");
-        apply(p, db, catalog, batch, selected);
+        apply(run, db, catalog, batch, selected);
     }
     return selected.report;
 }

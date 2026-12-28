@@ -4,6 +4,7 @@
 #include <ostream>
 
 #include "publication_worker.hpp"
+#include "sink.hpp"
 #include "publication_archive.hpp"
 #include "publication_catalog.hpp"
 #include "publication_migration.hpp"
@@ -73,7 +74,7 @@ int command(const std::vector<std::string>& args, const std::atomic<bool>& stop,
                 out << json::dump(Catalog(db).receipts(args[2], after)) << '\n';
             } else {
                 const auto operation = args[0] == "retire" ? retire_pass : archive_pass;
-                out << json::dump(operation(p, args[2], after, args.size() == 6 ? args[5] : "", {})) << '\n';
+                out << json::dump(operation(p, args[2], after, args.size() == 6 ? args[5] : "", {}, {})) << '\n';
             }
             return 0;
         }
@@ -157,6 +158,8 @@ int command(const std::vector<std::string>& args, const std::atomic<bool>& stop,
         return 0;
     } catch (const Refusal& e) {
         code = e.what();
+    } catch (const SinkRefused& e) {
+        code = identifier(e.code()) ? e.code() : "publication_failed";
     } catch (const std::exception&) {
         // The wire parser and store may carry file names, private fields or addresses.
         code = "invalid_publication";

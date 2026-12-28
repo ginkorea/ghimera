@@ -44,7 +44,7 @@ struct ArchivePolicy {
     std::optional<Retirement> retire;
     std::string encoding, input;
     std::set<std::string> grants;
-    long long max_entries, max_rows, max_file_bytes, max_read_bytes, flush_seconds;
+    long long max_entries, max_rows, max_file_bytes, max_read_bytes, flush_seconds, max_seconds;
     bool automatic;
     json::Value review() const;
     bool operator==(const ArchivePolicy&) const = default;

@@ -39,7 +39,7 @@ private:
 json::Value inspection(const Policy&, State&);
 json::Value manage(const Policy&, State&, const std::string& action, const json::Value& request);
 json::Value retire_pass(const Policy&, const std::string& destination, long long after, const std::string& review,
-                        const std::string& automatic_grant = {});
+                        const std::string& automatic_grant = {}, std::stop_token stop = {});
 json::Value archive_pass(const Policy&, const std::string& destination, long long after, const std::string& review,
-                         const std::string& automatic_grant = {});
+                         const std::string& automatic_grant = {}, std::stop_token stop = {});
 }  // namespace ghn::publication

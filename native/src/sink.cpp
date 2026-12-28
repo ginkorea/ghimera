@@ -226,6 +226,24 @@ bool S3Store::put_new_file(const std::string& key, std::FILE* data, uint64_t byt
     return put(key, digest, content_type, bytes, nullptr, data);
 }
 
+namespace {
+CURLcode perform_transfer(CURL* handle, const std::function<bool()>& interrupted) {
+    if (interrupted) {
+        const auto progress = +[](void* context, curl_off_t, curl_off_t, curl_off_t, curl_off_t) noexcept -> int {
+            try {
+                return (*static_cast<const std::function<bool()>*>(context))();
+            } catch (...) {
+                return 1;
+            }
+        };
+        curl_easy_setopt(handle, CURLOPT_XFERINFOFUNCTION, progress);
+        curl_easy_setopt(handle, CURLOPT_XFERINFODATA, &interrupted);
+        curl_easy_setopt(handle, CURLOPT_NOPROGRESS, 0L);
+    }
+    return curl_easy_perform(handle);
+}
+}  // namespace
+
 bool S3Store::put(const std::string& key, const std::string& digest, const std::string& content_type,
                   uint64_t bytes, const char* payload, std::FILE* file) {
     CURL* h = curl_easy_init();
@@ -250,11 +268,12 @@ bool S3Store::put(const std::string& key, const std::string& digest, const std::
     curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, discard_body);
     curl_easy_setopt(h, CURLOPT_TIMEOUT, 120L);
     curl_easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
-    CURLcode rc = curl_easy_perform(h);
+    CURLcode rc = perform_transfer(h, interrupted_);
     long status = 0;
     curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE, &status);
     curl_slist_free_all(headers);
     curl_easy_cleanup(h);
+    if (rc == CURLE_ABORTED_BY_CALLBACK) throw SinkRefused("transfer_interrupted", "interrupted during transfer");
     if (rc != CURLE_OK) throw SinkRefused("store_failed", std::string("PUT: ") + curl_easy_strerror(rc));
     if (status == 412 || status == 409) return false;  // exists: the same digest is the same bytes
     if (status < 200 || status >= 300) throw SinkRefused("store_failed", "PUT answered HTTP " + std::to_string(status));
@@ -316,11 +335,12 @@ bool S3Store::read_into(const std::string& key, size_t (*write)(char*, size_t, s
     curl_easy_setopt(h, CURLOPT_WRITEDATA, data);
     curl_easy_setopt(h, CURLOPT_TIMEOUT, 120L);
     curl_easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
-    CURLcode rc = curl_easy_perform(h);
+    CURLcode rc = perform_transfer(h, interrupted_);
     long status = 0;
     curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE, &status);
     curl_slist_free_all(headers);
     curl_easy_cleanup(h);
+    if (rc == CURLE_ABORTED_BY_CALLBACK) throw SinkRefused("transfer_interrupted", "interrupted during transfer");
     // A bounded digest callback may stop before consuming an error response.
     if (status == 404 && allow_missing) return false;
     if (status == 200 && allow_missing && rc == CURLE_WRITE_ERROR)

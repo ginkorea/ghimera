@@ -152,6 +152,7 @@ ArchivePolicy read_archive(const Value& raw, const Policy& p) {
     a.max_rows = config.integer("max_rows", 16384, 1, archive_max_rows);
     a.max_file_bytes = config.integer("max_file_bytes", archive_max_bytes, 4096, archive_max_bytes);
     a.max_read_bytes = config.integer("max_read_bytes", 256LL << 20, 4096, 1LL << 44);
+    a.max_seconds = config.integer("max_seconds", 300, 1, 86400);
     a.flush_seconds = config.integer("flush_seconds", 30, 0, 86400);
     const auto* grants = config.get("grants");
     require(grants && grants->is_array() && grants->size() && grants->size() <= p.grants.size(), "archive_grants");
@@ -264,6 +265,7 @@ Value ArchivePolicy::review() const {
                           {"input", input},
                           {"automatic", automatic},
                           {"flush_seconds", flush_seconds},
+                          {"max_seconds", max_seconds},
                           {"max_rows", max_rows},
                           {"max_entries", max_entries},
                           {"max_file_bytes", max_file_bytes},

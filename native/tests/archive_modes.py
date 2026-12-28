@@ -5,6 +5,7 @@ import json
 import signal
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 import portable_research
@@ -158,12 +159,60 @@ def remote(binary, encoding):
         print(json.dumps(dict(encoding=encoding, destination="remote", **proof)), flush=True)
 
 
+def interrupted(binary, shutdown):
+    watches.BINARY = binary
+    with (
+        tempfile.TemporaryDirectory() as folder,
+        portable_s3.receiver(Path(folder)) as server,
+        watches.bench() as b,
+    ):
+        server.pause = "/archive/v1/tables/"
+        watch = b.watch("port")
+        grant = watch_grant(b, watch, "remote")
+        archive = dict(
+            encoding="parquet-zstd",
+            grants=[grant["id"]],
+            automatic=True,
+            flush_seconds=0,
+            max_seconds=60 if shutdown else 1,
+        )
+        config = enable(
+            b, policy(b.root, "node", [portable_s3.target(server)], [grant], archive=archive)
+        )
+        deliver(b, config, watch, "edition", 1)
+        action = "serve" if shutdown else "run"
+        command = [binary, "publish", action, config]
+        with subprocess.Popen(command, env=portable_s3.ENV, stdout=subprocess.PIPE) as worker:
+            try:
+                assert server.committed.wait(10)
+                start = time.monotonic()
+                if shutdown:
+                    worker.terminate()
+                result, _ = worker.communicate(timeout=5)
+                assert time.monotonic() - start < 5 and worker.returncode == (0 if shutdown else 1)
+                status = json.loads(result)["publication"]["archive"]
+                assert status["unconfirmed"] == 1 and status["retired"] == 0
+                if not shutdown:
+                    assert status["issues"][0]["reason"] == "transfer_interrupted", status
+            finally:
+                server.pause = "/never/"
+                server.release.set()
+                if worker.poll() is None:
+                    worker.kill()
+        status = portable_s3.send(binary, "run", config)["publication"]["archive"]
+        assert status["unconfirmed"] == 0 and status["deliveries"] == 1 and not status["issues"]
+        assert len(server.puts) == 6 and set(server.puts.values()) == {1}
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("binary", type=Path)
     parser.add_argument("--encoding", choices=ARCHIVE["encodings"])
     parser.add_argument("--only", choices=("remote", "shared"))
     args = parser.parse_args()
+    if args.only != "shared" and args.encoding != "jsonl-zstd":
+        interrupted(args.binary.resolve(), False)
+        interrupted(args.binary.resolve(), True)
     for encoding in [args.encoding] if args.encoding else ARCHIVE["encodings"]:
         if args.only != "shared":
             remote(args.binary.resolve(), encoding)

@@ -1,5 +1,6 @@
 #include "publication_recipient.hpp"
 #include "publication_worker.hpp"
+#include "publication_archive.hpp"
 
 #include <fcntl.h>
 #include <sys/file.h>
@@ -107,14 +108,16 @@ struct Recipient {
     const Destination& destination;
     std::string prefix;
     Descriptor root;
-    bool archive = false;
+    ArchiveRun* archive;
     std::unique_ptr<S3Store> s3;
 
-    Recipient(const Policy& policy, const Ticket& entry)
+    Recipient(const Policy& policy, const Ticket& entry, ArchiveRun* run = nullptr)
         : p(policy), ticket(entry), m(entry.manifest), destination(p.authorize(m)),
-          prefix(destination.stream(p.producer)) {
+          prefix(destination.stream(p.producer)), archive(run) {
+        if (archive) archive->check();
         if (destination.directory.empty()) {
             s3 = std::make_unique<S3Store>(destination.bucket, destination.region, destination.endpoint);
+            if (archive) s3->cancel_when([run] { return run->interrupted(); });
         } else {
             root.reset(::open(destination.directory.c_str(), directory_flags));
             require(static_cast<bool>(root), "recipient_unavailable");
@@ -123,15 +126,17 @@ struct Recipient {
     }
 
     void check() const {
-        if (archive)
+        if (archive) {
+            archive->check();
             p.authorize_archive(m);
-        else
+        } else
             p.authorize(m);
         if (root) require(fs::equivalent(pinned(root.get()), destination.directory), "recipient_volume_mismatch");
     }
 
     // An absent key can be created. Every other failure must stop publication.
     bool matches(const std::string& key, const std::string& sha, long long bytes, bool resume = false) const {
+        if (archive) archive->charge(bytes);
         auto name = prefix + key;
         if (s3) {
             auto result = s3->probe_sha256(name, bytes);
@@ -151,7 +156,15 @@ struct Recipient {
             }
             struct stat info{};
             require(!::fstat(fd, &info) && S_ISREG(info.st_mode) && info.st_size == bytes, "recipient_conflict");
-            require(sha256_file(file.get(), bytes) == sha, "recipient_conflict");
+            if (archive) {
+                Sha256 hash;
+                read_exact(file.get(), bytes, [&](std::string_view block) {
+                    archive->check();
+                    require(hash.update(block), "recipient_conflict");
+                });
+                require(hash.finish() == sha, "recipient_conflict");
+            } else
+                require(sha256_file(file.get(), bytes) == sha, "recipient_conflict");
             // A lost reply could be a crash between link and directory sync.
             if (resume) {
                 if (info.st_nlink > 1 && !::flock(parent.get(), LOCK_EX | LOCK_NB)) {
@@ -251,17 +264,18 @@ void transfer(const Policy& p, Ledger& queue, const Ticket& t, const std::atomic
     recipient.check();
 }
 
-void check_receipt(const Policy& p, const Ticket& t) {
-    Recipient recipient(p, t);
+void check_receipt(const Policy& p, const Ticket& t, ArchiveRun* archive) {
+    Recipient recipient(p, t, archive);
+    if (archive) recipient.check();
     recipient.owner(false);
     require(recipient.complete(t.wire), "missing_completion");
     recipient.check_members();
 }
 
-std::string recipient_bytes(const Policy& p, const Ticket& t, const std::string& key, long long limit) {
+std::string recipient_bytes(ArchiveRun& run, const Ticket& t, const std::string& key, long long limit) {
     require(relative_key(key) && limit >= 0 && limit <= max_manifest, "invalid_archive_key");
-    Recipient reader(p, t);
-    reader.archive = true;
+    run.charge(limit);
+    Recipient reader(run.policy, t, &run);
     reader.check();
     auto body = reader.s3 ? reader.s3->read_bounded(reader.prefix + key, limit)
                           : bounded_read(fs::path(reader.destination.directory) / reader.prefix / key, limit);
@@ -269,10 +283,9 @@ std::string recipient_bytes(const Policy& p, const Ticket& t, const std::string&
     return body;
 }
 
-void publish_archive_member(const Policy& p, const Ticket& t, const std::string& key, const std::string& bytes) {
+void publish_archive_member(ArchiveRun& run, const Ticket& t, const std::string& key, const std::string& bytes) {
     require(relative_key(key) && key.starts_with("archive/v1/"), "invalid_archive_key");
-    Recipient target(p, t);
-    target.archive = true;
+    Recipient target(run.policy, t, &run);
     target.check();
     const auto hash = sha256_hex(bytes);
     if (!target.matches(key, hash, bytes.size(), true)) target.publish(key, bytes);

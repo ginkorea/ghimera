@@ -7,7 +7,8 @@
 namespace ghn::publication {
 
 // Recheck a completion independently. No writes to the destination.
-void check_receipt(const Policy&, const Ticket&);
+struct ArchiveRun;
+void check_receipt(const Policy&, const Ticket&, ArchiveRun* archive = nullptr);
 
 json::Value reclaim(const Policy&, const std::string& destination, long long after, const std::string& review);
 int work(const Policy&, const std::string& action, const std::string& id, const std::atomic<bool>& stop, std::ostream&);

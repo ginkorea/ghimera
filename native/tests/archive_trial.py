@@ -145,6 +145,34 @@ def smoke(encoding, source, sample=None):
         }
 
 
+def capacity():
+    with (
+        tempfile.TemporaryDirectory() as folder,
+        installation(folder, options("parquet-zstd", max_read_bytes=4096)) as (
+            b,
+            watch,
+            config,
+            data,
+        ),
+    ):
+        for i in range(6):
+            deliver(b, config, watch, f"capacity-{i}", i + 1)
+        b.call("publish", "run", config)
+        expect(b, "archive_read_limit", "archive", config, "news", 0)
+        assert not (stream_at(folder) / "archive").exists()
+        assert not b.call("publish", "status", config)[0]["publication"]["archive"]["batches"]
+        config = enable(b, dict(data, archive=options("parquet-zstd", max_file_bytes=4096)))
+        first = apply(b, config)
+        assert first["rows"] == 2 and first["expanded_bytes"] <= 4096
+        config = enable(b, dict(data, archive=options("parquet-zstd", max_rows=1)))
+        assert apply(b, config)["rows"] == 1
+        config = enable(b, dict(data, archive=options("parquet-zstd", max_entries=2)))
+        assert apply(b, config)["rows"] == 2 and apply(b, config)["rows"] == 1
+        batches = b.call("publish", "archive-receipts", config, "news", 0)[0]["batches"]
+        assert [(r["first"], r["through"]) for r in batches] == [(1, 2), (3, 3), (4, 5), (6, 6)]
+        assert b.call("publish", "verify", stream_at(folder))[0]["records"] == 6
+
+
 def unavailable():
     with tempfile.TemporaryDirectory() as folder, watches.bench() as b:
         watch = b.watch(TURN["watch"])
@@ -166,6 +194,7 @@ if __name__ == "__main__":
     if args.without_parquet:
         unavailable()
     else:
+        capacity()
         for encoding in ARCHIVE["encodings"]:
             for route in ("recipient", "direct"):
                 print(json.dumps(smoke(encoding, route, args.sample)), flush=True)

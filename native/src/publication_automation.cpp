@@ -3,6 +3,7 @@
 #include <condition_variable>
 
 #include "record_json.hpp"
+#include "sink.hpp"
 
 namespace ghn::publication {
 
@@ -36,13 +37,13 @@ void Maintenance::drain(std::stop_token stop) {
     const auto& a = *policy_.archive;
     for (const auto& m : policy_.grants) {
         if (stop.stop_requested()) break;
-        if (a.automatic && a.grants.contains(m.approval.id)) advance(m, false);
+        if (a.automatic && a.grants.contains(m.approval.id)) advance(m, false, stop);
         if (!stop.stop_requested() && a.retire && a.retire->automatic && a.retire->grants.contains(m.approval.id))
-            advance(m, true);
+            advance(m, true, stop);
     }
 }
 
-void Maintenance::advance(const Manifest& m, bool retiring) {
+void Maintenance::advance(const Manifest& m, bool retiring, std::stop_token stop) {
     const auto& id = m.approval.id;
     auto& after = after_[{id, retiring}];
     auto first = catalog_.due(m, retiring, after, *policy_.archive);
@@ -54,7 +55,7 @@ void Maintenance::advance(const Manifest& m, bool retiring) {
     std::string reason;
     try {
         const auto operation = retiring ? retire_pass : archive_pass;
-        auto result = operation(policy_, m.destination, first - 1, {}, id);
+        auto result = operation(policy_, m.destination, first - 1, {}, id, stop);
         if (result.has("through")) after = result.integer("through");
         if (result.find("applied")->as_bool()) {
             if (retiring)
@@ -75,12 +76,16 @@ void Maintenance::advance(const Manifest& m, bool retiring) {
         reason = identifier(e.what()) ? e.what() : "archive_refused";
         after = first;
         ++errors_;
+    } catch (const SinkRefused& e) {
+        reason = identifier(e.code()) ? e.code() : "archive_unavailable";
+        after = first;
+        ++errors_;
     } catch (const std::exception&) {
         reason = "archive_unavailable";
         after = first;
         ++errors_;
     }
-    catalog_.issue(m, retiring, first, reason);
+    if (!stop.stop_requested()) catalog_.issue(m, retiring, first, reason);
 }
 
 json::Value Maintenance::finish() {
