@@ -486,7 +486,7 @@ static bool active_standing_delivery_run(State& state, const std::string& run) {
 }
 
 json::Value FeedSink::drain_queue(const std::string& source, double now, bool comments) {
-    auto pending = state_.pending_deliveries(destination(comments), source);
+    auto pending = state_.pending_deliveries(destination(comments), source, config_.batch_max_items);
     if (pending.empty()) return {};
     const bool retry = pending.front().count > 0;
     const double attempt_at = retry ? pending.front().attempt_at : now;
@@ -503,6 +503,7 @@ json::Value FeedSink::drain_queue(const std::string& source, double now, bool co
         if ((retry && (!next.count || next.attempt_at != attempt_at)) || (!retry && !room)) break;
         if (next.publication_pin != pin) break;
         auto decoded = json::parse(next.items);
+        std::string{}.swap(next.items);
         auto& items = decoded.as_array();
         // A staged response can span batches. Keep the whole protected response on its admitted route.
         if (source == "ptt" && !next.raw_sha.empty() && !config_.raw_store && !config_.ptt_origin_spool &&

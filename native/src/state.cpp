@@ -1522,11 +1522,12 @@ void State::settle_archive_delivery(const std::string& watch, const std::string&
     });
 }
 
-std::vector<PendingDelivery> State::pending_deliveries(const std::string& destination, const std::string& source) {
+std::vector<PendingDelivery> State::pending_deliveries(const std::string& destination, const std::string& source,
+                                                       int max_items) {
     std::lock_guard<std::recursive_mutex> guard(mu_);
     // Count shared and legacy bodies toward the existing batch limit without loading their bytes.
     Stmt stmt(db_, "SELECT q.id,ghimera_rows(q.items),q.raw_sha,q.raw_type,coalesce(nullif(length(r.body),0),length(q.raw_body)),"
-                   " q.item_offset,q.attempt_count,q.attempt_at,q.publication_pin"
+                   " q.item_offset,q.attempt_count,q.attempt_at,q.publication_pin,q.item_total"
                    " FROM native_outbox q LEFT JOIN native_outbox_raw r ON r.sha=q.raw_sha"
                    " WHERE q.destination=? AND q.source=? ORDER BY q.id LIMIT 256");
     stmt.text(1, destination).text(2, source);
@@ -1541,6 +1542,14 @@ std::vector<PendingDelivery> State::pending_deliveries(const std::string& destin
         size += next.items.size();
         if (size > 16 * 1024 * 1024 && !result.empty() && !next.count) break;
         result.push_back(std::move(next));
+        // Do not decompress later groups for this batch. Legacy rows with no
+        // count retain the byte bound. Never split an existing reservation.
+        if (max_items > 0 && !result.front().count) {
+            const auto total = stmt.col_int(9);
+            const auto offset = result.back().offset;
+            if (total >= static_cast<long long>(offset) + max_items) break;
+            if (total > offset) max_items -= static_cast<int>(total - offset);
+        }
     }
     return result;
 }

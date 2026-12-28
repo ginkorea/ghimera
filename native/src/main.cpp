@@ -66,6 +66,7 @@
 #include "artifact_cache.hpp"
 #include <functional>
 #include <dirent.h>
+#include <malloc.h>
 #include <signal.h>
 #include <sys/resource.h>
 #include <sys/file.h>
@@ -1158,6 +1159,9 @@ struct Core {
         feed.set("delivery_pending", pending);
         feed.set("batches", batches);
         receipt.set("feed", feed);
+        // Large private deliveries can leave an entire batch in an idle
+        // worker arena after the runner has already released its own rows.
+        if (written >= 2000) malloc_trim(0);
         receipt.set("resources", rss_line());
         return receipt;
     }

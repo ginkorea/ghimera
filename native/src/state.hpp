@@ -292,7 +292,8 @@ public:
                         const std::string& items, long long count, const std::string& raw_sha,
                         const std::string& raw_type, const std::string& raw_body, bool private_mission = false,
                         const std::string& publication_pin = {});
-    std::vector<PendingDelivery> pending_deliveries(const std::string& destination, const std::string& source);
+    std::vector<PendingDelivery> pending_deliveries(const std::string& destination, const std::string& source,
+                                                    int max_items = 0);
     bool has_pending_delivery(const std::string& destination, const std::string& source);
     bool has_pending_standing_delivery(const std::string& source);
     std::string delivery_raw_body(const PendingDelivery& delivery);

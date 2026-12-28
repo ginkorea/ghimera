@@ -273,6 +273,25 @@ TEST(s3_puts_are_create_only) {
     CHECK_EQ(t.size(), h.size() + 1);
 }
 
+TEST(outbox_reads_only_the_groups_needed_and_counts_partial_rows) {
+    State state(temp_dir() + "/state", true);
+    state.transaction([&] {
+        for (int i = 0; i < 3; ++i) state.stage_delivery("d", "s", "[1,2,3]", 3, "", "", "");
+    });
+    CHECK_EQ(state.pending_deliveries("d", "s").size(), 3u);
+    CHECK_EQ(state.pending_deliveries("d", "s", 3).size(), 1u);
+    CHECK_EQ(state.pending_deliveries("d", "s", 4).size(), 2u);
+    auto head = state.pending_deliveries("d", "s", 2).front();
+    head.count = 2;
+    state.transaction([&] {
+        state.prepare_delivery(head.id, head.count, 10);
+        state.settle_delivery(head, 3);
+    });
+    CHECK_EQ(state.pending_deliveries("d", "s", 1).size(), 1u);
+    CHECK_EQ(state.pending_deliveries("d", "s", 2).size(), 2u);
+    CHECK_EQ(state.pending_delivery_items("d", "s"), 7);
+}
+
 TEST(outbox_retries_the_same_batch_after_restart_and_defers_excess_to_the_next_day) {
     std::string dir = temp_dir();
     Decisions decisions;
@@ -311,6 +330,7 @@ TEST(outbox_retries_the_same_batch_after_restart_and_defers_excess_to_the_next_d
     const auto objects_after_first_put = store.objects.size();
     CHECK_EQ(objects_after_first_put, size_t(2));  // raw body and batch
     // Resume a reservation whose bytes were stored inline by an older writer.
+    config.batch_max_items = 1;  // the original reservation still has two rows
     sqlite3* legacy = nullptr;
     const auto opened = sqlite3_open_v2((dir + "/state/watch-state.sqlite3").c_str(), &legacy, SQLITE_OPEN_READWRITE, nullptr);
     CHECK_EQ(opened, SQLITE_OK);
