@@ -25,7 +25,7 @@ public:
     void confirm(const Seal&);
     long long due(const Manifest&, bool retiring, long long after, const ArchivePolicy&) const;
     void issue(const Manifest&, bool retiring, long long sequence, const std::string& reason);
-    void audit(json::Value&) const;
+    json::Value audit() const;
     ArchiveBatch retirement_batch(const std::string& approval, long long after) const;
     std::string retirement(const Ticket&) const;
     bool retired_receipt(const std::string& delivery, const json::Value& key) const;

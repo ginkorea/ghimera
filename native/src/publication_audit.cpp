@@ -133,7 +133,6 @@ void Ledger::audit(const fs::path& root, bool bundled, json::Value& report) cons
         pending += t.status != "verified";
         ++count;
     }
-    if (archives) catalog.audit(report);
     report.set("publication_checkpoints", checkpoints());
     report.set("publication", ai::fields({{"producer", p.producer},
                                           {"deliveries", count},
@@ -143,5 +142,11 @@ void Ledger::audit(const fs::path& root, bool bundled, json::Value& report) cons
                                           {"removing", reclaiming},
                                           {"removed", removed},
                                           {"checked_local", bundled ? count : 0}}));
+    if (archives) {
+        auto summary = catalog.audit();
+        // The top-level field also holds private backup details in a packed restore.
+        if (!report.has("archive")) report.set("archive", summary);
+        report.find("publication")->set("archive", std::move(summary));
+    }
 }
 }  // namespace ghn::publication

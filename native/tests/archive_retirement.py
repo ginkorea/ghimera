@@ -11,7 +11,9 @@ from pathlib import Path
 
 from archive_samples import TURN
 from archive_trial import apply, expect, installation, offline, options, stream_at
+from archive_volume import volume
 from control_resilience import fenced, maintenance, refused
+from portable_recovery import bundle, deny, seal, use_copy
 from portable_trial import deliver, enable, watches, write_policy
 
 
@@ -115,8 +117,58 @@ def watch():
             refused(watches.BINARY, "audit", root)
 
 
+def restore_writer(operation):
+    with producer() as (b, watch, data, args, stream, delivery, paths):
+        data = dict(data, volumes=[volume()])
+        config = enable(b, data)
+        archived = apply(b, config)
+        (plan,) = b.call(*args)
+        assert b.call(*args, "--apply", plan["review_sha256"])[0]["applied"]
+        baseline = audit(b)
+        status = baseline["archive"]
+        assert status["retired"] == 1
+        snapshot, vault, dest = (b.root / name for name in ("snapshot", "escrow", "new"))
+        with fenced(b) as root:
+            saved = bundle(operation, root, snapshot, "--apply")
+            assert saved["publication"]["archive"] == status
+            tree = saved["sha256"]
+            packed = operation == "archive"
+            extra = ["--archive", saved["archive"]["sha256"]] if packed else []
+            assert bundle("verify", snapshot, tree, *extra)["sha256"] == tree
+            token = seal(root, vault)
+            restore = ("restore", snapshot, dest, tree, *extra, "--witness", vault, token)
+            review = bundle(*restore)["review_digest"]
+            done = bundle(*restore, "--reconciled", review, "--apply")
+            assert done["applied"] and done["witness"]["state"] == "consumed"
+            assert done["publication"]["archive"] == status
+            assert done["publication_checkpoints"] == baseline["publication_checkpoints"]
+            if packed:
+                assert done["archive"]["schema"] == "ghimera.private-archive/1"
+                assert done["archive"]["sha256"] == saved["archive"]["sha256"]
+            deny("restore", snapshot, b.root / "other", *restore[3:])
+            assert bundle("audit", dest)["sha256"] == tree
+        use_copy(b, dest)
+        expect(b, "approval_changed", "check", config)
+        enable(b, data)
+        (receipt,) = b.call(
+            "run",
+            *b.options(),
+            "--publication",
+            config,
+            "--raw-store",
+            "--native-only",
+            "--run-id",
+            "replay",
+            watch,
+        )
+        assert not receipt["feed"]["written"]
+        retired(b, args, stream, paths, delivery, archived)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("binary", type=Path)
     watches.BINARY = parser.parse_args().binary.resolve()
     watch()
+    restore_writer("backup")
+    restore_writer("archive")

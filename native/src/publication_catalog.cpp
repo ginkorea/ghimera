@@ -367,7 +367,7 @@ void Catalog::issue(const Manifest& m, bool retiring, long long sequence, const 
     });
 }
 
-void Catalog::audit(Value& report) const {
+Value Catalog::audit() const {
     std::lock_guard lock(state_.mu_);
     Sql orphan(state_.db_, "SELECT 1 FROM publication_queue q LEFT JOIN publication_archive a ON q.archive=a.sha "
                            "WHERE q.archive IS NOT NULL AND a.sha IS NULL LIMIT 1");
@@ -375,6 +375,6 @@ void Catalog::audit(Value& report) const {
     Sql rows(state_.db_, "SELECT sha FROM publication_archive");
     while (rows.step())
         batch(rows.bytes(0));
-    report.set("archive", status());
+    return status();
 }
 }  // namespace ghn::publication

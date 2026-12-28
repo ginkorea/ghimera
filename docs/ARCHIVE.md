@@ -44,6 +44,15 @@ an unexpected tail requires reconciliation. One seal proves only its own
 interval. This recovers recipient evidence. Use a [private backup and
 fenced handover](RESILIENCE.md) to recover a producer and its authorities.
 
+Run `maintenance bundle audit` on the restored producer before reopening
+its queues. Compare `publication_checkpoints` and `publication.archive`
+with the original audit. The publication counters include in-progress
+and completed retirements. On a packed backup or restore, the separate
+`archive` object identifies the private snapshot and its stored bytes.
+The replacement volume needs a fresh policy review even at the same
+mount path. Keep the old writer fenced and check the receiver for any
+unreconciled handoffs before resuming.
+
 ## Select a policy
 
 The [example](../examples/archives/publication.json) models a 4 TB local
