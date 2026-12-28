@@ -1,7 +1,6 @@
 #include "compat/video.hpp"
 #include "compat/boards.hpp"
 #include "sink.hpp"
-#include "compat/records.hpp"
 #include "delivery_checkpoint.hpp"
 #include "record_contract.hpp"
 #include "coverage.hpp"
@@ -465,9 +464,9 @@ bool FeedSink::pending(const std::string& source) {
             state_.has_pending_delivery(destination(true), source));
 }
 
-int FeedSink::comment_delivery_room(double now) const {
+int FeedSink::comment_delivery_room(const std::string& source, double now) const {
     if (!config_.video_comment_daily_cap) return config_.daily_cap;
-    return queue_room(compat::records::video, *config_.video_comment_daily_cap, now, true);
+    return queue_room(source, *config_.video_comment_daily_cap, now, true);
 }
 
 int FeedSink::delivery_room(const std::string& source, double now) const {
@@ -483,7 +482,7 @@ int FeedSink::queue_room(const std::string& source, int cap, double now, bool co
 json::Value FeedSink::drain_one(const std::string& source, double now, const json::Value* acquisition) {
     const bool split = record_contract(source).extension == RecordExtension::channel_feed && config_.video_comment_daily_cap.has_value();
     if (split && !partitioned_comments_) {
-        state_.partition_comment_rows(destination(), destination(true));
+        state_.partition_comment_rows(destination(), destination(true), source);
         partitioned_comments_ = true;
     }
     auto primary = drain_queue(source, now, false, acquisition);

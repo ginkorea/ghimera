@@ -550,12 +550,17 @@ TEST(comment_queue_migration_reads_compressed_rows_and_preserves_reserved_and_mi
     }
     State reopened(dir + "/state");
     for (int attempt = 0; attempt < 2; ++attempt) {
-        reopened.partition_comment_rows("old", "new");
+        reopened.partition_comment_rows("old", "new", "youtube");
         CHECK_EQ(reopened.pending_delivery_items("new", "youtube"), 3);
         CHECK_EQ(reopened.pending_delivery_items("old", "youtube"), 3);
         CHECK_EQ(reopened.pending_delivery_items("old", "another"), 1);
         CHECK_EQ(reopened.pending_deliveries("old", "youtube").at(0).count, 1);
     }
+    reopened.partition_comment_rows("old", "separate", "another");
+    CHECK_EQ(reopened.pending_delivery_items("separate", "another"), 1);
+    CHECK_EQ(reopened.pending_delivery_items("old", "another"), 0);
+    CHECK_EQ(reopened.pending_delivery_items("separate", "youtube"), 0);
+    CHECK_EQ(reopened.pending_delivery_items("old", "youtube"), 3);
 }
 
 TEST(youtube_outbox_preserves_an_old_batch_and_drains_each_capped_stream) {
@@ -619,7 +624,7 @@ robots = "obey"
         CHECK_EQ(first_comment.str("stream"), "youtube_comments");
         auto object = first_comment.find("keys")->as_array().front().str("key");
         CHECK(gunzip(store.read(object)).find("x3") != std::string::npos);
-        CHECK_EQ(sink.comment_delivery_room(next_day), 0);
+        CHECK_EQ(sink.comment_delivery_room("youtube", next_day), 0);
         CHECK(sink.drain_one("youtube", next_day).is_null());
         CHECK(sink.pending("youtube"));
         CHECK_EQ(sink.drain_one("youtube", next_day + 86400).integer("written"), 1);

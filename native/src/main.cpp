@@ -742,7 +742,7 @@ struct Core {
         if (sc.video_comment_daily_cap) {
             ro.comment_delivery_room = [&] {
                 std::lock_guard<std::mutex> lock(delivery_gate);
-                return sink.comment_delivery_room(now_seconds());
+                return sink.comment_delivery_room(source, now_seconds());
             };
         }
         if (plan.limit_primary) {

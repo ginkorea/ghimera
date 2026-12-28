@@ -1,5 +1,4 @@
 #include "compat/streams.hpp"
-#include "compat/records.hpp"
 #include "atproto_import.hpp"
 
 #include <climits>
@@ -104,8 +103,8 @@ json::Value import_atproto_state(const Spec& spec, const std::string& bytes, Sta
                 return;
             }
             if (state->has_items(watch) || state->control_get("jetstream_cursor", scope) ||
-                state->has_pending_watch(compat::records::stream, spec.watch_id, filter) ||
-                state->written_on(compat::records::stream, counter, snapshot.day))
+                state->has_pending_watch(spec.record_source, spec.watch_id, filter) ||
+                state->written_on(spec.record_source, counter, snapshot.day))
                 throw std::invalid_argument("this watch already has native AT Protocol acquisition or delivery state");
         }
         static const Regex hex("\\A[0-9a-f]{64}\\z");
@@ -126,7 +125,7 @@ json::Value import_atproto_state(const Spec& spec, const std::string& bytes, Sta
             cursor.set("events", json::Value::array());
             state->control_set("jetstream_cursor", scope, json::dump(cursor));
         }
-        if (snapshot.written) state->add_written(compat::records::stream, counter, snapshot.day, snapshot.written);
+        if (snapshot.written) state->add_written(spec.record_source, counter, snapshot.day, snapshot.written);
         state->control_set(compat::streams::imports, watch, json::dump(receipt));
     };
     if (state)
@@ -145,7 +144,7 @@ json::Value export_atproto_state(const Spec& spec, const std::string& bytes, Sta
     const auto imported = state.control_get(compat::streams::imports, watch);
     if (!imported || json::parse(*imported).str("snapshot_sha256") != migration_digest(scope, bytes))
         throw std::invalid_argument("provide the original AT Protocol snapshot for this watch");
-    if (state.has_pending_watch(compat::records::stream, spec.watch_id, spec.stream_shards ? site.site_id : ""))
+    if (state.has_pending_watch(spec.record_source, spec.watch_id, spec.stream_shards ? site.site_id : ""))
         throw std::runtime_error(compat::streams::pending_rollback);
 
     const auto ledger = compat::streams::ledger + watch;
@@ -195,7 +194,7 @@ json::Value export_atproto_state(const Spec& spec, const std::string& bytes, Sta
     }
     const auto day = utc_day(now);
     snapshot.wire.set("day", day);
-    snapshot.wire.set("written_today", state.written_on(compat::records::stream, atproto_shard_counter(watch), day));
+    snapshot.wire.set("written_today", state.written_on(spec.record_source, atproto_shard_counter(watch), day));
     snapshot.wire.set("cursor", std::move(cursor));
     return snapshot.wire;
 }

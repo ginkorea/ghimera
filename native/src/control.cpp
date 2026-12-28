@@ -2456,7 +2456,7 @@ void Control::tick(bool stopping) {
                     if (ordinary_http && spec.output().queue == StandingQueue::disjoint_seeds && flag(capabilities, compat::boards::parallel))
                         disjoint = standing_scope(spec);
                     for (const auto* slot : {&work, &standing_work, &extra_standing_work}) {
-                        if (!*slot || !(*slot)->standing || (*slot)->source != spec.record_source) continue;
+                        if (!*slot || !(*slot)->standing || SourceId{(*slot)->source} != spec.source_id()) continue;
                         ++same_source;
                         can_share = can_share && shares_standing_queue(**slot, spec, disjoint);
                     }

@@ -131,7 +131,7 @@ public:
     json::Value drain_one(const std::string& source, double now, const json::Value* acquisition = nullptr);
     bool pending(const std::string& source);
     int delivery_room(const std::string& source, double now) const;
-    int comment_delivery_room(double now) const;
+    int comment_delivery_room(const std::string& source, double now) const;
     void check_source(const std::string& source) const;
     // The watch and run that every item of the last batch of a shared queue came from, or empty names.
     const std::pair<std::string, std::string>& batch_owner() const { return batch_owner_; }

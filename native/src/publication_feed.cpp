@@ -29,7 +29,7 @@ std::optional<Manifest> route(const Policy& p, const std::string& mode, const Sp
     // A request may never use the source's ordinary standing authorization.
     if (!m && mode == "request") {
         for (const auto& g : p.grants)
-            require(g.source != s.record_source || (g.mode != "request" && g.mode != "standing"),
+            require(SourceId{g.source} != s.source_id() || (g.mode != "request" && g.mode != "standing"),
                     "missing_request_binding");
     }
     if (!m) return {};
