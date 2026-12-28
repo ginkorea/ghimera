@@ -7,6 +7,7 @@
 #include <string_view>
 #include <vector>
 
+#include "event_format.hpp"
 #include "json.hpp"
 #include "language.hpp"
 #include "revisit.hpp"
@@ -91,44 +92,6 @@ struct TelegramRecipe {
     std::vector<std::string> channels;
     int duration_seconds, rpc_per_run;
     bool audio = false;
-};
-
-struct FirstAlertRecipe {
-    struct WikimediaSpikes {
-        std::string article_url;
-        int baseline_windows = 0;
-        long long absolute_floor = 0;
-        double multiplier = 0;
-        std::vector<std::pair<std::string, std::string>> pages;
-    };
-    struct Pageviews : WikimediaSpikes {
-        long long hourly_start = 0, max_uncompressed_bytes = 0;
-    };
-    struct WikimediaEdits : WikimediaSpikes {
-        int window_seconds = 0, stream_seconds = 0, max_window_events = 0;
-    };
-    struct Movement {
-        struct Region {
-            std::string name, country;
-            double south, west, north, east;
-            bool contains(double latitude, double longitude) const;
-        };
-        std::vector<Region> regions;
-        std::vector<std::string> watchlist;
-        double stale_seconds = 0, state_retention_seconds = 0;
-        size_t max_entities = 0;
-    };
-    std::string provider, reference_url, credential_env;
-    int daily_cap = 1000, max_history = 100000, lookback_seconds = 86400, page_size = 500, max_pages = 10;
-    std::optional<Pageviews> pageviews;
-    std::optional<WikimediaEdits> wikimedia_edits;
-    std::optional<Movement> movement;
-    struct Maritime {
-        int stream_seconds = 0, max_reports = 0;
-    };
-    std::optional<Maritime> maritime;
-    std::vector<std::string> watchlist, languages, countries, keywords;
-    std::vector<double> bbox;
 };
 
 struct NaverCommentRecipe {

@@ -3606,13 +3606,13 @@ for line in sys.stdin:
         assert hashlib.sha256(db.read_bytes()).hexdigest() == original
 
 
-def test_first_alert_syndication_links(binary):
+def test_first_alert_syndication_links(binary, *, mapped=False):
     with tempfile.TemporaryDirectory(prefix="ghn-") as directory:
         root = Path(directory)
         host = "alerts.example.test"
         feed_url = f"https://{host}/stream/feed"
         bulletin = f"https://{host}/bulletin"
-        for provider in ("gdacs", "jma", "jtwc"):
+        for provider in (("bulletin",) if mapped else ("gdacs", "jma", "jtwc")):
             case = root / provider
             recipes, replay, state, out = (case / name for name in ("recipes", "replay", "state", "out"))
             recipes.mkdir(parents=True)
@@ -3632,6 +3632,9 @@ seeds = [{{kind = "first_alert", url = "{feed_url}"}}]
 [sites.first_alert]
 provider = "{provider}"
 ''')
+            if mapped:
+                with recipe.open("a") as settings:
+                    settings.write('format = "hazard_feed"\nlanguage = "ko"\n')
             decisions = case / "decisions.toml"
             decisions.write_text(f'''schema = "ghimera.decisions/1"
 [[decision]]
@@ -3688,6 +3691,8 @@ robots = "obey"
             first, = entries(out)
             first_links = {f"https://{host}/advisories/a/notice.html?rev=1#m1", "https://reports.example.test/data#table"}
             assert set(first["watch"]["links"]) == first_links
+            if mapped:
+                assert first["language"] == "ko" and first["provider_record"]["provider"] == provider
 
             publish("/advisories/b/")
             with service(command, sock):
@@ -8241,6 +8246,7 @@ if __name__ == "__main__":
     test_gateway_status(*sys.argv[1:])
     test_deployment_preflight(*sys.argv[1:])
     test_first_alert_syndication_links(*sys.argv[1:])
+    test_first_alert_syndication_links(*sys.argv[1:], mapped=True)
     test_source_prefix_change_preserves_the_pending_destination(*sys.argv[1:])
     test_preflight_provider_credentials(*sys.argv[1:])
     test_resolve_shared_mission_site(*sys.argv[1:])

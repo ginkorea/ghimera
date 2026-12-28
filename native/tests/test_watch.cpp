@@ -263,6 +263,35 @@ next=".next"
     CHECK_THROWS(load_spec_toml(replace_all(recipe, "terms_decision=\"public\"", "")));
 }
 
+TEST(event_providers_bind_format_language_and_authentication_separately) {
+    const std::string feed = R"(schema="ghimera.watch/2"
+watch_id="local"
+title="Local bulletin"
+record_source="first_alert"
+schedule="0 * * * *"
+[[sites]]
+site_id="events"
+hosts=["events.example.test"]
+seeds=[{kind="first_alert",url="https://events.example.test/changes"}]
+[sites.first_alert]
+)";
+    const auto bulletin = load_spec_toml(feed + "provider='bulletin'\nformat='hazard_feed'\nlanguage='ko'");
+    const auto& adapted = *bulletin.sites.front().first_alert;
+    CHECK(adapted.format == EventFormat::hazard_feed);
+    CHECK_EQ(adapted.language, "ko");
+    CHECK(!adapted.legacy);
+    const auto old = load_spec_toml(feed + "provider='jma'");
+    const auto& prior = *old.sites.front().first_alert;
+    CHECK_EQ(prior.language, "ja");
+    CHECK(prior.legacy && prior.format == adapted.format);
+    CHECK(!old.canonical_value.find("sites")->as_array().at(0).find("first_alert")->has("format"));
+    CHECK_THROWS(load_spec_toml(feed + "provider='jma'\nformat='hazard_feed'"));
+    CHECK_THROWS(load_spec_toml(feed + "provider='local'"));
+    CHECK_THROWS(load_spec_toml(feed + "provider='local'\nformat='outage_annotations'"));
+    CHECK_THROWS(load_spec_toml(feed + "provider='local'\nformat='hazard_feed'\ncredential_env='UNUSED'"));
+    CHECK_THROWS(load_spec_toml(feed + "provider='not:scoped'\nformat='hazard_feed'"));
+}
+
 TEST(record_contracts_preserve_wire_names_and_publication_restrictions) {
     const std::vector<std::string> prior = {
         "web_news", "official_media", "bluesky", "reddit", "youtube", "telegram", "forum_web",

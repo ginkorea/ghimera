@@ -55,6 +55,7 @@
 //              person keeps open, without the worker; [human_assistance] in it says how to ask them past a login)
 //          --documents FILE (ghimera.native-documents/1: read PDF, Word and picture files without Python, for sites
 //                          whose document_config_sha256 is this file's digest, and PDFs where no worker reads them)
+#include "compat/events.hpp"
 #include "compat/messages.hpp"
 #include "compat/boards.hpp"
 #include "publication_command.hpp"
@@ -1456,9 +1457,9 @@ json::Value collection_capabilities(const Options& o, bool text_streams, const W
     capabilities.set("naver_comments", true);
     capabilities.set("first_alert_http", true);
     capabilities.set("first_alert_pageviews", true);
-    capabilities.set("first_alert_wikimedia_edits", true);
+    capabilities.set(compat::events::supported, true);
     capabilities.set("first_alert_aircraft", true);
-    capabilities.set("first_alert_maritime", o.replay.empty() && worker && worker->supports("aisstream_window"));
+    capabilities.set("first_alert_maritime", o.replay.empty() && worker && worker->supports(compat::events::window));
     capabilities.set("publisher_refresh", o.reload_decisions);
     capabilities.set("publisher_refresh_preview", o.reload_decisions);
     capabilities.set("publisher_extraction_refresh", o.reload_decisions);
@@ -1506,8 +1507,8 @@ RecipeRouteChecks check_recipe_routes(const Spec& spec, const Decisions& decisio
             auto credential = [&](const std::string& binding, const char* target) {
                 if (!read_api_secret(binding)) refuse(result.credential_refusals, target, "api_credential_unavailable");
             };
-            const bool cloudflare = site.first_alert && site.first_alert->provider == "cloudflare";
-            check(seed.url, site.terms_decision, "seed", seed.api || seed.jetstream || seed.telegram || cloudflare);
+            const bool credentialed_feed = site.first_alert && !site.first_alert->credential_env.empty();
+            check(seed.url, site.terms_decision, "seed", seed.api || seed.jetstream || seed.telegram || credentialed_feed);
             if (site.publisher_comments && site.publisher_comments->json) {
                 const auto& comments = *site.publisher_comments->json;
                 if ((i == 0 && !comments.host.empty()) || (comments.host.empty() && !comments.terms_decision.empty()))
@@ -1516,7 +1517,7 @@ RecipeRouteChecks check_recipe_routes(const Spec& spec, const Decisions& decisio
                           "publisher_comments", false);
             }
             if (seed.api) credential(seed.api->credential_env, "seed");
-            if (cloudflare) credential(site.first_alert->credential_env, "seed");
+            if (credentialed_feed) credential(site.first_alert->credential_env, "seed");
             if (seed.jetstream)
                 check(seed.jetstream->profile_url, seed.jetstream->profile_terms_decision, "profile", true);
             if (!seed.youtube_atom) continue;

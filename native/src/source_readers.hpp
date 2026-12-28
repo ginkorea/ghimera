@@ -29,7 +29,7 @@ public:
     void emit_naver(Run& run, const Site& site);
     void emit_first_alert(Run& run, const Site& site);
     void emit_pageviews(Run& run, const Site& site);
-    void emit_wikimedia_edits(Run& run, const Site& site);
+    void emit_edit_events(Run& run, const Site& site);
     void emit_aircraft(Run& run, const Site& site);
     void emit_maritime(Run& run, const Site& site);
     bool publish_movement(Run& run, const Site& site, const Got& got, const RawBody& digest,

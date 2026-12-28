@@ -18,16 +18,16 @@ bool plain_article_source(const Spec& spec) {
     return !spec.publisher_articles && spec.output().tracks_articles();
 }
 
-static bool wikimedia_watch(const Site& site) {
-    return site.first_alert && (site.first_alert->pageviews || site.first_alert->wikimedia_edits);
+static bool activity_watch(const Site& site) {
+    return site.first_alert && (site.first_alert->pageviews || site.first_alert->edit_stream);
 }
 
 ReaderPolicy::ReaderPolicy(const Spec& spec, const Site& site)
     : public_paths(site.public_archive()), ranked(!site.seeds.empty() && site.seeds.front().ranked_chart.has_value()),
       public_scope(public_paths || ranked || spec.publisher_articles || site.naver || site.elsewhere ||
                    site.first_alert || site.render_html),
-      declared_agent(public_paths || wikimedia_watch(site) || (site.first_alert && site.first_alert->movement)),
-      record_response(!site.first_alert), robots_limit(wikimedia_watch(site) ? 512 * 1024 : 0) {}
+      declared_agent(public_paths || activity_watch(site) || (site.first_alert && site.first_alert->movement)),
+      record_response(!site.first_alert), robots_limit(activity_watch(site) ? 512 * 1024 : 0) {}
 
 // Discovery and acquisition must apply the same source-specific limits to a recorded decision.
 void ReaderPolicy::constrain(Gate& gate, const Site& site, const RunnerOptions& options, bool attachment) const {

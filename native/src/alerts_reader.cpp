@@ -1,3 +1,4 @@
+#include "compat/events.hpp"
 #include "source_readers.hpp"
 
 #include <algorithm>
@@ -23,8 +24,8 @@ void SourceReaders::emit_first_alert(Run& run, const Site& site) {
         emit_pageviews(run, site);
         return;
     }
-    if (plan.wikimedia_edits) {
-        emit_wikimedia_edits(run, site);
+    if (plan.edit_stream) {
+        emit_edit_events(run, site);
         return;
     }
     if (plan.maritime) {
@@ -35,7 +36,7 @@ void SourceReaders::emit_first_alert(Run& run, const Site& site) {
         emit_aircraft(run, site);
         return;
     }
-    const bool paged = plan.provider == "cloudflare";
+    const bool paged = plan.format == EventFormat::annotations;
     Seed authenticated;
     authenticated.url = endpoint;
     std::optional<ApiCredential> credential;
@@ -46,7 +47,10 @@ void SourceReaders::emit_first_alert(Run& run, const Site& site) {
         auth.credential_prefix = "Bearer ";
         authenticated.api = auth;
         credential = api_credential(auth);
-        if (!credential) { run.refuse(endpoint, "api_credential_unavailable"); return; }
+        if (!credential) {
+            run.refuse(endpoint, "api_credential_unavailable");
+            return;
+        }
     }
     struct Page {
         Got got;
@@ -62,30 +66,41 @@ void SourceReaders::emit_first_alert(Run& run, const Site& site) {
         Got got;
         if (paged) {
             const auto host = public_http_host(url);
-            if (!site.allows(host)) { run.refuse(endpoint, "first_alert_out_of_scope"); return; }
+            if (!site.allows(host)) {
+                run.refuse(endpoint, "first_alert_out_of_scope");
+                return;
+            }
             got.gate = engine_.decisions_.gate(spec.record_source, host, site.terms_decision);
             if (!got.gate.ok || !got.gate.api_terms) {
                 run.refuse(endpoint, got.gate.ok ? "api_terms_required" : got.gate.code);
                 return;
             }
-            got.ok = engine_.paced(run, site, url, credential->headers, got.response, nullptr, got.gate, true, nullptr, nullptr, 0, &authenticated);
-        } else got = engine_.get(run, site, url, {});
+            got.ok = engine_.paced(run, site, url, credential->headers, got.response, nullptr, got.gate, true, nullptr,
+                                   nullptr, 0, &authenticated);
+        } else
+            got = engine_.get(run, site, url, {});
         if (!got.ok || stop()) return;
         auto& response = got.response;
-        if (response.status != 200 || response.truncated || (credential && response.body.find(credential->secret) != std::string::npos)) {
+        if (response.status != 200 || response.truncated ||
+            (credential && response.body.find(credential->secret) != std::string::npos)) {
             run.refuse(endpoint, "first_alert_page_unavailable", "provider poll did not return a complete usable page");
             return;
         }
         try {
             auto decoded = first_alert_page(plan, response.body, response.final_url);
-            for (auto& event : decoded.events) event.fetched_at = engine_.pacer_.now();
+            for (auto& event : decoded.events)
+                event.fetched_at = engine_.pacer_.now();
             RawBody raw{sha256_hex(response.body), response.content_type(), "", spec.record_source};
             std::string{}.swap(response.body);
             collected.push_back({std::move(got), std::move(decoded.events), std::move(raw)});
             run.count(site, "first_alert_pages");
-            if (!paged || decoded.rows < static_cast<size_t>(plan.page_size)) { complete = true; break; }
+            if (!paged || decoded.rows < static_cast<size_t>(plan.page_size)) {
+                complete = true;
+                break;
+            }
         } catch (const std::exception&) {
-            run.refuse(endpoint, "first_alert_payload_unreadable", "provider poll did not match the First Alert event contract");
+            run.refuse(endpoint, "first_alert_payload_unreadable",
+                       "provider poll did not match the First Alert event contract");
             return;
         }
     }
@@ -103,13 +118,15 @@ void SourceReaders::emit_first_alert(Run& run, const Site& site) {
         run.refuse(endpoint, "first_alert_history_bound", "event history would exceed the configured bound");
         return;
     }
-    for (auto& page : collected) for (auto& event : page.events) {
-        if (stop()) return;
-        auto known = engine_.state_.item(spec.watch_id, event.item_id);
-        Extracted data{event.title, event.published, "", std::move(event.body), event.language, "declared",
-                       std::move(event.links), {}, "first_alert_http"};
-        engine_.emit_extracted(run, site, event.item_id, known, false, event.url, "", page.got, std::move(data), page.raw, "", &event);
-    }
+    for (auto& page : collected)
+        for (auto& event : page.events) {
+            if (stop()) return;
+            auto known = engine_.state_.item(spec.watch_id, event.item_id);
+            Extracted data{event.title, event.published,        "", std::move(event.body), event.language,
+                           "declared",  std::move(event.links), {}, "first_alert_http"};
+            engine_.emit_extracted(run, site, event.item_id, known, false, event.url, "", page.got, std::move(data),
+                                   page.raw, "", &event);
+        }
 }
 
 void SourceReaders::emit_aircraft(Run& run, const Site& site) {
@@ -132,16 +149,18 @@ void SourceReaders::emit_aircraft(Run& run, const Site& site) {
     MovementMemory local;
     auto& movement = engine_.options_.movement ? *engine_.options_.movement : local;
     // The mode is part of the key even if a caller uses a standing watch ID that resembles a mission.
-    const auto key = engine_.options_.page_namespace.empty() ? "standing:" + spec.watch_id : "mission:" + engine_.options_.page_namespace;
+    const auto key = engine_.options_.page_namespace.empty() ? "standing:" + spec.watch_id
+                                                             : "mission:" + engine_.options_.page_namespace;
     try {
         movement.aircraft(key, spec.digest, *recipe.movement, got.response.body, now, publish);
     } catch (const std::invalid_argument&) {
-        run.refuse(endpoint, "movement_snapshot_refused", "aircraft snapshot or its resulting region membership exceeded the route contract");
+        run.refuse(endpoint, "movement_snapshot_refused",
+                   "aircraft snapshot or its resulting region membership exceeded the route contract");
     }
 }
 
-bool SourceReaders::publish_movement(Run& run, const Site& site, const Got& got, const RawBody& digest,
-                              double observed, const std::vector<MovementAlert>& alerts) {
+bool SourceReaders::publish_movement(Run& run, const Site& site, const Got& got, const RawBody& digest, double observed,
+                                     const std::vector<MovementAlert>& alerts) {
     const auto& recipe = *site.first_alert;
     const auto& watch = run.spec.watch_id;
     const auto stop = [&] { return engine_.options_.cancelled && engine_.options_.cancelled(); };
@@ -156,14 +175,16 @@ bool SourceReaders::publish_movement(Run& run, const Site& site, const Got& got,
         selected.emplace_back(std::move(event), std::move(known));
     }
     if (engine_.state_.item_count(watch) + new_items > recipe.max_history) {
-        run.refuse(site.seeds.front().url, "first_alert_history_bound", "event history would exceed the configured bound");
+        run.refuse(site.seeds.front().url, "first_alert_history_bound",
+                   "event history would exceed the configured bound");
         return false;
     }
     for (auto& [event, known] : selected) {
         if (stop()) return false;
-        Extracted data{event.title, event.published, "", std::move(event.body), event.language, "declared",
-                       std::move(event.links), {}, "first_alert_http"};
-        engine_.emit_extracted(run, site, event.item_id, known, false, event.url, "", got, std::move(data), digest, "", &event);
+        Extracted data{event.title, event.published,        "", std::move(event.body), event.language,
+                       "declared",  std::move(event.links), {}, "first_alert_http"};
+        engine_.emit_extracted(run, site, event.item_id, known, false, event.url, "", got, std::move(data), digest, "",
+                               &event);
     }
     return !stop();
 }
@@ -182,8 +203,8 @@ void SourceReaders::emit_maritime(Run& run, const Site& site) {
         return;
     }
     auto* worker = engine_.options_.worker;
-    if (!engine_.options_.ais_worker || !worker || !worker->supports("aisstream_window")) {
-        run.refuse(endpoint, "aisstream_worker_unavailable");
+    if (!engine_.options_.ais_worker || !worker || !worker->supports(compat::events::window)) {
+        run.refuse(endpoint, compat::events::no_worker);
         return;
     }
     const auto stop = [&] { return engine_.options_.cancelled && engine_.options_.cancelled(); };
@@ -215,7 +236,7 @@ void SourceReaders::emit_maritime(Run& run, const Site& site) {
     bool granted = false, refused = false;
     std::optional<Pacer::Slot> slot;
     const auto permit = [&](const std::string& action) {
-        if (action != "aisstream_connect" || granted || refused) {
+        if (action != compat::events::connect || granted || refused) {
             refused = true;
             return false;
         }
@@ -235,10 +256,10 @@ void SourceReaders::emit_maritime(Run& run, const Site& site) {
     };
     json::Value result;
     try {
-        result = run.call_worker(*worker, "aisstream_window", std::move(args),
+        result = run.call_worker(*worker, compat::events::window, std::move(args),
                                  spec.timeout_seconds + stream.stream_seconds + 1, stop, permit);
     } catch (const std::exception&) {
-        run.refuse(endpoint, "aisstream_incomplete", "maritime worker did not finish its observation");
+        run.refuse(endpoint, compat::events::incomplete, "maritime worker did not finish its observation");
         return;
     }
     slot.reset();
@@ -251,12 +272,13 @@ void SourceReaders::emit_maritime(Run& run, const Site& site) {
     const auto* reports = result.find("reports");
     if (!granted || result.str("outcome") != "done" || !reports || !reports->is_array() ||
         reports->size() > static_cast<size_t>(stream.max_reports)) {
-        run.refuse(endpoint, "aisstream_incomplete", "maritime worker did not return a complete bounded observation");
+        run.refuse(endpoint, compat::events::incomplete,
+                   "maritime worker did not return a complete bounded observation");
         return;
     }
     auto encoded = json::dump(*reports);
     if (encoded.size() > static_cast<size_t>(result_limit)) {
-        run.refuse(endpoint, "aisstream_report_limit");
+        run.refuse(endpoint, compat::events::limit);
         return;
     }
     const auto now = engine_.pacer_.now();
@@ -268,36 +290,41 @@ void SourceReaders::emit_maritime(Run& run, const Site& site) {
     run.put(host, "last_status", 101);
     MovementMemory local;
     auto& movement = engine_.options_.movement ? *engine_.options_.movement : local;
-    const auto key = engine_.options_.page_namespace.empty() ? "standing:" + spec.watch_id : "mission:" + engine_.options_.page_namespace;
+    const auto key = engine_.options_.page_namespace.empty() ? "standing:" + spec.watch_id
+                                                             : "mission:" + engine_.options_.page_namespace;
     try {
-        movement.maritime(key, spec.digest, *recipe.movement, reports->as_array(), now, [&](const auto& alerts) {
-            return publish_movement(run, site, got, digest, now, alerts);
-        });
+        movement.maritime(key, spec.digest, *recipe.movement, reports->as_array(), now,
+                          [&](const auto& alerts) { return publish_movement(run, site, got, digest, now, alerts); });
     } catch (const std::invalid_argument&) {
-        run.refuse(endpoint, "movement_snapshot_refused", "maritime reports or resulting region membership exceeded the route contract");
+        run.refuse(endpoint, "movement_snapshot_refused",
+                   "maritime reports or resulting region membership exceeded the route contract");
     }
 }
 
-void SourceReaders::emit_wikimedia_edits(Run& run, const Site& site) {
+void SourceReaders::emit_edit_events(Run& run, const Site& site) {
     const auto& recipe = *site.first_alert;
     const auto& spec = run.spec;
     const auto& watch = spec.watch_id;
     const auto& endpoint = site.seeds.front().url;
     const auto stop = [&] { return engine_.options_.cancelled && engine_.options_.cancelled(); };
-    WikimediaEditWindows windows(*recipe.wikimedia_edits);
-    EventStreamBody stream({static_cast<double>(recipe.wikimedia_edits->stream_seconds), stop},
+    EditWindows windows(*recipe.edit_stream);
+    EventStreamBody stream(
+        {static_cast<double>(recipe.edit_stream->stream_seconds), stop},
         [&](double started) { windows.begin(started); }, [&](const std::string& frame) { windows.observe(frame); });
-    const auto got = engine_.get(run, site, endpoint, {{"Accept", "text/event-stream"}, {"Accept-Encoding", "identity"}},
-                         false, nullptr, 0, &stream);
+    const auto got =
+        engine_.get(run, site, endpoint, {{"Accept", "text/event-stream"}, {"Accept-Encoding", "identity"}}, false,
+                    nullptr, 0, &stream);
     if (!got.ok || stop()) return;
     if (got.response.status != 200 || got.response.truncated || !got.response.stream_complete) {
-        run.refuse(endpoint, "wikimedia_edits_incomplete", "edit stream ended without a complete observation window");
+        run.refuse(endpoint, compat::events::changes_incomplete,
+                   "edit stream ended without a complete observation window");
         return;
     }
     auto alerts = windows.events(recipe);
     std::erase_if(alerts.events, [&](const auto& event) { return !first_alert_selected(recipe, event); });
     std::vector<std::optional<SeenItem>> known;
-    for (const auto& event : alerts.events) known.push_back(engine_.state_.item(watch, event.item_id));
+    for (const auto& event : alerts.events)
+        known.push_back(engine_.state_.item(watch, event.item_id));
     if (engine_.state_.item_count(watch) + std::count(known.begin(), known.end(), std::nullopt) > recipe.max_history) {
         run.refuse(endpoint, "first_alert_history_bound", "event history would exceed the configured bound");
         return;
@@ -306,11 +333,12 @@ void SourceReaders::emit_wikimedia_edits(Run& run, const Site& site) {
     for (size_t i = 0; i < alerts.events.size(); ++i) {
         if (stop()) return;
         auto& event = alerts.events[i];
-        Extracted data{event.title, event.published, "", std::move(event.body), event.language, "declared",
-                       std::move(event.links), {}, "first_alert_http"};
-        engine_.emit_extracted(run, site, event.item_id, known[i], false, event.url, "", got, std::move(data), digest, "", &event);
+        Extracted data{event.title, event.published,        "", std::move(event.body), event.language,
+                       "declared",  std::move(event.links), {}, "first_alert_http"};
+        engine_.emit_extracted(run, site, event.item_id, known[i], false, event.url, "", got, std::move(data), digest,
+                               "", &event);
     }
-    run.count(site, "wikimedia_edit_streams");
+    run.count(site, compat::events::observed);
 }
 
 void SourceReaders::emit_pageviews(Run& run, const Site& site) {
@@ -326,13 +354,15 @@ void SourceReaders::emit_pageviews(Run& run, const Site& site) {
         return;
     }
     if (checkpoint.has("publishing") && checkpoint.str("publishing") != run.spec.digest) {
-        run.refuse(endpoint, "pageviews_revision_in_progress", "finish the current hour under its original recipe revision");
+        run.refuse(endpoint, "pageviews_revision_in_progress",
+                   "finish the current hour under its original recipe revision");
         return;
     }
     auto profile = json::Value::array();
     profile.push(endpoint);
     profile.push(plan.baseline_windows);
-    for (const auto& [language, title] : plan.pages) profile.push(json::Value(json::Array{language, title}));
+    for (const auto& [language, title] : plan.pages)
+        profile.push(json::Value(json::Array{language, title}));
     const auto signature = sha256_hex(canonical_bytes(profile));
     json::Array baseline;
     if (checkpoint.str("profile") == signature) {
@@ -340,9 +370,8 @@ void SourceReaders::emit_pageviews(Run& run, const Site& site) {
         if (!history || !history->is_array() || history->size() > static_cast<size_t>(plan.baseline_windows) ||
             !std::all_of(history->as_array().begin(), history->as_array().end(), [&](const auto& row) {
                 return row.is_array() && row.size() == plan.pages.size() &&
-                    std::all_of(row.as_array().begin(), row.as_array().end(), [](const auto& count) {
-                        return count.is_int() && count.as_int() >= 0;
-                    });
+                       std::all_of(row.as_array().begin(), row.as_array().end(),
+                                   [](const auto& count) { return count.is_int() && count.as_int() >= 0; });
             })) {
             run.refuse(endpoint, "pageviews_checkpoint_invalid");
             return;
@@ -351,7 +380,8 @@ void SourceReaders::emit_pageviews(Run& run, const Site& site) {
     }
     const auto stop = [&] { return engine_.options_.cancelled && engine_.options_.cancelled(); };
     PageviewBody reader(plan, stop);
-    const int polls = engine_.options_.page_namespace.empty() ? 1 : plan.baseline_windows + 1 - static_cast<int>(baseline.size());
+    const int polls =
+        engine_.options_.page_namespace.empty() ? 1 : plan.baseline_windows + 1 - static_cast<int>(baseline.size());
     for (int poll = 0; poll < polls && !stop(); ++poll) {
         if (static_cast<double>(*hour + 3600) > engine_.pacer_.now()) return;
         const auto url = pageview_dump_url(endpoint, *hour);
@@ -364,14 +394,17 @@ void SourceReaders::emit_pageviews(Run& run, const Site& site) {
             // Invalid coverage leaves the checkpoint available for another poll.
         }
         if (digest.empty()) {
-            run.refuse(url, "pageviews_incomplete", "expected a complete hourly gzip dump within the configured limits");
+            run.refuse(url, "pageviews_incomplete",
+                       "expected a complete hourly gzip dump within the configured limits");
             return;
         }
         auto page = first_alert_pageview_events(recipe, *hour, reader.counts(), baseline);
         std::erase_if(page.events, [&](const auto& event) { return !first_alert_selected(recipe, event); });
         std::vector<std::optional<SeenItem>> known;
-        for (const auto& event : page.events) known.push_back(engine_.state_.item(watch, event.item_id));
-        if (engine_.state_.item_count(watch) + std::count(known.begin(), known.end(), std::nullopt) > recipe.max_history) {
+        for (const auto& event : page.events)
+            known.push_back(engine_.state_.item(watch, event.item_id));
+        if (engine_.state_.item_count(watch) + std::count(known.begin(), known.end(), std::nullopt) >
+            recipe.max_history) {
             run.refuse(url, "first_alert_history_bound", "event history would exceed the configured bound");
             return;
         }
@@ -388,13 +421,15 @@ void SourceReaders::emit_pageviews(Run& run, const Site& site) {
         for (size_t i = 0; i < page.events.size(); ++i) {
             if (stop()) return;
             auto& event = page.events[i];
-            Extracted data{event.title, event.published, "", std::move(event.body), event.language, "declared",
-                           std::move(event.links), {}, "first_alert_http"};
-            engine_.emit_extracted(run, site, event.item_id, known[i], false, event.url, "", got, std::move(data), raw, "", &event);
+            Extracted data{event.title, event.published,        "", std::move(event.body), event.language,
+                           "declared",  std::move(event.links), {}, "first_alert_http"};
+            engine_.emit_extracted(run, site, event.item_id, known[i], false, event.url, "", got, std::move(data), raw,
+                                   "", &event);
         }
         if (baseline.size() == static_cast<size_t>(plan.baseline_windows)) baseline.erase(baseline.begin());
         auto totals = json::Value::array();
-        for (const auto count : reader.counts()) totals.push(count);
+        for (const auto count : reader.counts())
+            totals.push(count);
         baseline.push_back(std::move(totals));
         *hour += 3600;
         auto next = json::Value::object();

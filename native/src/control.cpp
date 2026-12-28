@@ -1,3 +1,4 @@
+#include "compat/events.hpp"
 #include "compat/messages.hpp"
 #include "compat/boards.hpp"
 #include "coverage.hpp"
@@ -277,7 +278,7 @@ bool native_stream_watch(const Spec& spec) {
     return std::all_of(spec.sites.begin(), spec.sites.end(), [](const Site& site) {
         if (site.render_html || !site.document_config_sha256.empty() || site.grounding || site.naver ||
             site.conversation || site.media.capture || !site.cookies.empty()) return false;
-        if (site.first_alert) return site.first_alert->wikimedia_edits.has_value();
+        if (site.first_alert) return site.first_alert->edit_stream.has_value();
         return !site.seeds.empty() && std::all_of(site.seeds.begin(), site.seeds.end(), [](const Seed& seed) {
             return seed.jetstream.has_value();
         });
@@ -414,7 +415,7 @@ const char* recipe_capability_refusal(const Spec& spec, const Value& capabilitie
         if (site.media.capture && !media) return "recipe_requires_media_admissions";
         if (site.media.pictures && site.media.pictures->reading && !flag(capabilities, "read_pictures")) return "recipe_requires_picture_reader";
         if (site.first_alert && site.first_alert->maritime && !flag(capabilities, "first_alert_maritime"))
-            return "recipe_requires_aisstream_worker";
+            return compat::events::need_worker;
         for (const auto& seed : site.seeds) {
             if (!seed_kind_native(seed.kind)) return "recipe_requires_legacy_seed";
             if (seed.kind == "search" && !flag(capabilities, "search_seeds")) return "recipe_requires_search_worker";
