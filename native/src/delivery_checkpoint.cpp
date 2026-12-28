@@ -8,7 +8,7 @@
 #include "record_contract.hpp"
 #include "sink.hpp"
 #include "state.hpp"
-#include "telegram.hpp"
+#include "mtproto_channels.hpp"
 #include "util.hpp"
 #include "video_channel.hpp"
 
@@ -69,7 +69,7 @@ const Rule article{position<official_watch_delivery_checkpoint>};
 const Rule conversation{position<forum_delivery_checkpoint>};
 const Rule video{position<video_delivery_checkpoint>};
 const Rule stream{position<atproto_delivery_checkpoint>, nullptr, Scope::shard};
-const Rule channel{position<telegram_delivery_checkpoint>, telegram_delivery_counter};
+const Rule channel{position<mtproto_delivery_checkpoint>, mtproto_delivery_counter};
 const Rule activity{position<first_alert_delivery_checkpoint>, activity_counter, Scope::activity};
 const Rule owner_post{owner_post_delivery_checkpoint, owner_post_delivery_counter};
 const Rule publisher{position<publisher_delivery_checkpoint>, publisher_delivery_counter, Scope::standing,

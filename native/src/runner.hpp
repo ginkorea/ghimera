@@ -77,10 +77,10 @@ struct RunnerOptions {
     const Searcher* search = nullptr;  // --search; without it a search goes to the worker
     BrowserLog* browser_log = nullptr;  // told what the browsers do in a run without --records
     const RecordsPolicy* records = nullptr;  // --records: a log of each run, and its pages as they came
-    bool telegram_worker = false;
+    bool mtproto_worker = false;
     bool ais_worker = false;
-    bool telegram_public_audio = false;
-    std::string telegram_audio_bucket;
+    bool mtproto_public_audio = false;
+    std::string mtproto_audio_bucket;
     ObjectStore* media_store = nullptr;
     const MediaAdmissions* media_admissions = nullptr;
     std::string media_spool_directory;

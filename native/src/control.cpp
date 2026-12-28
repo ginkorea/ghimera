@@ -1,3 +1,5 @@
+#include "compat/records.hpp"
+#include "compat/mtproto.hpp"
 #include "compat/posts.hpp"
 #include "compat/events.hpp"
 #include "compat/messages.hpp"
@@ -423,7 +425,7 @@ const char* recipe_capability_refusal(const Spec& spec, const Value& capabilitie
             if (seed.kind == "search" && !flag(capabilities, "search_seeds")) return "recipe_requires_search_worker";
             if (live_directory && seed.api) return compat::messages::replay_only;
             if (seed.atproto_stream && !flag(capabilities, "jetstream")) return "recipe_requires_websocket_transport";
-            if (seed.telegram && !flag(capabilities, "telegram")) return "recipe_requires_telegram_worker";
+            if (seed.mtproto && !flag(capabilities, compat::records::channel)) return compat::mtproto::worker_required;
         }
         if (live_directory && !std::all_of(site.hosts.begin(), site.hosts.end(), directory_host))
             return compat::messages::requires_allowlist;
@@ -2466,7 +2468,7 @@ bool Control::awaiting_worker(const Value& collection) {
     const bool needs_worker = std::any_of(spec.sites.begin(), spec.sites.end(), [&](const Site& site) {
         return (site.grounding && asks_worker) || (site.references && site.references->cited_by && asks_worker) || (site.render_html && renders) || (site.attended_browser && attends) || !site.document_config_sha256.empty() ||
                (site.first_alert && site.first_alert->maritime) ||
-               std::any_of(site.seeds.begin(), site.seeds.end(), [&](const Seed& seed) { return seed.telegram.has_value() || (seed.kind == "search" && asks_worker); });
+               std::any_of(site.seeds.begin(), site.seeds.end(), [&](const Seed& seed) { return seed.mtproto.has_value() || (seed.kind == "search" && asks_worker); });
     });
     if (worker_requirements.size() >= 256) worker_requirements.clear();
     worker_requirements.emplace(revision, needs_worker);

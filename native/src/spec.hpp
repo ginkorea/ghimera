@@ -4,6 +4,7 @@
 #include "owner_post_config.hpp"
 #include "video_config.hpp"
 #include "atproto_config.hpp"
+#include "mtproto_config.hpp"
 #include <map>
 #include <optional>
 #include <string>
@@ -49,13 +50,6 @@ struct RankedChartMapping {
     int min_rows = 1;
 };
 
-struct TelegramRecipe {
-    std::string binding, canonical_origin;
-    std::vector<std::string> channels;
-    int duration_seconds, rpc_per_run;
-    bool audio = false;
-};
-
 // Which hosts off a site's own list may be read. Each still needs a recorded terms decision.
 struct ElsewhereRule {
     std::vector<std::string> allow, deny;  // no allow list: any host
@@ -86,7 +80,7 @@ struct Seed {
     std::optional<ApiRecipe> api;
     std::optional<VideoChannelRecipe> video_channel;
     std::optional<AtprotoRecipe> atproto_stream;
-    std::optional<TelegramRecipe> telegram;
+    std::optional<SessionChannels> mtproto;
     std::vector<ApiLinks> links;  // json
     std::string title;            // json: what the kept document is called
     bool keep_document = false;   // feed and json: the list itself is an item too

@@ -32,6 +32,7 @@ find_package(Threads REQUIRED)
 
 include(compatibility/labels.cmake)
 ghn_labels(records)
+ghn_labels(mtproto)
 ghn_labels(streams)
 ghn_labels(video)
 ghn_labels(posts)
@@ -44,7 +45,7 @@ ghn_labels(boards)
 add_library(ghn_core STATIC
   src/record_contract.cpp
   src/json.cpp src/names.cpp src/util.cpp src/rx.cpp src/url.cpp src/schedule.cpp src/spec.cpp src/dates.cpp
-  src/html.cpp src/publisher.cpp src/publisher_state.cpp src/sitemap.cpp src/index.cpp src/records.cpp src/api.cpp src/api_page.cpp src/atproto_config.cpp src/atproto_stream.cpp src/atproto_import.cpp src/api_config.cpp src/video_config.cpp src/video_channel.cpp src/video_import.cpp src/telegram.cpp src/spec_checks.cpp src/owner_post_config.cpp src/owner_post.cpp src/owner_post_comments.cpp src/owner_post_import.cpp src/event_format.cpp src/first_alert.cpp src/first_alert_state.cpp src/state.cpp src/state_handoff.cpp src/reader_layout.cpp src/commit_group.cpp src/outbox_codec.cpp src/retained.cpp src/repack.cpp src/policy.cpp src/fetch.cpp src/pace.cpp src/forum.cpp src/forum_markup.cpp src/bbs_article.cpp src/numbered_board.cpp src/forum_growth.cpp src/item.cpp
+  src/html.cpp src/publisher.cpp src/publisher_state.cpp src/sitemap.cpp src/index.cpp src/records.cpp src/api.cpp src/api_page.cpp src/atproto_config.cpp src/atproto_stream.cpp src/atproto_import.cpp src/api_config.cpp src/video_config.cpp src/video_channel.cpp src/video_import.cpp src/mtproto_config.cpp src/mtproto_channels.cpp src/mtproto_import.cpp src/spec_checks.cpp src/owner_post_config.cpp src/owner_post.cpp src/owner_post_comments.cpp src/owner_post_import.cpp src/event_format.cpp src/first_alert.cpp src/first_alert_state.cpp src/state.cpp src/state_handoff.cpp src/reader_layout.cpp src/commit_group.cpp src/outbox_codec.cpp src/retained.cpp src/repack.cpp src/policy.cpp src/fetch.cpp src/pace.cpp src/forum.cpp src/forum_markup.cpp src/bbs_article.cpp src/numbered_board.cpp src/forum_growth.cpp src/item.cpp
   src/sink.cpp src/delivery_checkpoint.cpp src/delivery_plan.cpp src/media.cpp src/movement.cpp src/pageviews.cpp src/ranking.cpp src/sse.cpp src/runner.cpp src/runner_discovery.cpp src/reader.cpp src/picture_ability.cpp src/page_revisits.cpp
   src/reader_policy.cpp src/forum_reader.cpp src/item_evidence.cpp
   src/alerts_reader.cpp src/owner_post_reader.cpp src/message_policy.cpp src/messages_reader.cpp src/ranking_reader.cpp src/channel_reader.cpp src/stream_reader.cpp src/video_reader.cpp

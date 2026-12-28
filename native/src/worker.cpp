@@ -1,3 +1,4 @@
+#include "compat/mtproto.hpp"
 #include "worker.hpp"
 
 #include <fcntl.h>
@@ -305,7 +306,7 @@ void Worker::stop(Child& child, bool child_cleanup) {
 
 // A session or a person's browser belongs to one process, so those calls always go to the same one.
 Worker::Child* Worker::idle(const std::string& op) {
-    if (op == "telegram_poll" || op == "attended_page") return children_.front().busy ? nullptr : &children_.front();
+    if (op == compat::mtproto::poll || op == "attended_page") return children_.front().busy ? nullptr : &children_.front();
     Child* best = nullptr;
     for (auto child = children_.rbegin(); child != children_.rend(); ++child)
         if (!child->busy && (!best || (best->socket < 0 && child->socket >= 0))) best = &*child;

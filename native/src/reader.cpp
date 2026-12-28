@@ -1,3 +1,4 @@
+#include "compat/records.hpp"
 #include "compat/video.hpp"
 #include "compat/posts.hpp"
 #include "reader.hpp"
@@ -40,7 +41,7 @@ constexpr Reader readers[] = {
     {compat::video::atom, rows, dedicated, make<ProtocolReader<&Visit::video_channel>>},
     {"video_channel", rows, dedicated, make<ProtocolReader<&Visit::video_channel>>},
     {"jetstream", stream, dedicated, make<ProtocolReader<&Visit::stream>>},
-    {"telegram", channel, dedicated, make<ProtocolReader<&Visit::channel>>},
+    {compat::records::channel, channel, dedicated, make<ProtocolReader<&Visit::channel>>},
     {"owner_post", pages, site, make<ProtocolReader<&Visit::owner_post>>},
     {compat::posts::search, pages, site, make<ProtocolReader<&Visit::owner_post>>},
     {compat::posts::rss, pages, site, make<ProtocolReader<&Visit::owner_post>>},
@@ -170,7 +171,7 @@ void Visit::ranked(const Seed& seed) { SourceReaders(runner_).emit_ranked_chart(
 void Visit::alerts(const Seed&) { SourceReaders(runner_).emit_first_alert(run_, site); }
 void Visit::owner_post(const Seed&) { SourceReaders(runner_).emit_owner_post(run_, site); }
 void Visit::stream(const Seed& seed) { SourceReaders(runner_).emit_atproto_stream(run_, site, seed); }
-void Visit::channel(const Seed& seed) { SourceReaders(runner_).emit_telegram(run_, site, seed); }
+void Visit::channel(const Seed& seed) { SourceReaders(runner_).emit_mtproto_channels(run_, site, seed); }
 void Visit::video_channel(const Seed& seed) {
     int emitted = 0;
     int batches = seed.video_channel->enrichment ? seed.video_channel->enrichment->batches_per_run : 0;

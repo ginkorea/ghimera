@@ -35,7 +35,7 @@ public:
     bool publish_movement(Run& run, const Site& site, const Got& got, const RawBody& digest,
                           double observed, const std::vector<MovementAlert>& alerts);
     void emit_atproto_stream(Run& run, const Site& site, const Seed& seed);
-    void emit_telegram(Run& run, const Site& site, const Seed& seed);
+    void emit_mtproto_channels(Run& run, const Site& site, const Seed& seed);
     void emit_channel_feed(Run& run, const Site& site, const Seed& seed, int& emitted, int& video_batches);
     void emit_channel_backlog(Run& run, const Site& site, const VideoChannelRecipe& recipe, int& emitted, int& video_batches);
     bool fetch_video_api(Run& run, const Site& site, const VideoChannelRecipe::VideoRecipe& plan,

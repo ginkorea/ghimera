@@ -1,0 +1,17 @@
+{
+  "seed_section": ".telegram",
+  "handoff": "ghimera.telegram-state-import/1",
+  "worker_required": "recipe_requires_telegram_worker",
+  "outbox_pending": "settle the Telegram outbox before exporting rollback state",
+  "item_key": "telegram:",
+  "cursor": "telegram_cursor",
+  "daily_cap": "telegram_daily_cap",
+  "deferred": "telegram_deferred",
+  "ledger": "telegram_delivery:",
+  "imports": "telegram_imports",
+  "partial": "telegram_incomplete",
+  "invalid_batch": "telegram_invalid_batch",
+  "poll": "telegram_poll",
+  "rpc": "telegram_rpc",
+  "worker_unavailable": "telegram_worker_unavailable"
+}

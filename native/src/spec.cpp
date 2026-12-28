@@ -247,38 +247,7 @@ Seed read_seed(const json::Value& raw, const std::string& where, json::Value& ou
         refuse(where, "API seeds require API settings and a JSON records mapping");
     read_channel_feed(m, s, v2);
     read_stream(m, s, v2);
-    if (const auto* raw_telegram = m.get("telegram")) {
-        if (!v2 || s.kind != "telegram") refuse(where, "Telegram requires a ghimera.watch/2 telegram seed");
-        Model telegram(*raw_telegram, where + ".telegram");
-        TelegramRecipe recipe;
-        recipe.binding = telegram.str("binding", "", true);
-        recipe.canonical_origin = telegram.str("canonical_origin", "", true);
-        recipe.channels = telegram.strs("channels");
-        recipe.duration_seconds = telegram.integer("duration_seconds", 120, 2, 600);
-        recipe.rpc_per_run = telegram.integer("rpc_per_run", 200, 1, 10000);
-        recipe.audio = telegram.boolean("audio", false);
-        if (!id_pattern().search(recipe.binding)) refuse(telegram.where(), "invalid private binding name");
-        const auto endpoint = url_split(s.url);
-        const auto origin = url_split(recipe.canonical_origin);
-        if (endpoint.scheme != "https" || public_http_host(s.url).empty() || endpoint.has_query || endpoint.has_fragment ||
-            (!endpoint.path.empty() && endpoint.path != "/") ||
-            origin.scheme != "https" || public_http_host(recipe.canonical_origin).empty() ||
-            origin.has_query || origin.has_fragment || (!origin.path.empty() && origin.path != "/"))
-            refuse(telegram.where(), "requires a public HTTPS policy origin and a public HTTPS post origin");
-        if (recipe.channels.empty() || recipe.channels.size() > 500)
-            refuse(telegram.where(), "configure between 1 and 500 public channels");
-        static const Regex username("\\A[a-zA-Z][a-zA-Z0-9_]{0,31}\\z");
-        std::set<std::string> channels;
-        for (auto& name : recipe.channels) {
-            name = ascii_lower(name);
-            if (!username.search(name) || !channels.insert(name).second)
-                refuse(telegram.where(), "invalid or repeated public channel username");
-        }
-        telegram.finish();
-        m.put("telegram", telegram.out());
-        s.telegram = std::move(recipe);
-    }
-    if (s.kind == "telegram" && !s.telegram) refuse(where, "missing Telegram settings");
+    read_session_channels(m, s, v2);
     read_listing(raw, m, s, where, v2);
     m.finish();
     out = m.out();
@@ -790,8 +759,7 @@ Site read_site(const json::Value& raw, const std::string& where, bool v2, bool p
             refuse(w, "sitemaps require ghimera.watch/2 and a declared seed host");
         if (seed.kind == "sitemap" && !publisher) needs_follow = true;
         check_stream_endpoints(s, seed, w);
-        if (seed.telegram && (!s.allows(url_host(seed.url)) || s.terms_decision.empty() || !s.cookies.empty()))
-            refuse(w, "Telegram requires a listed policy origin, a terms decision and no site cookies");
+        check_session_origin(s, seed, w);
         check_video_endpoints(s, seed, w);
     }
     if (inline_comments) {
@@ -938,7 +906,7 @@ Spec spec_from_value(const json::Value& raw, const std::string& path) {
         std::set<std::string> ids;
         std::set<std::string> video_channels;
         bool atproto_stream = false;
-        bool telegram = false;
+        bool mtproto = false;
         std::set<std::string> owner_post_kinds;
         int i = 0;
         // What the file says once for all its sites; a site's own word wins.
@@ -990,10 +958,10 @@ Spec spec_from_value(const json::Value& raw, const std::string& path) {
                     refuse("spec.record_source", "the selected output does not support API withdrawals");
                 if (spec.publisher_articles && seed.kind != "list" && seed.kind != "feed" && seed.kind != "sitemap" && seed.kind != "item")
                     refuse("spec.sites", "publisher articles use list, feed, sitemap or item seeds");
-                if (seed.telegram) {
-                    if (telegram || output.extension != RecordExtension::channel_session)
-                        refuse("spec.sites", "one Telegram session seed per telegram watch");
-                    telegram = true;
+                if (seed.mtproto) {
+                    if (mtproto || output.extension != RecordExtension::channel_session)
+                        refuse("spec.sites", "use one MTProto session seed per dedicated channel watch");
+                    mtproto = true;
                 }
                 if (seed.atproto_stream) {
                     if (output.extension != RecordExtension::change_stream || (atproto_stream && !spec.stream_shards))

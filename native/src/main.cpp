@@ -55,6 +55,8 @@
 //              person keeps open, without the worker; [human_assistance] in it says how to ask them past a login)
 //          --documents FILE (ghimera.native-documents/1: read PDF, Word and picture files without Python, for sites
 //                          whose document_config_sha256 is this file's digest, and PDFs where no worker reads them)
+#include "compat/records.hpp"
+#include "compat/mtproto.hpp"
 #include "compat/video.hpp"
 #include "compat/posts.hpp"
 #include "compat/events.hpp"
@@ -144,7 +146,7 @@
 #include "state.hpp"
 #include "state_handoff.hpp"
 #include "store_command.hpp"
-#include "telegram.hpp"
+#include "mtproto_channels.hpp"
 #include "try.hpp"
 #include "url.hpp"
 #include "util.hpp"
@@ -636,7 +638,7 @@ struct Core {
         ro.attended = attended.get();
         ro.gateway = gateway.get();
         ro.records = records ? &*records : nullptr;
-        ro.telegram_worker = opt.replay.empty();
+        ro.mtproto_worker = opt.replay.empty();
         ro.ais_worker = opt.replay.empty();
         ro.watch_request_max_items = watch_request_max_items;
         ro.allow_robots_override = watch_request_max_items == 0 || opt.requests_under_decision;
@@ -699,8 +701,8 @@ struct Core {
         }
         ro.retain_origin_evidence = sc.raw_store || sc.board_origin_spool;
         auto& destination = private_store ? static_cast<ObjectStore&>(*private_store) : *store;
-        ro.telegram_public_audio = !private_store && destination.live() && !opt.s3_bucket.empty() && ro.telegram_worker && opt.s3_endpoint.empty();
-        if (ro.telegram_public_audio) ro.telegram_audio_bucket = opt.s3_bucket;
+        ro.mtproto_public_audio = !private_store && destination.live() && !opt.s3_bucket.empty() && ro.mtproto_worker && opt.s3_endpoint.empty();
+        if (ro.mtproto_public_audio) ro.mtproto_audio_bucket = opt.s3_bucket;
         FeedSink sink(sc, destination, *state, run_decisions);
         std::map<std::string, std::unique_ptr<FeedSink>> shard_sinks;
         for (auto& [id, partition] : delivery::partitions(spec, sc, resumable))
@@ -1128,13 +1130,13 @@ json::Value collection_capabilities(const Options& o, bool text_streams, const W
     json::Array seeds{"item", "feed", "list", "sitemap", "records", "index", "api", compat::video::atom,
                       compat::posts::search, compat::posts::rss, compat::posts::section, "first_alert", "ranked_html", "owner_post", "video_channel"};
     if (text_streams) seeds.emplace_back("jetstream");
-    const bool telegram = o.replay.empty() && worker && worker->supports("telegram_poll");
-    if (telegram) seeds.emplace_back("telegram");
+    const bool mtproto = o.replay.empty() && worker && worker->supports(compat::mtproto::poll);
+    if (mtproto) seeds.emplace_back(compat::records::channel);
     capabilities.set("seeds", std::move(seeds));
     capabilities.set("jetstream", text_streams);
     capabilities.set("jetstream_shards", text_streams);
     capabilities.set("jetstream_shared_preflight", text_streams);
-    capabilities.set("telegram", telegram);
+    capabilities.set(compat::records::channel, mtproto);
     capabilities.set("navigation", json::Array{"links", "pagination", "backfill", "revisits", "conversations", "sitemaps"});
     capabilities.set(compat::messages::pages, true);
     capabilities.set(compat::messages::messages, true);
@@ -1255,7 +1257,7 @@ RecipeRouteChecks check_recipe_routes(const Spec& spec, const Decisions& decisio
                 if (!read_api_secret(binding)) refuse(result.credential_refusals, target, "api_credential_unavailable");
             };
             const bool credentialed_feed = site.first_alert && !site.first_alert->credential_env.empty();
-            check(seed.url, site.terms_decision, "seed", seed.api || seed.atproto_stream || seed.telegram || credentialed_feed);
+            check(seed.url, site.terms_decision, "seed", seed.api || seed.atproto_stream || seed.mtproto || credentialed_feed);
             if (site.publisher_comments && site.publisher_comments->json) {
                 const auto& comments = *site.publisher_comments->json;
                 if ((i == 0 && !comments.host.empty()) || (comments.host.empty() && !comments.terms_decision.empty()))

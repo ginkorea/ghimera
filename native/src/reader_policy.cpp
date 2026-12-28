@@ -1,3 +1,5 @@
+#include "compat/records.hpp"
+#include "compat/mtproto.hpp"
 #include "compat/streams.hpp"
 #include "compat/video.hpp"
 #include "compat/messages.hpp"
@@ -73,9 +75,9 @@ bool matches_legacy_item(const Spec& spec, const Extracted& ex, const EventRecor
     const bool matches_atproto = event && ex.method == "jetstream" &&
         starts_with(known.content_sha256, compat::streams::item_key) &&
         known.content_sha256 == compat::streams::item_key + atproto_writer_digest(*event);
-    const bool matches_telegram = event && ex.method == "telegram" &&
-        known.content_sha256 == "telegram:" + event->revision;
-    return matches_channel_video || matches_atproto || matches_telegram;
+    const bool matches_mtproto = event && ex.method == compat::records::channel &&
+        known.content_sha256 == compat::mtproto::item_key + event->revision;
+    return matches_channel_video || matches_atproto || matches_mtproto;
 }
 
 std::string observation_scope(const Spec& spec, const Site& site, const Extracted& ex) {

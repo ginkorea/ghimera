@@ -36,7 +36,7 @@ Value validate(const profiles::Catalog& catalog, const std::string& name, const 
     const bool channel = seed.video_channel && !seed.video_channel->enrichment && !seed.video_channel->comments;
     if (site.hosts.empty() || site.grounding || seed.elsewhere || site.render_html || site.media.capture ||
         (seed.api && spec.output().replay_only_api()) || site.references || !site.read_linked.empty() ||
-        !(seed.api || seed.atproto_stream || channel || seed.telegram || artifact || comments || messages ||
+        !(seed.api || seed.atproto_stream || channel || seed.mtproto || artifact || comments || messages ||
           owner_pages))
         refuse(m.where(), "select one fixed API, stream, channel feed, session channel or separate discussion endpoint "
                           "or approved archive or owner-post page");

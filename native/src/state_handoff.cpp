@@ -11,7 +11,7 @@
 #include "publisher_state.hpp"
 #include "spec.hpp"
 #include "state.hpp"
-#include "telegram.hpp"
+#include "mtproto_import.hpp"
 #include "util.hpp"
 #include "video_import.hpp"
 
@@ -120,9 +120,9 @@ Value channels(const Options& args) {
     const auto spec = load_spec_file(args.inputs[0]);
     const auto snapshot = read_file(args.inputs[1]);
     Access state(args);
-    if (!args.exporting) return import_telegram_state(spec, snapshot, state.target(), now_seconds());
+    if (!args.exporting) return import_mtproto_state(spec, snapshot, state.target(), now_seconds());
     return snapshot_receipt(args, spec, prior::channel_export,
-                            export_telegram_state(spec, snapshot, *state.db, now_seconds()));
+                            export_mtproto_state(spec, snapshot, *state.db, now_seconds()));
 }
 
 Value alerts(const Options& args) {

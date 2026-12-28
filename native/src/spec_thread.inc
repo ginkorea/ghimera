@@ -292,7 +292,7 @@ void check_reach(const Site& s, const std::string& w, bool publisher) {
     for (const auto& host : s.hosts)
         if (ends_with(host, ".onion") && !s.via_tor) refuse(w + ".hosts", "an .onion host needs route = \"tor\"");
     const bool tor_reads = !special && std::all_of(s.seeds.begin(), s.seeds.end(), [](const Seed& seed) {
-        return !seed.video_channel && seed.kind != "jetstream" && seed.kind != "telegram" && seed.kind != "ranked_html";
+        return !seed.video_channel && !seed.atproto_stream && !seed.mtproto && seed.kind != "ranked_html";
     });
     if (s.via_tor && !tor_reads)
         refuse(w + ".route", "tor reads pages, lists, feeds, sitemaps, search answers, records, indexes and APIs, not a platform's own seeds");
