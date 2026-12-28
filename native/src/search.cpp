@@ -1,3 +1,4 @@
+#include "compat/external.hpp"
 #include "search.hpp"
 
 #include "compat/index.hpp"
@@ -423,17 +424,17 @@ private:
     bool rest_;
 };
 
-class Gemini : public SearchEngine {
+class GroundedRestSearch : public SearchEngine {
 public:
-    explicit Gemini(Model& m) {
+    explicit GroundedRestSearch(Model& m) {
         m.literal("schema", "", {"ghimera.gemini-grounding/1"}, true);
         const auto model = m.str("model", "gemini-3.6-flash");
         if (!Regex(R"(\A[a-z0-9][a-z0-9.-]*\z)").search(model)) refuse(m.where() + ".model", "is a model's name");
-        policy_.endpoint = "https://generativelanguage.googleapis.com/v1beta";
+        policy_.endpoint = compat::external::grounding_endpoint;
         place(policy_, m);
         while (ends_with(policy_.endpoint, "/")) policy_.endpoint.pop_back();
         policy_.endpoint += "/models/" + model + ":generateContent";
-        policy_.credential_env = m.get("key_env") ? m.strs("key_env") : std::vector<std::string>{"GEMINI_API_KEY", "GOOGLE_API_KEY"};
+        policy_.credential_env = m.get("key_env") ? m.strs("key_env") : std::vector<std::string>{"GEMINI_API_KEY", compat::external::grounding_key};
         policy_.authorization = "api_key";
         policy_.credential_header = "x-goog-api-key";
         resolve_seconds_ = m.flt("resolve_timeout_seconds", 8, 0, false, 60);
@@ -446,7 +447,7 @@ public:
         auto request = call(ask, "POST");
         request.body = R"({"contents":[{"role":"user","parts":[{"text":)" +
             json::quote(ask.text + "\n\nAnswer from official and authoritative sources (the organiser, the host government, state news agencies), with dates.") +
-            R"(}]}],"tools":[{"google_search":{}}]})";
+            R"(}]}],"tools":[{)" + json::quote(compat::external::grounding_tool) + ":{}}]}";
         const auto response = wire.send(policy_, request);
         need_answer(response);
         const auto answer = parse_answer(response.body);
@@ -475,9 +476,9 @@ public:
     }
 
 private:
-    // Google hands out links of its own. Where one leads is read from its answer, never followed.
+    // Resolve a redirect with one HEAD. A target still needs separate admission.
     std::string resolve(ServiceWire& wire, const std::string& link, const SearchAsk& ask) const {
-        if (url_host(link) != "vertexaisearch.cloud.google.com") return public_page(link);
+        if (url_host(link) != compat::external::grounding_redirect) return public_page(link);
         const auto parts = url_split(link);
         ServicePolicy redirector;
         redirector.reach = ServiceReach::open;
@@ -521,7 +522,7 @@ std::shared_ptr<const SearchEngine> read_engine(const json::Value& raw, const st
     if (starts_with(name, "chimera.searxng/")) engine = std::make_shared<Searx>(m, tor_proxy);
     else if (name == compat::index::binding) engine = std::make_shared<OnionIndex>(m);
     else if (name == "ghimera.mcp-leads/1") engine = std::make_shared<McpTool>(m);
-    else if (name == "ghimera.gemini-grounding/1") engine = std::make_shared<Gemini>(m);
+    else if (name == "ghimera.gemini-grounding/1") engine = std::make_shared<GroundedRestSearch>(m);
     else refuse(m.where() + ".schema", std::string("is chimera.searxng/1 or /2, ") + compat::index::binding +
                 ", ghimera.mcp-leads/1, ghimera.gemini-grounding/1 or ghimera.corpus-search/1");
     m.finish();

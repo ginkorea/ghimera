@@ -19,6 +19,11 @@ class _Contracts(TypedDict):
     index_binding: str
     index_evidence: str
     listing_contracts: list[str]
+    grounding_endpoint: str
+    grounding_redirect: str
+    grounding_key: str
+    grounding_tool: str
+    card_title: str
 
 
 with open(os.path.join(os.path.dirname(__file__), "compatibility.json"), "rb") as _data:

@@ -1,3 +1,4 @@
+#include "compat/external.hpp"
 #include "compat/video.hpp"
 #include "compat/boards.hpp"
 #include "sink.hpp"
@@ -190,7 +191,7 @@ std::string S3Store::identity() const {
 
 std::string S3Store::object_url(const std::string& key) const {
     if (!endpoint_.empty()) return endpoint_ + "/" + bucket_ + "/" + encode_key(key);  // path style (a local endpoint)
-    return "https://" + bucket_ + ".s3." + region_ + ".amazonaws.com/" + encode_key(key);
+    return "https://" + bucket_ + ".s3." + region_ + compat::external::object_storage_suffix + encode_key(key);
 }
 
 bool S3Store::put_new(const std::string& key, const std::string& payload, const std::string& content_type) {

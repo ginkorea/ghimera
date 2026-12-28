@@ -1,3 +1,4 @@
+#include "compat/external.hpp"
 #include "compat/video.hpp"
 #include "video_channel.hpp"
 
@@ -19,7 +20,7 @@ namespace {
 
 constexpr auto atom = "http://www.w3.org/2005/Atom";
 constexpr auto field_namespace = compat::video::field_namespace;
-constexpr auto media = "http://search.yahoo.com/mrss/";
+constexpr auto media = compat::external::media_namespace;
 
 bool is_element(xmlNode* node, const char* ns, const char* name) {
     return node && node->type == XML_ELEMENT_NODE && node->ns && xmlStrEqual(node->ns->href, BAD_CAST ns) &&

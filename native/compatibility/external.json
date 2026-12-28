@@ -1,0 +1,10 @@
+{
+  "project_url": "https://github.com/ginkorea/ghimera",
+  "object_storage_suffix": ".amazonaws.com/",
+  "grounding_endpoint": "https://generativelanguage.googleapis.com/v1beta",
+  "grounding_redirect": "vertexaisearch.cloud.google.com",
+  "grounding_key": "GOOGLE_API_KEY",
+  "grounding_tool": "google_search",
+  "card_title": "twitter:title",
+  "media_namespace": "http://search.yahoo.com/mrss/"
+}

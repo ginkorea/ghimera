@@ -18,6 +18,7 @@ from itertools import chain
 from typing import Any, Literal
 from urllib.parse import urldefrag, urljoin
 
+from ghimera._compatibility import contracts
 from ghimera.watch_dates import ParsedDate, date_in_url, parse_date
 
 Element = Any  # lxml.html.HtmlElement; lxml ships no annotations the strict build reads
@@ -71,7 +72,7 @@ _BLOCKS = frozenset(
     }
 )
 _GENERIC_BODY = ("[itemprop=articleBody]", "article", "main", "#content", "#main", "body")
-_META_TITLE = ("meta[property='og:title']", "meta[name='twitter:title']")
+_META_TITLE = ("meta[property='og:title']", f"meta[name='{contracts['card_title']}']")
 _META_DATE = (
     "meta[property='article:published_time']",
     "meta[name='pubdate']",

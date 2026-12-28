@@ -32,6 +32,7 @@ find_package(Threads REQUIRED)
 
 include(compatibility/labels.cmake)
 ghn_labels(records)
+ghn_labels(external)
 ghn_labels(index)
 ghn_labels(mtproto)
 ghn_labels(streams)

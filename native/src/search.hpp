@@ -1,5 +1,5 @@
 // Search engines the collector asks directly (--search FILE): a SearXNG server, a private onion index, a
-// tool on an MCP server, Gemini with Google Search, and the store of pages kept in earlier runs.
+// tool on an MCP server, a grounded REST provider, and the store of pages kept in earlier runs.
 // One engine, several in order, or all at once.
 // An answer is a lead and nothing more: the page behind it is read under the ordinary rules.
 #pragma once

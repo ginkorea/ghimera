@@ -15,6 +15,19 @@ from ghimera.onion_index_config import OnionIndexConfig
 from ghimera.onion_index_wire import IndexHitEvidence, decode_index
 
 
+def test_native_and_python_agree_on_frozen_service_labels():
+    python = json.loads(Path("src/ghimera/compatibility.json").read_bytes())
+    native = json.loads(Path("native/compatibility/external.json").read_bytes())
+    for name in (
+        "grounding_endpoint",
+        "grounding_redirect",
+        "grounding_key",
+        "grounding_tool",
+        "card_title",
+    ):
+        assert native[name] == python[name]
+
+
 def test_existing_index_imports_resolve_to_the_same_implementation():
     assert AhmiaIndexSearch is OnionIndexSearch
     assert AhmiaConfig is OnionIndexConfig

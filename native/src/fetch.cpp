@@ -1,3 +1,4 @@
+#include "compat/external.hpp"
 #include "fetch.hpp"
 
 #include <algorithm>
@@ -13,6 +14,7 @@
 #include <fstream>
 #include <set>
 
+#include "item.hpp"
 #include "json.hpp"
 #include "rx.hpp"
 #include "tor.hpp"
@@ -29,7 +31,9 @@ std::string Response::content_type() const {
     return ascii_lower(py_strip(split(header("content-type"), ';')[0]));
 }
 
-std::string declared_user_agent() { return "ghimera-native/0.6.0 (+https://github.com/ginkorea/ghimera)"; }
+std::string declared_user_agent() {
+    return std::string("ghimera-native/") + kVersion + " (+" + compat::external::project_url + ")";
+}
 
 std::string browser_user_agent() {
     return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36";

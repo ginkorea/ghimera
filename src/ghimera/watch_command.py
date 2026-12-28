@@ -19,7 +19,7 @@ decision (``ghimera.watch-robots/1``) under which standing watches read past
 robots rules; on-demand requests run under it only with ``--requests-under-decision``
 (0.4.20). ``--grounding`` names the
 grounded search a blocked standing site falls back on: ``ghimera.gemini-grounding/1``
-(0.4.20; the platform's provider key from ``GEMINI_API_KEY`` or ``GOOGLE_API_KEY``) or
+(direct provider key from the configured environment names) or
 ``ghimera.mcp-leads/1`` (the mission collector's ``[search]``, with the bearer in the
 variable ``--grounding-bearer-env`` names). No key or bearer is ever printed.
 """

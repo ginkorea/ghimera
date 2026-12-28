@@ -1,15 +1,9 @@
 """The grounded search a blocked watch site falls back on (0.4.19, 0.4.20).
 
-A watch site that declares a :class:`~ghimera.watch_types.GroundingFallback` and is
-blocked in a run asks the deployment's grounded search about it. Two bindings:
-
-* ``ghimera.gemini-grounding/1`` (0.4.20): Gemini with Google Search
-  grounding, called directly with the key in ``GEMINI_API_KEY``, else
-  ``GOOGLE_API_KEY``. :class:`GeminiGroundedSearch`
-  turns each grounding chunk into a lead, reading Google's redirect link's ``Location``
-  without following it;
-* ``ghimera.mcp-leads/1`` (0.4.19): the mission collector's ``[search]`` binding, a
-  search tool behind a REST route, called by :class:`RestLeadClient` with a bearer.
+A watch can select a grounded search binding for discovery. The direct
+REST binding reads cited URLs from the reply. A HEAD request to the provider
+may resolve a link. Reading the target requires its own admission. A second
+binding uses the mission collector's authenticated MCP lead service.
 
 A key or bearer is read from the environment only; it is never logged, printed,
 written or put in a refusal.
@@ -25,6 +19,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
+from ghimera._compatibility import contracts
 from ghimera.mcp_lead_config import McpLeadConfig
 from ghimera.mcp_leads import McpLeadSearch
 from ghimera.refusals import FetchFailure, RefusalCode
@@ -111,14 +106,14 @@ class GeminiGroundingConfig(BaseModel):
     schema_name: str = Field(alias="schema", pattern=r"^ghimera\.gemini-grounding/1$")
     #: The model asked when the binding names none.
     model: str = Field(default="gemini-3.6-flash", pattern=r"^[a-z0-9][a-z0-9.-]*$")
-    endpoint: str = "https://generativelanguage.googleapis.com/v1beta"
+    endpoint: str = contracts["grounding_endpoint"]
     #: Where the key is read from, in order.
-    key_env: tuple[str, ...] = ("GEMINI_API_KEY", "GOOGLE_API_KEY")
+    key_env: tuple[str, ...] = ("GEMINI_API_KEY", contracts["grounding_key"])
     #: The redirect resolver's deadline per link.
     resolve_timeout_seconds: float = Field(default=8.0, gt=0, le=60)
 
 
-_REDIRECT_HOST = "vertexaisearch.cloud.google.com"
+_REDIRECT_HOST = contracts["grounding_redirect"]
 
 
 def _public_url(value: str) -> str:
@@ -136,12 +131,11 @@ def _public_url(value: str) -> str:
 
 
 class GeminiGroundedSearch(GroundedSearch):
-    """Gemini with Google Search grounding over REST: one question, its cited pages.
+    """Obtain cited leads from one REST grounding request.
 
-    A chunk's link on Google's redirect host is resolved by reading the ``Location`` of
-    one ``HEAD`` request, never followed (the platform's ``grounding_redirects``); a link
-    that does not resolve to a public page is left out. The key goes in the
-    ``x-goog-api-key`` header and nowhere else.
+    Read the provider's redirect location with a single HEAD request. Omit
+    links without a public destination. Only the original service request
+    carries the configured API key.
     """
 
     name = "gemini-grounding"
@@ -170,7 +164,7 @@ class GeminiGroundedSearch(GroundedSearch):
                 url,
                 json={
                     "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                    "tools": [{"google_search": {}}],
+                    "tools": [{contracts["grounding_tool"]: {}}],
                 },
                 headers={"x-goog-api-key": self._key, "Content-Type": "application/json"},
                 timeout=request.timeout_seconds,

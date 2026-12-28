@@ -19,6 +19,8 @@ check_sources = runpy.run_path("scripts/capabilities.py")["check_reader_sources"
         ("helper.hpp", "using namespace compat::records;"),
         ("reader.inc", "if (spec.record_source.compare(label)) return;"),
         ("collector.cpp", "class NaverReader {};"),
+        ("parser.cpp", 'lookup("twitter:title")'),
+        ("binding.py", 'host = "vertexaisearch.cloud.google.com"'),
         ("watch.py", 'if "other" == spec.record_source: pass'),
     ],
 )

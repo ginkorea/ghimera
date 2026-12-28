@@ -332,7 +332,7 @@ class GroundingFallback(_Frozen):
 
     The site's intent in words (``query``, e.g. ``"49th ASEAN Summit 2026 dates venue"``)
     goes to the deployment's grounded search, the binding the mission collector uses
-    (``ghimera.mcp-leads/1``, the platform's ``web.search``: Google Search grounding).
+    (``ghimera.mcp-leads/1``, the platform's ``web.search`` binding).
     The top cited hosts other than the site's own (at most ``max_hosts``) are read, at
     most ``max_pages`` pages, at the same pace and under the same robots decision,
     blocks and change detection as the site. Every item says where it came from

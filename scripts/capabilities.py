@@ -44,6 +44,7 @@ def check_reader_sources(project=ROOT):
     }
     providers.add(json.loads((labels / "boards.json").read_bytes())["numbered"])
     providers.add(json.loads((labels / "index.json").read_bytes())["identity"].split("/")[0])
+    providers.update(json.loads((labels / "external.json").read_bytes()).values())
     events = json.loads((labels / "events.json").read_bytes())
     for key in (
         "geo",

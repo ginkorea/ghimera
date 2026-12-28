@@ -1,3 +1,4 @@
+#include "compat/external.hpp"
 #include "html.hpp"
 
 #include <cctype>
@@ -877,7 +878,8 @@ Extracted extract_item(const std::string& body, const std::string& content_type_
     e.title = field("title", x.title);
     used |= !e.title.empty();
     if (e.title.empty()) {
-        e.title = doc.read({"meta[property='og:title']", "meta[name='twitter:title']"}, {"content"});
+        static const auto card = std::string("meta[name='") + compat::external::card_title + "']";
+        e.title = doc.read({"meta[property='og:title']", card}, {"content"});
         if (e.title.empty()) e.title = doc.read({"title"});
         if (e.title.empty()) e.title = doc.read({"h1"});
     }

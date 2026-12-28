@@ -1,3 +1,4 @@
+#include "compat/external.hpp"
 #include "publisher.hpp"
 
 #include <algorithm>
@@ -339,7 +340,7 @@ PublisherPage extract_publisher_page(const std::string& body, const std::string&
     }
     out.title = doc.read(extraction.title);
     if (!extraction.title.empty() && out.title.empty()) out.missed.push_back("title");
-    if (out.title.empty()) for (const auto& title : {lookup("og:title"), collapse(ld.str("headline")), lookup("twitter:title"),
+    if (out.title.empty()) for (const auto& title : {lookup("og:title"), collapse(ld.str("headline")), lookup(compat::external::card_title),
                                                     first_text(doc, "h1"), first_text(doc, "title"), title_hint}) {
         if (!title.empty()) { out.title = title; break; }
     }
