@@ -245,6 +245,31 @@ void repeated_failure(State& db, const Value& collection, const Value& run, Valu
 }
 }  // namespace
 
+void RunActivity::observe(const Value& record, const Value& receipt) {
+    if (record.has("delivery_only")) return;
+    const auto phase = record.str("state");
+    if (phase == "completed") ++completed;
+    else if (phase == "failed") ++failed;
+    else if (phase == "cancelled") ++cancelled;
+    const auto timestamp = [](const Value* at) {
+        return at && at->is_number() && at->as_number() >= 0 && at->as_number() < 1e12;
+    };
+    const auto* end = record.find("finished_at");
+    if (phase == "completed" && timestamp(end))
+        latest_observation_ms = static_cast<long long>(1000 * end->as_number());
+    const auto *start = record.find("started_at"), *queued = record.find("queued_at");
+    if (timestamp(start) && timestamp(queued))
+        max_queue_ms = std::max(max_queue_ms, static_cast<long long>(1000 * (start->as_number() - queued->as_number())));
+    if (const auto* rows = receipt.find("refusals"); rows && rows->is_array())
+        for (const auto& row : rows->as_array()) extraction_failures += extraction_issue(row.str("reason"));
+}
+
+Value RunActivity::report() const {
+    return fields({{"completed", completed}, {"failed", failed}, {"cancelled", cancelled},
+                   {"extraction_failures", extraction_failures}, {"last_completed_ms", latest_observation_ms},
+                   {"max_queue_ms", max_queue_ms}});
+}
+
 Value inspect(State& db, const Value& collection) {
     auto out = Value::object();
     const auto id = collection.str("id");

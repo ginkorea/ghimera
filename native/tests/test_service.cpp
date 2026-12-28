@@ -26,6 +26,25 @@ using namespace ghn;
 
 std::string temp_dir();
 
+TEST(operation_totals_distinguish_extraction_from_access_and_delivery) {
+    ops::RunActivity runs;
+    auto row = json::parse(R"({"state":"completed","queued_at":1.25,"started_at":1.5,"finished_at":3})");
+    auto receipt = json::parse(R"({"refusals":[{"reason":"locator_drift"},{"reason":"login_wall"}]})");
+    runs.observe(row, receipt);
+    row.set("state", "failed");
+    row.set("finished_at", 4);
+    runs.observe(row, receipt);
+    row.set("state", "completed");
+    row.set("delivery_only", true);
+    runs.observe(row, receipt);
+    const auto totals = runs.report();
+    CHECK_EQ(totals.integer("completed"), 1);
+    CHECK_EQ(totals.integer("failed"), 1);
+    CHECK_EQ(totals.integer("extraction_failures"), 2);
+    CHECK_EQ(totals.integer("last_completed_ms"), 3000);
+    CHECK_EQ(totals.integer("max_queue_ms"), 250);
+}
+
 namespace {
 
 const std::string kExamples = std::string(GHN_FIXTURES) + "/../../../examples/";

@@ -37,6 +37,14 @@ private:
     std::optional<std::pair<uintmax_t, uintmax_t>> volume_;
 };
 
+// Process-local counters only advance after a run receipt commits.
+struct RunActivity {
+    long long completed = 0, failed = 0, cancelled = 0, extraction_failures = 0;
+    long long latest_observation_ms = 0, max_queue_ms = 0;
+    void observe(const json::Value& record, const json::Value& receipt);
+    json::Value report() const;
+};
+
 json::Value resources();
 json::Value alerts(const json::Value& report);
 json::Value inspect(State&, const json::Value& collection);

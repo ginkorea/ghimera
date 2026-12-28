@@ -228,7 +228,12 @@ def watch_and_mission(binary, sample=None, *, split=False, archive=None):
                 tip == dict(admitted=1, through=0, last_manifest_sha256="")
                 for tip in queued["streams"].values()
             )
-            pressure = request(sock, "operations")["publication"]
+            status = request(sock, "operations")
+            for mode in ("standing", "mission"):
+                counters = status["activity"][mode]
+                assert counters["completed"] == 1 and counters["last_completed_ms"] > 0
+                assert counters["failed"] == counters["extraction_failures"] == 0
+            pressure = status["publication"]
             assert {row["delivery_id"] for row in pressure["oldest"]} == set(ids.values())
             assert pressure["pending"] == 2
             if split:

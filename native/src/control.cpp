@@ -441,6 +441,7 @@ private:
     std::optional<Work> work, standing_work, extra_standing_work, private_work;
     std::map<std::string, bool> worker_requirements;
     std::map<std::pair<std::string, std::string>, Demand> revision_demands;
+    ops::RunActivity standing_runs, mission_runs;
     const bool compress_standing = retained::compress(retained::Store::receipts);
     const double started_at = now_seconds();
 };
@@ -1878,6 +1879,7 @@ Value Control::operations(const Request& req, const std::vector<std::string>& pa
                 {"max_active_per_profile", settings.max_active_per_profile}, {"max_active_per_source", settings.max_active_per_source}})}});
         if (settings.reserved_watch_queue)
             report.find("limits")->set("reserved_watch_queue", settings.reserved_watch_queue);
+        report.set("activity", ai::fields({{"standing", standing_runs.report()}, {"mission", mission_runs.report()}}));
         const auto groups = state.commit_stats();
         report.set("group_commits", ai::fields({{"waiting", groups.waiting}, {"writes", groups.writes}, {"commits", groups.commits},
             {"max_group", groups.max_group}, {"longest_us", groups.longest_us}}));
@@ -2271,6 +2273,9 @@ void Control::finish(std::optional<Work>& slot) {
             if (expired) collection.set("completion_reason", "deadline");
         }
     }
+    auto& activity = standing ? standing_runs : mission_runs;
+    auto observed = activity;
+    observed.observe(record, receipt);
     state.write_with_pending([&] {
         ops::attach_delivery_receipts(state, id + "-" + run_id, receipt);
         if (saved) state.control_erase(checkpoint_kind, id);
@@ -2284,6 +2289,7 @@ void Control::finish(std::optional<Work>& slot) {
         put("runs:" + id, run_id, record);
         put("collections", id, collection);
     });
+    activity = observed;
 }
 
 bool Control::awaiting_worker(const Value& collection) {

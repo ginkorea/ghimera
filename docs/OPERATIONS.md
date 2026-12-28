@@ -593,6 +593,15 @@ or a growing backlog. View `waiting_for` on a queued collection to distinguish
 capacity, scheduler turns and worker recovery. Use the scheduler's
 `research_wait` for a current research deferral.
 
+The `activity` member of `GET /v1/operations` counts committed standing
+and mission runs since the current process started. Check the process
+start time before subtracting samples. Each mode reports completed,
+failed and cancelled runs, individual extraction failures, the latest
+successful completion in Unix milliseconds and the longest queue wait
+in milliseconds. Delivery-only runs do not count as new observations.
+A completed poll can find unchanged material. Use the recipient's
+verified versions to measure new evidence.
+
 For individual collections inspect `GET /v1/operations/ID`. Its `alerts` flag
 an active watch more than a minute past its next schedule (`watch_overdue`).
 Long runs and an intentional drain can explain a late watch. Look for
