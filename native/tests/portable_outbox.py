@@ -98,14 +98,13 @@ def exercise(binary, previous, injected, point):
         print("verified", point)
 
 
-def original_links(binary, injected, edge, storage):
-    """Kill a real mission after both files have been linked, before the item file."""
+def original_links(binary, injected, point, storage):
+    """Interrupt delivery after linking originals, through to the durable acknowledgement."""
     with fixture(injected) as f:
-        f.settings()
+        test_hold = point == "before-ack"
+        f.settings('[recovery]\non_restart = "continue"\nmax_attempts = 2\n' if test_hold else "")
         with (
-            patch.dict(
-                os.environ, GHIMERA_OUTBOX_STORAGE=storage, GHN_FAULT=edge + "-original-sync"
-            ),
+            patch.dict(os.environ, GHIMERA_OUTBOX_STORAGE=storage, GHN_FAULT=point),
             f.running("--raw-store") as proc,
         ):
             job = f.mission("one")
@@ -115,26 +114,57 @@ def original_links(binary, injected, edge, storage):
         state = f.root / "state"
         output = state / "missions" / job["id"]
         expected = {p.read_bytes() for p in (f.root / "bodies").glob("one-*")}
-        raw = {p: p.read_bytes() for p in output.rglob("*.gz")}
+        published = {p: p.read_bytes() for p in output.rglob("*.items.jsonl.gz")}
+        assert len(published) == int(point.endswith("-ack"))
+        raw = {p: p.read_bytes() for p in output.rglob("*.gz") if p not in published}
         assert len(raw) == len(expected) == 2
         assert {gzip.decompress(body) for body in raw.values()} == expected
         with closing(sqlite3.connect(state / "watch-state.sqlite3")) as db:
             assert db.execute(
                 "SELECT count(*),sum(attempt_count) FROM native_outbox"
-            ).fetchone() == (2, 2)
+            ).fetchone() == ((0, None) if point == "after-ack" else (2, 2))
+            (checkpoint,) = db.execute(
+                "SELECT value FROM native_control WHERE kind='delivery-acquisition'"
+            ).fetchone()
+            db.execute(
+                "UPDATE native_control SET value=? WHERE kind='delivery-acquisition'",
+                (checkpoint[:-8],),
+            )
+            db.commit()
+            blocked(binary, "audit", state)
+            if test_hold:
+                f.binary = binary
+                before = requests(f)
+                with f.running("--raw-store"):
+                    assert f.reach(job, "held")["recovery_hold"] == "acquisition_checkpoint_invalid"
+                    assert f.act(job, "recover", 409)["error"] == "acquisition_checkpoint_invalid"
+                assert requests(f) == before
+            db.execute(
+                "UPDATE native_control SET value=? WHERE kind='delivery-acquisition'",
+                (checkpoint,),
+            )
+            db.commit()
+        assert maintenance(binary, "audit", state)["acquisition_checkpoints"] == 1
         before = requests(f)
+        # A new edition is already available. Recovery must return the first pair.
+        (f.root / "bodies/one-plain").write_text("<article>Changed after acquisition</article>")
         f.binary = binary
-        for _ in range(2):
+        for attempt in range(2):
             with f.running("--raw-store"):
                 assert f.mission("one") == job
+                if test_hold and not attempt:
+                    f.act(job, "recover", key="repaired")
                 f.reach(job, "completed")
+                f.items(job)
             items = read_items(output)
             assert len(items) == 2
             assert {item["watch"]["body_sha256"] for item in items} == {sha(v) for v in expected}
             assert len(list(output.rglob("*.items.jsonl.gz"))) == 1
-            assert all(path.read_bytes() == data for path, data in raw.items())
-            assert maintenance(binary, "audit", state)["pending_deliveries"] == 0
-        print("verified", edge, "original-sync", storage, "recovery requests", requests(f) - before)
+            assert all(path.read_bytes() == data for path, data in (raw | published).items())
+            status = maintenance(binary, "audit", state)
+            assert status["pending_deliveries"] == status["acquisition_checkpoints"] == 0
+            assert requests(f) == before
+        print("verified", point, storage, "recovery requests", requests(f) - before)
 
 
 if __name__ == "__main__":
@@ -146,6 +176,6 @@ if __name__ == "__main__":
         parser.error("verification requires assertions")
     for point in ("native", "before-unpack", "after-unpack"):
         exercise(args.current, args.previous, args.injected, point)
-    for edge in ("before", "after"):
+    for point in ("before-original-sync", "after-original-sync", "before-ack", "after-ack"):
         for storage in ("plain", "gzip"):
-            original_links(args.current, args.injected, edge, storage)
+            original_links(args.current, args.injected, point, storage)

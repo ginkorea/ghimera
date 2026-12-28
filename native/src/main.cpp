@@ -129,6 +129,7 @@
 #include "research_command.hpp"
 #include "research_service.hpp"
 #include "runner.hpp"
+#include "run_reports.hpp"
 #include "rx.hpp"
 #include "schedule.hpp"
 #include "sealed_browser.hpp"
@@ -1065,6 +1066,7 @@ struct Core {
             for (const auto& item : rest) file_run->stage(item);
         };
         std::string publication_hold;
+        const json::Value* acquisition = nullptr;
         auto drain_writer = [&](FeedSink& writer, const std::string& shard, bool all) {
             auto batch = [&](json::Value receipt) {
                 if (spec.jetstream_shards && !shard.empty()) receipt.set("site_id", shard);
@@ -1072,8 +1074,9 @@ struct Core {
             };
             try {
                 do {
-                    auto delivered = writer.drain_one(source, now_seconds());
+                    auto delivered = writer.drain_one(source, now_seconds(), acquisition);
                     if (delivered.is_null()) break;
+                    acquisition = nullptr;
                     if (resumable) continue;
                     const auto& [watch, run] = writer.batch_owner();
                     if (!book->credit(watch, run, delivered)) batch(std::move(delivered));
@@ -1096,8 +1099,21 @@ struct Core {
         };
         // The runner flushes intermediate arrays to bound memory. The outbox owns the payload.
         ro.on_items = [](auto&&, auto&&) {};
+        json::Value receipt;
+        if (resumable) {
+            if (auto held = state->control_get(ops::acquisition_kind, run_id)) {
+                try {
+                    receipt = ops::read_acquisition(*held, run_id);
+                    if (receipt.str("watch_id") != spec.watch_id || receipt.str("spec_sha256") != spec.digest ||
+                        receipt.str("record_source") != source)
+                        throw std::runtime_error("acquisition checkpoint scope changed");
+                } catch (const std::exception&) {
+                    return error_line("acquisition_checkpoint_invalid", "audit the state before recovering this run");
+                }
+            }
+        }
         json::Value taken_over, recovered;
-        if (!private_store) {
+        if (receipt.is_null() && !private_store) {
             // Pre-existing Python outbox rows predate publication review.
             auto prior = sc;
             prior.publication_pin.clear();
@@ -1106,49 +1122,51 @@ struct Core {
                                            [&](const json::Value& item) { compatibility.stage(source, item, {}, RawBody{}); });
         }
         drain(true);
-        if (!publication_hold.empty())
-            return error_line(publication_hold, "resolve the prior publication before collecting");
-        if (publishing) {
-            const auto mode = private_store ? "mission" : watch_request_max_items > 0 ? "request" : "standing";
-            if (auto blocked = publishing->pressure(mode); !blocked.empty())
-                return error_line(blocked, "inspect publication volumes and drain verified evidence before collecting");
-        }
-        if (!publication_target.empty() && publication::Ledger(*state).full(publishing->limits, publication_target))
-            return error_line("publication_backpressure", "drain the publisher before collecting");
-        if (watch_files && !private_store) {
-            const auto waiting = state->archive_delivery(spec.watch_id);
-            if (waiting && !(resumable && waiting->run_id == run_id)) {
-                try { recovered = watch_files->deliver(*state, spec.watch_id); }
-                catch (const std::exception& e) { return error_line("watch_files_pending", e.what()); }
-                if (waiting->run_id == run_id) return recovered;  // the run asked for had already happened
+        if (receipt.is_null()) {
+            if (!publication_hold.empty())
+                return error_line(publication_hold, "resolve the prior publication before collecting");
+            if (publishing) {
+                const auto mode = private_store ? "mission" : watch_request_max_items > 0 ? "request" : "standing";
+                if (auto blocked = publishing->pressure(mode); !blocked.empty())
+                    return error_line(blocked, "inspect publication volumes and drain verified evidence before collecting");
             }
-            file_run.emplace(*watch_files, *state, spec, run_id, opt.egress);
-        }
-        std::jthread spool_delivery;
-        // Publish committed outbox rows while a later request in the same run is still in flight.
-        if (periodic_spool) {
-            spool_delivery = std::jthread([&](std::stop_token stop) {
-                std::condition_variable_any wake;
-                std::mutex mutex;
-                std::unique_lock lock(mutex);
-                while (!stop.stop_requested()) {
-                    wake.wait_for(lock, stop, std::chrono::seconds(30), [] { return false; });
-                    if (!stop.stop_requested()) drain(false);
+            if (!publication_target.empty() && publication::Ledger(*state).full(publishing->limits, publication_target))
+                return error_line("publication_backpressure", "drain the publisher before collecting");
+            if (watch_files && !private_store) {
+                const auto waiting = state->archive_delivery(spec.watch_id);
+                if (waiting && !(resumable && waiting->run_id == run_id)) {
+                    try { recovered = watch_files->deliver(*state, spec.watch_id); }
+                    catch (const std::exception& e) { return error_line("watch_files_pending", e.what()); }
+                    if (waiting->run_id == run_id) return recovered;  // the run asked for had already happened
                 }
-            });
+                file_run.emplace(*watch_files, *state, spec, run_id, opt.egress);
+            }
+            std::jthread spool_delivery;
+            // Publish committed outbox rows while a later request in the same run is still in flight.
+            if (periodic_spool) {
+                spool_delivery = std::jthread([&](std::stop_token stop) {
+                    std::condition_variable_any wake;
+                    std::mutex mutex;
+                    std::unique_lock lock(mutex);
+                    while (!stop.stop_requested()) {
+                        wake.wait_for(lock, stop, std::chrono::seconds(30), [] { return false; });
+                        if (!stop.stop_requested()) drain(false);
+                    }
+                });
+            }
+            Runner runner(*transport, *state, *pacer, run_decisions, ro);
+            receipt = runner.run(spec, run_id).receipt;
+            if (spool_delivery.joinable()) {
+                spool_delivery.request_stop();
+                spool_delivery.join();
+            }
+            if (wants_media && !admissions) receipt.set("media_admissions_unavailable", true);
+            if (!flight->kept.empty()) receipt.set("decisions_kept", flight->kept);
+            if (!taken_over.is_null()) receipt.set("taken_over", std::move(taken_over));
+            if (!recovered.is_null()) receipt.set("recovered", std::move(recovered));
+            if (resumable && !file_run && !(ro.cancelled && ro.cancelled())) acquisition = &receipt;
+            drain(true);
         }
-        Runner runner(*transport, *state, *pacer, run_decisions, ro);
-        RunResult result = runner.run(spec, run_id);
-        if (spool_delivery.joinable()) {
-            spool_delivery.request_stop();
-            spool_delivery.join();
-        }
-        drain(true);
-        json::Value receipt = result.receipt;
-        if (wants_media && !admissions) receipt.set("media_admissions_unavailable", true);
-        if (!flight->kept.empty()) receipt.set("decisions_kept", flight->kept);
-        if (!taken_over.is_null()) receipt.set("taken_over", std::move(taken_over));
-        if (!recovered.is_null()) receipt.set("recovered", std::move(recovered));
         if (file_run) {
             try {
                 const auto written = file_run->finish(receipt, resumable && g_stop);

@@ -4,7 +4,10 @@
 #include <map>
 
 #include "coverage.hpp"
+#include "gzip_stream.hpp"
+#include "record_shapes.hpp"
 #include "sink.hpp"
+#include "util.hpp"
 
 namespace ghn::ops {
 using json::Value;
@@ -26,7 +29,37 @@ void add_report_counts(Value& current, const Value& earlier) {
 
 }  // namespace
 
+constexpr size_t max_packed_report = 64 * 1024 * 1024;
+
+std::string seal_acquisition(const Value& receipt) {
+    auto bytes = json::dump(receipt);
+    // Bound the expansion of a compressed checkpoint, including on a restored database.
+    const auto digest = sha256_hex(bytes);
+    if (bytes.size() > max_packed_report) return digest + "J" + bytes;
+    return digest + "G" + record::pack(gzip_deterministic(bytes));
+}
+
+Value read_acquisition(const std::string& stored, const std::string& run_id) {
+    if (stored.size() <= 64) throw std::runtime_error("missing acquisition checkpoint");
+    std::string bytes;
+    if (stored[64] == 'G') {
+        GzipReader reader(max_packed_report);
+        reader.accept(record::unpack(stored.substr(65)), [&](std::string_view chunk) { bytes.append(chunk); });
+        reader.finish();
+    } else if (stored[64] == 'J') {
+        bytes = stored.substr(65);
+    } else {
+        throw std::runtime_error("unknown acquisition checkpoint");
+    }
+    if (sha256_hex(bytes) != stored.substr(0, 64)) throw std::runtime_error("invalid acquisition checkpoint");
+    auto receipt = json::parse(bytes);
+    if (receipt.str("schema") != "ghimera.watch-run/1" || receipt.str("run_id") != run_id || receipt.has("feed"))
+        throw std::runtime_error("wrong acquisition checkpoint");
+    return receipt;
+}
+
 void attach_delivery_receipts(State& state, const std::string& run_id, Value& receipt) {
+    state.control_erase(acquisition_kind, run_id);
     const auto kind = standing_delivery_receipts(run_id);
     auto batches = Value::array();
     long long written = 0;

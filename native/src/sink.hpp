@@ -128,7 +128,7 @@ public:
     json::Value write(const std::string& source, std::vector<json::Value> items, const std::vector<RawBody>& raw, double now);
 
     void stage(const std::string& source, const json::Value& first, const json::Array& rest, const RawBody& raw);
-    json::Value drain_one(const std::string& source, double now);
+    json::Value drain_one(const std::string& source, double now, const json::Value* acquisition = nullptr);
     bool pending(const std::string& source);
     int delivery_room(const std::string& source, double now) const;
     int youtube_comment_room(double now) const;
@@ -140,7 +140,7 @@ private:
     json::Value write_batch(const std::string& source, std::vector<json::Value> items,
                             const std::vector<RawBody>& raw, double now,
                             const std::vector<PendingDelivery>& pending = {}, bool comments = false);
-    json::Value drain_queue(const std::string& source, double now, bool comments);
+    json::Value drain_queue(const std::string& source, double now, bool comments, const json::Value* acquisition);
     std::string destination(bool comments = false) const;
     std::string quota_counter(bool comments = false) const;
     int queue_room(const std::string& source, int cap, double now, bool comments) const;

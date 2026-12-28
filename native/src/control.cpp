@@ -670,6 +670,16 @@ const char* Control::recovery_hold(const Value& collection, const Value& record)
         const auto spec = spec_from_value(request ? fetch("watch_request_specs", collection.str("id")) :
             *fetch("revision:" + collection.str("configuration_id"), collection.str("revision")).find("spec"));
         if (spec.digest != collection.str("spec_sha256")) return "recipe_changed";
+        const auto run = collection.str("id") + "-" + collection.str("active_run");
+        if (auto saved = state.control_get(ops::acquisition_kind, run)) {
+            try {
+                const auto receipt = ops::read_acquisition(*saved, run);
+                const auto watch = request ? spec.watch_id : "mission-" + collection.str("id");
+                if (receipt.str("watch_id") != watch || receipt.str("spec_sha256") != spec.digest ||
+                    receipt.str("record_source") != spec.record_source)
+                    return "acquisition_checkpoint_invalid";
+            } catch (const std::exception&) { return "acquisition_checkpoint_invalid"; }
+        }
     } catch (const std::exception&) { return "recipe_changed"; }
     return collection.integer("recovery_attempts") >= settings.recovery->max_attempts ? "attempts_exhausted" : nullptr;
 }
@@ -1482,6 +1492,7 @@ Value Control::action(Value collection, const Value& body) {
                 auto config = fetch("revision:" + collection.str("configuration_id"), collection.str("revision"));
                 auto spec = spec_from_value(*config.find("spec"));
                 collection.set("next_run_at", next_run_after(spec, now_seconds()));
+                collection.erase("recovery_hold");
                 collection.set("state", "active");
             } else if (verb == "stop" && (status == "active" || status == "paused")) collection.set("state", "stopped");
             else throw BadRequest(409, "invalid_transition");
@@ -1539,10 +1550,12 @@ Value Control::action(Value collection, const Value& body) {
         const auto active = collection.str("active_run");
         if (!active.empty()) {
             auto record = fetch("runs:" + id, active);
-            if ((record.str("state") == "queued" || (mission && waiting)) && (verb == "cancel" || verb == "pause" || verb == "stop" || verb == "complete")) {
+            if ((record.str("state") == "queued" || (mission && waiting) ||
+                 (verb == "stop" && collection.str("recovery_hold") == "acquisition_checkpoint_invalid")) && (verb == "cancel" || verb == "pause" || verb == "stop" || verb == "complete")) {
                 record.set("state", "cancelled");
                 record.set("finished_at", now_seconds());
                 put("runs:" + id, active, record);
+                state.control_erase(ops::acquisition_kind, id + "-" + active);
                 collection.erase("active_run");
                 if (verb == "cancel") collection.set("state", "cancelled");
                 if (verb == "complete") collection.set("state", "completed");
@@ -2336,7 +2349,7 @@ void Control::finish(std::optional<Work>& slot) {
     try { receipt = slot->result.get(); }
     catch (const std::exception&) { receipt = error("acquisition_failed"); }
     const bool resume = slot->stopped_for_restart && slot->stopped_for_restart->load();
-    const bool standing = slot->standing, put_off = slot->put_off;
+    const bool standing = slot->standing, deferred = slot->put_off;
     slot.reset();
     constexpr auto checkpoint_kind = "standing-acquisition-checkpoint";
     const auto saved = standing ? state.control_get(checkpoint_kind, id) : std::nullopt;
@@ -2346,6 +2359,7 @@ void Control::finish(std::optional<Work>& slot) {
             ops::merge_standing_report(receipt, *checkpoint.find("receipt"));
     }
     if (resume) {
+        if (state.control_get(ops::acquisition_kind, id + "-" + run_id)) return;
         // Delivery batches settle independently. Save only acquisition evidence for this segment.
         if (receipt.str("schema") == "ghimera.watch-run/1") {
             receipt.erase("feed");
@@ -2358,11 +2372,18 @@ void Control::finish(std::optional<Work>& slot) {
     }
     auto collection = fetch("collections", id);
     auto record = fetch("runs:" + id, run_id);
+    if (receipt.str("what") == "acquisition_checkpoint_invalid" && collection.str("state") != "cancelling") {
+        if (!standing) put_off(collection, collection.str("state"));
+        collection.set("state", standing ? "paused" : "held");
+        collection.set("recovery_hold", "acquisition_checkpoint_invalid");
+        put("collections", id, collection);
+        return;
+    }
     // A concurrent producer may have filled the spool after dispatch. This
     // refusal precedes acquisition, so keep the original run, clocks and pins.
     if (receipt.str("event") == "error" && (receipt.str("what") == "publication_backpressure" ||
          (settings.publication && starts_with(receipt.str("what"), "storage_"))) &&
-        (collection.str("state") == "active" || collection.str("state") == "running") && !put_off) {
+        (collection.str("state") == "active" || collection.str("state") == "running") && !deferred) {
         record.set("state", "queued");
         if (!standing) collection.set("state", "queued");
         state.transaction([&] {
@@ -2380,8 +2401,9 @@ void Control::finish(std::optional<Work>& slot) {
             if (!feed.is_null()) receipt.set("feed", feed);
         }
     }
-    if (put_off && collection.str("state") != "cancelling") {
-        if (receipt.str("schema") == "ghimera.watch-run/1") {
+    if (deferred && collection.str("state") != "cancelling") {
+        if (receipt.str("schema") == "ghimera.watch-run/1" &&
+            !state.control_get(ops::acquisition_kind, id + "-" + run_id)) {
             auto checkpoint = Value::object();
             checkpoint.set("run_id", run_id);
             checkpoint.set("receipt", std::move(receipt));
@@ -2505,6 +2527,7 @@ void Control::tick(bool stopping) {
             auto collection = fetch("collections", id);
             auto status = collection.str("state");
             if (collection.str("mode") == "mission" && (status == "paused" || status == "held")) continue;
+            if (status == "paused" && collection.str("recovery_hold") == "acquisition_checkpoint_invalid") continue;
             if (status == "pausing") {  // the program ended before the run did
                 collection.set("state", "paused");
                 collection.set("put_off_at", now);
@@ -2519,6 +2542,7 @@ void Control::tick(bool stopping) {
                 collection.erase("active_run");
                 collection.set("state", "cancelled");
                 state.transaction([&] {
+                    state.control_erase(ops::acquisition_kind, id + "-" + active);
                     put("runs:" + id, active, record);
                     put("collections", id, collection);
                 });

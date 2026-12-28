@@ -732,6 +732,26 @@ disk reserves. Check concurrency and request latency on the intended
 machine before keeping it. Remove the drop-in and restart to undo it.
 No stored encoding or record identity changes.
 
+### Recover a finished acquisition
+
+The first delivery reservation after normal acquisition saves the reader's
+counts, coverage and source identity with the reservation. This checkpoint
+has no independent commit. Partial spool batches sent while a reader is
+still working do not indicate completion. Inspect `acquisition_complete`
+in the collection status and `acquisition_checkpoints` in the offline
+audit. A restart still checks the pinned scope and delivery decisions.
+It can finish delivery from the saved result without fetching a newer
+version in the old run. The checkpoint leaves active state in the same
+transaction that records the run and attaches its delivery receipts.
+Watch files and conditional captures keep their own recovery boundaries.
+
+For `acquisition_checkpoint_invalid`, stop writers and audit the state.
+Reconcile published objects and restore the matching verified state before
+resuming a watch or recovering a mission. Run the audit again. Preserve
+pending runs when updating. Before downgrading to an older controller,
+drain or reconcile these runs on the current build so an old reader cannot
+issue a second acquisition.
+
 ### Reduce local queue writes
 
 Set `GHIMERA_OUTBOX_STORAGE=gzip` in the collector environment to compress

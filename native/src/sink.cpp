@@ -20,6 +20,7 @@
 #include "publisher_state.hpp"
 #include "publication_feed.hpp"
 #include "rx.hpp"
+#include "run_reports.hpp"
 #include "telegram.hpp"
 #include "util.hpp"
 #include "url.hpp"
@@ -507,15 +508,15 @@ int FeedSink::queue_room(const std::string& source, int cap, double now, bool co
     return static_cast<int>(std::max(0LL, remaining));
 }
 
-json::Value FeedSink::drain_one(const std::string& source, double now) {
+json::Value FeedSink::drain_one(const std::string& source, double now, const json::Value* acquisition) {
     const bool split = source == "youtube" && config_.youtube_comment_daily_cap.has_value();
     if (split && !upgraded_youtube_outbox_) {
         state_.move_unreserved_youtube_comments(destination(), destination(true));
         upgraded_youtube_outbox_ = true;
     }
-    auto primary = drain_queue(source, now, false);
+    auto primary = drain_queue(source, now, false, acquisition);
     if (!primary.is_null() || !split) return primary;
-    return drain_queue(source, now, true);
+    return drain_queue(source, now, true, acquisition);
 }
 
 static std::pair<std::string, std::string> delivery_run(const json::Value& item) {
@@ -532,7 +533,7 @@ static bool active_standing_delivery_run(State& state, const std::string& run) {
     return collection.str("mode") == "standing" && collection.str("active_run") == run.substr(separator + 1);
 }
 
-json::Value FeedSink::drain_queue(const std::string& source, double now, bool comments) {
+json::Value FeedSink::drain_queue(const std::string& source, double now, bool comments, const json::Value* acquisition) {
     auto pending = state_.pending_deliveries(destination(comments), source, config_.batch_max_items);
     if (pending.empty()) return {};
     const bool retry = pending.front().count > 0;
@@ -583,10 +584,16 @@ json::Value FeedSink::drain_queue(const std::string& source, double now, bool co
         batch_owner_ = batch_run;
     }
     pending.resize(totals.size());
-    if (!retry) state_.grouped_write([&] {
-        for (size_t i = 0; i < totals.size(); ++i)
-            state_.prepare_delivery(pending[i].id, pending[i].count, attempt_at);
-    });
+    if (!retry) {
+        // The first final reservation also records that the reader is finished.
+        // Mid-run spool drains never advance this recovery boundary.
+        const auto summary = acquisition ? ops::seal_acquisition(*acquisition) : std::string{};
+        state_.grouped_write([&] {
+            for (size_t i = 0; i < totals.size(); ++i)
+                state_.prepare_delivery(pending[i].id, pending[i].count, attempt_at);
+            if (acquisition) state_.control_set(ops::acquisition_kind, config_.standing_run_id, summary);
+        });
+    }
     const int sent = static_cast<int>(batch.size());
     // Multiple routes can stage the same occurrence and version. Settle those
     // reservations together, while counting and checkpointing the emitted row once.

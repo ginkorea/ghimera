@@ -23,6 +23,7 @@
 #include "recovery_witness.hpp"
 #include "record_json.hpp"
 #include "repack.hpp"
+#include "run_reports.hpp"
 #include "retained.hpp"
 #include "util.hpp"
 
@@ -82,6 +83,22 @@ void check_db(const fs::path& root, Value& report, Bundle* bundle = nullptr) {
     query("PRAGMA integrity_check", [](auto text) { require(text == "ok", "sqlite integrity check failed"); });
     auto empty = [&](const char* sql, const char* error) { query(sql, [&](auto) { require(false, error); }); };
     empty("PRAGMA foreign_key_check", "orphaned database relationship");
+    Sql checkpoints(ptr, "SELECT id,value FROM native_control WHERE kind=?");
+    checkpoints.text(acquisition_kind);
+    long long acquired = 0;
+    while (checkpoints.step()) {
+        const auto id = checkpoints.bytes(0);
+        Sql collection(ptr, "SELECT value FROM native_control WHERE kind='collections' AND id=?");
+        collection.text(id.substr(0, id.rfind('-')));
+        require(collection.step(), "missing acquisition owner");
+        const auto owner = json::parse(collection.bytes(0));
+        require(id == owner.str("id") + "-" + owner.str("active_run"), "orphan acquisition checkpoint");
+        const auto receipt = read_acquisition(checkpoints.bytes(1), id);
+        require(receipt.str("record_source") == owner.str("record_source") &&
+                receipt.str("spec_sha256") == owner.str("spec_sha256"), "acquisition checkpoint scope changed");
+        ++acquired;
+    }
+    report.set("acquisition_checkpoints", acquired);
     empty("SELECT 1 FROM native_control c LEFT JOIN native_control r ON r.kind='runs:'||c.id "
           "AND r.id=json_extract(c.value,'$.active_run') WHERE c.kind='collections' "
           "AND json_extract(c.value,'$.active_run') IS NOT NULL AND r.id IS NULL LIMIT 1", "missing active run");

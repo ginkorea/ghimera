@@ -10,6 +10,7 @@
 
 #include "record_json.hpp"
 #include "record_shapes.hpp"
+#include "run_reports.hpp"
 
 namespace ghn::ops {
 using ai::fields;
@@ -263,6 +264,8 @@ Value inspect(State& db, const Value& collection) {
         out.set("requests_used", used);
         out.set("requests_left", std::max(0LL, budget - used));
     }
+    const auto active = collection.str("active_run");
+    out.set("acquisition_complete", !active.empty() && db.control_get(acquisition_kind, id + "-" + active).has_value());
     out.set("checkpoint", db.control_get(collection.str("mode") == "standing" ?
         "standing-acquisition-checkpoint" : "mission-acquisition-checkpoint", id).has_value());
     auto notices = Value::array();
