@@ -1,0 +1,12 @@
+{
+  "schema": "ghimera.virtual-filesystem-pair/1",
+  "window": "portable-arm-window.json",
+  "accelerator": "kvm",
+  "system": "ext4",
+  "data_filesystems": ["ext4", "btrfs"],
+  "data_mib": 8192,
+  "conditions": ["kernel_sha256", "vcpus", "memory_mib", "role", "seconds", "restart", "faults", "frozen_tree"],
+  "windows_per_filesystem": ["before", "after"],
+  "compare_only_matching_completed_work": true,
+  "counts_physical": false
+}
