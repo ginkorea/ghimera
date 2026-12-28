@@ -1059,10 +1059,13 @@ Spec spec_from_value(const json::Value& raw, const std::string& path) {
                         refuse("spec.sites", "an independent Jetstream daily cap requires a dedicated watch");
                 }
                 if (!seed.video_channel) continue;
-                if (output.extension != RecordExtension::channel_feed)
+                if (seed.video_channel->layout) {
+                    if (output.pages != PageContract::article)
+                        refuse("spec.record_source", "video_channel needs the general article output contract");
+                } else if (output.extension != RecordExtension::channel_feed)
                     refuse("spec.record_source", "a platform channel feed needs its matching video output contract");
-                if (!video_channels.insert(seed.video_channel->channel_id).second)
-                    refuse("spec.sites", "video channel channel IDs repeat");
+                if (!video_channels.insert(seed.video_channel->identity()).second)
+                    refuse("spec.sites", "video channel identity is repeated");
             }
             arr.push(site_out);
         }

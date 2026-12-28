@@ -18,6 +18,11 @@ struct VideoCommentsRecipe {
     bool priority = false;
 };
 
+struct VideoFeedLayout {
+    std::string field_namespace, channel_field, video_field;
+    std::string video_path, channel_path;
+};
+
 struct VideoChannelRecipe {
     std::string channel_id, canonical_origin;
     std::optional<VideoCommentsRecipe> comments;
@@ -28,6 +33,9 @@ struct VideoChannelRecipe {
         bool operator==(const VideoRecipe&) const = default;
     };
     std::optional<VideoRecipe> enrichment;
+    std::optional<VideoFeedLayout> layout = {};
+
+    std::string identity() const;
 };
 
 void read_channel_feed(strict::Model&, Seed&, bool v2);

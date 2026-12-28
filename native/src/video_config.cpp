@@ -80,14 +80,42 @@ VideoCommentsRecipe read_video_comments(const json::Value& raw, const std::strin
     return recipe;
 }
 
+VideoFeedLayout read_layout(Model& atom) {
+    VideoFeedLayout out;
+    out.field_namespace = atom.str("namespace", "", true);
+    out.video_field = atom.str("video_field", "videoId");
+    out.channel_field = atom.str("channel_field", "channelId");
+    static const Regex local(R"(\A[A-Za-z_][A-Za-z0-9_.-]{0,127}\z)");
+    static const Regex uri(R"(\A[A-Za-z][A-Za-z0-9+.-]*:[^\s]{1,512}\z)");
+    if (!uri.search(out.field_namespace) || !local.search(out.video_field) || !local.search(out.channel_field) ||
+        out.channel_field == out.video_field)
+        refuse(atom.where(), "set a namespace URI and distinct local video and channel element names");
+    out.video_path = atom.str("video_path", "", true);
+    out.channel_path = atom.str("channel_path", "", true);
+    const auto path = [&](const std::string& url, const std::string& placeholder) {
+        if (url.size() > 2048 || !url.starts_with("/") || url.starts_with("//") ||
+            url.find(placeholder) == std::string::npos ||
+            replace_all(url, placeholder, "").find_first_of("{}\\#\r\n\t ") != std::string::npos)
+            refuse(atom.where(), "use an origin-relative path with the " + placeholder + " placeholder");
+    };
+    path(out.video_path, "{video}");
+    path(out.channel_path, "{channel}");
+    return out;
+}
 }  // namespace
+
+std::string VideoChannelRecipe::identity() const {
+    if (!layout) return channel_id;
+    return url_origin(canonical_origin) + "/" + channel_id;
+}
 
 void read_channel_feed(Model& m, Seed& s, bool v2) {
     const auto& where = m.where();
-    if (const auto* recipe = m.get(compat::video::atom)) {
-        if (!v2 || s.kind != compat::video::atom)
-            refuse(where + compat::video::location, "requires a watch/2 video channel seed");
-        Model atom(*recipe, where + compat::video::location);
+    const bool mapped = s.kind == "video_channel";
+    const std::string key = mapped ? s.kind : compat::video::atom;
+    if (const auto* recipe = m.get(key)) {
+        if (!v2 || s.kind != key) refuse(where + "." + key, "requires a watch/2 video channel seed");
+        Model atom(*recipe, where + "." + key);
         VideoChannelRecipe channel_config{
             atom.str("channel_id", "", true), atom.str("canonical_origin", "", true), {}, {}};
         static const Regex channel("\\A[A-Za-z0-9_-]{1,128}\\z");
@@ -98,25 +126,31 @@ void read_channel_feed(Model& m, Seed& s, bool v2) {
             origin.scheme != "https" || public_http_host(channel_config.canonical_origin).empty() ||
             (!origin.path.empty() && origin.path != "/") || origin.has_query || origin.has_fragment)
             refuse(where, "video channel requires an HTTPS feed URL and canonical origin");
-        if (const auto* comments = atom.get("comments")) {
-            json::Value comment_out;
-            channel_config.comments = read_video_comments(*comments, atom.where() + ".comments", comment_out);
-            atom.put("comments", std::move(comment_out));
-        }
-        if (const auto* enrichment = atom.get("enrichment")) {
-            json::Value enrichment_out;
-            channel_config.enrichment =
-                read_video_enrichment(*enrichment, atom.where() + ".enrichment", enrichment_out);
-            atom.put("enrichment", std::move(enrichment_out));
+        if (mapped) channel_config.layout = read_layout(atom);
+        if (!mapped) {
+            if (const auto* comments = atom.get("comments")) {
+                json::Value comment_out;
+                channel_config.comments = read_video_comments(*comments, atom.where() + ".comments", comment_out);
+                atom.put("comments", std::move(comment_out));
+            }
+            if (const auto* enrichment = atom.get("enrichment")) {
+                json::Value enrichment_out;
+                channel_config.enrichment =
+                    read_video_enrichment(*enrichment, atom.where() + ".enrichment", enrichment_out);
+                atom.put("enrichment", std::move(enrichment_out));
+            }
         }
         atom.finish();
-        m.put(compat::video::atom, atom.out());
+        m.put(key, atom.out());
         s.video_channel = std::move(channel_config);
     }
-    if (s.kind == compat::video::atom && !s.video_channel) refuse(where, "missing channel feed settings");
+    if (s.kind == key && !s.video_channel) refuse(where, "missing channel feed settings");
 }
 
 void check_video_endpoints(const Site& s, const Seed& seed, const std::string& w) {
+    if (seed.video_channel && seed.video_channel->layout &&
+        (!s.allows(public_http_host(seed.url)) || !s.allows(public_http_host(seed.video_channel->canonical_origin))))
+        refuse(w, "list the video feed and canonical origins under sites.hosts");
     if (seed.video_channel && seed.video_channel->comments) {
         const auto& plan = *seed.video_channel->comments;
         if (!s.allows(url_host(plan.threads_url)) || !s.allows(url_host(plan.replies_url)))

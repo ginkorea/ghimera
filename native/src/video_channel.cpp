@@ -70,18 +70,22 @@ bool comment_id(const std::string& value) {
 
 EventRecord video_record(const VideoChannelRecipe& recipe, const std::string& video, const std::string& author) {
     EventRecord item;
-    item.item_id = item.key = video;
-    item.url = url_join(recipe.canonical_origin, "/watch?v=" + video);
+    const auto& layout = recipe.layout;
+    item.item_id = item.key = layout ? recipe.identity() + "/" + video : video;
+    const auto video_url = layout ? replace_all(layout->video_path, "{video}", video) : "/watch?v=" + video;
+    const auto channel_url =
+        layout ? replace_all(layout->channel_path, "{channel}", recipe.channel_id) : "/channel/" + recipe.channel_id;
+    item.url = url_join(recipe.canonical_origin, video_url);
     item.author = json::Value::object();
     item.author.set("id", recipe.channel_id);
-    item.author.set("scope", compat::video::scope);
+    item.author.set("scope", layout ? url_host(recipe.canonical_origin) : compat::video::scope);
     item.thread = json::Value::object();
-    item.thread.set("post_id", video);
+    item.thread.set("post_id", item.item_id);
     item.thread.set("post_kind", "video");
     item.community = json::Value::object();
     item.community.set("id", recipe.channel_id);
     item.community.set("kind", "channel");
-    item.community.set("url", url_join(recipe.canonical_origin, "/channel/" + recipe.channel_id));
+    item.community.set("url", url_join(recipe.canonical_origin, channel_url));
     if (auto name = py_strip(author); !name.empty()) {
         item.author.set("name", name);
         item.community.set("name", name);
@@ -152,7 +156,7 @@ std::optional<EventRecord> channel_comment(const json::Value& comment, const Vid
 
 }  // namespace
 
-std::vector<EventRecord> channel_feed_records(const std::string& bytes, const VideoChannelRecipe& recipe) {
+ChannelFeed channel_feed_records(const std::string& bytes, const VideoChannelRecipe& recipe) {
     static std::once_flag libxml;
     std::call_once(libxml, [] { xmlInitParser(); });
     std::unique_ptr<xmlDoc, decltype(&xmlFreeDoc)> doc(
@@ -163,27 +167,43 @@ std::vector<EventRecord> channel_feed_records(const std::string& bytes, const Vi
         throw std::invalid_argument("video channel feed is not ordinary Atom XML");
     auto* root = xmlDocGetRootElement(doc.get());
     if (!is_element(root, atom, "feed")) throw std::invalid_argument("video channel feed is not Atom");
-    const auto feed_channel = py_strip(field(root, field_namespace, "channelId"));
+    const auto& layout = recipe.layout;
+    const auto* ns = layout ? layout->field_namespace.c_str() : field_namespace;
+    const auto* channel_field = layout ? layout->channel_field.c_str() : "channelId";
+    const auto* video_field = layout ? layout->video_field.c_str() : "videoId";
+    const auto feed_channel = py_strip(field(root, ns, channel_field));
     if (!feed_channel.empty() && feed_channel != recipe.channel_id)
         throw std::invalid_argument("video channel feed does not match the configured channel");
 
     static const Regex id("\\A[A-Za-z0-9_-]{1,128}\\z");
-    std::vector<EventRecord> items;
+    ChannelFeed feed;
     std::set<std::string> seen;
     for (auto* entry = root->children; entry; entry = entry->next) {
         if (!is_element(entry, atom, "entry")) continue;
-        const auto video = py_strip(field(entry, field_namespace, "videoId"));
-        const auto entry_channel = py_strip(field(entry, field_namespace, "channelId"));
-        if (!id.search(video) || (!entry_channel.empty() && entry_channel != recipe.channel_id) ||
-            !seen.insert(video).second)
+        const auto video = py_strip(field(entry, ns, video_field));
+        const auto entry_channel = py_strip(field(entry, ns, channel_field));
+        if (layout && feed_channel.empty() && entry_channel.empty())
+            throw std::invalid_argument("video channel identity missing for configured XML namespace");
+        if (!id.search(video)) {
+            ++feed.malformed_ids;
             continue;
+        }
+        if (!entry_channel.empty() && entry_channel != recipe.channel_id) {
+            ++feed.other_channels;
+            continue;
+        }
+        if (!seen.insert(video).second) {
+            ++feed.repeated_ids;
+            continue;
+        }
         const auto title = field(entry, atom, "title");
         const auto published = field(entry, atom, "published");
         auto* group = child(entry, media, "group");
         auto* stats = child(child(group, media, "community"), media, "statistics");
         const auto views = stats ? owned_text(xmlGetProp(stats, BAD_CAST "views")) : "";
         const auto author = field(child(entry, atom, "author"), atom, "name");
-        const auto description = field(group, media, "description");
+        auto description = field(group, media, "description");
+        if (layout && description.empty()) description = field(entry, atom, "summary");
         const auto updated = field(entry, atom, "updated");
 
         auto item = video_record(recipe, video, author);
@@ -196,7 +216,7 @@ std::vector<EventRecord> channel_feed_records(const std::string& bytes, const Vi
         }
         item.links = plain_http_links(item.body);
         item.provider = json::Value::object();
-        item.provider.set("kind", compat::video::entry);
+        item.provider.set("kind", layout ? "video_channel" : compat::video::entry);
         item.provider.set("video_id", video);
         item.provider.set("channel_id", entry_channel);
         item.provider.set("title", title);
@@ -205,9 +225,9 @@ std::vector<EventRecord> channel_feed_records(const std::string& bytes, const Vi
         item.provider.set("author", author);
         item.provider.set("description", description);
         item.provider.set("views", views);
-        items.push_back(std::move(item));
+        feed.rows.push_back(std::move(item));
     }
-    return items;
+    return feed;
 }
 
 json::Value video_channel_profile(const json::Value& row) {
@@ -280,7 +300,7 @@ std::string channel_video_signature(const EventRecord& atom) {
 }
 
 std::string channel_video_scope(const Spec& spec, const VideoChannelRecipe& recipe) {
-    return sha256_hex(spec.watch_id + "\n" + recipe.channel_id);
+    return sha256_hex(spec.watch_id + "\n" + recipe.identity());
 }
 
 std::string video_channel_cache_scope(const VideoChannelRecipe::VideoRecipe& recipe) {

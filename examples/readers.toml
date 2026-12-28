@@ -85,6 +85,7 @@ sites = ["archive"]
 record_source = "web_news"
 schedule = "0 1 * * *"
 
+# YouTube's established Atom layout and quota-compatible delivery namespace.
 [sites.video]
 hosts = ["video.example.test"]
 seeds = [{kind = "youtube_atom", url = "https://video.example.test/feed", youtube_atom = {channel_id = "fixture", canonical_origin = "https://video.example.test"}}]
@@ -93,6 +94,27 @@ mode = "standing"
 sites = ["video"]
 record_source = "youtube"
 schedule = "0 2 * * *"
+
+# A publisher with a different XML namespace, identity fields and public URLs.
+[sites.screen]
+hosts = ["films.example.test"]
+[[sites.screen.seeds]]
+kind = "video_channel"
+url = "https://films.example.test/recent"
+[sites.screen.seeds.video_channel]
+channel_id = "c"
+canonical_origin = "https://films.example.test"
+namespace = "urn:example:films"
+video_field = "clip"
+channel_field = "station"
+video_path = "/clips/{video}"
+channel_path = "/stations/{channel}"
+[profiles.screen]
+mode = "standing"
+enabled = false
+sites = ["screen"]
+record_source = "outlet_fetch"
+schedule = "30 2 * * *"
 
 [sites.stream]
 hosts = ["stream.example.test", "profile.example.test"]

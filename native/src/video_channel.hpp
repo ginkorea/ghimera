@@ -4,8 +4,12 @@
 
 namespace ghn {
 
-// Talks only to the platform wire format. The runner owns transport and checkpoints.
-std::vector<EventRecord> channel_feed_records(const std::string& xml, const VideoChannelRecipe& recipe);
+struct ChannelFeed {
+    std::vector<EventRecord> rows;
+    int malformed_ids = 0, other_channels = 0, repeated_ids = 0;
+};
+
+ChannelFeed channel_feed_records(const std::string& xml, const VideoChannelRecipe& recipe);
 json::Value video_channel_profile(const json::Value& row);
 std::optional<EventRecord> channel_video_record(const json::Value& row, const json::Value& channel,
                                                 const VideoChannelRecipe& recipe);

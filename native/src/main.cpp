@@ -1126,7 +1126,7 @@ json::Value collection_capabilities(const Options& o, bool text_streams, const W
     capabilities.set("configurations", json::Array{"ghimera.watch/1", "ghimera.watch/2"});
     capabilities.set("modes", json::Array{"mission", "standing"});
     json::Array seeds{"item", "feed", "list", "sitemap", "records", "index", "api", compat::video::atom,
-                      compat::posts::search, compat::posts::rss, compat::posts::section, "first_alert", "ranked_html", "owner_post"};
+                      compat::posts::search, compat::posts::rss, compat::posts::section, "first_alert", "ranked_html", "owner_post", "video_channel"};
     if (text_streams) seeds.emplace_back("jetstream");
     const bool telegram = o.replay.empty() && worker && worker->supports("telegram_poll");
     if (telegram) seeds.emplace_back("telegram");

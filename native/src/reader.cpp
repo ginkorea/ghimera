@@ -38,6 +38,7 @@ constexpr Reader readers[] = {
     {"records", rows, dedicated, make<DocumentReader>, ResearchInput::structured},
     {"api", rows, dedicated, make<ApiReader>, ResearchInput::structured},
     {compat::video::atom, rows, dedicated, make<ProtocolReader<&Visit::video_channel>>},
+    {"video_channel", rows, dedicated, make<ProtocolReader<&Visit::video_channel>>},
     {"jetstream", stream, dedicated, make<ProtocolReader<&Visit::stream>>},
     {"telegram", channel, dedicated, make<ProtocolReader<&Visit::channel>>},
     {"owner_post", pages, site, make<ProtocolReader<&Visit::owner_post>>},

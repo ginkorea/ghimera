@@ -10,6 +10,7 @@
 #include "triggers.hpp"
 #include "record_json.hpp"
 #include "testing.hpp"
+#include "video_channel.hpp"
 
 using namespace ghn;
 using ai::fields;
@@ -302,10 +303,40 @@ TEST(coverage_bounds_redaction_and_checkpoint_merge) {
     CHECK_EQ(capped.find("candidates")->size(), 256U);
 }
 
+TEST(profile_catalog_maps_a_channel_only_within_approved_origins) {
+    const auto raw = profiles::read(std::string(GHN_FIXTURES) + "/../../../examples/readers.toml");
+    for (const auto& [key, value] : std::map<std::string, std::string>{
+             {"namespace", "missing uri"}, {"video_field", "station"}, {"channel_field", "f:station"},
+             {"video_path", "//outside.test/{video}"}, {"channel_path", "/no-placeholder"},
+             {"canonical_origin", "https://outside.test"}, {"enrichment", "unsupported"}}) {
+        auto input = raw;
+        input.find("sites")->find("screen")->find("seeds")->as_array().at(0).find("video_channel")->set(key, value);
+        CHECK_THROWS(profiles::compile(input));
+    }
+    auto repeated = raw;
+    auto* seeds = repeated.find("sites")->find("screen")->find("seeds");
+    const auto copy = seeds->as_array().front();
+    seeds->push(copy);
+    CHECK_THROWS(profiles::compile(repeated));
+    const auto catalog = profiles::compile(raw);
+    const auto& recipe = *catalog.plans.at("screen").spec.sites.front().seeds.front().video_channel;
+    const std::string feed = R"(<feed xmlns="http://www.w3.org/2005/Atom" xmlns:f="urn:example:films">)";
+    CHECK_THROWS(channel_feed_records(feed + "<entry><f:clip>v</f:clip></entry></feed>", recipe));
+    CHECK_THROWS(channel_feed_records(feed + "<f:station>x</f:station></feed>", recipe));
+    const auto parsed = channel_feed_records(feed + R"(<f:station>c</f:station>
+        <entry><f:clip>bad/id</f:clip></entry>
+        <entry><f:station>x</f:station><f:clip>v</f:clip></entry>
+        <entry><f:clip>v</f:clip></entry><entry><f:clip>v</f:clip></entry></feed>)", recipe);
+    CHECK_EQ(parsed.rows.size(), 1U);
+    CHECK_EQ(parsed.malformed_ids, 1);
+    CHECK_EQ(parsed.other_channels, 1);
+    CHECK_EQ(parsed.repeated_ids, 1);
+}
+
 TEST(reader_matrix_preserves_mode_boundaries) {
     const std::set<std::string> replayable{"item", "list", "feed", "sitemap", "api", "records", "json"};
     const std::set<std::string> dedicated{"artifact", "index", "search", "youtube_atom", "jetstream", "telegram",
-        "naver_section", "naver_search", "naver_rss", "ranked_html", "first_alert", "owner_post"};
+        "naver_section", "naver_search", "naver_rss", "ranked_html", "first_alert", "owner_post", "video_channel"};
     const auto raw = profiles::read(std::string(GHN_FIXTURES) + "/../../../examples/readers.toml");
     const auto catalog = profiles::compile(raw);
     std::map<std::string, std::set<std::string>> accepted, abilities;

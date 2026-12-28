@@ -255,14 +255,18 @@ void SourceReaders::emit_channel_feed(Run& run, const Site& site, const Seed& se
 
     const auto& response = got.response;
     const RawBody raw{sha256_hex(response.body), response.content_type(), response.body, spec.record_source};
-    std::vector<EventRecord> rows;
+    ChannelFeed feed;
     try {
-        rows = channel_feed_records(response.body, recipe);
+        feed = channel_feed_records(response.body, recipe);
     } catch (const std::invalid_argument& error) {
         run.refuse(seed.url, "list_unreadable", error.what());
         return;
     }
+    auto& rows = feed.rows;
     if (!progress.has("body")) {
+        if (feed.malformed_ids) run.count(site, "invalid_video_id", feed.malformed_ids);
+        if (feed.other_channels) run.count(site, "outside_video_channel", feed.other_channels);
+        if (feed.repeated_ids) run.count(site, "repeated_video_id", feed.repeated_ids);
         progress.set("body", response.body);
         progress.set("final_url", response.final_url);
         progress.set("overridden", got.overridden);
@@ -309,7 +313,7 @@ void SourceReaders::emit_channel_feed(Run& run, const Site& site, const Seed& se
                 std::lock_guard<std::mutex> guard(run.mu);
                 ++run.candidates;
             }
-            const auto item_key = compat::video::item_key + event.item_id;
+            const auto item_key = (recipe.layout ? "video:" : compat::video::item_key) + event.item_id;
             const auto known = engine_.state_.item(spec.watch_id, item_key);
             const auto richer = batch.items.find(event.item_id);
             if (richer != batch.items.end()) {
@@ -324,13 +328,20 @@ void SourceReaders::emit_channel_feed(Run& run, const Site& site, const Seed& se
             Comments(engine_).schedule_video_comments(run, site, recipe, event, known.has_value());
             if (was_enriched[offset - start]) continue;
             if (known && starts_with(known->content_sha256, compat::video::legacy_video)) continue;
-            if (!recipe.enrichment && known) {
+            if (!recipe.layout && !recipe.enrichment && known) {
                 auto prior = engine_.state_.channel_video(video_scope, event.item_id);
                 if (prior && prior->enriched) continue;
             }
             event.fetched_at = progress.find("fetched_at")->as_number();
-            Extracted extracted{event.title,    event.published,        "", event.body,         "und",
-                                "undetermined", std::move(event.links), {}, compat::video::atom};
+            Extracted extracted{event.title,
+                                event.published,
+                                "",
+                                event.body,
+                                "und",
+                                "undetermined",
+                                std::move(event.links),
+                                {},
+                                recipe.layout ? "video_channel" : compat::video::atom};
             if (engine_.emit_extracted(run, site, item_key, known, false, event.url, "", got, std::move(extracted), raw,
                                        "utf-8", &event)) {
                 ++emitted;

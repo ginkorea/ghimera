@@ -415,6 +415,38 @@ def decision(f, source, host, name, robots="api_terms"):
         response(f, "https://" + host + "/robots.txt", "User-agent: *\nAllow: /\n", "text/plain")
 
 
+def mapped_channel(f, rule):
+    host = "films.example.test"
+    decision(f, "outlet_fetch", host, "filmpages", "obey")
+    origin = "https://" + host
+    entries = "".join(
+        f"<entry><f:clip>{video}</f:clip><f:station>{channel}</f:station>"
+        f"<title>{video}</title><summary>Published description of {video}</summary>"
+        "<published>2026-01-01T01:00:00Z</published></entry>"
+        for video, channel in [("first", "c"), ("removed", "different"), ("second", "c")]
+    )
+    response(
+        f,
+        origin + "/recent",
+        '<feed xmlns="http://www.w3.org/2005/Atom" xmlns:f="urn:example:films">'
+        "<f:station>c</f:station>" + entries + "</feed>",
+        "application/atom+xml",
+    )
+    mapping = dict(
+        channel_id="c",
+        canonical_origin=origin,
+        namespace="urn:example:films",
+        video_field="clip",
+        channel_field="station",
+        video_path="/clips/{video}",
+        channel_path="/stations/{channel}",
+    )
+    return "outlet_fetch", dict(
+        hosts=[host],
+        seeds=[dict(kind="video_channel", url=origin + "/recent", video_channel=mapping)],
+    )
+
+
 def channel(f, rule):
     host = "video.example.test"
     decision(f, "youtube", host, "feed", "obey")
@@ -795,6 +827,16 @@ def concurrent_callers(binary):
 
 def check_inventory(fixture, rows):
     assert len(rows) == len({(r["item_id"], r["version"]) for r in rows})
+    if fixture is mapped_channel:
+        assert {r["title"] for r in rows} == {"first", "second"}
+        for row in rows:
+            video = row["title"]
+            assert row["url"] == "https://films.example.test/clips/" + video
+            assert row["community"]["url"] == "https://films.example.test/stations/c"
+            assert row["item_id"] == "https://films.example.test:443/c/" + video, row
+            assert row["text"] == "Published description of " + video
+            assert row["provider_record"]["kind"] == "video_channel"
+            assert row["author"]["scope"] == "films.example.test"
     if fixture is channel:
         assert sorted(r["item_id"] for r in rows) == INVENTORY["channel"]["published"]
     if fixture is stream:
@@ -948,6 +990,7 @@ if __name__ == "__main__":
         "edges",
         "revoke",
         "channel",
+        "mapped_channel",
         "stream",
         "discussion",
         "message_rows",
@@ -966,6 +1009,15 @@ if __name__ == "__main__":
     if "metered" in cases:
         metered(sys.argv[1])
         metered(sys.argv[1], interrupt=True)
-    for case in (channel, stream, discussion, message_rows, owner_pages, session, alternate):
+    for case in (
+        channel,
+        mapped_channel,
+        stream,
+        discussion,
+        message_rows,
+        owner_pages,
+        session,
+        alternate,
+    ):
         if case.__name__ in cases:
             dedicated(sys.argv[1], case)
