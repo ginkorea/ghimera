@@ -55,12 +55,8 @@
 //              person keeps open, without the worker; [human_assistance] in it says how to ask them past a login)
 //          --documents FILE (ghimera.native-documents/1: read PDF, Word and picture files without Python, for sites
 //                          whose document_config_sha256 is this file's digest, and PDFs where no worker reads them)
-#include "compat/records.hpp"
-#include "compat/mtproto.hpp"
+#include "service_capabilities.hpp"
 #include "compat/video.hpp"
-#include "compat/posts.hpp"
-#include "compat/events.hpp"
-#include "compat/messages.hpp"
 #include "compat/boards.hpp"
 #include "publication_command.hpp"
 #include "deployment.hpp"
@@ -161,33 +157,7 @@ namespace {
 std::atomic<bool> g_stop{false};
 void on_signal(int) { g_stop = true; }
 
-struct Options {
-    std::string state, out, s3_bucket, s3_region, s3_endpoint, prefix = names().prefix, egress, specs_dir;
-    std::string person_ruling, worker, record, replay, socket, media_admissions, tor_proxy, search, store, records;
-    std::string preflight_state, run_id, requests_dir, watch_out, publication_file, prior_out;
-    std::string service, delivery_queue, credentials, worker_pool, sealed_pages, source_versions, browser, attended_browser, documents, gateway;
-    std::vector<std::string> decisions, specs, allow_sources, watch_request_sources;
-    std::map<std::string, std::string> source_prefixes;
-    int max_requests = 6;
-    double requests_per_second = 0;
-    std::vector<std::string> test_servers;
-    int daily_cap = 20000, workers = 4, video_comment_daily_cap = 50000;
-    bool native_only = false, raw_store = false, once = false, requests_under_decision = false, reload_decisions = false, detect_languages = false;
-    bool parallel_standing = false, parallel_standing_sources = false;
-    bool parallel_board_standing = false;
-    bool checkpoint_standing_on_stop = false;
-    int standing_slots = 2;
-    bool mission_media_admissions = false;
-    bool board_origin_spool = false;
-
-    bool standing_board_origin() const { return raw_store || board_origin_spool; }
-    bool local_spool() const { return !out.empty() && s3_bucket.empty(); }
-    bool parallel_outlet_standing() const { return parallel_standing_sources && local_spool(); }
-    const std::string& standing_prefix(const std::string& source) const {
-        const auto found = source_prefixes.find(source);
-        return found == source_prefixes.end() ? prefix : found->second;
-    }
-};
+using Options = CollectionOptions;
 
 KeptPages kept_pages(const Options& o) { return o.store.empty() ? nullptr : corpus::open_library(o.store); }
 
@@ -1121,109 +1091,6 @@ int cmd_serve(Options o) {
     for (auto* jobs : {&watches, &requests})  // SIGTERM finishes the runs in flight
         for (auto& [id, job] : *jobs) job.thread.join();
     return 0;
-}
-
-json::Value collection_capabilities(const Options& o, bool text_streams, const Worker* worker, const docs::Documents* documents) {
-    json::Value capabilities = json::Value::object();
-    const bool searches = (!o.search.empty() && o.replay.empty()) || (worker && worker->supports("ground_search"));
-    capabilities.set("api", "ghimera.collection/1");
-    capabilities.set("configurations", json::Array{"ghimera.watch/1", "ghimera.watch/2", "ghimera.watch/3"});
-    capabilities.set("modes", json::Array{"mission", "standing"});
-    const bool mtproto = o.replay.empty() && worker && worker->supports(compat::mtproto::poll);
-    capabilities.set("jetstream", text_streams);
-    capabilities.set("jetstream_shards", text_streams);
-    capabilities.set("jetstream_shared_preflight", text_streams);
-    capabilities.set(compat::records::channel, mtproto);
-    capabilities.set("navigation", json::Array{"links", "pagination", "backfill", "revisits", "conversations", "sitemaps"});
-    capabilities.set(compat::messages::pages, true);
-    capabilities.set(compat::messages::messages, true);
-    capabilities.set(compat::messages::replies, true);
-    capabilities.set(compat::messages::pagination, true);
-    capabilities.set(compat::messages::structured, !o.replay.empty());
-    capabilities.set("outputs", json::Array{item_schema()});
-    capabilities.set("deferred_mission_start", true);
-    capabilities.set("ranked_html", true);
-    capabilities.set("mission_recipe_rounds", true);
-    capabilities.set("mission_site_promotion", true);
-    capabilities.set("workload_metrics", true);
-    capabilities.set("parallel_standing", o.parallel_standing);
-    capabilities.set("parallel_standing_sources", o.parallel_standing_sources);
-    capabilities.set("checkpoint_standing_on_stop", o.checkpoint_standing_on_stop);
-    capabilities.set("standing_slots", o.standing_slots);
-    capabilities.set("parallel_outlet_standing", o.parallel_outlet_standing());
-    capabilities.set(compat::boards::parallel, o.parallel_board_standing);
-    capabilities.set("parallel_private_mission", o.parallel_standing && o.parallel_standing_sources);
-    capabilities.set("video_channel", true);
-    capabilities.set("video_comment_daily_cap", o.video_comment_daily_cap);
-    capabilities.set(compat::video::comment_visits, true);
-    capabilities.set(compat::video::priority_comment_visits, true);
-    capabilities.set(compat::video::comment_daily_cap, o.video_comment_daily_cap);
-    capabilities.set(compat::video::video_enrichment, true);
-    capabilities.set("single_hop_capture", true);
-    capabilities.set("private_original_response", true);
-    capabilities.set("mission_site_resolution", true);
-    capabilities.set("configuration_preflight", true);
-    capabilities.set("profiles", "ghimera.profiles/1");
-    capabilities.set(compat::boards::standing_origin, o.standing_board_origin());
-    capabilities.set("conditional_original_response", true);
-    capabilities.set("recover_unobserved_captures", true);
-    capabilities.set("capture_revalidation_history", true);
-    capabilities.set("watch_requests", !o.watch_request_sources.empty());
-    capabilities.set("grounding", searches);
-    const bool renders = !o.browser.empty() || (worker && worker->supports("render"));
-    capabilities.set("render_html", renders);
-    capabilities.set("dynamic", !o.browser.empty());
-    capabilities.set("search_seeds", searches);
-    capabilities.set("seeds", available_seed_kinds(capabilities));
-    capabilities.set("attended_browser", (!o.attended_browser.empty() && o.replay.empty()) || (worker && worker->supports("attended_page")));
-    capabilities.set("tor", !o.tor_proxy.empty());
-    for (const char* name : {"thread_recipes", "sessions", "explore", "read_linked", "keep", "crawl_delay", "json_feed",
-                             "ordinary_sitemaps", "render_when_needed", "selector_health", "open_web_search", "references"}) capabilities.set(name, true);
-    const bool worker_reads = worker && worker->supports("read_document");
-    capabilities.set("read_document", worker_reads || documents);
-    if (!worker_reads || worker->document_policy_digests()) {  // an older worker does not say which policies it has
-        auto policies = worker_reads ? *worker->document_policy_digests() : json::Array{};
-        if (documents) policies.push_back(documents->digest());
-        if (worker_reads || documents) capabilities.set("document_policy_digests", std::move(policies));
-    }
-    capabilities.set("read_pictures", documents && documents->reads_pictures());
-    capabilities.set("watch_media", !o.media_admissions.empty());
-    capabilities.set("mission_media_admissions", o.mission_media_admissions);
-    capabilities.set("publisher_articles", true);
-    capabilities.set("publisher_extraction_profiles", true);
-    capabilities.set("publisher_comment_profiles", true);
-    capabilities.set("publisher_html_comments", true);
-    capabilities.set("publisher_comment_pagination", true);
-    capabilities.set("publisher_json_comments", true);
-    capabilities.set("publisher_comment_revisits", true);
-    capabilities.set("publisher_render_html", renders);
-    capabilities.set("list_query_pagination", true);
-    capabilities.set("publisher_run_limits", true);
-    capabilities.set("owner_post", true);
-    capabilities.set(compat::posts::field, true);
-    capabilities.set(compat::posts::comments, true);
-    capabilities.set("first_alert_http", true);
-    capabilities.set("first_alert_pageviews", true);
-    capabilities.set(compat::events::supported, true);
-    capabilities.set("first_alert_aircraft", true);
-    capabilities.set("first_alert_maritime", o.replay.empty() && worker && worker->supports(compat::events::window));
-    capabilities.set("publisher_refresh", o.reload_decisions);
-    capabilities.set("publisher_refresh_preview", o.reload_decisions);
-    capabilities.set("publisher_extraction_refresh", o.reload_decisions);
-    capabilities.set("publisher_pdf", (documents && documents->reads_pdf()) || (worker && worker->supports("publisher_pdf")));
-    auto native = json::Value::array();
-    if (o.detect_languages) native.push("detect_language");
-    if (documents) native.push("read_document");
-    if (documents && documents->reads_pdf()) native.push("pdf_text");
-    if (!o.search.empty() && o.replay.empty()) native.push("ground_search");
-    if (!o.browser.empty() && o.replay.empty()) native.push("render");
-    if (!o.attended_browser.empty() && o.replay.empty()) native.push("attended_page");
-    capabilities.set("native_operations", std::move(native));
-    json::Value ops = json::Value::array();
-    if (worker) for (const auto& op : worker->ops()) ops.push(op);
-    capabilities.set("worker_operations", ops);
-    capabilities.set("worker_state", o.worker.empty() ? "unconfigured" : worker ? "ready" : "recovering");
-    return capabilities;
 }
 
 json::Value saved_lead_refusals(const Spec& spec, const json::Value& run, const Decisions& decisions) {

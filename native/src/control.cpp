@@ -1,4 +1,4 @@
-#include "compat/boards.hpp"
+#include "service_capabilities.hpp"
 #include "coverage.hpp"
 #include "delegated_jobs.hpp"
 #include "run_reports.hpp"
@@ -270,7 +270,9 @@ bool private_acquisition(const Value& collection, const Value& record) {
     return collection.str("mode") == "mission" && collection.integer("max_items") == 0 && !flag(record, "delivery_only");
 }
 
-StandingScope standing_scope(const Spec& spec) {
+std::optional<StandingScope> standing_scope(const Spec& spec, bool ordinary_http, const Value& capabilities) {
+    if (!ordinary_http || spec.output().queue != StandingQueue::disjoint_seeds || !flag(capabilities, parallel_setting(StandingQueue::disjoint_seeds)))
+        return std::nullopt;
     StandingScope scope{spec.pace, {}};
     for (const auto& site : spec.sites)
         for (const auto& seed : site.seeds)
@@ -2059,10 +2061,8 @@ void Control::prepare(Value collection, Value record, std::optional<Work>& slot,
         (!delivery_only && standing && native_stream_watch(spec));
     const bool ordinary_http = standing && !delivery_only && standing_http_batch(spec);
     const bool per_watch_queue = ordinary_http && spec.output().queue == StandingQueue::per_watch &&
-        flag(capabilities, "parallel_outlet_standing");
-    std::optional<StandingScope> disjoint;
-    if (ordinary_http && spec.output().queue == StandingQueue::disjoint_seeds && flag(capabilities, compat::boards::parallel))
-        disjoint = standing_scope(spec);
+        flag(capabilities, parallel_setting(StandingQueue::per_watch));
+    auto disjoint = standing_scope(spec, ordinary_http, capabilities);
     auto cancel = std::make_shared<std::atomic<bool>>(false);
     auto stopped_for_restart = checkpoint_standing_on_stop && standing && !delivery_only ?
         std::make_shared<std::atomic<bool>>(false) : nullptr;
@@ -2452,9 +2452,7 @@ void Control::tick(bool stopping) {
                 if (overlap_sources) {
                     int same_source = 0;
                     bool can_share = ordinary_http;
-                    std::optional<StandingScope> disjoint;
-                    if (ordinary_http && spec.output().queue == StandingQueue::disjoint_seeds && flag(capabilities, compat::boards::parallel))
-                        disjoint = standing_scope(spec);
+                    auto disjoint = standing_scope(spec, ordinary_http, capabilities);
                     for (const auto* slot : {&work, &standing_work, &extra_standing_work}) {
                         if (!*slot || !(*slot)->standing || SourceId{(*slot)->source} != spec.source_id()) continue;
                         ++same_source;

@@ -8,6 +8,7 @@ import tomllib
 from pathlib import Path
 
 import test_watch_command as watches
+from control_fixtures import request, service, wait_until
 from control_resilience import rollback_readers
 
 
@@ -149,7 +150,75 @@ wanted_words = ["gate"]
         assert {v["text"] for v in b.delivered()} == {"The blue gate", "At noon?"}
 
 
+def service_round_trip(binary):
+    watches.BINARY = binary
+    with watches.bench() as b:
+        sock = b.root / "collector.sock"
+        original = b.watch("notice", schema=2, source="web_news")
+        before = original.read_bytes()
+        converted = b.root / "converted.toml"
+        (verified,) = b.call("profiles", "convert-watch", original, "--out", converted)
+        command = [
+            binary,
+            "api",
+            "--socket",
+            sock,
+            *b.options(),
+            "--specs",
+            original.parent,
+            "--allow-sources",
+            "web_news",
+        ]
+        with service(command, sock):
+            capabilities = request(sock, "capabilities")
+            assert "ghimera.watch/3" in capabilities["configurations"]
+            assert capabilities["registered_abilities"] == ["revisit", "pictures", "comments"]
+            assert capabilities["worker_state"] == "unconfigured"
+            assert "search" not in capabilities["seeds"]
+            for mode in ("mission", "standing"):
+                binding = {"id": mode, "recipe": "notice", "mode": mode}
+                if mode == "mission":
+                    binding.update(max_requests=5, max_seconds=15)
+                original.write_bytes(before)
+                admitted = request(sock, "configurations", binding, 201)
+                original.write_bytes(converted.read_bytes())
+                assert request(sock, "configurations", binding, 201) == admitted
+                assert admitted["spec_sha256"] == verified["digest"]
+                key = f"configurations/{mode}/revisions/{admitted['revision']}"
+                original.write_text(
+                    converted.read_text()
+                    .replace("collector = 'pages'", "collector = 'rows'")
+                    .replace('collector = "pages"', 'collector = "rows"')
+                )
+                error = request(sock, "configurations", binding, 400)
+                assert error["error"] == "invalid_recipe", error
+                assert request(sock, key) == admitted
+                original.write_bytes(converted.read_bytes())
+                start = {
+                    "configuration_id": mode,
+                    "revision": admitted["revision"],
+                    "idempotency_key": "launch." + mode,
+                }
+                if mode == "mission":
+                    error = request(sock, "collections", {**start, "await_rounds": "true"}, 400)
+                    assert error["error"] == "invalid_boolean", error
+                else:
+                    start["run_now"] = True
+                launched = request(sock, "collections", start, 202)
+                assert request(sock, "collections", start, 202) == launched
+                assert launched["spec_sha256"] == admitted["spec_sha256"]
+                runs = wait_until(
+                    lambda run=launched["id"]: request(sock, f"collections/{run}/runs")["items"],
+                    lambda runs: runs and runs[0].get("state") == "completed",
+                )
+                assert len(runs) == 1
+                record = request(sock, f"collections/{launched['id']}/runs/{runs[0]['id']}")
+                assert record["receipt"]["feed"]["written"] == 1
+            assert len(b.delivered()) == 1
+
+
 if __name__ == "__main__":
     replay(sys.argv[1], sys.argv[-1])
     guard(sys.argv[1])
+    service_round_trip(sys.argv[1])
     print("watch/1 and /2 conversion, preflight, state reuse and rollback passed")
