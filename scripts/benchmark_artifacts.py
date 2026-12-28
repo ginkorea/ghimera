@@ -1,9 +1,11 @@
 """Run a large compressed import beside an independent mission and a changing watch."""
 
 import argparse
+import gzip
 import json
 import os
 import sqlite3
+import subprocess
 import time
 from contextlib import closing
 from dataclasses import dataclass
@@ -109,7 +111,28 @@ def exercise(binary, rows, interrupt, workers, scheduled=None):
     return sorted(parts)
 
 
-def window(binary, start, rows, total, interrupt, workers, scheduled):
+def compare_encodings(trial, root, mission):
+    # Keep the exact wire bytes in source order, outside the timed collection.
+    lines = [
+        line
+        for path in mission.rglob("*.items.jsonl.gz")
+        for line in gzip.decompress(path.read_bytes()).splitlines(keepends=True)
+    ]
+    lines.sort(key=lambda line: json.loads(line)["provider_record"]["artifact"]["row"])
+    scratch = root / "encodings"
+    scratch.mkdir(mode=0o700)
+    subprocess.run([trial, scratch], input=b"".join(lines), check=True)
+
+    # Arrow infers a nullable column for an absent field. Materializing a null
+    # there would change the original record even if the tables compare equal.
+    missing = root / "missing-field"
+    missing.mkdir(mode=0o700)
+    lines[0] = lines[0].replace(b'"published_at":"",', b"", 1)
+    result = subprocess.run([trial, missing], input=b"".join(lines), capture_output=True)
+    assert result.returncode == 1 and b"Parquet changed the evidence" in result.stderr
+
+
+def window(binary, start, rows, total, interrupt, workers, scheduled, parquet_trial=None):
     data = b"".join(
         json.dumps({"id": str(i), "value": f"Port {i}"}).encode() + b"\n" for i in range(total)
     )
@@ -284,6 +307,8 @@ def window(binary, start, rows, total, interrupt, workers, scheduled):
                 assert int(meta["key"]) + 1 == meta["row"] and item["version"] == 1
                 assert json.loads(item["text"])["value"] == "Port " + meta["key"]
             assert {r["watch"]["body_sha256"] for r in received} == {sha(source)}
+            if parquet_trial:
+                compare_encodings(parquet_trial, f.root, mission)
             return sorted((r["title"], r["text"], r["version"]) for r in received)
 
 
@@ -292,6 +317,7 @@ if __name__ == "__main__":
     args.add_argument("binary", type=Path)
     args.add_argument("--rows", type=int, default=4000)
     args.add_argument("--workers", type=int, default=1)
+    args.add_argument("--parquet-trial", type=Path, metavar="GHN_PARQUET_TRIAL")
     args.add_argument("--interrupt", action="store_true")
     args.add_argument("--cursor", action="store_true")
     args.add_argument("--compare-recovery", type=Path, metavar="PREVIOUS")
@@ -302,6 +328,11 @@ if __name__ == "__main__":
     if options.compare_recovery and (not 1024 <= options.rows <= 5000 or options.pairs < 1):
         args.error("compare single-file imports of 1024 to 5000 rows with at least one pair")
     path = str(options.binary.resolve())
+    if options.parquet_trial:
+        if options.rows != 4000 or options.compare_recovery or options.cursor or options.interrupt:
+            args.error("the encoding trial uses the uninterrupted 4,000-row fixture")
+        window(path, 0, 4000, 4000, False, options.workers, None, options.parquet_trial.resolve())
+        raise SystemExit
     expected = exercise(path, options.rows, False, options.workers)
     if options.compare_recovery:
         paths = [(str(options.compare_recovery.resolve()), False), (path, True)]
