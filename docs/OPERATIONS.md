@@ -711,6 +711,27 @@ check free space and inspect operations again. Preserve the WAL. See
 [offline compaction](RESILIENCE.md#choose-a-compaction-method) for the
 separate decision to return unused database pages to the filesystem.
 
+### Bound idle memory after bulk delivery
+
+A service that imports large row groups can retain unused allocator
+arenas between jobs. On glibc Linux, try the following systemd drop-in
+on a constrained collector with limited concurrency.
+
+```ini
+[Service]
+Environment=MALLOC_ARENA_MAX=2
+Environment=MALLOC_MMAP_THRESHOLD_=131072
+```
+
+In three alternating ARM64 trials at 120,000 rows, the median peak
+fell from 92,944 to 69,952 KiB. Median elapsed times were 34.54 and
+34.52 seconds. The same compressed outbox, 512-byte pages, pinned
+original and 30 windows were used throughout. This is an optional
+allocator choice. Keep the service memory limit, queue limits and
+disk reserves. Check concurrency and request latency on the intended
+machine before keeping it. Remove the drop-in and restart to undo it.
+No stored encoding or record identity changes.
+
 ### Reduce local queue writes
 
 Set `GHIMERA_OUTBOX_STORAGE=gzip` in the collector environment to compress
