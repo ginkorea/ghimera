@@ -68,8 +68,8 @@ SQLite files. Database design and enrichment belong to that platform.
 [Milestone 14](docs/COLLECTION-COVERAGE-PLAN.md#milestone-14--qualify-sustained-delivery-on-deployment-hardware)
 is the last stage of the current roadmap. The
 [14A assessment](docs/MILESTONE-14A.md) records the engineering checks
-for **Ghimera 1.0.0 RC1**. Match the retained packages against the
-[local manifest](docs/MILESTONE-14A-RC1.json). Only the tested bytes
+for **Ghimera 1.0.0 RC1**. Verify the [GitHub prerelease packages](docs/RELEASE_100_RC1.md)
+against the [engineering manifest](docs/MILESTONE-14A-RC1.json). Only the tested bytes
 are candidates for [live qualification in 14B](docs/MILESTONE-14B.md).
 That trial requires separate approval.
 Use the [archive runbook](docs/ARCHIVE.md) to configure native Zstandard

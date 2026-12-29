@@ -3,8 +3,9 @@
 The original collection plan at `d1c2443` covers Milestones 7–14.
 [Milestone 14](#milestone-14--qualify-sustained-delivery-on-deployment-hardware)
 is the last numbered stage. The [14A engineering assessment](MILESTONE-14A.md)
-reports against the [approved goal](MILESTONE-14A-GOAL.md). Ghimera 1.0.0 RC1
-remains unpublished pending [14B deployment qualification](#live-qualification-of-ghimera-100-rc1).
+reports against the [approved goal](MILESTONE-14A-GOAL.md).
+[Ghimera 1.0.0 RC1](RELEASE_100_RC1.md) is a GitHub prerelease.
+Production approval still requires [14B deployment qualification](#live-qualification-of-ghimera-100-rc1).
 The [Milestone 7 implementation goal](MILESTONE-7-GOAL.md) defines the shared acquisition baseline.
 The [Milestone 7 results and reader matrix](MILESTONE-7.md) and
 [Milestone 8 discovery results](MILESTONE-8.md),

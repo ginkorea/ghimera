@@ -20,8 +20,10 @@ Native coverage includes 191 of the 192 listed capabilities with optional
 inference libraries. A15 retains Python gateway recovery. See
 [remaining gaps](docs/FINISHING.md).
 
-**Ghimera 1.0.0 RC1** is a local engineering candidate. The Python
-distribution `1.0.0rc1` accompanies native `1.0.0-rc.1`. See the
+**Release 1.0.0rc1.** [Download Ghimera 1.0.0 RC1](https://github.com/ginkorea/ghimera/releases/tag/v1.0.0-rc.1)
+and [verify your package](docs/RELEASE_100_RC1.md). This prerelease includes
+native `1.0.0-rc.1` for Linux, a Raspberry Pi bundle for 64-bit Debian 13
+and the Python compatibility distribution. See the
 [engineering results](docs/MILESTONE-14A.md), [package manifest](docs/MILESTONE-14A-RC1.json)
 and [changelog](CHANGELOG.md). Production approval requires a separate
 [live trial](docs/MILESTONE-14B.md). Review the [known extraction and

@@ -1,10 +1,14 @@
 # Changelog
 
-## 1.0.0 RC1 (local candidate)
+## [1.0.0 RC1](https://github.com/ginkorea/ghimera/releases/tag/v1.0.0-rc.1) (prerelease)
 
 Native `1.0.0-rc.1` and Python `1.0.0rc1` retain existing wire schemas.
 Each new observation records the producing version. Upgrading leaves
 existing evidence and producer identities intact.
+
+Use the [package verification guide](docs/RELEASE_100_RC1.md) before
+installation. Review the [known issues](docs/MILESTONE-14A.md#deployment-limits)
+with blank author names and malformed links before evaluating a workload.
 
 - Configure a supported source using a reusable reader and independent
   abilities. Validate legacy watches or convert a copy with
